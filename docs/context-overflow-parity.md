@@ -16,12 +16,13 @@ contributors (MIT).
 | Pi 1.0.0 assertions | 35/35 pass |
 | Rust `pi-port` assertions | 35/35 pass |
 | Provider requests | 35 Pi + 35 Rust, one per case |
-| Verdicts | 35 `verified`, 0 divergent, 0 blocked |
+| Live upstream verdicts | All 35 open pending a real provider or model daemon |
+| Loopback comparisons | 35 matched, including stop reason, usage and classification |
 | SDK surface | `isContextOverflow`, `isRecoverableLength`, `getOverflowPatterns` are functions; 25 patterns in both hosts |
 
 Report: [`tests/reference/upstream-suites/S989840d020.json`](../tests/reference/upstream-suites/S989840d020.json).
 The report keeps each case's provider-shaped scenario, both wire requests
-(path, query, provider, API, body bytes, content encoding, prompt length,
+(path, query, provider, API, body bytes, content encoding, prompt length and SHA-256,
 status, response kind), both observed assistant messages (`stopReason`,
 `errorMessage`, normalized usage, classifier result), and a separate live
 status. A skip is never counted as a pass.
@@ -30,7 +31,7 @@ status. A skip is never counted as a pass.
 
 ```sh
 python3 tests/reference/context-overflow-suite.py \
-  --upstream /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-v100-test-runner-o_rgp526/upstream \
+  --upstream "$PI_UPSTREAM" \
   --pi /tmp/pi-v100-darwin-reference/pi/pi \
   --rust target/debug/pi-port
 ```

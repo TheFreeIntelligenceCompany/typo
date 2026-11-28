@@ -15,7 +15,7 @@ transport with provider-shaped loopback responses:
   loopback server, so their assertions run without a local daemon.
 
 The transformed suite runs once under the official Pi 1.0.0 binary and once
-under the Rust `pi-port` extension host.  A case is `verified` only when the
+under the Rust `pi-port` extension host.  A loopback comparison is `verified` only when the
 original assertions pass in both implementations, each host makes exactly one
 provider request, and both hosts send the same prompt text.
 
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -259,9 +260,12 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         encoding = self.headers.get("Content-Encoding", "").lower()
         if encoding == "zstd":
-            import compression.zstd as zstd
-
-            raw = zstd.decompress(raw)
+            try:
+                from compression.zstd import decompress
+            except ImportError:
+                raw = subprocess.run(["zstd", "-dc"], input=raw, capture_output=True, check=True).stdout
+            else:
+                raw = decompress(raw)
         elif encoding == "gzip":
             import gzip
 
@@ -273,6 +277,7 @@ class Handler(BaseHTTPRequestHandler):
         line = self._case()
         scenario = SCENARIOS[line]
         api = wire_api(path)
+        prompt = longest_string(payload)
         record = {
             "case": line,
             "method": "POST",
@@ -282,7 +287,8 @@ class Handler(BaseHTTPRequestHandler):
             "api": api,
             "request_bytes": len(raw),
             "content_encoding": encoding,
-            "prompt_chars": len(longest_string(payload)),
+            "prompt_chars": len(prompt),
+            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
             "kind": scenario["kind"],
             "status": scenario.get("status"),
         }
@@ -576,8 +582,6 @@ def main():
             module_source = module_source.replace("http://localhost:1234/v1", f"http://127.0.0.1:{port}/lm-studio")
             module_source = module_source.replace("http://localhost:8081/v1", f"http://127.0.0.1:{port}/llama.cpp")
             harness.write_text(module_source)
-            if os.environ.get("DF98_DUMP_HARNESS"):
-                Path(os.environ["DF98_DUMP_HARNESS"]).write_text(module_source)
 
             observations = {}
             for label, binary in (("pi", args.pi), ("rust", args.rust)):
@@ -622,12 +626,10 @@ def main():
                 if len(pi_reqs) != 1 or len(rust_reqs) != 1:
                     differences.append("provider request count")
                 if pi_reqs and rust_reqs:
-                    if pi_reqs[0]["api"] != rust_reqs[0]["api"]:
-                        differences.append("wire API")
-                    if pi_reqs[0]["prompt_chars"] != rust_reqs[0]["prompt_chars"]:
-                        differences.append("prompt text")
-                    if pi_reqs[0]["kind"] != rust_reqs[0]["kind"]:
-                        differences.append("response mode")
+                    for field in ("method", "path", "query", "provider", "api", "prompt_sha256",
+                                  "content_encoding", "kind", "status"):
+                        if pi_reqs[0][field] != rust_reqs[0][field]:
+                            differences.append(f"wire {field}")
                 scenario = SCENARIOS[line]
                 if pi_reqs and pi_reqs[0]["kind"] != scenario["kind"]:
                     differences.append("pi response mode")
@@ -651,10 +653,15 @@ def main():
                     )
                 pi_observed = pi_row.get("observed") or [{}]
                 rust_observed = rust_row.get("observed") or [{}]
+                if pi_observed != rust_observed:
+                    status = "divergent"
+                    detail = "Observed assistant error, usage, or classification differs"
                 row = {
                     "line": line,
                     "title": pi_row["title"],
-                    "status": status,
+                    "status": "blocked",
+                    "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+                    "loopback_status": status,
                     "evidence": "tests/reference/context-overflow-suite.py::main",
                     "scenario": {
                         "kind": scenario["kind"],
@@ -675,7 +682,7 @@ def main():
                     },
                 }
                 if status != "verified":
-                    row["reason"] = detail
+                    row["loopback_reason"] = detail
                 if (line, pi_row["title"]) in inventory_set:
                     literals.append(row)
                 else:
@@ -691,6 +698,7 @@ def main():
             cases = sorted(literals, key=lambda row: row["line"])
             generated = sorted(generated, key=lambda row: row["line"])
             statuses = Counter(row["status"] for row in cases + generated)
+            loopback = Counter(row["loopback_status"] for row in cases + generated)
             seconds = round(time.monotonic() - started, 2)
             report = {
                 "suite": SUITE,
@@ -702,6 +710,7 @@ def main():
                     "registered_cases": len(pi_rows),
                     "generated_cases": len(generated),
                     "statuses": dict(statuses),
+                    "loopback_statuses": dict(loopback),
                     "scope": (
                         "Every original assertion runs against a provider-shaped loopback. "
                         "No live provider is contacted. The unmodified credential-free Vitest "
@@ -751,14 +760,14 @@ def main():
 
                 def verdicts(data):
                     return [
-                        (row["line"], row["title"], row["status"])
+                        (row["line"], row["title"], row["status"], row["loopback_status"], row["observed"])
                         for row in data["cases"] + data["generated_cases"]
                     ]
 
                 if verdicts(report) != verdicts(recorded):
                     raise RuntimeError("Context-overflow verdicts changed; review the results")
             print(json.dumps(report["summary"], indent=2), flush=True)
-            return 0 if statuses["verified"] == registrations.total() else 1
+            return 0 if loopback["verified"] == registrations.total() else 1
         finally:
             server.shutdown()
             server.server_close()

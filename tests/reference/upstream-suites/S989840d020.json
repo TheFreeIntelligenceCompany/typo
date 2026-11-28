@@ -2,12 +2,15 @@
   "suite": "packages/ai/test/context-overflow.test.ts",
   "suite_id": "S989840d020",
   "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
-  "seconds": 27.67,
+  "seconds": 19.59,
   "summary": {
     "literal_cases": 32,
     "registered_cases": 35,
     "generated_cases": 3,
     "statuses": {
+      "blocked": 35
+    },
+    "loopback_statuses": {
       "verified": 35
     },
     "scope": "Every original assertion runs against a provider-shaped loopback. No live provider is contacted. The unmodified credential-free Vitest run skips all 35 registrations (32 literals and 3 generated OAuth rows).",
@@ -36,7 +39,9 @@
     {
       "line": 97,
       "title": "claude-haiku-4-5 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -55,6 +60,7 @@
             "request_bytes": 1260663,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -70,6 +76,7 @@
             "request_bytes": 1260663,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -137,7 +144,9 @@
     {
       "line": 109,
       "title": "claude-sonnet-4 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -156,6 +165,7 @@
             "request_bytes": 6060517,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -171,6 +181,7 @@
             "request_bytes": 6060517,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -238,7 +249,9 @@
     {
       "line": 164,
       "title": "gpt-4o-mini - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -257,6 +270,7 @@
             "request_bytes": 828414,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -272,6 +286,7 @@
             "request_bytes": 828444,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -339,7 +354,9 @@
     {
       "line": 177,
       "title": "gpt-4o - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -358,6 +375,7 @@
             "request_bytes": 828397,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -373,6 +391,7 @@
             "request_bytes": 828423,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -440,7 +459,9 @@
     {
       "line": 189,
       "title": "gpt-4o-mini - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -459,6 +480,7 @@
             "request_bytes": 828402,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -474,6 +496,7 @@
             "request_bytes": 828428,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -541,7 +564,9 @@
     {
       "line": 206,
       "title": "gemini-2.5-flash - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -560,6 +585,7 @@
             "request_bytes": 6351646,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -575,6 +601,7 @@
             "request_bytes": 6351733,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -642,7 +669,9 @@
     {
       "line": 250,
       "title": "claude-sonnet-4-5 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -661,6 +690,7 @@
             "request_bytes": 1260607,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -676,6 +706,7 @@
             "request_bytes": 1260767,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -743,7 +774,9 @@
     {
       "line": 266,
       "title": "grok-4.3 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -762,6 +795,7 @@
             "request_bytes": 6060500,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -777,6 +811,7 @@
             "request_bytes": 6060545,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -844,7 +879,9 @@
     {
       "line": 283,
       "title": "llama-3.3-70b-versatile - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -863,6 +900,7 @@
             "request_bytes": 846712,
             "content_encoding": "",
             "prompt_chars": 846508,
+            "prompt_sha256": "00646b645b5eeee0a3537abd1252843821a06c8478006b594b31619800bb9879",
             "kind": "error",
             "status": 400
           }
@@ -878,6 +916,7 @@
             "request_bytes": 846742,
             "content_encoding": "",
             "prompt_chars": 846508,
+            "prompt_sha256": "00646b645b5eeee0a3537abd1252843821a06c8478006b594b31619800bb9879",
             "kind": "error",
             "status": 400
           }
@@ -945,7 +984,9 @@
     {
       "line": 300,
       "title": "available model - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "empty",
@@ -964,6 +1005,7 @@
             "request_bytes": 846687,
             "content_encoding": "",
             "prompt_chars": 846508,
+            "prompt_sha256": "00646b645b5eeee0a3537abd1252843821a06c8478006b594b31619800bb9879",
             "kind": "empty",
             "status": 400
           }
@@ -979,6 +1021,7 @@
             "request_bytes": 846745,
             "content_encoding": "",
             "prompt_chars": 846508,
+            "prompt_sha256": "00646b645b5eeee0a3537abd1252843821a06c8478006b594b31619800bb9879",
             "kind": "empty",
             "status": 400
           }
@@ -1046,7 +1089,9 @@
     {
       "line": 325,
       "title": "Kimi-K2.5 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -1065,6 +1110,7 @@
             "request_bytes": 1633453,
             "content_encoding": "",
             "prompt_chars": 1633252,
+            "prompt_sha256": "ea2ac9124f627a26385286a62d986041dc7cecffcaa4b1213b63d706bbbab9ec",
             "kind": "error",
             "status": 400
           }
@@ -1080,6 +1126,7 @@
             "request_bytes": 1633512,
             "content_encoding": "",
             "prompt_chars": 1633252,
+            "prompt_sha256": "ea2ac9124f627a26385286a62d986041dc7cecffcaa4b1213b63d706bbbab9ec",
             "kind": "error",
             "status": 400
           }
@@ -1147,7 +1194,9 @@
     {
       "line": 341,
       "title": "Kimi-K3 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -1166,6 +1215,7 @@
             "request_bytes": 6351701,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -1181,6 +1231,7 @@
             "request_bytes": 6351720,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -1248,7 +1299,9 @@
     {
       "line": 358,
       "title": "glm-5.2 - should detect overflow via isContextOverflow when z.ai reports it",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "sse",
@@ -1267,6 +1320,7 @@
             "request_bytes": 6060453,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "sse",
             "status": null
           }
@@ -1282,6 +1336,7 @@
             "request_bytes": 6060521,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "sse",
             "status": null
           }
@@ -1349,7 +1404,9 @@
     {
       "line": 388,
       "title": "devstral-medium-latest - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -1368,6 +1425,7 @@
             "request_bytes": 1633401,
             "content_encoding": "",
             "prompt_chars": 1633252,
+            "prompt_sha256": "ea2ac9124f627a26385286a62d986041dc7cecffcaa4b1213b63d706bbbab9ec",
             "kind": "error",
             "status": 400
           }
@@ -1383,6 +1441,7 @@
             "request_bytes": 1633421,
             "content_encoding": "",
             "prompt_chars": 1633252,
+            "prompt_sha256": "ea2ac9124f627a26385286a62d986041dc7cecffcaa4b1213b63d706bbbab9ec",
             "kind": "error",
             "status": 400
           }
@@ -1450,7 +1509,9 @@
     {
       "line": 405,
       "title": "MiniMax-M2.7 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -1469,6 +1530,7 @@
             "request_bytes": 1289204,
             "content_encoding": "",
             "prompt_chars": 1288940,
+            "prompt_sha256": "84d403349270ecf27215c152851b1338ba3d68ea8c9ea2a6edeee815705f83f3",
             "kind": "error",
             "status": 400
           }
@@ -1484,6 +1546,7 @@
             "request_bytes": 1289204,
             "content_encoding": "",
             "prompt_chars": 1288940,
+            "prompt_sha256": "84d403349270ecf27215c152851b1338ba3d68ea8c9ea2a6edeee815705f83f3",
             "kind": "error",
             "status": 400
           }
@@ -1551,7 +1614,9 @@
     {
       "line": 423,
       "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "sse",
@@ -1570,6 +1635,7 @@
             "request_bytes": 6351714,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1585,6 +1651,7 @@
             "request_bytes": 6351772,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1652,7 +1719,9 @@
     {
       "line": 435,
       "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "sse",
@@ -1671,6 +1740,7 @@
             "request_bytes": 6351714,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1686,6 +1756,7 @@
             "request_bytes": 6351772,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1753,7 +1824,9 @@
     {
       "line": 447,
       "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "sse",
@@ -1772,6 +1845,7 @@
             "request_bytes": 6351714,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1787,6 +1861,7 @@
             "request_bytes": 6351772,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1854,7 +1929,9 @@
     {
       "line": 459,
       "title": "mimo-v2.5-pro - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "sse",
@@ -1873,6 +1950,7 @@
             "request_bytes": 6351714,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1888,6 +1966,7 @@
             "request_bytes": 6351772,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "sse",
             "status": null
           }
@@ -1955,7 +2034,9 @@
     {
       "line": 471,
       "title": "qwen3.7-max - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -1974,6 +2055,7 @@
             "request_bytes": 6060450,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -1989,6 +2071,7 @@
             "request_bytes": 6060480,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2056,7 +2139,9 @@
     {
       "line": 483,
       "title": "qwen3.8-max - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2075,6 +2160,7 @@
             "request_bytes": 6060450,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2090,6 +2176,7 @@
             "request_bytes": 6060508,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2157,7 +2244,9 @@
     {
       "line": 495,
       "title": "qwen3.7-max - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2176,6 +2265,7 @@
             "request_bytes": 6060450,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2191,6 +2281,7 @@
             "request_bytes": 6060480,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2258,7 +2349,9 @@
     {
       "line": 511,
       "title": "kimi-for-coding - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2277,6 +2370,7 @@
             "request_bytes": 6351752,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -2292,6 +2386,7 @@
             "request_bytes": 6351752,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -2359,7 +2454,9 @@
     {
       "line": 526,
       "title": "google/gemini-2.5-flash via AI Gateway - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2378,6 +2475,7 @@
             "request_bytes": 6060522,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2393,6 +2491,7 @@
             "request_bytes": 6060522,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -2460,7 +2559,9 @@
     {
       "line": 543,
       "title": "anthropic/claude-sonnet-4 via OpenRouter - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2479,6 +2580,7 @@
             "request_bytes": 1260672,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -2494,6 +2596,7 @@
             "request_bytes": 1260672,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -2561,7 +2664,9 @@
     {
       "line": 554,
       "title": "deepseek/deepseek-v3.2 via OpenRouter - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2580,6 +2685,7 @@
             "request_bytes": 846741,
             "content_encoding": "",
             "prompt_chars": 846508,
+            "prompt_sha256": "00646b645b5eeee0a3537abd1252843821a06c8478006b594b31619800bb9879",
             "kind": "error",
             "status": 400
           }
@@ -2595,6 +2701,7 @@
             "request_bytes": 846773,
             "content_encoding": "",
             "prompt_chars": 846508,
+            "prompt_sha256": "00646b645b5eeee0a3537abd1252843821a06c8478006b594b31619800bb9879",
             "kind": "error",
             "status": 400
           }
@@ -2662,7 +2769,9 @@
     {
       "line": 565,
       "title": "mistralai/mistral-large-2512 via OpenRouter - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2681,6 +2790,7 @@
             "request_bytes": 828426,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -2696,6 +2806,7 @@
             "request_bytes": 828457,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -2763,7 +2874,9 @@
     {
       "line": 576,
       "title": "google/gemini-2.5-flash via OpenRouter - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2782,6 +2895,7 @@
             "request_bytes": 6351720,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -2797,6 +2911,7 @@
             "request_bytes": 6351752,
             "content_encoding": "",
             "prompt_chars": 6351486,
+            "prompt_sha256": "bc584b4e670978ff09dbbd1d004ebb949ed2712fc8d045ab6b6168e09b6b7893",
             "kind": "error",
             "status": 400
           }
@@ -2864,7 +2979,9 @@
     {
       "line": 587,
       "title": "meta-llama/llama-4-scout via OpenRouter - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2883,6 +3000,7 @@
             "request_bytes": 2026383,
             "content_encoding": "",
             "prompt_chars": 2026178,
+            "prompt_sha256": "3a46880b4abe64deedf4cc672da7f8eb1d4e280a01da10d79dc7f4dfa2da23aa",
             "kind": "error",
             "status": 400
           }
@@ -2898,6 +3016,7 @@
             "request_bytes": 2026413,
             "content_encoding": "",
             "prompt_chars": 2026178,
+            "prompt_sha256": "3a46880b4abe64deedf4cc672da7f8eb1d4e280a01da10d79dc7f4dfa2da23aa",
             "kind": "error",
             "status": 400
           }
@@ -2965,7 +3084,9 @@
     {
       "line": 675,
       "title": "gpt-oss:20b - should detect overflow via isContextOverflow (ollama silently truncates)",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -2984,6 +3105,7 @@
             "request_bytes": 828417,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -2999,6 +3121,7 @@
             "request_bytes": 828475,
             "content_encoding": "",
             "prompt_chars": 828222,
+            "prompt_sha256": "31d80d14cebc69e8ca77690a105cfc8a9537c11e88932e6c962ef8a2938f9633",
             "kind": "error",
             "status": 400
           }
@@ -3066,7 +3189,9 @@
     {
       "line": 708,
       "title": "should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -3085,6 +3210,7 @@
             "request_bytes": 109462,
             "content_encoding": "",
             "prompt_chars": 109270,
+            "prompt_sha256": "496b95a16f139eed39550f029207470375bfe72b25a1878843ad3495ca5a99f7",
             "kind": "error",
             "status": 400
           }
@@ -3100,6 +3226,7 @@
             "request_bytes": 109491,
             "content_encoding": "",
             "prompt_chars": 109270,
+            "prompt_sha256": "496b95a16f139eed39550f029207470375bfe72b25a1878843ad3495ca5a99f7",
             "kind": "error",
             "status": 400
           }
@@ -3167,7 +3294,9 @@
     {
       "line": 749,
       "title": "should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -3186,6 +3315,7 @@
             "request_bytes": 84932,
             "content_encoding": "",
             "prompt_chars": 84740,
+            "prompt_sha256": "3d9fc3572820a847de3ed44ee7abc457696aea5be03b03d8f151b84949098b05",
             "kind": "error",
             "status": 400
           }
@@ -3201,6 +3331,7 @@
             "request_bytes": 84961,
             "content_encoding": "",
             "prompt_chars": 84740,
+            "prompt_sha256": "3d9fc3572820a847de3ed44ee7abc457696aea5be03b03d8f151b84949098b05",
             "kind": "error",
             "status": 400
           }
@@ -3270,7 +3401,9 @@
     {
       "line": 127,
       "title": "Google model - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -3289,6 +3422,7 @@
             "request_bytes": 1260579,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -3304,6 +3438,7 @@
             "request_bytes": 1260609,
             "content_encoding": "",
             "prompt_chars": 1260396,
+            "prompt_sha256": "1a65d7ce8dd0a3783995a19c7ef8513b970fb5c08b44d1de209dc396b702bab9",
             "kind": "error",
             "status": 400
           }
@@ -3372,7 +3507,9 @@
     {
       "line": 143,
       "title": "claude-sonnet-4 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -3391,6 +3528,7 @@
             "request_bytes": 6060516,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -3406,6 +3544,7 @@
             "request_bytes": 6060516,
             "content_encoding": "",
             "prompt_chars": 6060248,
+            "prompt_sha256": "25ec25f1f816aa620515c26ffa9ff1a6963a11e92f64efc459e3bb303d65e06c",
             "kind": "error",
             "status": 400
           }
@@ -3474,7 +3613,9 @@
     {
       "line": 230,
       "title": "gpt-5.5 - should detect overflow via isContextOverflow",
-      "status": "verified",
+      "status": "blocked",
+      "reason": "The original case requires a live provider or local model daemon; this run uses a simulated response.",
+      "loopback_status": "verified",
       "evidence": "tests/reference/context-overflow-suite.py::main",
       "scenario": {
         "kind": "error",
@@ -3493,6 +3634,7 @@
             "request_bytes": 1692434,
             "content_encoding": "zstd",
             "prompt_chars": 1692124,
+            "prompt_sha256": "8cd1a4df2ea55cdb0a055bfe23e75846ec848c27d12785beb4ef0250918de3b7",
             "kind": "error",
             "status": 400
           }
@@ -3506,8 +3648,9 @@
             "provider": "openai-codex",
             "api": "openai-codex-responses",
             "request_bytes": 1692453,
-            "content_encoding": "",
+            "content_encoding": "zstd",
             "prompt_chars": 1692124,
+            "prompt_sha256": "8cd1a4df2ea55cdb0a055bfe23e75846ec848c27d12785beb4ef0250918de3b7",
             "kind": "error",
             "status": 400
           }

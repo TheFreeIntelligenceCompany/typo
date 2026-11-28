@@ -65,7 +65,9 @@ def check_live_command(exe, mode):
         assert server.release.is_set() is False
 
         os.write(term.master, b"/session\r")
-        assert wait(term, lambda: visible("Session Info")), "live /session did not render"
+        # A short fullscreen viewport scrolls the heading off the top. The
+        # session fields demonstrate that the command ran while the turn was held.
+        assert wait(term, lambda: visible("File: In-memory") and visible("Tools: 0 calls, 0 results")), term.screen.snapshot()
         assert server.release.is_set() is False
 
         os.write(term.master, b"/name live-turn\r")
@@ -96,12 +98,12 @@ def check_alt_enter(exe, mode):
 
         os.write(term.master, b"/session\x1b[13;3u")
         assert wait(term, lambda: visible("Follow-up: /session")), "Alt+Enter was not queued"
-        assert not visible("Session Info"), "Alt+Enter executed /session immediately"
+        assert not visible("File: In-memory"), "Alt+Enter executed /session immediately"
         assert server.release.is_set() is False
         server.release.set()
         assert wait(term, lambda: server.requests == 2, 10), server.prompts
         assert server.prompts == ["initial", "/session"], server.prompts
-        assert not visible("Session Info"), "queued /session was executed locally"
+        assert not visible("File: In-memory"), "queued /session was executed locally"
         return server.prompts
 
 

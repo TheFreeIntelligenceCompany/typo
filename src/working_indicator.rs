@@ -8,6 +8,32 @@ use std::{
 
 const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const INTERVAL: Duration = Duration::from_millis(80);
+static DEFAULT_FRAMES: LazyLock<Vec<String>> = LazyLock::new(|| FRAMES.map(str::to_owned).into());
+/// Mirrors upstream `CountdownTimer`: the first tick reports the full delay.
+struct Retry {
+    attempt: u64,
+    max_attempts: u64,
+    deadline: Instant,
+    interrupt_key: String,
+}
+impl Retry {
+    fn remaining_seconds(&self) -> u64 {
+        let millis = self
+            .deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis();
+        u64::try_from(millis.div_ceil(1000)).unwrap_or(u64::MAX)
+    }
+    fn message(&self) -> String {
+        format!(
+            "Retrying ({}/{}) in {}s... ({} to cancel)",
+            self.attempt,
+            self.max_attempts,
+            self.remaining_seconds(),
+            self.interrupt_key
+        )
+    }
+}
 struct State {
     active: bool,
     visible: bool,
@@ -23,6 +49,7 @@ struct State {
     next: Instant,
     index: usize,
     worker: bool,
+    retry: Option<Retry>,
     /// The prompt editor owns the console and paints this line itself.
     framed: bool,
     /// Streamed bytes waiting for the frame owner to place them above itself.
@@ -41,11 +68,12 @@ impl Default for State {
             style: ("\x1b[90m".into(), "\x1b[39m".into()),
             verbatim: false,
             embedded: false,
-            frames: FRAMES.map(str::to_owned).into(),
+            frames: DEFAULT_FRAMES.clone(),
             interval: INTERVAL,
             next: Instant::now(),
             index: 0,
             worker: false,
+            retry: None,
             framed: false,
             queued: Vec::new(),
             since: Instant::now(),
@@ -62,30 +90,65 @@ fn clear(state: &mut State, out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 fn eligible(s: &State) -> bool {
-    s.active && s.visible && s.dialogs == 0 && !s.partial_line
+    s.active && (s.visible || s.retry.is_some()) && s.dialogs == 0 && !s.partial_line
+}
+/// Upstream `RetryStatusIndicator` constructs its own `Loader` without the
+/// working-indicator options, so retry always uses the default frames and
+/// interval; custom settings only affect the normal working line.
+fn frames(s: &State) -> &[String] {
+    if s.retry.is_some() {
+        &DEFAULT_FRAMES
+    } else {
+        &s.frames
+    }
+}
+fn interval(s: &State) -> Duration {
+    if s.retry.is_some() {
+        INTERVAL
+    } else {
+        s.interval
+    }
 }
 fn turn_line(s: &State) -> Option<String> {
     if !eligible(s) {
         return None;
     }
-    let frame = if s.frames.len() > 1 {
+    let retry = s.retry.is_some();
+    let frame = if frames(s).len() > 1 {
         let elapsed = s.since.elapsed().as_nanos();
-        let interval = s.interval.as_nanos().max(1);
-        s.frames.get((elapsed / interval) as usize % s.frames.len())
+        let interval = interval(s).as_nanos().max(1);
+        frames(s).get((elapsed / interval) as usize % frames(s).len())
     } else {
-        s.frames.first()
+        frames(s).first()
     }
     .map(String::as_str)
     .unwrap_or("");
-    let (mut start, mut end) = (s.style.0.as_str(), s.style.1.as_str());
+    // Upstream `RetryStatusIndicator` uses the warning color for the spinner
+    // and muted text for the countdown.
+    let (mut start, mut end, mut message_start, mut message_end) = if retry {
+        ("\x1b[33m", "\x1b[39m", "\x1b[2m", "\x1b[22m")
+    } else {
+        (
+            s.style.0.as_str(),
+            s.style.1.as_str(),
+            s.style.0.as_str(),
+            s.style.1.as_str(),
+        )
+    };
     if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         start = "";
         end = "";
+        message_start = "";
+        message_end = "";
     }
-    let message = format!("{start}{}{end}", s.message);
+    let message_text = s
+        .retry
+        .as_ref()
+        .map_or_else(|| s.message.clone(), Retry::message);
+    let message = format!("{message_start}{message_text}{message_end}");
     let text = if frame.is_empty() {
         message
-    } else if s.verbatim {
+    } else if s.verbatim && !retry {
         format!("{frame} {message}")
     } else {
         format!("{start}{frame}{end} {message}")
@@ -95,13 +158,22 @@ fn turn_line(s: &State) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
-    let frame = s.frames.get(s.index).map(String::as_str).unwrap_or("");
     if s.embedded {
+        let retry = s.retry.is_some();
+        let frame = frames(s)
+            .get(s.index)
+            .map(String::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let message = s
+            .retry
+            .as_ref()
+            .map_or_else(|| s.message.clone(), Retry::message);
         crate::terminal::publish_working_frame(
             s.active && s.visible,
-            frame,
-            &s.message,
-            s.verbatim,
+            &frame,
+            &message,
+            s.verbatim && !retry,
         );
     }
     if s.framed {
@@ -114,8 +186,11 @@ fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
     }
     out.flush()
 }
+fn animating(s: &State) -> bool {
+    s.active && (s.retry.is_some() || (s.visible && frames(s).len() > 1))
+}
 fn animate(s: &mut State) {
-    if s.active && s.visible && s.frames.len() > 1 && !s.worker {
+    if animating(s) && !s.worker {
         s.worker = true;
         std::thread::spawn(animation);
     }
@@ -123,7 +198,7 @@ fn animate(s: &mut State) {
 fn animation() {
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();
-    while s.active && s.visible && s.frames.len() > 1 {
+    while animating(&s) {
         if !eligible(&s) {
             s = wake.wait(s).unwrap();
             continue;
@@ -133,8 +208,13 @@ fn animation() {
             s = wake.wait_timeout(s, delay).unwrap().0;
             continue;
         }
-        s.index = (s.index + 1) % s.frames.len();
-        s.next = Instant::now() + s.interval;
+        let frame_count = frames(&s).len();
+        if frame_count == 0 {
+            s = wake.wait(s).unwrap();
+            continue;
+        }
+        s.index = (s.index + 1) % frame_count;
+        s.next = Instant::now() + interval(&s);
         if paint(&mut s, &mut io::stdout().lock()).is_err() {
             break;
         }
@@ -144,8 +224,14 @@ fn animation() {
 pub(crate) fn active(active: bool) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();
-    if s.active == active {
+    let changing_retry = active && s.retry.is_some();
+    if s.active == active && !changing_retry {
         return Ok(());
+    }
+    if !active || changing_retry {
+        // A failed turn, or a retried turn that is running normally again,
+        // must not leave the countdown behind.
+        s.retry = None;
     }
     s.active = active;
     s.partial_line = false;
@@ -155,6 +241,47 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
     animate(&mut s);
     wake.notify_all();
     paint(&mut s, &mut io::stdout().lock())
+}
+/// Show upstream Pi's retry countdown in place of the working spinner.
+pub(crate) fn retry_start(
+    attempt: u64,
+    max_attempts: u64,
+    delay_ms: u64,
+    interrupt_key: &str,
+) -> io::Result<()> {
+    let (lock, wake) = &*INDICATOR;
+    let mut s = lock.lock().unwrap();
+    s.retry = Some(Retry {
+        attempt,
+        max_attempts,
+        deadline: Instant::now() + Duration::from_millis(delay_ms),
+        interrupt_key: interrupt_key.to_owned(),
+    });
+    s.active = true;
+    s.partial_line = false;
+    s.index = 0;
+    s.since = Instant::now();
+    s.next = Instant::now() + INTERVAL;
+    animate(&mut s);
+    wake.notify_all();
+    paint(&mut s, &mut std::io::stdout().lock())
+}
+/// Clear the retry status. A failed or cancelled retry also stops the line;
+/// a recovered retry leaves the normal working indicator running.
+pub(crate) fn retry_end(success: bool) -> io::Result<()> {
+    if !success {
+        return active(false);
+    }
+    let (lock, wake) = &*INDICATOR;
+    let mut s = lock.lock().unwrap();
+    if s.retry.take().is_some() {
+        s.index = 0;
+        s.since = Instant::now();
+        s.next = Instant::now() + s.interval;
+        wake.notify_all();
+        paint(&mut s, &mut std::io::stdout().lock())?;
+    }
+    Ok(())
 }
 fn clean(v: &str) -> String {
     crate::interactive::transcript::renderer_text(v).replace(['\t', '\r', '\n'], " ")
@@ -248,7 +375,7 @@ pub(crate) fn turn_line_frame() -> Option<String> {
 }
 pub(crate) fn turn_interval() -> Duration {
     let (lock, _) = &*INDICATOR;
-    lock.lock().unwrap().interval
+    interval(&lock.lock().unwrap())
 }
 pub(crate) fn take_output() -> Vec<u8> {
     let (lock, _) = &*INDICATOR;

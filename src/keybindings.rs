@@ -380,7 +380,7 @@ impl Bindings {
                 .chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
                 .collect();
-            self.shortcut_labels.push((display_keys(key), description));
+            self.shortcut_labels.push((format_keys(key, true), description));
         }
     }
     pub fn active(&self) -> bool {
@@ -525,7 +525,7 @@ impl Bindings {
             for &(key, default, description) in *rows {
                 println!(
                     "{:<34} {description}",
-                    display_keys(self.label(key, default))
+                    format_keys(self.label(key, default), true)
                 );
             }
         }
@@ -591,18 +591,19 @@ impl Bindings {
     }
 }
 
-fn display_keys(value: &str) -> String {
+pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
     value
         .split('/')
         .map(|key| {
             key.trim()
                 .split('+')
                 .map(|part| {
-                    if cfg!(target_os = "macos") && part.eq_ignore_ascii_case("alt") {
-                        return "Option".to_owned();
-                    }
-                    let mut text = part.to_owned();
-                    if let Some(first) = text.get_mut(..1) {
+                    let mut text = if cfg!(target_os = "macos") && part.eq_ignore_ascii_case("alt") {
+                        "option".to_owned()
+                    } else {
+                        part.to_owned()
+                    };
+                    if capitalize && let Some(first) = text.get_mut(..1) {
                         first.make_ascii_uppercase();
                     }
                     text

@@ -208,6 +208,12 @@ impl Cancellation {
         self.0.lock().unwrap().retry_wait = false;
         self.1.notify_all();
     }
+    /// True while the agent is sleeping in a retry backoff. The live editor
+    /// checks this so Escape cancels the backoff without aborting the turn.
+    pub(crate) fn retry_pending(&self) -> bool {
+        let state = self.0.lock().unwrap();
+        state.retry_wait && !state.aborted
+    }
     pub fn wait_for_retry(&self, delay: u64) -> bool {
         let state = self.0.lock().unwrap();
         let (mut state, _) = self

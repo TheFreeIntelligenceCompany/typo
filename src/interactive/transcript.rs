@@ -414,6 +414,24 @@ impl Live {
             self.stream = StreamText::default();
             self.last = None;
         }
+        if kind == "auto_retry_end" && event["success"] != true {
+            let attempt = event["attempt"].as_u64().unwrap_or(0);
+            let detail = event["finalError"]
+                .as_str()
+                .filter(|error| !error.is_empty())
+                .unwrap_or("Unknown error");
+            writeln!(
+                out,
+                "{}",
+                self.markdown.add_margin(&format!(
+                    "Error: Retry failed after {attempt} attempts: {detail}"
+                ))
+            )?;
+            if self.shown_error.is_none() {
+                self.shown_error = Some(detail.to_owned());
+            }
+            return out.flush();
+        }
         if kind == "entry_appended"
             && let Some(text) = custom_entry(
                 &event["entry"],
@@ -557,7 +575,7 @@ impl Live {
                         writeln!(out, "{text}")?;
                     }
                 }
-                if fullscreen && let Some(status) = message_status(message) {
+                if let Some(status) = message_status(message) {
                     writeln!(out, "{}", self.markdown.add_margin(&status))?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
                 }

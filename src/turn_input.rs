@@ -275,6 +275,12 @@ pub(crate) fn run(
         .to_owned();
     // Any streamed output still buffered belongs above the new frame.
     sink.frame_terminal_progress(true)?;
+    let interrupt = editor.turn_key_label(Key::Cancel, "escape");
+    sink.interrupt_key = if interrupt == "unbound" {
+        String::new()
+    } else {
+        crate::keybindings::format_keys(interrupt, false)
+    };
     let pending = crate::working_indicator::framed(true);
     hooks.stream().extend(pending);
     editor.set_turn(Some(hooks.clone()));
@@ -356,6 +362,14 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str) -> Vec<String> {
             || (false, false),
             |editor, event, before, after| match event {
                 EditorEvent::AbortTurn => {
+                    if hooks.cancel.retry_pending() {
+                        // Escape during a retry backoff only cancels that
+                        // backoff, as upstream `abortRetry()` does. The turn
+                        // then unwinds with "Retry cancelled"; the draft and
+                        // cursor stay exactly as the editor shows them.
+                        hooks.cancel.abort_retry();
+                        return Vec::new();
+                    }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
                     restored

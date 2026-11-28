@@ -119,6 +119,7 @@ pub struct Events {
     terminal_output: std::sync::Mutex<()>,
     transcript: Option<std::sync::Mutex<crate::interactive::transcript::Live>>,
     pub hide_thinking: bool,
+    pub(crate) interrupt_key: String,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
     shutdown_requested: Arc<std::sync::atomic::AtomicBool>,
     draft: Arc<std::sync::Mutex<Draft>>,
@@ -142,6 +143,7 @@ impl Events {
             terminal_output: Default::default(),
             transcript: None,
             hide_thinking: false,
+            interrupt_key: "escape".into(),
             transcript_display: Default::default(),
             shutdown_requested: Default::default(),
             draft: Default::default(),
@@ -281,8 +283,17 @@ impl Events {
             #[cfg(any(unix, windows))]
             match v["type"].as_str() {
                 Some("turn_start") => crate::working_indicator::active(true)?,
-                Some("agent_end" | "compaction_start" | "auto_retry_start") => {
+                Some("agent_end" | "compaction_start") => {
                     crate::working_indicator::active(false)?
+                }
+                Some("auto_retry_start") => crate::working_indicator::retry_start(
+                    v["attempt"].as_u64().unwrap_or(0),
+                    v["maxAttempts"].as_u64().unwrap_or(0),
+                    v["delayMs"].as_u64().unwrap_or(0),
+                    &self.interrupt_key,
+                )?,
+                Some("auto_retry_end") => {
+                    crate::working_indicator::retry_end(v["success"] == true)?
                 }
                 _ => {}
             }

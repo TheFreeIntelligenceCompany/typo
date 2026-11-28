@@ -16,7 +16,7 @@ else:
     assert len(prior)==6,prior
     texts=[m["content"] for m in prior]
     assert texts[0]=="protected file" and texts[1]=="changed by hooks",texts
-    assert texts[2].endswith("Output:\nreplacement") and texts[3]=="recovered",texts
+    assert texts[2].endswith("Output:\n\nreplacement") and texts[3]=="recovered",texts
     assert "Validation failed" in texts[4] and texts[5]=="handler exception",texts
     calls=[call("last","write",path="finish",content="bad")]
 for index, call in enumerate(calls):

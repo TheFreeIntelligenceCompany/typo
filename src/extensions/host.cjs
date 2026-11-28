@@ -1146,6 +1146,35 @@ function updateModelRegistry(snapshot) {
 const modelOperations = new Map();
 const modelHookControllers = new Map();
 let nextModelOperation = 0;
+// The provider SDKs remove lone UTF-16 surrogates from message text. Do so
+// before sending it to Rust, whose JSON strings contain Unicode scalar values.
+function providerText(text) {
+    return typeof text === "string" && !text.isWellFormed()
+        ? text.replace(/[\uD800-\uDFFF]/gu, "")
+        : text;
+}
+function mapChanged(items, project) {
+    let result = items;
+    for (let i = 0; i < items.length; i++) {
+        const value = project(items[i]);
+        if (value === items[i]) continue;
+        if (result === items) result = items.slice();
+        result[i] = value;
+    }
+    return result;
+}
+function providerTranscript(context) {
+    const messages = mapChanged(context.messages, message => {
+        const content = Array.isArray(message.content) ? mapChanged(message.content, block => {
+            const key = block?.type === "text" ? "text" : block?.type === "thinking" ? "thinking" : undefined;
+            if (!key) return block;
+            const text = providerText(block[key]);
+            return text === block[key] ? block : {...block, [key]:text};
+        }) : providerText(message.content);
+        return content === message.content ? message : {...message, content};
+    });
+    return messages === context.messages ? context : {...context, messages};
+}
 function registryOperation(name, model, context, options = {}, onEvent, sdkProvider = false) {
     const {requestId} = extensionContext.getStore() ?? {};
     try { assertActive(requestId); }
@@ -1263,7 +1292,7 @@ function registryChat(name, model, context, options) {
             "openai-responses", "azure-openai-responses", "openai-codex-responses",
             "google-generative-ai", "google-vertex",
         ].includes(target.api);
-        return registryOperation(name, target, transcript, settings, (event, args, toolCall) => {
+        return registryOperation(name, target, providerTranscript(transcript), settings, (event, args, toolCall) => {
             modelStreamApi.publishModelDelta(stream, state, event, args, signatureInPartial, toolCall);
         }, true);
     };

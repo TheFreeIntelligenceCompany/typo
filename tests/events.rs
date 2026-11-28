@@ -5625,7 +5625,7 @@ if not prior:
     code='if (ALL_TOOLS.some(t => t.name === "visible")) throw Error("unexpected tool"); text(await tools.guest({}));'
     msg["tool_calls"]=[{"id":"script","type":"function","function":{"name":"codemode","arguments":json.dumps({"code":code})}}]
 else:
-    assert prior[0]["content"].endswith("Output:\nextension result"), prior
+    assert prior[0]["content"].endswith("Output:\n\nextension result"), prior
     msg["content"]="done"
 for index, call in enumerate(msg.get("tool_calls", [])):
     call["index"] = index

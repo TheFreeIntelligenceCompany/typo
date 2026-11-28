@@ -220,6 +220,9 @@ pub(super) fn wire(body: &mut Value) {
     for m in body["messages"].members_mut() {
         rename(m, "toolCalls", "tool_calls");
         rename(m, "toolCallId", "tool_call_id");
+        if !m["content"].is_array() {
+            continue;
+        }
         for part in m["content"].members_mut() {
             for (from, to) in [
                 ("imageUrl", "image_url"),

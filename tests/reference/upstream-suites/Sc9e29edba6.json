@@ -1,0 +1,557 @@
+{
+  "suite": "packages/ai/test/unicode-surrogate.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/unicode-surrogate-suite.py",
+    "--upstream",
+    "{upstream}",
+    "{pi}",
+    "{rust}"
+  ],
+  "command": "{python} tests/reference/unicode-surrogate-suite.py --upstream {upstream} {pi} {rust}",
+  "cases": [
+    {
+      "line": 289,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Google Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 293,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Google Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 297,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Google Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 305,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Completions Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 309,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Completions Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 313,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Completions Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 321,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Responses Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 325,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Responses Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 329,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Responses Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 339,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Azure OpenAI Responses Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 343,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Azure OpenAI Responses Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 347,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Azure OpenAI Responses Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 355,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Anthropic Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 359,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Anthropic Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 363,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Anthropic Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 455,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::xAI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 459,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::xAI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 463,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::xAI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 471,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Groq Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 475,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Groq Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 479,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Groq Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 487,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cerebras Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 491,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cerebras Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 495,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cerebras Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 503,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cloudflare Workers AI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 507,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cloudflare Workers AI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 511,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cloudflare Workers AI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 519,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cloudflare AI Gateway Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 523,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cloudflare AI Gateway Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 527,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Cloudflare AI Gateway Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 535,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Hugging Face Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 539,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Hugging Face Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 543,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Hugging Face Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 552,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Together AI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 556,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Together AI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 560,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Together AI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 569,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Baseten Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 573,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Baseten Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 577,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Baseten Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 585,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::zAI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 589,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::zAI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 593,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::zAI Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 601,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Mistral Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 605,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Mistral Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 609,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Mistral Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 617,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::MiniMax Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 621,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::MiniMax Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 625,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::MiniMax Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 633,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo (API billing) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 637,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo (API billing) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 641,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo (API billing) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 651,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (CN) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 655,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (CN) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 659,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (CN) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 674,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 678,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 682,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 697,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 701,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 705,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 718,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 722,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 726,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 734,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Individual Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 738,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Individual Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 742,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Individual Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 750,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan (CN) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 754,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan (CN) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 758,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Qwen Token Plan (CN) Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 766,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Kimi For Coding Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 770,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Kimi For Coding Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 774,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Kimi For Coding Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 782,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Vercel AI Gateway Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 786,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Vercel AI Gateway Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 790,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Vercel AI Gateway Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 798,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Amazon Bedrock Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 802,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Amazon Bedrock Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 806,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Amazon Bedrock Provider Unicode Handling",
+      "status": "verified"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 375,
+      "title": "should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Anthropic OAuth Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 379,
+      "title": "should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Anthropic OAuth Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 387,
+      "title": "should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::Anthropic OAuth Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 397,
+      "title": "claude-haiku-4.5 - should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::GitHub Copilot Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 406,
+      "title": "claude-haiku-4.5 - should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::GitHub Copilot Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 415,
+      "title": "claude-haiku-4.5 - should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::GitHub Copilot Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 424,
+      "title": "claude-sonnet-4 - should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::GitHub Copilot Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 433,
+      "title": "claude-sonnet-4 - should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::GitHub Copilot Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 442,
+      "title": "claude-sonnet-4 - should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::GitHub Copilot Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 812,
+      "title": "gpt-5.5 - should handle emoji in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Codex Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 821,
+      "title": "gpt-5.5 - should handle real-world LinkedIn comment data with emoji",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Codex Provider Unicode Handling",
+      "status": "verified"
+    },
+    {
+      "line": 830,
+      "title": "gpt-5.5 - should handle unpaired high surrogate (0xD83D) in tool results",
+      "evidence": "tests/reference/unicode-surrogate-suite.py::OpenAI Codex Provider Unicode Handling",
+      "status": "verified"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 The extractor indexes literal test titles. Parameterized and generated cases need a separate review. REVIEWED identifies cases checked against specific Rust assertions. A matching Rust name, a file-level differential, or a TypeScript exclusion is a review lead. The pending list includes every extracted case without a reviewed mapping here. Other parity documents may already contain evidence.
 
-- Upstream tree: `/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-v100-test-runner-o_rgp526/upstream` (`packages/*/test`)
+- Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
 - Rust tests indexed: 1068 normalized keys
 
@@ -4531,7 +4531,89 @@ Cases in `packages/ai/test/typesafe-system-one.test.ts`:
 - L210 `returns malformed responses as classifier errors` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
 - L223 `ignores malformed usage` → **TS-ONLY** TypeScript type-safety of System One client API; observable classify behavior mapped under classifier rows.
 
-| `unicode-surrogate.test.ts` | 78 | PARTIAL | 0/0/0/0/78 |
+| `unicode-surrogate.test.ts` | 78 | DIFF | 78/0/0/0/0 |
+
+Cases in `packages/ai/test/unicode-surrogate.test.ts`:
+
+- L289 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Google Provider Unicode Handling
+- L293 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Google Provider Unicode Handling
+- L297 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Google Provider Unicode Handling
+- L305 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::OpenAI Completions Provider Unicode Handling
+- L309 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::OpenAI Completions Provider Unicode Handling
+- L313 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::OpenAI Completions Provider Unicode Handling
+- L321 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::OpenAI Responses Provider Unicode Handling
+- L325 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::OpenAI Responses Provider Unicode Handling
+- L329 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::OpenAI Responses Provider Unicode Handling
+- L339 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Azure OpenAI Responses Provider Unicode Handling
+- L343 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Azure OpenAI Responses Provider Unicode Handling
+- L347 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Azure OpenAI Responses Provider Unicode Handling
+- L355 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Anthropic Provider Unicode Handling
+- L359 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Anthropic Provider Unicode Handling
+- L363 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Anthropic Provider Unicode Handling
+- L455 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::xAI Provider Unicode Handling
+- L459 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::xAI Provider Unicode Handling
+- L463 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::xAI Provider Unicode Handling
+- L471 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Groq Provider Unicode Handling
+- L475 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Groq Provider Unicode Handling
+- L479 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Groq Provider Unicode Handling
+- L487 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cerebras Provider Unicode Handling
+- L491 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cerebras Provider Unicode Handling
+- L495 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cerebras Provider Unicode Handling
+- L503 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cloudflare Workers AI Provider Unicode Handling
+- L507 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cloudflare Workers AI Provider Unicode Handling
+- L511 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cloudflare Workers AI Provider Unicode Handling
+- L519 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cloudflare AI Gateway Provider Unicode Handling
+- L523 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cloudflare AI Gateway Provider Unicode Handling
+- L527 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Cloudflare AI Gateway Provider Unicode Handling
+- L535 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Hugging Face Provider Unicode Handling
+- L539 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Hugging Face Provider Unicode Handling
+- L543 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Hugging Face Provider Unicode Handling
+- L552 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Together AI Provider Unicode Handling
+- L556 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Together AI Provider Unicode Handling
+- L560 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Together AI Provider Unicode Handling
+- L569 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Baseten Provider Unicode Handling
+- L573 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Baseten Provider Unicode Handling
+- L577 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Baseten Provider Unicode Handling
+- L585 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::zAI Provider Unicode Handling
+- L589 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::zAI Provider Unicode Handling
+- L593 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::zAI Provider Unicode Handling
+- L601 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Mistral Provider Unicode Handling
+- L605 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Mistral Provider Unicode Handling
+- L609 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Mistral Provider Unicode Handling
+- L617 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::MiniMax Provider Unicode Handling
+- L621 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::MiniMax Provider Unicode Handling
+- L625 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::MiniMax Provider Unicode Handling
+- L633 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo (API billing) Provider Unicode Handling
+- L637 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo (API billing) Provider Unicode Handling
+- L641 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo (API billing) Provider Unicode Handling
+- L651 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (CN) Provider Unicode Handling
+- L655 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (CN) Provider Unicode Handling
+- L659 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (CN) Provider Unicode Handling
+- L674 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Unicode Handling
+- L678 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Unicode Handling
+- L682 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (AMS) Provider Unicode Handling
+- L697 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Unicode Handling
+- L701 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Unicode Handling
+- L705 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Xiaomi MiMo Token Plan (SGP) Provider Unicode Handling
+- L718 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Provider Unicode Handling
+- L722 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Provider Unicode Handling
+- L726 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Provider Unicode Handling
+- L734 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Individual Provider Unicode Handling
+- L738 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Individual Provider Unicode Handling
+- L742 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan Individual Provider Unicode Handling
+- L750 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan (CN) Provider Unicode Handling
+- L754 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan (CN) Provider Unicode Handling
+- L758 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Qwen Token Plan (CN) Provider Unicode Handling
+- L766 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Kimi For Coding Provider Unicode Handling
+- L770 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Kimi For Coding Provider Unicode Handling
+- L774 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Kimi For Coding Provider Unicode Handling
+- L782 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Vercel AI Gateway Provider Unicode Handling
+- L786 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Vercel AI Gateway Provider Unicode Handling
+- L790 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Vercel AI Gateway Provider Unicode Handling
+- L798 `should handle emoji in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Amazon Bedrock Provider Unicode Handling
+- L802 `should handle real-world LinkedIn comment data with emoji` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Amazon Bedrock Provider Unicode Handling
+- L806 `should handle unpaired high surrogate (0xD83D) in tool results` → **REVIEWED** tests/reference/unicode-surrogate-suite.py::Amazon Bedrock Provider Unicode Handling
+
 | `uuid.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/ai/test/uuid.test.ts`:
@@ -5071,10 +5153,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 905
+- REVIEWED: 983
 - RUST: 1
 - DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3830
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4139 entries)
+- UNVERIFIED: 3752
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (4061 entries)
 

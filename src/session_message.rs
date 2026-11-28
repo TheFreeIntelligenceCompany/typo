@@ -266,7 +266,7 @@ pub fn decode(message: &Value) -> Result<Option<Value>, Error> {
             m
         }
         Some("toolResult") => {
-            object! {role:"tool",is_error:message["isError"].clone(),tool_call_id:message["toolCallId"].clone(),name:message["toolName"].clone(),content:if multimodal {parts} else {text.into()}}
+            object! {role:"tool",is_error:message["isError"].clone(),tool_call_id:message["toolCallId"].clone(),name:message["toolName"].clone(),content:if message["content"].is_array() {parts} else {text.into()}}
         }
         _ => return Ok(None),
     }))

@@ -3,6 +3,15 @@ pub(crate) mod subscription;
 use crate::{Error, connection::Connection, events::Events, stream_json::StreamingArguments};
 use json::{JsonValue as Value, object};
 
+fn image_block(part: &Value) -> Result<Value, Error> {
+    let (mime, data) = part["image_url"]["url"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("data:"))
+        .and_then(|s| s.split_once(";base64,"))
+        .ok_or("Expected inline image")?;
+    Ok(object! {type:"image",source:{type:"base64",media_type:mime,data:data}})
+}
+
 fn content_blocks(content: &Value) -> Result<Vec<Value>, Error> {
     if let Some(text) = content.as_str() {
         return Ok(if text.is_empty() {
@@ -18,17 +27,37 @@ fn content_blocks(content: &Value) -> Result<Vec<Value>, Error> {
                 blocks.push(part.clone())
             }
             Some("image_url") => {
-                let (mime, data) = part["image_url"]["url"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix("data:"))
-                    .and_then(|s| s.split_once(";base64,"))
-                    .ok_or("Expected inline image")?;
-                blocks.push(object!{"type":"image",source:object!{"type":"base64",media_type:mime,data:data}});
+                blocks.push(image_block(part)?);
             }
             _ => {}
         }
     }
     Ok(blocks)
+}
+
+fn tool_result_content(content: &Value) -> Result<Value, Error> {
+    if content.is_string() {
+        return Ok(content.clone());
+    }
+    if !content.members().any(|part| part["type"] == "image_url") {
+        let text: Vec<_> = content
+            .members()
+            .filter_map(|part| part["text"].as_str())
+            .collect();
+        return Ok(text.join("\n").into());
+    }
+    let mut blocks = Vec::new();
+    if !content.members().any(|part| part["type"] == "text") {
+        blocks.push(object! {type:"text",text:"(see attached image)"});
+    }
+    for part in content.members() {
+        if part["type"] == "text" {
+            blocks.push(object! {type:"text",text:part["text"].clone()});
+        } else if part["type"] == "image_url" {
+            blocks.push(image_block(part)?);
+        }
+    }
+    Ok(blocks.into())
 }
 
 fn assistant_blocks(msg: &Value, same: bool, allow_empty: bool) -> Result<Vec<Value>, Error> {
@@ -289,12 +318,13 @@ pub fn request(
                     options.block_images,
                     role == "tool",
                 );
-                let mut parts = content_blocks(&c)?;
                 if role == "tool" {
+                    let content = tool_result_content(&c)?;
                     vec![
-                        object! {"type":"tool_result",tool_use_id:msg["tool_call_id"].clone(),content:parts,is_error:msg["is_error"].as_bool().unwrap_or(false)},
+                        object! {"type":"tool_result",tool_use_id:msg["tool_call_id"].clone(),content:content,is_error:msg["is_error"].as_bool().unwrap_or(false)},
                     ]
                 } else {
+                    let mut parts = content_blocks(&c)?;
                     parts.retain(|block| {
                         block["type"] != "text"
                             || block["text"].as_str().is_some_and(|text| {

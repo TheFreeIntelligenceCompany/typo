@@ -8256,3 +8256,411 @@ export default pi => {
         ]
     );
 }
+
+mod upstream_auto_compaction_queue {
+    use super::*;
+    use std::path::Path;
+
+    fn configure_models(dir: &Path) {
+        fs::write(
+            dir.join("models.json"),
+            r#"{"providers":{"local":{"baseUrl":"http://fixture.invalid","apiKey":"fixture","models":[{"id":"small","contextWindow":20000}]}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"keepRecentTokens":1,"reserveTokens":10},"retry":{"enabled":false}}"#,
+        )
+        .unwrap();
+    }
+
+    fn session_header(dir: &Path, id: &str) -> Value {
+        object! {
+            type:"session",
+            version:3,
+            id:id,
+            cwd:dir.canonicalize().unwrap().to_str().unwrap()
+        }
+    }
+
+    fn write_session(dir: &Path, id: &str, entries: Vec<Value>) {
+        let mut raw = session_header(dir, id).dump();
+        raw.push('\n');
+        for entry in entries {
+            raw.push_str(&entry.dump());
+            raw.push('\n');
+        }
+        fs::write(dir.join("session.jsonl"), raw).unwrap();
+    }
+
+    fn user(text: &str, timestamp: u64) -> Value {
+        object! {
+            type:"message",
+            id:format!("u{timestamp}"),
+            parentId:Value::Null,
+            message:object! {
+                role:"user",
+                content:vec![object! {type:"text",text:text}],
+                timestamp:timestamp
+            }
+        }
+    }
+
+    fn linked_user(text: &str, timestamp: u64, parent: &str) -> Value {
+        let mut entry = user(text, timestamp);
+        entry["parentId"] = parent.into();
+        entry["id"] = format!("u{timestamp}").into();
+        entry
+    }
+
+    fn assistant(text: &str, total: u64, stop: &str, timestamp: u64) -> Value {
+        object! {
+            type:"message",
+            id:format!("a{timestamp}"),
+            parentId:Value::Null,
+            message:object! {
+                role:"assistant",
+                content:vec![object! {type:"text",text:text}],
+                api:"openai-completions",
+                provider:"local",
+                model:"small",
+                usage:object! {
+                    input:total.saturating_sub(1),
+                    output:1,
+                    cacheRead:0,
+                    cacheWrite:0,
+                    totalTokens:total,
+                    cost:object! {input:0,output:0,cacheRead:0,cacheWrite:0,total:0}
+                },
+                stopReason:stop,
+                timestamp:timestamp
+            }
+        }
+    }
+
+    fn linked(mut entry: Value, parent: &str) -> Value {
+        entry["parentId"] = parent.into();
+        entry
+    }
+
+    fn error_assistant(timestamp: u64, parent: &str) -> Value {
+        linked(assistant("", 0, "error", timestamp), parent)
+    }
+
+    fn compaction(summary: &str, first_kept: &str, parent: &str, timestamp: u64) -> Value {
+        object! {
+            type:"compaction",
+            id:"c",
+            parentId:parent,
+            summary:summary,
+            firstKeptEntryId:first_kept,
+            tokensBefore:190000,
+            timestamp:timestamp
+        }
+    }
+
+    fn collect_until_settled(c: &Client) -> Vec<Value> {
+        let mut frames = Vec::new();
+        loop {
+            let frame = c.next();
+            let settled = frame["type"] == "agent_settled";
+            frames.push(frame);
+            if settled {
+                return frames;
+            }
+        }
+    }
+
+    fn calls(c: &Client) -> Vec<String> {
+        fs::read_to_string(c.dir.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn runs_custom_followup_sent_by_session_compact_after_threshold() {
+        let mut c = Client::with_args(
+            "upstream-auto-queue-resume",
+            r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    echo SUMMARY >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"compacted"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10}}'
+elif grep -q 'queued custom' request; then
+    echo CUSTOM >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"custom answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+else
+    echo SEED >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"seed answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19994,"completion_tokens":1,"total_tokens":19995}}'
+fi
+"#,
+            |dir| {
+                command_test_node(dir);
+                configure_models(dir);
+                fs::write(
+                    dir.join("queue-resume.mjs"),
+                    r#"
+export default pi => {
+    pi.on("session_compact", () => {
+        pi.sendMessage(
+            {customType:"queue-resume",content:[{type:"text",text:"queued custom"}],display:false},
+            {deliverAs:"followUp"},
+        );
+    });
+};
+"#,
+                )
+                .unwrap();
+            },
+            &["-e", "./queue-resume.mjs"],
+        );
+
+        c.send(object! {"type":"prompt",message:"seed the threshold"});
+        let mut frames = Vec::new();
+        loop {
+            let frame = c.next();
+            let done = frame["type"] == "agent_settled" && calls(&c).iter().any(|c| c == "CUSTOM");
+            frames.push(frame);
+            if done {
+                break;
+            }
+        }
+
+        assert_eq!(calls(&c), ["SEED", "SUMMARY", "CUSTOM"]);
+        assert_eq!(
+            frames
+                .iter()
+                .filter(|frame| frame["type"] == "compaction_start")
+                .map(|frame| frame["reason"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["threshold"]
+        );
+        assert_eq!(
+            frames
+                .iter()
+                .filter(|frame| frame["type"] == "agent_start")
+                .count(),
+            2,
+            "{frames:?}"
+        );
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| frame["type"] == "extension_error")
+        );
+        let messages = c.cmd("get_messages")["data"]["messages"].dump();
+        assert!(messages.contains("queued custom"), "{messages}");
+        assert!(
+            c.cmd("get_entries")["data"]["entries"]
+                .members()
+                .any(|entry| entry["type"] == "compaction")
+        );
+    }
+
+    #[test]
+    fn compacts_only_once_after_overflow_recovery_already_attempted() {
+        let mut c = Client::configured(
+            "upstream-auto-overflow-once",
+            r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    echo SUMMARY >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"recovered summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10}}'
+else
+    echo ATTEMPT >> calls
+    printf 'data: {"error":{"message":"prompt is too long"}}\n\n'
+fi
+"#,
+            |dir| {
+                configure_models(dir);
+            },
+        );
+
+        c.send(object! {"type":"prompt",message:"overflow twice"});
+        let frames = collect_until_settled(&c);
+        assert_eq!(calls(&c), ["ATTEMPT", "SUMMARY", "ATTEMPT"]);
+        assert_eq!(
+            frames
+                .iter()
+                .filter(|frame| frame["type"] == "compaction_start")
+                .count(),
+            1,
+            "{frames:?}"
+        );
+        let ends: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame["type"] == "compaction_end")
+            .collect();
+        assert_eq!(ends.len(), 2, "{frames:?}");
+        assert_eq!(ends[0]["reason"], "overflow");
+        assert_eq!(ends[0]["willRetry"], true);
+        assert_eq!(ends[1]["reason"], "overflow");
+        assert_eq!(ends[1]["willRetry"], false);
+        assert_eq!(
+            ends[1]["errorMessage"],
+            "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model."
+        );
+    }
+
+    #[test]
+    fn ignores_stale_pre_compaction_assistant_usage_on_pre_prompt_checks() {
+        let mut c = Client::with_args(
+            "upstream-auto-stale-preprompt",
+            r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    echo SUMMARY >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"must not summarize"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10}}'
+else
+    echo TURN >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"continued"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+fi
+"#,
+            |dir| {
+                configure_models(dir);
+                write_session(
+                    dir,
+                    "stale-preprompt",
+                    vec![
+                        user("before compaction", 1),
+                        linked(
+                            assistant("large response before compaction", 610000, "stop", 2),
+                            "u1",
+                        ),
+                        compaction("summary", "u1", "a2", 3),
+                        linked_user("session recovery payload", 4, "c"),
+                    ],
+                );
+            },
+            &["--session", "session.jsonl"],
+        );
+
+        c.send(object! {"type":"prompt",message:"continue after recovery"});
+        let frames = collect_until_settled(&c);
+        assert_eq!(calls(&c), ["TURN"]);
+        assert!(!c.dir.join("summary-request").exists());
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| frame["type"] == "compaction_start"),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn triggers_threshold_compaction_for_error_messages_using_last_successful_usage() {
+        let mut c = Client::configured(
+            "upstream-auto-error-last-usage",
+            r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    echo SUMMARY >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"summary after error"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10}}'
+elif grep -q 'error after success' request; then
+    echo ERROR >> calls
+    printf 'data: {"error":{"message":"529 overloaded"}}\n\n'
+else
+    echo SEED >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"successful seed"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19989,"completion_tokens":1,"total_tokens":19990}}'
+fi
+"#,
+            |dir| {
+                configure_models(dir);
+            },
+        );
+
+        c.send(object! {"type":"prompt",message:"seed successful usage"});
+        c.until("type", "agent_settled");
+        assert_eq!(calls(&c), ["SEED"]);
+        c.send(object! {"type":"prompt",message:"error after success"});
+        let frames = collect_until_settled(&c);
+        assert_eq!(calls(&c), ["SEED", "ERROR", "SUMMARY"]);
+        assert!(
+            frames.iter().any(|frame| {
+                frame["type"] == "compaction_start" && frame["reason"] == "threshold"
+            }),
+            "{frames:?}"
+        );
+        assert!(c.dir.join("summary-request").exists());
+    }
+
+    #[test]
+    fn does_not_trigger_threshold_compaction_for_error_messages_without_prior_usage() {
+        let mut c = Client::configured(
+            "upstream-auto-error-no-usage",
+            r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    echo SUMMARY >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"must not summarize"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10}}'
+else
+    echo ERROR >> calls
+    printf 'data: {"error":{"message":"529 overloaded"}}\n\n'
+fi
+"#,
+            |dir| {
+                configure_models(dir);
+            },
+        );
+
+        c.send(object! {"type":"prompt",message:"error without history"});
+        let frames = collect_until_settled(&c);
+        assert_eq!(calls(&c), ["ERROR"]);
+        assert!(!c.dir.join("summary-request").exists());
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| frame["type"] == "compaction_start"),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn does_not_trigger_threshold_compaction_for_errors_when_only_kept_pre_compaction_usage_exists()
+    {
+        let mut c = Client::with_args(
+            "upstream-auto-kept-stale-usage",
+            r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    echo SUMMARY >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"must not summarize"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":1,"total_tokens":10}}'
+else
+    echo TURN >> calls
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"continued"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":1,"total_tokens":20}}'
+fi
+"#,
+            |dir| {
+                configure_models(dir);
+                write_session(
+                    dir,
+                    "kept-stale-usage",
+                    vec![
+                        user("kept user msg", 1),
+                        linked(
+                            assistant("kept response from before compaction", 190000, "stop", 2),
+                            "u1",
+                        ),
+                        compaction("summary", "u1", "a2", 3),
+                        linked_user("new prompt", 4, "c"),
+                        error_assistant(5, "u4"),
+                    ],
+                );
+            },
+            &["--session", "session.jsonl"],
+        );
+
+        c.send(object! {"type":"prompt",message:"continue after the error"});
+        let frames = collect_until_settled(&c);
+        assert_eq!(calls(&c), ["TURN"]);
+        assert!(!c.dir.join("summary-request").exists());
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| frame["type"] == "compaction_start"),
+            "{frames:?}"
+        );
+    }
+}

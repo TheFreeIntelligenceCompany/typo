@@ -208,9 +208,31 @@ impl PreflightWatch {
     }
 }
 
+/// A single reader observes extension-host replies in their wire order.
+#[derive(Clone)]
+pub(crate) struct OrderedHookCompletion {
+    pub(crate) index: usize,
+    pub(crate) ready: mpsc::Sender<usize>,
+    pub(crate) channel: SyncSender<crate::rpc::Input>,
+    pub(crate) completion: crate::rpc::PreflightCompletion,
+    pub(crate) delivered: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl OrderedHookCompletion {
+    pub(crate) fn finish(&self) {
+        if !self.delivered.swap(true, Ordering::AcqRel) {
+            let _ = self.channel.send(crate::rpc::Input::PreflightHookCompleted(
+                self.completion.clone(),
+            ));
+            let _ = self.ready.send(self.index);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct RequestRoute {
     replies: SyncSender<Value>,
+    ordered_hook: Option<OrderedHookCompletion>,
     preflight: Option<PreflightWatch>,
 }
 
@@ -664,6 +686,11 @@ eval(source.toString('utf8'));"#,
                     .and_then(|m| m.get(&id))
                     .cloned();
                 if let Some(route) = target {
+                    if (frame.has_key("result") || frame.has_key("error"))
+                        && let Some(hook) = &route.ordered_hook
+                    {
+                        hook.finish();
+                    }
                     if let Some(watch) = route.preflight
                         && watch.suspended.load(Ordering::Acquire)
                     {
@@ -1216,7 +1243,7 @@ eval(source.toString('utf8'));"#,
         update: impl FnMut(Value) -> Result<(), Error>,
         select_session: Option<&mut HandleSessionAction<'_>>,
     ) -> Result<Value, Error> {
-        self.request_with_preflight(message, cancel, update, select_session, None, None)
+        self.request_with_preflight(message, cancel, update, select_session, None, None, None)
     }
 
     fn request_with_preflight(
@@ -1227,6 +1254,7 @@ eval(source.toString('utf8'));"#,
         mut select_session: Option<&mut HandleSessionAction<'_>>,
         preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
         sent: Option<mpsc::Sender<()>>,
+        ordered_hook: Option<OrderedHookCompletion>,
     ) -> Result<Value, Error> {
         if message.has_key("context") && message["op"] != "project_trust" {
             self.sync_registry_snapshot(false, None, None)?;
@@ -1247,6 +1275,7 @@ eval(source.toString('utf8'));"#,
                 id,
                 RequestRoute {
                     replies: tx,
+                    ordered_hook,
                     preflight: watch.clone(),
                 },
             );
@@ -1529,6 +1558,14 @@ impl MarkdownTransformer {
 }
 
 impl Commands {
+    pub(crate) fn preflight_dispatched(&self, cancel: &Cancellation) -> Result<(), Error> {
+        self.host
+            .as_ref()
+            .ok_or("Missing extension host")?
+            .request(object! {op:"preflight_dispatched"}, cancel, |_| Ok(()))?;
+        Ok(())
+    }
+
     pub(crate) fn markdown_transformer(&self) -> Option<MarkdownTransformer> {
         self.host
             .as_ref()
@@ -1808,7 +1845,14 @@ impl Commands {
         preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
     ) -> Result<Value, Error> {
         self.lifecycle_with_preflight_sent(
-            event, context, cancel, update, select_session, preflight, None,
+            event,
+            context,
+            cancel,
+            update,
+            select_session,
+            preflight,
+            None,
+            None,
         )
     }
 
@@ -1821,6 +1865,7 @@ impl Commands {
         select_session: &mut HandleSessionAction<'_>,
         preflight: Option<(&crate::rpc::PreflightTurns, PreflightWatch)>,
         sent: Option<mpsc::Sender<()>>,
+        ordered_hook: Option<OrderedHookCompletion>,
     ) -> Result<Value, Error> {
         self.host
             .as_ref()
@@ -1832,6 +1877,7 @@ impl Commands {
                 Some(select_session),
                 preflight,
                 sent,
+                ordered_hook,
             )
     }
     pub fn notify(
@@ -2458,6 +2504,7 @@ impl Extensions {
                 Some(select_session),
                 None,
                 Some(sent),
+                None,
             )
     }
     pub(crate) fn route_virtual_model(

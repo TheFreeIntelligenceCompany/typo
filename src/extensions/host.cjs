@@ -3051,6 +3051,12 @@ async function handle(request) {
     extensionContext.getStore().requestId = requestId;
     extensionContext.getStore().sessionActions = request.sessionActions === true;
     const send = message => write(JSON.stringify({requestId,...message}) + "\n");
+    if (request.op === "preflight_dispatched") {
+        // Let immediately resolved hooks publish their replies before the
+        // agent begins inference. A pending promise can finish on a later turn.
+        setImmediate(() => send({result:true}));
+        return;
+    }
     if(request.op==="working_frame"){
         try {updateEmbeddedWorking(request);} catch(error) {
             embeddedWorking=undefined;

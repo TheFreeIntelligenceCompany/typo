@@ -16,3 +16,9 @@ Start from the integrated revision containing the current Muse fixes. Give each 
 | 10. Release performance and provenance | Prepare and validate the benchmark harness now. After integration, benchmark official Pi and the actual release artifacts on the same host with the same inputs. Measure startup, peak RSS, large-session resume, and an end-to-end tool turn. Report repetitions, spread, hashes, source SHA, and any regressions. Verify that SHA on GitHub. |
 
 The reconciler merges compatible changes, resolves overlap, checks the inventory for orphaned cases, and reruns the Rust suite, executable comparisons, native matrix, installation checks, and release benchmarks on the final revision. Outstanding live credentials and interactive host requirements remain visible in the evidence record.
+
+### Compaction follow-up comparisons
+
+The [agent-loop probe](../tests/reference/agent-loop-followups.py) compares public events, RPC acknowledgments, and the ordered prompt history sent to the provider. Six two-follow-up RPC scenarios cover synchronous hooks, each possible first winner, and delayed hooks that finish during inference or after settlement. In `multi-original-wins`, the original prompt settles first, then the second follow-up runs before the first.
+
+Open comparisons include multiple follow-ups in JSON mode and an RPC input hook that transforms both prompts. The transformed seed must still report enough tokens to trigger compaction. In RPC, check the extension hook invocation order as well as the provider request. For a hook released on a rejected prompt's settlement, the active inference may still be running. Use the held-provider and post-settlement scenarios to distinguish those outcomes.

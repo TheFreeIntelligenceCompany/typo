@@ -31,7 +31,9 @@ export default function(pi) {
     pi.on("before_agent_start", async event => {
         appendFileSync("hook-prompts.jsonl", JSON.stringify(event.prompt) + "\n");
         if (event.prompt === THROW_FOR) throw new Error("fixture hook failure");
-        if (event.prompt === DELAYED) while (!existsSync("release-hook")) await new Promise(r => setTimeout(r, 10));
+        const barrier = event.prompt === DELAYED ? "release-hook" :
+            DELAYED === "both" && ["followup one", "followup two"].includes(event.prompt) ? "release-" + event.prompt : undefined;
+        if (barrier) while (!existsSync(barrier)) await new Promise(r => setTimeout(r, 10));
         appendFileSync("hook-completions.jsonl", JSON.stringify(event.prompt) + "\n");
     });
 }
@@ -110,6 +112,8 @@ def read_frames(stream):
 
 def run(binary, scenario, mode="rpc"):
     multi = scenario.startswith("multi"); delayed = ORIGINAL if scenario.endswith("delay-original") else F1 if scenario.endswith("delay-followup") else "none"
+    if scenario in ("multi-original-wins", "multi-original-held"):
+        delayed = "both"
     input_mode = "transform" if scenario == "input-transform" else "handled" if scenario == "input-handled" else "none"
     throw_for = F1 if scenario == "hook-error" else ""
     requests = []
@@ -119,7 +123,7 @@ def run(binary, scenario, mode="rpc"):
         release_after_winner = scenario.startswith("multi-settled-delay-")
         required_settlements = 3 if multi else 1 if input_mode == "handled" else 2
         hold_for_abort = scenario == "abort-inference"
-        hold_for_multi = scenario == "multi-held-delay-followup" and mode == "rpc"
+        hold_for_multi = scenario in ("multi-held-delay-followup", "multi-original-held") and mode == "rpc"
         if not (hold_for_abort or hold_for_multi):
             release_turn.set()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort)) as server:
@@ -177,7 +181,13 @@ def run(binary, scenario, mode="rpc"):
                                 if scenario == "abort-hook": send("abort", "ab1")
                             elif k in BOUND: events.append(k)
                             if hold_for_multi:
-                                if k == "agent_settled" and delayed != "none":
+                                if delayed == "both":
+                                    if k == "agent_start":
+                                        assert turn_received.wait(15), (scenario, events)
+                                        (root / ("release-" + F2)).touch()
+                                    if k == "agent_settled":
+                                        (root / ("release-" + F1)).touch()
+                                elif k == "agent_settled":
                                     (root / "release-hook").touch()
                                 if acked and events.count("agent_settled") >= 2 and not release_turn.is_set():
                                     assert turn_received.wait(15), (scenario, requests, events)
@@ -205,6 +215,10 @@ def run(binary, scenario, mode="rpc"):
                                 if acked and abort_ack and settled_after_end:
                                     break
                                 continue
+                            if delayed == "both" and k == "agent_settled":
+                                finished = events.count("agent_end")
+                                if finished in (1, 2):
+                                    (root / ("release-" + (F2 if finished == 1 else F1))).touch()
                             if k == "agent_end":
                                 ended = True
                             if k == "agent_settled" and delayed != "none" and (ended or not release_after_winner):
@@ -217,6 +231,12 @@ def run(binary, scenario, mode="rpc"):
                             assert acked and ended and settled_after_end, events
                         if multi:
                             assert acked and events.count("agent_settled") == required_settlements, events
+                        if scenario == "multi-original-held":
+                            turns = [request[1] for request in requests if request[0] == "turn"]
+                            assert turns == [(ORIGINAL,)], (events, requests)
+                        if scenario == "multi-original-wins":
+                            turns = [request[1] for request in requests if request[0] == "turn"]
+                            assert turns == [(ORIGINAL,), (ORIGINAL, F2), (ORIGINAL, F2, F1)], (events, requests)
                         if release_after_winner:
                             first, second = (F1, ORIGINAL) if delayed == ORIGINAL else (F2, F1)
                             assert events.count("agent_end") == 2, (events, requests)
@@ -225,7 +245,9 @@ def run(binary, scenario, mode="rpc"):
                         rpc.stdin.close(); rc = rpc.wait(timeout=10); err = rpc.stderr.read()
                         return requests, events, hooks(root), rc, err
                     finally:
-                        (root / "release-hook").touch(); release_turn.set()
+                        for barrier in ("release-hook", "release-" + F1, "release-" + F2):
+                            (root / barrier).touch()
+                        release_turn.set()
                         if rpc.poll() is None: rpc.kill()
                         th.join(timeout=5)
             finally:
@@ -233,7 +255,7 @@ def run(binary, scenario, mode="rpc"):
                 server.shutdown(); t.join()
 
 SCENARIOS = [("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
-             ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
+             ("multi-original-held", "rpc"), ("multi-original-wins", "rpc"), ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
              ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
              ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]

@@ -45,7 +45,8 @@ pub enum Input {
     PromptStarted(SyncSender<bool>, bool, Option<Value>),
     PreflightHookCompleted(PreflightCompletion),
     ArmPreflightDiscard(PreflightCompletion),
-    FlushSettled,
+    ArbitrateOriginal,
+    FlushSettled(SyncSender<()>),
     PreflightOperation(Value, Arc<crate::extensions::ModelOperations>),
     InterruptedPreflightSettled(u64, bool),
     PreflightTurnFinished(Option<PreflightFailure>, SyncSender<()>),
@@ -90,10 +91,10 @@ pub struct PreflightCompletion {
     pub(crate) nested: bool,
     pub(crate) request: Option<Value>,
     pub(crate) discarded: Arc<AtomicBool>,
-    /// Set when a concurrent hook arbitration decided the loser: the server
-    /// acknowledges the prompt but, once the competing turn has settled,
-    /// later hook completion only acknowledges without discarding.
+    /// Competing hooks may start a new turn if they finish after settlement.
     pub(crate) arbitrated: bool,
+    /// Ignore a queued completion once its prompt wins or its batch ends.
+    pub(crate) suppressed: Arc<AtomicBool>,
 }
 pub(crate) enum TurnInput {
     User(Prompt),
@@ -290,10 +291,11 @@ struct Server {
     theme_files: crate::export::ThemeFiles,
     tools: Value,
     settling: bool,
+    arbitrate_original: bool,
     preflight_inference: bool,
     preflight_streamed: bool,
     preflight_agent_started: bool,
-    armed_discard: Option<PreflightCompletion>,
+    armed_discards: VecDeque<PreflightCompletion>,
     interrupted_settlements: usize,
     settled_prompts: VecDeque<SettledPrompt>,
     settled_command: Option<u64>,
@@ -1751,7 +1753,10 @@ impl Server {
         });
     }
 
-    fn interrupt_preflight(&mut self, completion: PreflightCompletion) -> Result<(), Error> {
+    fn interrupt_preflight(&mut self, completion: PreflightCompletion) -> Result<bool, Error> {
+        if completion.suppressed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
         if completion.arbitrated && !self.preflight_inference {
             // The competing turn already settled: acknowledge the prompt so
             // it can still start its own inference, without discarding it.
@@ -1765,10 +1770,10 @@ impl Server {
                     write(response(&cmd, Ok(Some(object! {disposition:"started"}))))?;
                 }
             }
-            return Ok(());
+            return Ok(false);
         }
         if !self.preflight_inference {
-            return Ok(());
+            return Ok(false);
         }
         completion.discarded.store(true, Ordering::Release);
         let cmd = if completion.nested {
@@ -1787,21 +1792,18 @@ impl Server {
                 Value::Null,
                 ExtensionRequest::InterruptedPreflight(report_error),
             );
-            Ok(())
+            Ok(false)
         } else {
-            Self::write_interrupted_settlement(report_error)
+            write(object! {"type":"agent_settled"})?;
+            Ok(report_error)
         }
     }
 
-    fn write_interrupted_settlement(report_error: bool) -> Result<(), Error> {
-        write(object! {"type":"agent_settled"})?;
-        if report_error {
-            write(
-                object! {"type":"extension_error",extensionPath:"<runtime>",event:"send_user_message",
-                error:"Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."},
-            )?;
-        }
-        Ok(())
+    fn write_preflight_collision() -> Result<(), Error> {
+        write(
+            object! {"type":"extension_error",extensionPath:"<runtime>",event:"send_user_message",
+            error:"Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."},
+        )
     }
     fn write_history(&self, cmd: &Value) -> Result<(), Error> {
         let kind = cmd["type"].as_str().unwrap();
@@ -1984,10 +1986,11 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         theme_files: Default::default(),
         tools: Value::Null,
         settling: false,
+        arbitrate_original: false,
         preflight_inference: false,
         preflight_streamed: false,
         preflight_agent_started: false,
-        armed_discard: None,
+        armed_discards: VecDeque::new(),
         interrupted_settlements: 0,
         settled_prompts: VecDeque::new(),
         settled_command: None,
@@ -2137,8 +2140,13 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 write(e)?;
                 if is_agent_start && s.preflight_inference {
                     s.preflight_agent_started = true;
-                    if let Some(completion) = s.armed_discard.take() {
-                        s.interrupt_preflight(completion)?;
+                    let mut collisions = 0;
+                    while let Some(completion) = s.armed_discards.pop_front() {
+                        collisions += usize::from(s.interrupt_preflight(completion)?);
+                    }
+                    // Rejection handlers run after the ready prompts settle.
+                    for _ in 0..collisions {
+                        Server::write_preflight_collision()?;
                     }
                 }
             }
@@ -2263,15 +2271,15 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             }
             Input::PromptStarted(ready, preflight_turn, cmd) => {
                 s.state["isStreaming"] = true.into();
-                s.preflight_inference = preflight_turn;
-                if preflight_turn {
+                s.preflight_inference = preflight_turn || std::mem::take(&mut s.arbitrate_original);
+                if s.preflight_inference {
                     s.preflight_streamed = true;
                     s.preflight_agent_started = false;
                 } else {
                     s.preflight_streamed = false;
                     // This prompt started on its own, so a held arbitrated
                     // completion must not acknowledge it a second time.
-                    s.armed_discard = None;
+                    s.armed_discards.clear();
                 }
                 let cmd = if preflight_turn {
                     cmd
@@ -2284,31 +2292,33 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 let _ = ready.send(std::mem::take(&mut s.idle_history_recorded));
             }
             Input::PreflightHookCompleted(completion) => {
-                if completion.arbitrated && !s.preflight_inference && !s.preflight_streamed {
-                    // The hook finished before the competing turn started;
-                    // hold the completion until its first boundary event.
-                    s.armed_discard = Some(completion);
-                } else if completion.arbitrated
-                    && s.preflight_inference
-                    && !s.preflight_agent_started
-                    && s.armed_discard.is_none()
+                if completion.suppressed.load(Ordering::Acquire) {
+                    continue;
+                }
+                if completion.arbitrated
+                    && ((!s.preflight_inference && !s.preflight_streamed)
+                        || (s.preflight_inference && !s.preflight_agent_started))
                 {
-                    // The competing turn has started but its first boundary
-                    // event has not been written yet; acknowledge only once
-                    // it has, so the order stays agent_start before ack.
-                    s.armed_discard = Some(completion);
-                } else {
-                    s.interrupt_preflight(completion)?;
+                    // Settle each losing prompt after the winning agent_start is visible.
+                    s.armed_discards.push_back(completion);
+                } else if s.interrupt_preflight(completion)? {
+                    Server::write_preflight_collision()?;
                 }
             }
             Input::ArmPreflightDiscard(completion) => {
-                s.armed_discard = Some(completion);
+                s.armed_discards.push_back(completion);
             }
-            Input::FlushSettled => {
-                if s.state["isStreaming"] == true || s.settling {
+            Input::ArbitrateOriginal => s.arbitrate_original = true,
+            Input::FlushSettled(published) => {
+                if s.state["isStreaming"] == true || s.settling || s.preflight_inference {
+                    if s.preflight_inference {
+                        s.preflight_inference = false;
+                        s.state["isStreaming"] = false.into();
+                    }
                     s.settling = false;
                     write(object! {"type":"agent_settled"})?;
                 }
+                let _ = published.send(());
             }
             Input::PreflightOperation(mut frame, operations) => {
                 if let Some(id) = frame["cancelModelOperation"].as_u64() {
@@ -2349,7 +2359,10 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             Input::InterruptedPreflightSettled(seq, report_error) => {
                 s.active_commands.remove(&seq);
                 s.interrupted_settlements -= 1;
-                Server::write_interrupted_settlement(report_error)?;
+                write(object! {"type":"agent_settled"})?;
+                if report_error {
+                    Server::write_preflight_collision()?;
+                }
             }
             Input::PreflightTurnFinished(error, ready) => {
                 let started = s.preflight_inference || s.settling;
@@ -2403,8 +2416,10 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.sync_entries();
                 agent.finish_rpc_run();
                 s.active = None;
+                s.arbitrate_original = false;
+                s.preflight_inference = false;
                 s.preflight_streamed = false;
-                s.armed_discard = None;
+                s.armed_discards.clear();
                 if std::mem::take(&mut s.idle_history_recorded) {
                     agent.rebuild_session_history()?;
                 }

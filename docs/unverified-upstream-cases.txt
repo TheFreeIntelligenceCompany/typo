@@ -407,37 +407,6 @@ packages/coding-agent/test/export-html-xss.test.ts:40 :: escapes entry IDs befor
 packages/coding-agent/test/export-html-xss.test.ts:48 :: escapes tree metadata rendered from session fields
 packages/coding-agent/test/export-html-xss.test.ts:62 :: escapes model names in the exported header
 packages/coding-agent/test/export-jsonl-share.test.ts:24 :: adds presentation data without changing conversation IDs or links
-packages/coding-agent/test/extensions-discovery.test.ts:43 :: discovers direct .ts files in extensions/
-packages/coding-agent/test/extensions-discovery.test.ts:54 :: loads the coding-agent entrypoint without rewriting pi-ai provider subpaths
-packages/coding-agent/test/extensions-discovery.test.ts:72 :: does not infer package ownership from ancestor manifests
-packages/coding-agent/test/extensions-discovery.test.ts:107 :: keeps the type-only pi-ai OAuth compatibility barrel resolvable
-packages/coding-agent/test/extensions-discovery.test.ts:125 :: discovers direct .js files in extensions/
-packages/coding-agent/test/extensions-discovery.test.ts:135 :: discovers subdirectory with index.ts
-packages/coding-agent/test/extensions-discovery.test.ts:148 :: discovers subdirectory with index.js
-packages/coding-agent/test/extensions-discovery.test.ts:160 :: prefers index.ts over index.js
-packages/coding-agent/test/extensions-discovery.test.ts:173 :: discovers subdirectory with package.json pi field
-packages/coding-agent/test/extensions-discovery.test.ts:197 :: keeps package.json pi extension entries with leading tilde package-relative
-packages/coding-agent/test/extensions-discovery.test.ts:222 :: package.json can declare multiple extensions
-packages/coding-agent/test/extensions-discovery.test.ts:243 :: package.json with pi field takes precedence over index.ts
-packages/coding-agent/test/extensions-discovery.test.ts:268 :: ignores package.json without pi field, falls back to index.ts
-packages/coding-agent/test/extensions-discovery.test.ts:287 :: ignores subdirectory without index or package.json
-packages/coding-agent/test/extensions-discovery.test.ts:299 :: does not recurse beyond one level
-packages/coding-agent/test/extensions-discovery.test.ts:313 :: handles mixed direct files and subdirectories
-packages/coding-agent/test/extensions-discovery.test.ts:334 :: skips non-existent paths declared in package.json
-packages/coding-agent/test/extensions-discovery.test.ts:354 :: loads extensions and registers commands
-packages/coding-agent/test/extensions-discovery.test.ts:364 :: loads extensions and registers tools
-packages/coding-agent/test/extensions-discovery.test.ts:374 :: reports errors for invalid extension code
-packages/coding-agent/test/extensions-discovery.test.ts:384 :: handles explicitly configured paths
-packages/coding-agent/test/extensions-discovery.test.ts:396 :: resolves dependencies from extension's own node_modules
-packages/coding-agent/test/extensions-discovery.test.ts:409 :: registers message and entry renderers
-packages/coding-agent/test/extensions-discovery.test.ts:434 :: reports error when extension throws during initialization
-packages/coding-agent/test/extensions-discovery.test.ts:449 :: reports error when extension has no default export
-packages/coding-agent/test/extensions-discovery.test.ts:464 :: allows multiple extensions to register different tools
-packages/coding-agent/test/extensions-discovery.test.ts:483 :: loads extension with event handlers
-packages/coding-agent/test/extensions-discovery.test.ts:502 :: loads extension with shortcuts
-packages/coding-agent/test/extensions-discovery.test.ts:520 :: loads extension with flags
-packages/coding-agent/test/extensions-discovery.test.ts:538 :: loadExtensions only loads explicit paths without discovery
-packages/coding-agent/test/extensions-discovery.test.ts:556 :: loadExtensions with no paths loads nothing
 packages/coding-agent/test/extensions-input-event.test.ts:37 :: returns continue when no handlers, undefined return, or explicit continue
 packages/coding-agent/test/extensions-input-event.test.ts:48 :: transforms text and preserves images when omitted
 packages/coding-agent/test/extensions-input-event.test.ts:57 :: transforms and replaces images when provided

@@ -91,7 +91,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--suite", required=True, type=Path)
-    parser.add_argument("--pi", type=Path)
+    parser.add_argument("--pi", required=True, type=Path)
+    parser.add_argument("--rust", required=True, type=Path)
     parser.add_argument("--rust-tests", required=True, type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--oracle-only", action="store_true")
@@ -158,6 +159,8 @@ def main():
             len(trace_path.read_text().splitlines()) if trace_path.is_file() else 0
         )
 
+    subprocess.run([sys.executable, str(ROOT / "tests/reference/extension-private-dependencies.py"),
+                    str(args.pi.resolve()), str(args.rust.resolve())], check=True)
     total_seconds = round(time.monotonic() - started, 3)
     generated = [row for row in rust_rows if row["title"] not in {item["title"] for item in expected}]
     missing = [item for item in expected if item["title"] not in set(rust_titles)]
@@ -184,13 +187,8 @@ def main():
             if "own node_modules" in item["title"]:
                 reason += (
                     " The pinned fixture has no local node_modules; both oracle and Rust resolve"
-                    " the hoisted upstream dependency, so this confirms the assertion, not a"
-                    " stronger per-extension node_modules guarantee."
-                )
-            if "allows multiple extensions" in item["title"]:
-                reason += (
-                    " The original assertion checks the union of tools; the adapter reports the"
-                    " host aggregate tool set for each loaded extension."
+                    " the hoisted upstream dependency. The CLI companion separately verifies"
+                    " two incompatible copies in distinct per-extension node_modules."
                 )
             status = "verified"
         else:
@@ -213,7 +211,7 @@ def main():
             "python3 tests/reference/extensions-discovery-suite.py "
             "--upstream /tmp/pi-v100-tag-current --suite "
             "/tmp/pi-v100-tag-current/packages/coding-agent/test/extensions-discovery.test.ts "
-            "--pi /tmp/pi-v100-darwin-reference/pi/pi --rust-tests <test-binary>"
+            "--pi /tmp/pi-v100-darwin-reference/pi/pi --rust <binary> --rust-tests <test-binary>"
         ),
         "seconds": total_seconds,
         "oracle_seconds": oracle_seconds,
@@ -233,13 +231,15 @@ def main():
             "{suite}",
             "--pi",
             "{pi}",
+            "--rust",
+            "{rust}",
             "--rust-tests",
             "{rust_tests}",
         ],
         "notes": (
             "The suite is asynchronous Vitest, so run-node-suite.mjs does not apply. "
             "The shim invokes one test-only Rust adapter per upstream call; the adapter uses "
-            "Resources::load, Extensions::initialize, and report_extensions, and the original "
+            "Resources::for_session, Extensions::initialize, and report_extensions, and the original "
             "it() bodies/assertions run unchanged. Oracle and Rust both executed 31 literal cases "
             "with no skips or generated rows."
         ),

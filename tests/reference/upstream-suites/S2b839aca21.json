@@ -1,10 +1,10 @@
 {
   "suite": "packages/coding-agent/test/extensions-discovery.test.ts",
   "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
-  "command": "python3 tests/reference/extensions-discovery-suite.py --upstream /tmp/pi-v100-tag-current --suite /tmp/pi-v100-tag-current/packages/coding-agent/test/extensions-discovery.test.ts --pi /tmp/pi-v100-darwin-reference/pi/pi --rust-tests <test-binary>",
-  "seconds": 12.602,
-  "oracle_seconds": 5.965,
-  "rust_seconds": 6.633,
+  "command": "python3 tests/reference/extensions-discovery-suite.py --upstream /tmp/pi-v100-tag-current --suite /tmp/pi-v100-tag-current/packages/coding-agent/test/extensions-discovery.test.ts --pi /tmp/pi-v100-darwin-reference/pi/pi --rust <binary> --rust-tests <test-binary>",
+  "seconds": 22.5,
+  "oracle_seconds": 5.56,
+  "rust_seconds": 10.693,
   "literal_cases": 31,
   "verified_literals": 31,
   "adapter_invocations": 31,
@@ -185,7 +185,7 @@
       "status": "verified",
       "evidence": "src/resource_paths.rs::roots + src/extensions.rs::discover; adapter tests/reference/extensions-discovery-loader-shim.mjs",
       "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
-      "reason": "Original upstream assertion passed through the Rust discovery/host adapter. The pinned fixture has no local node_modules; both oracle and Rust resolve the hoisted upstream dependency, so this confirms the assertion, not a stronger per-extension node_modules guarantee."
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter. The pinned fixture has no local node_modules; both oracle and Rust resolve the hoisted upstream dependency. The CLI companion separately verifies two incompatible copies in distinct per-extension node_modules."
     },
     {
       "line": 409,
@@ -217,7 +217,7 @@
       "status": "verified",
       "evidence": "src/extensions/host.cjs::initialize (dynamic import + factory call); adapter tests/reference/extensions-discovery-loader-shim.mjs",
       "check": "pinned Vitest assertion replayed with extensions/loader.ts aliased to the Rust adapter",
-      "reason": "Original upstream assertion passed through the Rust discovery/host adapter. The original assertion checks the union of tools; the adapter reports the host aggregate tool set for each loaded extension."
+      "reason": "Original upstream assertion passed through the Rust discovery/host adapter."
     },
     {
       "line": 483,
@@ -269,8 +269,10 @@
     "{suite}",
     "--pi",
     "{pi}",
+    "--rust",
+    "{rust}",
     "--rust-tests",
     "{rust_tests}"
   ],
-  "notes": "The suite is asynchronous Vitest, so run-node-suite.mjs does not apply. The shim invokes one test-only Rust adapter per upstream call; the adapter uses Resources::load, Extensions::initialize, and report_extensions, and the original it() bodies/assertions run unchanged. Oracle and Rust both executed 31 literal cases with no skips or generated rows."
+  "notes": "The suite is asynchronous Vitest, so run-node-suite.mjs does not apply. The shim invokes one test-only Rust adapter per upstream call; the adapter uses Resources::for_session, Extensions::initialize, and report_extensions, and the original it() bodies/assertions run unchanged. Oracle and Rust both executed 31 literal cases with no skips or generated rows."
 }

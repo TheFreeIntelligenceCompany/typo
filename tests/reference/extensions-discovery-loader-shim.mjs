@@ -1,47 +1,30 @@
 // Replace the pinned loader module with one that asks the production Rust
 // discovery/host path for each call. The original Vitest bodies and assertions
 // run unchanged; only the module under test is substituted.
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const rustTests = process.env.PI_EXTENSIONS_RUST_TESTS;
 
-function normalizePath(value, cwd) {
-    let canonical = cwd;
-    try {
-        canonical = fs.realpathSync(cwd);
-    } catch {
-        // The fixture directory exists for every suite case; keep the input
-        // spelling if a platform cannot resolve it.
-    }
-    const replace = text => {
-        if (canonical !== cwd && (text === canonical || text.startsWith(canonical + path.sep))) {
-            return cwd + text.slice(canonical.length);
-        }
-        return text;
-    };
-    return replace(value);
+function registrationMap(names) {
+    return new Map(names.map(name => [name, undefined]));
 }
 
-function mapResult(raw, cwd) {
+function mapResult(raw) {
     const extensions = raw.extensions.map(extension => ({
-        path: normalizePath(extension.path, cwd),
-        commands: new Map(extension.commands.map(name => [name, { name }])),
-        tools: new Map(extension.tools.map(name => [name, { name }])),
-        handlers: new Map(extension.handlers.map(name => [name, []])),
-        shortcuts: new Map(extension.shortcuts.map(key => [key, { key }])),
-        flags: new Map(extension.flags.map(name => [name, { name }])),
-        markdownTransformer: extension.markdownTransformer ? markdown => markdown : undefined,
-        messageRenderers: new Map(extension.messageRenderers.map(type => [type, () => null])),
-        entryRenderers: new Map(extension.entryRenderers.map(type => [type, () => null])),
+        ...extension,
+        commands: registrationMap(extension.commands),
+        tools: registrationMap(extension.tools),
+        handlers: registrationMap(extension.handlers),
+        shortcuts: registrationMap(extension.shortcuts),
+        flags: registrationMap(extension.flags),
+        markdownTransformer: extension.markdownTransformer || undefined,
+        messageRenderers: registrationMap(extension.messageRenderers),
+        entryRenderers: registrationMap(extension.entryRenderers),
     }));
-    return {
-        extensions,
-        errors: raw.errors.map(error => ({ ...error, path: normalizePath(error.path, cwd) })),
-        warnings: raw.warnings ?? [],
-    };
+    return { ...raw, extensions };
 }
 
 function invoke(request) {
@@ -57,10 +40,14 @@ function invoke(request) {
         const env = { ...process.env, PI_CODING_AGENT_DIR: request.agent, HOME: request.agent,
             PI_OFFLINE: "1", PI_EXTENSIONS_DISCOVERY_REQUEST: requestPath };
         delete env.NODE_TEST_CONTEXT;
-        execFileSync(rustTests, ["--exact", "extensions::upstream_suite_adapter::run", "--nocapture"], {
+        const child = spawnSync(rustTests, ["--exact", "extensions::upstream_suite_adapter::run", "--nocapture"], {
             env, stdio: "pipe", encoding: "utf8", timeout: 60000,
         });
-        return JSON.parse(fs.readFileSync(outputPath, "utf8"));
+        if (child.error) throw child.error;
+        if (child.status !== 0) throw Error(child.stderr || child.stdout);
+        const result = JSON.parse(fs.readFileSync(outputPath, "utf8"));
+        result.warnings = child.stderr.split(/\r?\n/).filter(Boolean);
+        return result;
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -68,11 +55,11 @@ function invoke(request) {
 
 export async function discoverAndLoadExtensions(configuredPaths, cwd, agentDir) {
     return mapResult(invoke({ mode: "discover", configured: configuredPaths, cwd,
-        agent: agentDir ?? cwd }), cwd);
+        agent: agentDir ?? cwd }));
 }
 
 // `loadExtensions` skips all discovery roots; the Rust CLI reaches that state
 // with --no-extensions plus explicit -e paths.
 export async function loadExtensions(paths, cwd) {
-    return mapResult(invoke({ mode: "load", configured: paths, cwd, agent: cwd }), cwd);
+    return mapResult(invoke({ mode: "load", configured: paths, cwd, agent: cwd }));
 }

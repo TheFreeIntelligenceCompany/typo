@@ -1584,6 +1584,7 @@ function createExtensionEvents() {
     };
 }
 const events = createExtensionEvents();
+class InvalidExtensionFactoryError extends Error {}
 const loadedFactories = new Map();
 const workspace = process.cwd();
 let modulesInstalled = false;
@@ -2767,7 +2768,7 @@ async function initialize(request) {
             try {
                 const { default:factory } = await import(pathToFileURL(path));
                 if (typeof factory !== "function")
-                    throw Error(`Extension does not export a valid factory function: ${path}`);
+                    throw new InvalidExtensionFactoryError(`Extension does not export a valid factory function: ${path}`);
                 await factory({ ...providerApi(path,providerChanges), ...virtualModelApi(path,virtualChanges), ...mcpServerApi(path,localServers), events, exec:execCommand.bind(null, workspace), registerTool(tool) {
                     if (!tool || typeof tool.parameters !== "object" || tool.parameters === null || Array.isArray(tool.parameters)) {
                         throw Error(`Tool "${tool?.name}" registered by extension "${path}" must define an object parameter schema.`);
@@ -2916,7 +2917,9 @@ async function initialize(request) {
                 providers.clear();
                 for (const [name,config] of previousProviders) providers.set(name,config);
                 for (const name of localServers.keys()) mcpServers.delete(name);
-                registration = {error:'Failed to load extension "' + path + '": Failed to load extension: ' + (err instanceof Error ? err.message : String(err))};
+                const message = err instanceof Error ? err.message : String(err);
+                const detail = err instanceof InvalidExtensionFactoryError ? message : "Failed to load extension: " + message;
+                registration = {error:`Failed to load extension "${path}": ${detail}`};
             }
             loadedFactories.set(path, registration);
         }
@@ -3834,7 +3837,16 @@ async function handle(request) {
             try { send({result:await initialize(request)}); }
             finally { controllers.delete(requestId); }
         } else if (request.op === "report_extensions") {
-            send({result:{extensions:reportExtensions,errors:reportExtensionErrors}});
+            const extensions = request.registrations ? reportExtensions.map(({path}) => {
+                const registration = loadedFactories.get(path);
+                return {
+                    path, commands: [...registration.localCommands.keys()], tools: [...registration.registered.keys()],
+                    handlers: registration.listeners.map(([name]) => name), shortcuts: [...registration.localShortcuts.keys()],
+                    flags: [...registration.localFlags.keys()], markdownTransformer: typeof registration.markdownTransformer === "function",
+                    messageRenderers: [...registration.localMessages.keys()], entryRenderers: [...registration.localEntries.keys()],
+                };
+            }) : reportExtensions;
+            send({result:{extensions,errors:reportExtensionErrors}});
         } else if (request.op === "terminal_input") {
             const data = request.data;
             // Pi splits ordinary keyboard input by UTF-16 code unit. Keep

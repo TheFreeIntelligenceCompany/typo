@@ -17,8 +17,10 @@ An independent dogfood comparison at `062fcf3` reported 273 identical outcomes i
 | Explicit extension paths | Rust can proceed with a provider request when an explicitly named extension is missing. Pi exits with a startup error. Check settings paths separately and compare each CLI mode. |
 | UTF-16 | Split surrogate pairs in streamed text, reasoning or tool arguments can fail the Rust turn. A history row with a lone surrogate can disappear on resume. Check both exported events and provider input. |
 | Tool arguments in history | Compare the assistant call replayed after a successful edit whose arguments needed normalization. |
-| Provider input | Compare the shape of injected user content for compaction, branch summaries, custom messages, shell results and migrated history. |
+| Provider input | Fixed at `2cfaf52`. Ten comparisons with the official CLI agree on injected user content for compaction, branch summaries, custom messages, shell results and migrated history. |
 | CLI and session diagnostics | Compare unknown-model errors, restored-model warnings, invalid authentication and MCP configuration, and persisted thinking-level changes on resume. |
+
+At `eca172d` the full macOS arm64 suite passed 1,372 tests with 16 ignored. Six live MCP catalog checks and ten replacement checks passed. Waiting for the handshake showed that official Pi registers hidden tools. The withdrawal fix preserves the same tool names, descriptions and exposure as Pi. [MCP comparison](docs/mcp-catalog-visibility.md)
 
 The ordinary RPC prompt overlapping an extension-started branch summary also needs both settlement orders checked against official Pi, including the visible history after reopening the session. [Two-order comparison](tests/reference/rpc-summary-prompt-overlap.py)
 

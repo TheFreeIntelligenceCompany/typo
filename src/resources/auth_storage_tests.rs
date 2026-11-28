@@ -287,8 +287,15 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
     let auth = auth_path(&dir);
     write_auth_json(&dir, object! {anthropic: api_key("stored")});
     let before = fs::read(&auth).unwrap();
-    let lock = auth.with_extension("json.lock");
+    // A stale lock directory with an unexpected child cannot be reclaimed the
+    // way an empty proper-lockfile directory can, so the write fails.
+    let lock = lock_path(&auth);
     fs::create_dir(&lock).unwrap();
+    fs::write(lock.join("unexpected"), b"x").unwrap();
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
 
     assert!(
         update_json(&dir, "auth.json", |doc| {
@@ -299,7 +306,7 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
     );
     assert_eq!(fs::read(&auth).unwrap(), before);
 
-    fs::remove_dir(&lock).unwrap();
+    fs::remove_dir_all(&lock).unwrap();
     update_json(&dir, "auth.json", |doc| {
         doc["openai"] = api_key("new");
         Ok(())
@@ -309,22 +316,16 @@ fn upstream_does_not_write_after_lock_failure_and_recovers_on_retry() {
         read_auth_json(&dir),
         object! {anthropic: api_key("stored"),openai: api_key("new")}
     );
+    assert!(!lock.exists());
     let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
-fn upstream_retries_a_briefly_contended_file_lock() {
+fn upstream_retries_a_briefly_contended_directory_lock() {
     let dir = temp_dir("contended-lock");
     write_auth_json(&dir, object! {anthropic: api_key("stored")});
-    let lock_path = auth_path(&dir).with_extension("json.lock");
-    let held = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .unwrap();
-    held.lock().unwrap();
+    let lock_path = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock_path).unwrap();
 
     let (tx, rx) = mpsc::channel();
     let worker_dir = dir.clone();
@@ -341,7 +342,7 @@ fn upstream_retries_a_briefly_contended_file_lock() {
         rx.recv_timeout(Duration::from_millis(80)).is_err(),
         "the writer must wait for the held lock"
     );
-    drop(held);
+    fs::remove_dir(&lock_path).unwrap();
     rx.recv_timeout(Duration::from_secs(2))
         .expect("the writer resumes after the lock is released")
         .unwrap();
@@ -351,6 +352,7 @@ fn upstream_retries_a_briefly_contended_file_lock() {
         read_auth_json(&dir),
         object! {anthropic: api_key("stored"),openai: api_key("new")}
     );
+    assert!(!lock_path.exists());
     let _ = fs::remove_dir_all(dir);
 }
 
@@ -367,5 +369,215 @@ fn upstream_does_not_overwrite_malformed_auth_files() {
 
     assert!(result.is_err());
     assert_eq!(fs::read(&auth).unwrap(), b"{invalid-json");
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn lock_path(file: &Path) -> PathBuf {
+    let mut value = file.as_os_str().to_owned();
+    value.push(".lock");
+    PathBuf::from(value)
+}
+
+#[test]
+fn lock_directory_uses_pi_path_and_is_removed_after_write() {
+    let dir = temp_dir("lock-cleanup");
+    write_auth_json(&dir, object! {anthropic: api_key("old")});
+    let lock = lock_path(&auth_path(&dir));
+    assert!(!lock.exists());
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["anthropic"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(lock, dir.join("auth.json.lock"));
+    assert!(!lock.exists(), "the lock directory must be removed");
+    assert_eq!(
+        read_auth_json(&dir)["anthropic"]["key"].as_str(),
+        Some("new")
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn reclaims_a_stale_lock_directory_and_removes_it() {
+    let dir = temp_dir("stale-lock");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir),
+        object! {anthropic: api_key("stored"),openai: api_key("new")}
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn reclaims_a_legacy_advisory_lock_file() {
+    let dir = temp_dir("legacy-lock-file");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    fs::write(&lock, b"").unwrap();
+
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir),
+        object! {anthropic: api_key("stored"),openai: api_key("new")}
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn waits_for_a_legacy_advisory_lock_then_reclaims_it() {
+    let dir = temp_dir("legacy-lock-held");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let lock = lock_path(&auth_path(&dir));
+    let held = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock)
+        .unwrap();
+    held.lock().unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let worker_dir = dir.clone();
+    let worker = thread::spawn(move || {
+        let result = update_json(&worker_dir, "auth.json", |doc| {
+            doc["openai"] = api_key("new");
+            Ok(())
+        })
+        .map_err(|error| error.to_string());
+        tx.send(result).unwrap();
+    });
+
+    assert!(
+        rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        "an older pi-port process still holds the advisory lock"
+    );
+    drop(held);
+    rx.recv_timeout(Duration::from_secs(2))
+        .expect("the writer resumes after the legacy lock is released")
+        .unwrap();
+    worker.join().unwrap();
+
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir),
+        object! {anthropic: api_key("stored"),openai: api_key("new")}
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cancelled_waiter_never_runs_its_mutation() {
+    let dir = temp_dir("cancelled-waiter");
+    let auth = auth_path(&dir);
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(&auth).unwrap();
+    let lock = lock_path(&auth);
+    fs::create_dir(&lock).unwrap();
+
+    let started = std::time::Instant::now();
+    let result = lock_json(&dir, "auth.json", "OAuth refresh cancelled", || {
+        started.elapsed() > Duration::from_millis(40)
+    });
+
+    assert_eq!(result.err().unwrap().to_string(), "OAuth refresh cancelled");
+    // The waiter must not remove a lock it never acquired.
+    assert!(lock.exists());
+    assert_eq!(fs::read(&auth).unwrap(), before);
+
+    fs::remove_dir(&lock).unwrap();
+    thread::sleep(Duration::from_millis(80));
+    assert_eq!(fs::read(&auth).unwrap(), before);
+    assert!(!lock.exists());
+    assert_eq!(
+        read_auth_json(&dir)["anthropic"]["key"].as_str(),
+        Some("stored")
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn synchronous_writer_times_out_like_pi_and_leaves_the_holder_alone() {
+    let dir = temp_dir("sync-timeout");
+    let auth = auth_path(&dir);
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let before = fs::read(&auth).unwrap();
+    let lock = lock_path(&auth);
+    fs::create_dir(&lock).unwrap();
+
+    let started = std::time::Instant::now();
+    let result = update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    });
+    let elapsed = started.elapsed();
+
+    assert!(result.is_err());
+    assert!(
+        elapsed >= Duration::from_millis(150) && elapsed < Duration::from_secs(2),
+        "sync writes use Pi's bounded retry window, elapsed={elapsed:?}"
+    );
+    assert!(
+        lock.exists(),
+        "the waiter must not remove a lock it never acquired"
+    );
+    assert_eq!(fs::read(&auth).unwrap(), before);
+
+    fs::remove_dir(&lock).unwrap();
+    update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    })
+    .unwrap();
+    assert!(!lock.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn heartbeat_touch_refreshes_a_lock_directory_mtime() {
+    let dir = temp_dir("heartbeat");
+    let lock = lock_path(&auth_path(&dir));
+    fs::create_dir(&lock).unwrap();
+    fs::File::open(&lock)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    touch_lock_directory(&lock);
+
+    let age = fs::metadata(&lock)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .unwrap();
+    assert!(
+        age < Duration::from_secs(5),
+        "mtime was not refreshed: {age:?}"
+    );
     let _ = fs::remove_dir_all(dir);
 }

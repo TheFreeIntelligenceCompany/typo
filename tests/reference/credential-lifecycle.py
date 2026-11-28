@@ -20,7 +20,6 @@ Covered:
 Known gaps are printed at the end and are not treated as failures:
   * the port does not create `models-store.json` during migration;
   * Rust appends a newline to nonempty migrated JSON where Pi omits it;
-  * refresh lock files (`*.lock`) remain on disk;
   * physical login forms outside the loopback refresh scenarios need separate verification.
 """
 import argparse
@@ -635,7 +634,7 @@ def gateway_cases():
         with LOCK:
             compare("gateway:no-refresh:requests", len(REQUESTS), 0)
 
-        # Concurrent refreshes serialize through the shared lock file.
+        # Concurrent refreshes serialize through the shared auth.json lock directory.
         MODE["value"] = "ok"
         DELAY["value"] = 0.5
         with LOCK:

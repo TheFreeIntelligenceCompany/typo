@@ -249,32 +249,6 @@ pub(crate) fn expires_soon(credential: &Value, trigger_ms: u64) -> bool {
     !number.is_nan() && number <= crate::session::millis().saturating_add(trigger_ms) as f64
 }
 
-fn refresh_lock(provider: &str, dir: &Path, cancel: &Cancellation) -> Result<std::fs::File, Error> {
-    use sha2::{Digest, Sha256};
-    let name = format!(
-        "oauth-refresh-{:x}.lock",
-        Sha256::digest(provider.as_bytes())
-    );
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join(name))?;
-    loop {
-        if cancel.aborted() {
-            return Err("OAuth refresh cancelled".into());
-        }
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                std::thread::sleep(std::time::Duration::from_millis(20))
-            }
-            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-        }
-    }
-}
-
 pub fn token(
     provider: &str,
     registrations: &ProviderRegistrations,
@@ -321,52 +295,51 @@ pub(crate) fn credential_with_validity(
                 )
             })
     };
-    let credentials = resources::auth_config(dir)?;
-    let mut credential = credentials[provider].clone();
+    // Pi acquires the auth lock before reading and keeps it across the
+    // provider request and the write, so both implementations share one
+    // rotation and a concurrent in-place Pi write cannot be read halfway.
+    let (path, _lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
+    let mut credential = resources::auth_config(dir)?.remove(provider);
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
     // handed to the provider's toAuth unchanged. Only refreshed credentials
     // (which this process received from a provider) are validated.
     if expires_soon(&credential, validity.trigger()) {
-        let _lock = refresh_lock(provider, dir, cancel)?;
-        credential = resources::auth_config(dir)?.remove(provider);
-        if expires_soon(&credential, validity.trigger()) {
-            let next = if let Some(gateway) = gateway {
-                crate::radius_oauth::refresh(gateway, &credential, cancel)?
-            } else if anthropic {
-                crate::anthropic_oauth::refresh(&credential, cancel)?
-            } else if openrouter {
-                credential.clone()
-            } else if copilot {
-                crate::copilot_oauth::refresh(&credential, cancel)?
-            } else if xai {
-                crate::xai_oauth::refresh(&credential, cancel)?
-            } else if meta {
-                crate::meta_oauth::refresh(&credential, cancel)?
-            } else if kimi {
-                crate::kimi_oauth::refresh(&credential, cancel)?
-            } else if chatgpt {
-                crate::chatgpt_oauth::refresh(&credential, cancel)?
-            } else if codex {
-                crate::codex_oauth::refresh(&credential, cancel)?
-            } else {
-                operation("oauth_refresh", &credential)?
-            };
-            let latest = resources::update_json_if(
-                dir,
-                "auth.json",
-                || resources::auth_config(dir),
-                |doc| {
-                    // Preserve a new login or logout which completed during the provider callback.
-                    if doc[provider] != credential {
-                        return Ok(false);
-                    }
-                    doc[provider] = next;
-                    Ok(true)
-                },
-            )?;
-            credential = latest[provider].clone();
-        }
+        let next = if let Some(gateway) = gateway {
+            crate::radius_oauth::refresh(gateway, &credential, cancel)?
+        } else if anthropic {
+            crate::anthropic_oauth::refresh(&credential, cancel)?
+        } else if openrouter {
+            credential.clone()
+        } else if copilot {
+            crate::copilot_oauth::refresh(&credential, cancel)?
+        } else if xai {
+            crate::xai_oauth::refresh(&credential, cancel)?
+        } else if meta {
+            crate::meta_oauth::refresh(&credential, cancel)?
+        } else if kimi {
+            crate::kimi_oauth::refresh(&credential, cancel)?
+        } else if chatgpt {
+            crate::chatgpt_oauth::refresh(&credential, cancel)?
+        } else if codex {
+            crate::codex_oauth::refresh(&credential, cancel)?
+        } else {
+            operation("oauth_refresh", &credential)?
+        };
+        let latest = resources::update_json_if_locked(
+            &path,
+            "auth.json",
+            || resources::auth_config(dir),
+            |doc| {
+                // Preserve a new login or logout which completed during the provider callback.
+                if doc[provider] != credential {
+                    return Ok(false);
+                }
+                doc[provider] = next;
+                Ok(true)
+            },
+        )?;
+        credential = latest[provider].clone();
         if validity.required && expires_soon(&credential, validity.trigger()) {
             return Err(format!(
                 "OAuth refresh returned a token that expires too soon for {provider}"

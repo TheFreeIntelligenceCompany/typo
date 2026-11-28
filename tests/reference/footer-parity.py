@@ -182,7 +182,11 @@ def run_case(label, ref_bin, cand_bin, root, project, *, mode="regular", extra=(
         for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
             agent = root / f"{label}-{name}"
             write_config(agent, base_url, **settings)
-            (agent / "auth.json.lock").unlink(missing_ok=True)
+            lock = agent / "auth.json.lock"
+            if lock.is_dir():
+                lock.rmdir()
+            elif lock.exists():
+                lock.unlink()
             env = base_env(root / "home", {"PI_CODING_AGENT_DIR": str(agent), "PI_OFFLINE": "1"})
             pty = IndexedPalettePty(
                 binary,
@@ -261,7 +265,11 @@ def simple_case(label, ref_bin, cand_bin, root, project, *, mode="regular", extr
         for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
             agent = root / f"{label}-{name}"
             write_config(agent, base_url, **(config or {}))
-            (agent / "auth.json.lock").unlink(missing_ok=True)
+            lock = agent / "auth.json.lock"
+            if lock.is_dir():
+                lock.rmdir()
+            elif lock.exists():
+                lock.unlink()
             env = base_env(root / "home", {"PI_CODING_AGENT_DIR": str(agent), "PI_OFFLINE": "1"})
             pty = (terminal or IndexedPalettePty)(
                 binary,

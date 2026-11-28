@@ -1,9 +1,13 @@
 use crate::Error;
 use json::JsonValue as Value;
+#[cfg(unix)]
+use std::time::SystemTime;
 use std::{
     env, fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 /// Read `auth.json` the way the mutable credential store does: a missing or
 /// zero-length file is an empty store, and a JSON `null` document is rejected
@@ -26,6 +30,13 @@ pub(crate) fn auth_config(dir: &Path) -> Result<Value, Error> {
         return Err(format!("{}: expected an auth object", path.display()).into());
     }
     Ok(value)
+}
+
+/// Read `auth.json` under the same directory lock writers use. Callers holding
+/// a lock of their own must use `auth_config` instead.
+pub(crate) fn read_auth_config(dir: &Path) -> Result<Value, Error> {
+    let _lock = lock_json(dir, "auth.json", "Lock wait cancelled", || false)?;
+    auth_config(dir)
 }
 
 pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
@@ -300,6 +311,198 @@ pub fn update_json_if(
     update_json_with_indent(dir, name, || Ok((read()?, "  ".to_owned())), update)
 }
 
+/// Pi's `proper-lockfile` default: a lock directory whose mtime is this old is
+/// treated as abandoned by a crashed process.
+const LOCK_STALE: Duration = Duration::from_secs(30);
+/// Upper bound for waiting on another process. Pi's asynchronous credential
+/// path uses the same thirty-second deadline.
+const ASYNC_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+/// Pi's synchronous `withLock` retries ten times at twenty milliseconds.
+const SYNC_LOCK_TIMEOUT: Duration = Duration::from_millis(200);
+const LOCK_POLL: Duration = Duration::from_millis(20);
+
+fn lock_path(path: &Path) -> PathBuf {
+    let mut value = path.as_os_str().to_owned();
+    value.push(".lock");
+    PathBuf::from(value)
+}
+
+/// A configuration lock held the way Pi 1.0.0's `proper-lockfile` holds one:
+/// an atomically created directory at `<file>.lock`, removed on release.
+pub(crate) struct JsonLock {
+    path: PathBuf,
+    heartbeat: Option<Heartbeat>,
+}
+
+impl Drop for JsonLock {
+    fn drop(&mut self) {
+        // Stop touching the directory before removing it.
+        self.heartbeat.take();
+        let _ = fs::remove_dir(&self.path);
+    }
+}
+
+/// Pi's `proper-lockfile` touches the lock directory every 15 seconds so a
+/// long refresh is not mistaken for a crashed process. Rust does the same at a
+/// slightly shorter interval while the guard is alive.
+struct Heartbeat {
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Heartbeat {
+    #[cfg(unix)]
+    fn start(path: PathBuf) -> Option<Self> {
+        let (stop, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            loop {
+                match receiver.recv_timeout(Duration::from_secs(10)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => touch_lock_directory(&path),
+                }
+            }
+        });
+        Some(Self {
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn start(_path: PathBuf) -> Option<Self> {
+        None
+    }
+}
+
+impl Drop for Heartbeat {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn touch_lock_directory(path: &Path) {
+    if let Ok(directory) = fs::File::open(path) {
+        let _ = directory.set_modified(SystemTime::now());
+    }
+}
+
+/// Reclaim a plain file at the lock path. Older pi-port builds used an advisory
+/// `flock` on that file while Pi and current pi-port use a directory. Waiting
+/// for the old flock keeps mixed-version profiles safe, and removing a released
+/// file lets Pi and current pi-port acquire the lock afterwards.
+fn reclaim_legacy_lock_file(path: &Path) -> Result<bool, Error> {
+    let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(error.into()),
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            drop(file);
+            match fs::remove_file(path) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+                Err(error) => Err(error.into()),
+            }
+        }
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Acquire `<dir>/<name>.lock`, waiting for other processes and honoring
+/// cancellation while blocked. The returned guard removes the directory.
+pub(crate) fn lock_json(
+    dir: &Path,
+    name: &str,
+    cancelled: &str,
+    cancel: impl FnMut() -> bool,
+) -> Result<JsonLock, Error> {
+    lock_json_with_timeout(dir, name, cancelled, ASYNC_LOCK_TIMEOUT, cancel)
+}
+
+fn lock_json_with_timeout(
+    dir: &Path,
+    name: &str,
+    cancelled: &str,
+    timeout: Duration,
+    mut cancel: impl FnMut() -> bool,
+) -> Result<JsonLock, Error> {
+    fs::create_dir_all(dir)?;
+    let path = lock_path(&dir.join(name));
+    let start = Instant::now();
+    loop {
+        if cancel() {
+            return Err(cancelled.into());
+        }
+        match fs::create_dir(&path) {
+            Ok(()) => {
+                return Ok(JsonLock {
+                    heartbeat: Heartbeat::start(path.clone()),
+                    path,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_dir() {
+            let stale = metadata
+                .modified()
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > LOCK_STALE);
+            if stale {
+                match fs::remove_dir(&path) {
+                    Ok(()) => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        } else if reclaim_legacy_lock_file(&path)? {
+            continue;
+        }
+        if start.elapsed() >= timeout {
+            return Err(format!(
+                "Timed out waiting for the {} lock",
+                dir.join(name).display()
+            )
+            .into());
+        }
+        std::thread::sleep(LOCK_POLL);
+    }
+}
+
+fn json_write_path(dir: &Path, name: &str) -> Result<PathBuf, Error> {
+    fs::create_dir_all(dir)?;
+    let config_path = dir.join(name);
+    Ok(match config_path.canonicalize() {
+        Ok(path) => path,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !config_path.is_symlink() => {
+            config_path
+        }
+        Err(err) => return Err(err.into()),
+    })
+}
+
+/// Acquire the credential lock and return the path the document is written to.
+pub(crate) fn lock_auth_json(
+    dir: &Path,
+    cancel: impl FnMut() -> bool,
+) -> Result<(PathBuf, JsonLock), Error> {
+    let lock = lock_json(dir, "auth.json", "OAuth refresh cancelled", cancel)?;
+    let path = json_write_path(dir, "auth.json")?;
+    Ok((path, lock))
+}
+
 /// The reader supplies the document's indentation while the writer lock is held.
 pub fn update_json_with_indent(
     dir: &Path,
@@ -307,22 +510,23 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    fs::create_dir_all(dir)?;
-    let config_path = dir.join(name);
-    let path = match config_path.canonicalize() {
-        Ok(path) => path,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !config_path.is_symlink() => {
-            config_path
-        }
-        Err(err) => return Err(err.into()),
-    };
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path.with_extension("json.lock"))?;
-    lock.lock()?;
+    let _lock =
+        lock_json_with_timeout(dir, name, "Lock wait cancelled", SYNC_LOCK_TIMEOUT, || {
+            false
+        })?;
+    let path = json_write_path(dir, name)?;
+    update_json_with_indent_locked(&path, name, read, update)
+}
+
+/// Write a document while the caller already holds the matching `lock_json`
+/// guard. The refresh path keeps one lock across the provider call and the
+/// write, as Pi does, so it cannot re-acquire here.
+pub(crate) fn update_json_with_indent_locked(
+    path: &Path,
+    name: &str,
+    read: impl FnOnce() -> Result<(Value, String), Error>,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
     let (mut settings, indent) = read()?;
     if !update(&mut settings)? {
         return Ok(settings);
@@ -367,6 +571,16 @@ pub fn update_json_with_indent(
         let _ = fs::remove_file(temp);
     }
     result.map(|()| settings)
+}
+
+/// Read under a caller-held lock and replace the file only when requested.
+pub(crate) fn update_json_if_locked(
+    path: &Path,
+    name: &str,
+    read: impl FnOnce() -> Result<Value, Error>,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
+    update_json_with_indent_locked(path, name, || Ok((read()?, "  ".to_owned())), update)
 }
 
 pub(crate) fn save_project_trust(

@@ -934,6 +934,7 @@ impl Agent {
             }
         }
         extensions.update_mcp_catalog(&mcp)?;
+        mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
             &definitions,
             effective_level,
@@ -1304,9 +1305,10 @@ impl Agent {
                 .map(|s| (*s).to_owned()),
         );
         selected.extend(self.mcp.active_names());
-        let (next, mcp, extensions, definitions) =
+        let (next, mut mcp, extensions, definitions) =
             PromptResources::load(args, &resources, &selected, &scope)?;
         extensions.update_mcp_catalog(&mcp)?;
+        mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
             &definitions,
             self.thinking(),
@@ -3180,7 +3182,7 @@ impl Agent {
                     ParallelExtensionMessage::Entered(_) => continue,
                     ParallelExtensionMessage::RunNested(mut request) => {
                         let parent_id = request.parent_id.clone();
-                        let Some(name) = request.function["name"].as_str() else {
+                        let Some(name) = request.function["name"].as_str().map(str::to_owned) else {
                             self.nested.finish(
                                 request.id.as_str().unwrap_or_default(),
                                 request.record,
@@ -3195,8 +3197,8 @@ impl Agent {
                             .extensions
                             .script_functions()
                             .iter()
-                            .any(|entry| entry["name"] == name);
-                        let is_builtin = self.prompt_resources.enabled.contains(&name);
+                            .any(|entry| entry["name"] == name.as_str());
+                        let is_builtin = self.prompt_resources.enabled.contains(&name.as_str());
                         let mut record = request.record;
                         if !request.started {
                             if record.is_none() && request.parent_index.is_some() {
@@ -3204,13 +3206,13 @@ impl Agent {
                                 record = self.nested.record(
                                     parent_id.as_str().unwrap_or_default(),
                                     request.id.as_str().unwrap_or_default(),
-                                    name,
+                                    &name,
                                     &request.args,
                                 );
                             }
                             self.emit_nested_start(
                                 &parent_id,
-                                name,
+                                &name,
                                 &request.id,
                                 &request.args,
                                 sink,
@@ -3223,14 +3225,38 @@ impl Agent {
                         }
                         // Nested calls resolve against the same callable set `ctx.tools` shows,
                         // which includes tools only Code Mode may call (deferred MCP tools).
-                        let known = is_extension
+                        let mut known = is_extension
                             || is_builtin
-                            || callable_tools.iter().any(|tool| tool["name"] == name);
+                            || callable_tools.iter().any(|tool| tool["name"] == name.as_str());
+                        if !known && !is_extension && !is_builtin {
+                            // The early catalog patch can make a tool visible while its
+                            // handshake completion is still queued. Consume that
+                            // completion before the nested call resolves, but leave
+                            // prompt bookkeeping to the next refresh.
+                            if let Some(next) = self.mcp.drain_ready(&self.definitions) {
+                                self.definitions = next;
+                                self.extensions.update_tools(&self.definitions)?;
+                            }
+                            if self.mcp.take_catalog_change() {
+                                self.extensions.update_mcp_catalog(&self.mcp)?;
+                            }
+                            if self.mcp.nested_callable(&name) {
+                                known = true;
+                                let declaration = self.mcp.declaration(&name);
+                                request.function.clone_from(&declaration);
+                                if !callable_tools
+                                    .iter()
+                                    .any(|tool| tool["name"] == name.as_str())
+                                {
+                                    callable_tools.push(declaration);
+                                }
+                            }
+                        }
                         if !known {
                             let error: Error = format!("Tool {name} not found").into();
                             let result = self.finish_nested_call(
                                 &parent_id,
-                                name,
+                                &name,
                                 &request.id,
                                 record,
                                 Err(error),
@@ -3242,7 +3268,7 @@ impl Agent {
                             continue;
                         }
                         let sequential = is_extension
-                            && self.extensions.requires_sequential_tool_execution(name);
+                            && self.extensions.requires_sequential_tool_execution(&name);
                         if sequential && sequential_nested.is_some() && !request.holds_queue {
                             deferred_sequential.push_back(request);
                             continue;
@@ -3250,14 +3276,13 @@ impl Agent {
                         let index = next_nested_index;
                         next_nested_index += 1;
                         let preparation = self.prepare_parallel_nested(
-                            name,
+                            &name,
                             &parent_id,
                             &request,
                             is_extension,
                             is_builtin,
                             sink,
                         );
-                        let name = name.to_owned();
                         let (input, result_event) = match preparation {
                             Ok(PreparedToolCall::Ready {
                                 input,

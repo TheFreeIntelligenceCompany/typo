@@ -17,11 +17,11 @@ Today's agent harnesses are not built for that world:
 People often argue that harness speed doesn't matter because LLM latency dominates. **We believe that assumption is temporary.** As inference speeds approach ordinary API latency and models emit dense, rapid decision streams, harness overhead becomes the bottleneck — especially when spinning up ephemeral agents across embedded devices, cloud sandboxes, and high-density servers.
 
 **Typo is built for that future:**
-- **v1 (Now):** A complete, fast, low-memory Rust port of Pi 1.0.0 — portable across macOS, Linux, Windows, and ARM/embedded targets, with ~8 ms startup and ~7–14 MiB RSS.
+- **v1 (Now):** A complete, fast, low-memory Rust port of Pi 1.0.0 — portable across macOS, Linux, Windows, and ARM/embedded targets, with ~8 ms startup, ~7–14 MiB RSS, full-screen themed TUI (`obsidian` pure-black/off-white default + `ember`, `nord`, `paper`, `system`), interactive `/provider` & `/setup` wizards, and an **embeddable in-process Rust library SDK** (`typo::AgentBuilder`, `typo::AgentSession`, `typo::CustomTool`).
 - **Next on the Roadmap:**
   - **Native peer-to-peer harness messaging:** Transparent harness-to-harness communication across sandbox infrastructure and separate machines so swarms of Typo instances can coordinate large bodies of work directly.
-  - **Embeddable Rust library SDK:** Expose Typo's core agent loop, tools, and session engine directly from `lib.rs` (for in-process Rust embedding and future Node/Python/C bindings) alongside today's `--mode rpc` process embedding.
-  - **Lean sandbox builds & native Rust extensions:** Make the Node.js/JS compatibility layer optional and add a first-class, versioned native Rust extension ecosystem.
+  - **Cross-language native bindings:** Thin `napi-rs` (Node/Bun/TS), `PyO3` (Python), and C FFI bindings on top of Typo's Rust SDK alongside today's `--mode rpc` process embedding.
+  - **Lean sandbox builds & native Rust extensions:** Make the Node.js/JS compatibility layer optional and grow the first-class native Rust tool/extension ecosystem.
 
 ---
 
@@ -106,7 +106,10 @@ Measured on Apple Silicon macOS against the official standalone Pi 1.0.0 binary 
 # Full offline Rust unit + integration suite (~1,390 tests; requires Python 3 for PTY fixtures)
 cargo test --locked --no-fail-fast
 
-# Run all self-contained offline examples end-to-end
+# Run the offline in-process Rust SDK embedding example (native Rust tool, zero Node.js)
+cargo run --locked --example rust_embed
+
+# Run all self-contained offline CLI/RPC/MCP/extension examples end-to-end
 python3 examples/run_all.py
 
 # Opt-in live OpenRouter end-to-end test (requires network + OPENROUTER_API_KEY)

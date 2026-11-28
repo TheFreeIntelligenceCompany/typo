@@ -76,6 +76,7 @@ enum PreparedToolCall {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ParallelToolKind {
     Builtin,
+    Native,
     Extension,
     Mcp,
     CodeMode,
@@ -220,6 +221,7 @@ pub struct Agent {
     pub settings: AgentSettings,
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
+    native_tools: Vec<crate::sdk::CustomTool>,
     configured_tools: Vec<String>,
     definitions: Value,
     prepared_loadout: Value,
@@ -279,6 +281,9 @@ pub struct AgentSettings {
     pub tree_filter_mode: String,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
     pub theme: Option<String>,
+    /// Use Typo's full-screen pure-black `obsidian` canvas by default when no
+    /// theme is saved in settings.json and `--tui-mode` was not forced.
+    pub(crate) default_obsidian: bool,
     /// Transient theme shown while the settings theme selector previews a
     /// choice. Unlike `theme`, this is never written to settings.
     pub(crate) theme_preview: Option<String>,
@@ -377,6 +382,10 @@ impl AgentSettings {
                 .unwrap_or(false),
             theme_files: crate::export::theme_files(resources, args),
             theme: resources.initial_theme(args).map(str::to_owned),
+            default_obsidian: *resources.setting("tuiMode") != "regular"
+                && args.tui_mode.is_none()
+                && args.extension.is_empty()
+                && std::env::var_os("PI_CODING_AGENT_DIR").is_none(),
             theme_preview: None,
             http_timeouts: crate::provider::http_idle::Timeouts::load(
                 resources.effective_settings(),
@@ -1079,6 +1088,7 @@ impl Agent {
             rpc_selection: None,
             mcp,
             extensions,
+            native_tools: Vec::new(),
             configured_tools: selected,
             definitions,
             missing_extensions: Vec::new(),
@@ -1096,6 +1106,24 @@ impl Agent {
             prompt_resources: prompt_resources.into(),
         })
     }
+    pub(crate) fn register_native_tool(&mut self, tool: crate::sdk::CustomTool) -> Result<(), Error> {
+        let def = tool.definition();
+        self.native_tools.retain(|existing| existing.name != tool.name);
+        self.native_tools.push(tool);
+        let mut updated = Value::new_array();
+        for existing in self.definitions.members() {
+            if existing["function"]["name"] != def["function"]["name"] {
+                updated.push(existing.clone())?;
+            }
+        }
+        updated.push(def)?;
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+        self.estimate
+            .replace_system(prompt, &self.definitions, prompt, &updated);
+        self.definitions = updated;
+        Ok(())
+    }
+
     pub fn listens(&self, event: &str) -> bool {
         self.extensions.listens(event)
     }
@@ -2898,6 +2926,8 @@ impl Agent {
                 ParallelToolKind::Unavailable
             } else if name == "codemode" && self.mcp.codemode {
                 ParallelToolKind::CodeMode
+            } else if self.native_tools.iter().any(|t| t.name == name) {
+                ParallelToolKind::Native
             } else if self.extensions.registered.contains(name) {
                 if !self.extensions.contains(name) {
                     ParallelToolKind::Unavailable
@@ -2954,6 +2984,14 @@ impl Agent {
             } else {
                 match kind {
                     ParallelToolKind::Unavailable => Err(format!("Tool {name} not found").into()),
+                    ParallelToolKind::Native => self
+                        .native_tools
+                        .iter()
+                        .find(|t| t.name == *name)
+                        .ok_or_else(|| format!("Tool {name} not found").into())
+                        .and_then(|tool| {
+                            crate::tool_arguments::validate(name, args.clone(), &tool.parameters)
+                        }),
                     ParallelToolKind::Extension => {
                         self.extensions
                             .validate_tool(name, args.clone(), &sink.cancel)
@@ -3102,6 +3140,34 @@ impl Agent {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
                 };
+                if *kind == ParallelToolKind::Native {
+                    let tool = self.native_tools.iter().find(|t| t.name == *name).cloned();
+                    let args = args.clone();
+                    let cancel = sink.cancel.clone();
+                    let sender = sender.clone();
+                    scope.spawn(move || {
+                        if cancel.aborted() {
+                            let _ = sender.send(ParallelExtensionMessage::Done(
+                                index,
+                                Err("Operation aborted".into()),
+                                false,
+                            ));
+                            return;
+                        }
+                        let outcome = match tool {
+                            Some(tool) => (tool.handler)(args).map(|output| {
+                                object! {
+                                    isError: false,
+                                    content: [{"type": "text", text: output.as_str()}],
+                                    details: {}
+                                }
+                            }),
+                            None => Err("Native tool not found".into()),
+                        };
+                        let _ = sender.send(ParallelExtensionMessage::Done(index, outcome, true));
+                    });
+                    continue;
+                }
                 if *kind == ParallelToolKind::Search {
                     let ran = !sink.cancel.aborted();
                     let result = if ran {
@@ -4269,6 +4335,18 @@ impl Agent {
             .any(|tool| tool["function"]["name"] == name)
         {
             return Err(format!("Tool {name} not found").into());
+        }
+        if let Some(tool) = self.native_tools.iter().find(|t| t.name == name).cloned() {
+            let validated =
+                crate::tool_arguments::validate(name, arguments, &tool.parameters)?;
+            return match (tool.handler)(validated) {
+                Ok(output) => Ok(object! {
+                    isError: false,
+                    content: [{"type": "text", text: output.as_str()}],
+                    details: {}
+                }),
+                Err(message) => Err(message.into()),
+            };
         }
         if name == "codemode" && self.mcp.codemode {
             let mut call = call.clone();

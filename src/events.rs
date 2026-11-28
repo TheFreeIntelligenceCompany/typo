@@ -367,6 +367,7 @@ pub struct Events {
     pub(crate) print_preflight_collisions: usize,
     pub(crate) print_run: std::sync::Arc<PrintRun>,
     pub(crate) preflight_request: Option<Value>,
+    pub(crate) callback: Option<Arc<Mutex<Box<dyn FnMut(Value) + Send>>>>,
     pub queue: Option<crate::rpc::SharedQueue>,
     pub cancel: crate::provider::Cancellation,
 }
@@ -395,8 +396,19 @@ impl Events {
             print_preflight_collisions: 0,
             print_run: Default::default(),
             preflight_request: None,
+            callback: None,
             queue: Some(Default::default()),
             cancel: Default::default(),
+        }
+    }
+
+    pub fn with_callback<F>(callback: F) -> Self
+    where
+        F: FnMut(Value) + Send + 'static,
+    {
+        Self {
+            callback: Some(Arc::new(Mutex::new(Box::new(callback)))),
+            ..Self::new(false)
         }
     }
     pub fn mode(&self) -> &'static str {
@@ -537,6 +549,12 @@ impl Events {
         if v["type"] == "extension_shutdown" && self.channel.is_none() {
             self.shutdown_requested
                 .store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
+        if let Some(callback) = &self.callback {
+            if let Ok(mut guard) = callback.lock() {
+                guard(v);
+            }
             return Ok(());
         }
         if let Some(sender) = &self.channel {

@@ -1694,6 +1694,9 @@ impl Terminal {
             if self.mode == Mode::FullscreenEditor {
                 write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
             }
+            if parent.is_none() {
+                let _ = write!(self.output, "\x1b[0m");
+            }
             let _ = write!(self.output, "\x1b[?25h{end}");
             if parent.is_none() {
                 let (writes, kitty_active) = {

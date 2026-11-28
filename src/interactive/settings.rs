@@ -371,7 +371,13 @@ fn value(agent: &Agent, setting: &Setting) -> String {
             .extension_commands()
             .active_theme()
             .or_else(|| settings.theme.clone())
-            .unwrap_or_else(|| "system".into()),
+            .unwrap_or_else(|| {
+                if settings.fullscreen {
+                    "obsidian".into()
+                } else {
+                    "system".into()
+                }
+            }),
         _ => unreachable!(),
     }
 }
@@ -623,4 +629,23 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
         active: &active,
     };
     settings_menu(&mut rows, &mut handler)
+}
+
+fn theme_setting() -> &'static Setting {
+    SETTINGS
+        .iter()
+        .find(|setting| setting.id == "theme")
+        .expect("theme setting")
+}
+
+pub(super) fn theme_command(
+    agent: &mut Agent,
+    sink: &Events,
+    arg: &str,
+) -> Result<Option<String>, Error> {
+    theme::command(agent, sink, theme_setting(), arg)
+}
+
+pub(super) fn onboarding_theme(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
+    theme::onboarding_picker(agent, sink, theme_setting())
 }

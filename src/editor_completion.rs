@@ -10,9 +10,12 @@ use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
+    ("provider", "Add provider, API key, or custom model"),
+    ("setup", "Guided setup for provider, API key, and model"),
+    ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     (
         "model",
-        "<provider/model> — Select model (opens selector UI)",
+        "<provider/model|add> — Select or add a model",
     ),
     ("tree", "Navigate session tree (switch branches)"),
     ("thinking", "<level> — Set thinking level"),
@@ -23,7 +26,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("import", "Import and resume a session from a JSONL file"),
     ("share", "Share session as a secret GitHub gist"),
-    ("bug", "<description> — Report a bug to the Pi developers"),
+    ("bug", "<description> — Report a bug"),
     ("copy", "Copy last agent message to clipboard"),
     ("name", "Set session display name"),
     ("session", "Show session info and stats"),
@@ -44,7 +47,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "reload",
         "Reload keybindings, extensions, skills, prompts, themes, and context files",
     ),
-    ("quit", "Quit pi"),
+    ("quit", "Quit typo"),
 ];
 
 /// A completion source supplied by an embedding application. The editor owns
@@ -193,6 +196,15 @@ impl Catalog {
         };
         if let Some((name, prefix)) = command.split_once(' ') {
             let items = match name {
+                "theme" => ranked(
+                    crate::canvas::CURATED_THEMES
+                        .iter()
+                        .map(|&(id, _, desc)| (id, desc))
+                        .chain([("dark", "Classic dark palette"), ("light", "Classic light palette")]),
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
                 "thinking" => ranked(
                     &self.thinking,
                     prefix,
@@ -847,20 +859,41 @@ impl Menu {
             .skip(start)
             .take(count)
             .map(|(index, item)| {
-                let pointer = if index == self.selected { "→ " } else { "  " };
-                let text = format!(
-                    "{pointer}{}  {}",
-                    item["label"].as_str().unwrap_or(""),
-                    item["description"].as_str().unwrap_or("")
-                )
-                .replace(char::is_control, " ");
+                let selected = index == self.selected;
+                let pointer = if selected { "→ " } else { "  " };
+                let label = item["label"]
+                    .as_str()
+                    .unwrap_or("")
+                    .replace(char::is_control, " ");
+                let description = item["description"]
+                    .as_str()
+                    .unwrap_or("")
+                    .replace(char::is_control, " ");
+                let raw = if description.is_empty() {
+                    format!("{pointer}{label}")
+                } else {
+                    format!("{pointer}{label:<16}  {description}")
+                };
                 let mut cells = 0;
-                text.graphemes(true)
+                let clipped: String = raw
+                    .graphemes(true)
                     .take_while(|g| {
                         cells += UnicodeWidthStr::width(*g);
                         cells < width
                     })
-                    .collect()
+                    .collect();
+                if selected {
+                    crate::canvas::selected_row(&clipped)
+                } else if !description.is_empty() {
+                    let prefix = format!("{pointer}{label:<16}");
+                    if let Some(rest) = clipped.strip_prefix(&prefix) {
+                        format!("{prefix}{}", crate::canvas::dim(rest))
+                    } else {
+                        clipped
+                    }
+                } else {
+                    clipped
+                }
             })
             .collect()
     }

@@ -407,14 +407,18 @@ impl Layout {
         let local = self.cursor_row - first;
         let (padding, content_width, _) = metrics(width, padding_x);
         for line in above {
-            write!(out, "{}\r\n", crate::width::normalize_terminal_text(line))?;
+            write!(
+                out,
+                "{}\r\n",
+                crate::canvas::paint_line(&crate::width::normalize_terminal_text(line))
+            )?;
         }
         let top = if first > 0 {
             scroll_border('↑', first, width)
         } else {
             "─".repeat(width)
         };
-        let top = paint(border_color, &top);
+        let top = crate::canvas::paint_line(&paint(border_color, &top));
         write!(out, "{top}\r\n")?;
         for (i, row) in self.rows[first..first + count].iter().enumerate() {
             if i > 0 {
@@ -451,12 +455,12 @@ impl Layout {
             };
             let fill = " ".repeat(content_width.saturating_sub(line_width));
             let right = " ".repeat(padding.saturating_sub(usize::from(cursor_in_padding)));
-            write!(
-                out,
+            let line = format!(
                 "{}{}{fill}{right}",
                 " ".repeat(padding),
                 crate::width::normalize_terminal_text(&display)
-            )?;
+            );
+            write!(out, "{}", crate::canvas::paint_line(&line))?;
         }
         let below_rows = self.rows.len() - (first + count);
         let bottom = if below_rows > 0 {
@@ -464,31 +468,26 @@ impl Layout {
         } else {
             "─".repeat(width)
         };
-        let bottom = paint(border_color, &bottom);
+        let bottom = crate::canvas::paint_line(&paint(border_color, &bottom));
         write!(out, "\r\n{bottom}")?;
         for line in suggestions {
-            let text = line.graphemes(true).collect::<String>();
-            let mut clipped = String::new();
-            let mut cells = 0;
-            for grapheme in text.graphemes(true) {
-                let next = cells + crate::width::grapheme_width(grapheme);
-                if next > content_width {
-                    break;
-                }
-                clipped.push_str(grapheme);
-                cells = next;
-            }
+            let clipped = crate::footer::truncate(line, content_width, "");
+            let cells = crate::width::visible_width(&clipped);
             let fill = " ".repeat(content_width.saturating_sub(cells));
-            write!(
-                out,
-                "\r\n{}{}{fill}{}",
+            let rendered = format!(
+                "{}{}{fill}{}",
                 " ".repeat(padding),
                 crate::width::normalize_terminal_text(&clipped),
                 " ".repeat(padding)
-            )?;
+            );
+            write!(out, "\r\n{}", crate::canvas::paint_line(&rendered))?;
         }
         for line in below {
-            write!(out, "\r\n{}", crate::width::normalize_terminal_text(line))?;
+            write!(
+                out,
+                "\r\n{}",
+                crate::canvas::paint_line(&crate::width::normalize_terminal_text(line))
+            )?;
         }
         let col =
             padding + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);

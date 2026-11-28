@@ -503,13 +503,22 @@ impl Footer {
                 left.clone()
             }
         };
-        let stats_line = format!(
-            "{}{}",
-            theme.paint("dim", &left),
-            theme.paint("dim", &stats_line[left.len()..])
-        );
+        let right_styled = if self.model.is_some() {
+            theme.paint("accent", &stats_line[left.len()..])
+        } else {
+            theme.paint("warning", &stats_line[left.len()..])
+        };
+        let stats_line = format!("{}{}", theme.paint("dim", &left), right_styled);
 
-        let pwd = theme.paint("dim", &pwd);
+        let pwd = if let Some((path, rest)) = pwd.split_once(" (") {
+            format!(
+                "{}{}",
+                theme.paint("muted", path),
+                theme.paint("accent", &format!(" ({rest}"))
+            )
+        } else {
+            theme.paint("muted", &pwd)
+        };
         let pwd = truncate(&pwd, width, &theme.paint("dim", "..."));
         let mut lines = vec![pwd, stats_line];
         if let Some(status) = status {

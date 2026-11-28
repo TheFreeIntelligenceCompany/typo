@@ -98,11 +98,22 @@ fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<Str
     let mut value = String::new();
     loop {
         let visible = if secret {
-            "•".repeat(value.chars().count().min(term.width))
+            "•".repeat(value.chars().count().min(term.width.saturating_sub(2)))
         } else {
             value.clone()
         };
-        write!(term.output, "\x1b[H\x1b[2J{title}\r\n{visible}")?;
+        let mut screen = crate::canvas::clear_screen_seq();
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(title)));
+        screen.push_str("\r\n\r\n");
+        screen.push_str(&crate::canvas::paint_line(&format!(
+            "{} {visible}",
+            crate::canvas::accent("›")
+        )));
+        screen.push_str("\r\n\r\n");
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+            "Enter submit   Esc cancel",
+        )));
+        term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),

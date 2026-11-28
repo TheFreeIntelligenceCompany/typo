@@ -1,8 +1,51 @@
 # RPC & Embedding Guide
 
-Typo's `--mode rpc` and `--mode json` interfaces make it easy to embed the harness inside cloud sandboxes, IDE backends, CI pipelines, and multi-agent orchestrators.
+Typo supports **two** embedding models depending on your host language and latency/isolation needs:
 
-Because Typo is a single native Rust binary (~11 ms startup, ~13–14 MiB RSS in RPC mode), you can run many isolated instances concurrently with minimal host overhead.
+1. **In-Process Rust Library SDK (`use typo::...`)** — embed Typo directly inside any Rust application with zero subprocess overhead, typed streaming events (`StreamEvent`), and native in-process Rust tools (`CustomTool`).
+2. **Out-of-Process JSONL (`typo --mode rpc` & `--mode json`)** — drive Typo from any language (TypeScript/JavaScript, Python, Go, Rust) over stdin/stdout (~11 ms startup, ~13–14 MiB RSS).
+
+---
+
+## Mode 0: In-Process Rust Library SDK
+
+Add `typo` to your `Cargo.toml` and create an `AgentSession` via `AgentBuilder`:
+
+```rust
+use typo::{AgentBuilder, CustomTool, StreamEvent, object};
+
+let metric_tool = CustomTool::new(
+    "lookup_metric",
+    "Look up a live runtime telemetry metric in-process.",
+    object! {
+        "type": "object",
+        "properties": { "metric": { "type": "string" } },
+        "required": ["metric"]
+    },
+    |args| Ok(format!("{} = 4200 tok/s", args["metric"])),
+);
+
+let mut session = AgentBuilder::new()
+    .provider("openrouter")
+    .model("openai/gpt-4o-mini")
+    .in_memory()
+    .with_tool(metric_tool)
+    .build()?;
+
+let reply = session.prompt_with_events("Check throughput_tps.", |event| {
+    if let StreamEvent::TextDelta(chunk) = event {
+        print!("{chunk}");
+    }
+})?;
+```
+
+To target any OpenAI-compatible or Anthropic-compatible server (Ollama, vLLM, LM Studio, or an internal gateway) without writing config files, use `.custom_provider(id, base_url, api, api_key, model_id)`.
+
+Run the self-contained offline Rust SDK example:
+
+```sh
+cargo run --locked --example rust_embed
+```
 
 ---
 

@@ -125,9 +125,34 @@ impl Markdown {
             faint_dim: false,
         }
     }
+    pub(crate) fn is_styled(&self) -> bool {
+        self.styled
+    }
+
+    pub(crate) fn token_fg(&self, key: &str) -> String {
+        if !self.styled {
+            return String::new();
+        }
+        self.colors.get(key).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn token_bg(&self, key: &str) -> String {
+        if !self.styled {
+            return String::new();
+        }
+        self.colors
+            .get(key)
+            .map(|style| style.replacen("38;2;", "48;2;", 1))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn for_agent(agent: &Agent) -> Self {
         let selected = agent.settings.theme_preview.clone().or_else(|| agent.extension_commands().active_theme());
-        let setting = selected.as_deref().or(agent.settings.theme.as_deref());
+        let explicit = selected.as_deref().or(agent.settings.theme.as_deref());
+        let setting = crate::canvas::effective_theme_name(
+            explicit,
+            agent.settings.fullscreen && agent.settings.default_obsidian,
+        );
         let colorfgbg = env::var("COLORFGBG").ok();
         let palette = crate::export::terminal_theme_vars(
             setting,
@@ -142,10 +167,10 @@ impl Markdown {
         }
         theme.output_pad = agent.settings.output_pad;
         theme.transformer = agent.extension_commands().markdown_transformer();
-        theme.faint_dim = matches!(
-            crate::export::resolve_theme(setting, colorfgbg.as_deref()).0,
-            None | Some("system")
-        ) && !crate::terminal_palette::has_background();
+        let (resolved_name, _) = crate::export::resolve_theme(setting, colorfgbg.as_deref());
+        theme.faint_dim = matches!(resolved_name, None | Some("system"))
+            && !crate::terminal_palette::has_background();
+        crate::canvas::sync_from_markdown(resolved_name, agent.settings.fullscreen, &theme);
         theme
     }
     pub(crate) fn scrollbar_styles(&self) -> crate::editor_viewport::ScrollbarStyles {

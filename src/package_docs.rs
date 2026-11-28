@@ -93,11 +93,18 @@ pub(crate) fn docs_section_body_for(found: &PackageDocs) -> String {
 /// Provider login guidance from the same package as the system prompt.
 pub(crate) fn login_help() -> String {
     let found = lookup();
-    format!(
-        "Use /login to log into a provider via OAuth or API key. See:\n  {}\n  {}",
-        found.docs.join("providers.md").display(),
-        found.docs.join("models.md").display()
-    )
+    let providers = found.docs.join("providers.md");
+    let models = found.docs.join("models.md");
+    if providers.exists() && models.exists() {
+        format!(
+            "Use /login or /provider to log into a provider via OAuth or API key. See:\n  {}\n  {}",
+            providers.display(),
+            models.display()
+        )
+    } else {
+        "Use /login or /provider (or /setup) to add a provider, API key, or custom model."
+            .to_owned()
+    }
 }
 
 #[cfg(test)]

@@ -363,29 +363,65 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
     let mut selected = initial.unwrap_or(0);
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     loop {
-        let mut screen = if let Some(current) = current {
-            format!(
-                "\x1b[H\x1b[2JProject trust\r\n{}\r\nSaved decision: {}\r\nCurrent session: {}\r\n",
-                clipped(&cwd.to_string_lossy(), term.width),
-                clipped(&saved_text, term.width.saturating_sub(16)),
-                label(current)
-            )
-        } else {
-            format!(
-                "\x1b[H\x1b[2JTrust project folder?\r\n{}\r\n\r\nTrust allows typo to load project settings and execute project extensions.\r\n",
-                clipped(&cwd.to_string_lossy(), term.width)
-            )
+        let mut screen = crate::canvas::clear_screen_seq();
+        let push_row = |buf: &mut String, row: &str| {
+            buf.push_str(&crate::canvas::paint_line(row));
+            buf.push_str("\r\n");
         };
+        if let Some(current) = current {
+            push_row(&mut screen, &crate::canvas::bold_accent("Project trust"));
+            push_row(
+                &mut screen,
+                &crate::canvas::muted(&clipped(&cwd.to_string_lossy(), term.width)),
+            );
+            push_row(
+                &mut screen,
+                &crate::canvas::dim(&format!(
+                    "Saved decision: {}",
+                    clipped(&saved_text, term.width.saturating_sub(16))
+                )),
+            );
+            push_row(
+                &mut screen,
+                &crate::canvas::dim(&format!("Current session: {}", label(current))),
+            );
+        } else {
+            push_row(
+                &mut screen,
+                &crate::canvas::bold_accent("Trust project folder?"),
+            );
+            push_row(
+                &mut screen,
+                &crate::canvas::muted(&clipped(&cwd.to_string_lossy(), term.width)),
+            );
+            push_row(&mut screen, "");
+            push_row(
+                &mut screen,
+                &crate::canvas::muted(
+                    "Trust allows typo to load project settings and execute project extensions.",
+                ),
+            );
+        }
         for (i, (_, _, option)) in options.iter().enumerate() {
             let cursor = if i == selected { "→" } else { " " };
             let marker = if Some(i) == initial { "✓" } else { " " };
-            screen.push_str(&format!(
-                "{cursor} {marker} {}\r\n",
+            let row = format!(
+                "{cursor} {marker} {}",
                 clipped(option, term.width.saturating_sub(4))
-            ));
+            );
+            let styled = if i == selected {
+                crate::canvas::selected_row(&row)
+            } else {
+                row
+            };
+            push_row(&mut screen, &styled);
         }
-        screen.push_str(&term.selection_hint("save", true));
+        push_row(
+            &mut screen,
+            &crate::canvas::dim(&term.selection_hint("save", true)),
+        );
         term.output.write_all(screen.as_bytes())?;
+        term.output.flush()?;
         match term.key()? {
             Key::Up | Key::Text('k') => selected = selected.saturating_sub(1),
             Key::Down | Key::Text('j') => selected = (selected + 1).min(options.len() - 1),
@@ -520,27 +556,49 @@ pub fn settings_menu(
         let start = selected
             .saturating_sub(height / 2)
             .min(visible.len().saturating_sub(height));
-        write!(
-            term.output,
-            "\x1b[H\x1b[2JSettings\r\nSearch: {}\r\n",
-            clipped(&query, term.width.saturating_sub(8))
-        )?;
+        let mut screen = crate::canvas::clear_screen_seq();
+        let push_row = |buf: &mut String, row: &str| {
+            buf.push_str(&crate::canvas::paint_line(row));
+            buf.push_str("\r\n");
+        };
+        push_row(&mut screen, &crate::canvas::bold_accent("Settings"));
+        push_row(
+            &mut screen,
+            &format!(
+                "{}{}",
+                crate::canvas::muted("Search: "),
+                clipped(&query, term.width.saturating_sub(8))
+            ),
+        );
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
             let marker = if cursor == selected { ">" } else { " " };
-            writeln!(
-                term.output,
-                "{}\r",
-                clipped(
-                    &format!("{marker} {}    {}", row.label, row.current),
-                    term.width
-                )
-            )?;
+            let text = clipped(
+                &format!("{marker} {}    {}", row.label, row.current),
+                term.width,
+            );
+            let styled = if cursor == selected {
+                crate::canvas::selected_row(&text)
+            } else {
+                let prefix = format!("{marker} {}    ", row.label);
+                if let Some(val) = text.strip_prefix(&prefix) {
+                    format!("{prefix}{}", crate::canvas::accent(val))
+                } else {
+                    text
+                }
+            };
+            push_row(&mut screen, &styled);
         }
         let active = visible.get(selected).map(|(_, i)| *i);
         let description = active.map_or("No matching settings", |i| rows[i].description);
-        writeln!(term.output, "{}\r", clipped(description, term.width))?;
-        write!(term.output, "{}", term.selection_hint("change", true))?;
+        push_row(
+            &mut screen,
+            &crate::canvas::muted(&clipped(description, term.width)),
+        );
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+            &term.selection_hint("change", true),
+        )));
+        term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         let key = term.key()?;
         match key {
@@ -647,35 +705,56 @@ fn select_preference(
         cursor = cursor.min(rows.len().saturating_sub(1));
         let height = term.height.saturating_sub(4).max(1);
         let start = cursor.saturating_sub(height - 1);
-        let mut screen = format!(
-            "\x1b[H\x1b[2J{title}\r\nSearch: {}\r\n",
-            clipped(&query, term.width.saturating_sub(8))
+        let mut screen = crate::canvas::clear_screen_seq();
+        let push_row = |buf: &mut String, row: &str| {
+            buf.push_str(&crate::canvas::paint_line(row));
+            buf.push_str("\r\n");
+        };
+        push_row(&mut screen, &crate::canvas::bold_accent(title));
+        push_row(
+            &mut screen,
+            &format!(
+                "{}{}",
+                crate::canvas::muted("Search: "),
+                clipped(&query, term.width.saturating_sub(8))
+            ),
         );
         if has_scope {
-            screen.push_str(&format!(
-                "Scope: {}   {} switch\r\n",
-                if only_scoped { "scoped" } else { "all" },
-                term.scope_key_label()
-            ));
+            push_row(
+                &mut screen,
+                &crate::canvas::muted(&format!(
+                    "Scope: {}   {} switch",
+                    if only_scoped { "scoped" } else { "all" },
+                    term.scope_key_label()
+                )),
+            );
         }
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = clipped(&labels[i], term.width.saturating_sub(3));
-            screen.push_str(&format!(
-                "{} {label}\r\n",
-                if row == cursor { ">" } else { " " }
-            ));
+            let line = format!("{} {label}", if row == cursor { ">" } else { " " });
+            let styled = if row == cursor {
+                crate::canvas::selected_row(&line)
+            } else {
+                line
+            };
+            push_row(&mut screen, &styled);
         }
         if rows.is_empty() {
-            screen.push_str(if thinking {
-                "No matching levels\r\n"
+            let empty = if thinking {
+                "No matching levels"
             } else if mode == crate::terminal::Mode::Selector {
-                "No matching options\r\n"
+                "No matching options"
             } else {
-                "No matching models\r\n"
-            });
+                "No matching models"
+            };
+            push_row(&mut screen, &crate::canvas::muted(empty));
         }
-        screen.push_str(&clipped(&term.selection_hint("open", true), term.width));
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped(
+            &term.selection_hint("open", true),
+            term.width,
+        ))));
         term.output.write_all(screen.as_bytes())?;
+        term.output.flush()?;
         match term.key()? {
             Key::Scope if has_scope => {
                 only_scoped = !only_scoped;

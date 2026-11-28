@@ -11,7 +11,7 @@ work="$(mktemp -d)"
 metadata="$work/cargo.json"
 trap 'rm -rf "$work"' EXIT
 cd "$root"
-cargo test --locked --bin typo --no-run --message-format=json >"$metadata"
+cargo test --locked --lib --no-run --message-format=json >"$metadata"
 bin="$(python3 - "$metadata" <<'PY'
 import json,sys
 for line in open(sys.argv[1]):

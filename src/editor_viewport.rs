@@ -1303,13 +1303,20 @@ impl Viewport {
         };
         self.kitty_started = true;
 
+        let clear_screen = crate::canvas::clear_screen_seq();
         if kitty {
-            write!(out, "{clear}\x1b[H\x1b[2J{deletion}")?;
+            write!(out, "{clear}{clear_screen}{deletion}")?;
         } else {
-            write!(out, "\x1b[H\x1b[2J")?;
+            write!(out, "{clear_screen}")?;
         }
         for (index, text) in screen.into_iter().enumerate() {
-            write!(out, "\x1b[{};1H{}", index + 1, crate::width::normalize_terminal_text(&text))?;
+            let normalized = crate::width::normalize_terminal_text(&text);
+            let painted = if self.fullscreen {
+                crate::canvas::paint_line(&normalized)
+            } else {
+                normalized.into_owned()
+            };
+            write!(out, "\x1b[{};1H{painted}", index + 1)?;
         }
         if !self.follow && self.rows.len() > height {
             self.paint_indicator(width, height, out)?;

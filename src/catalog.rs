@@ -109,6 +109,12 @@ impl ProviderRegistrations {
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
+
+    pub(crate) fn register_provider(&self, id: &str, config: Value) {
+        self.entries.write().unwrap()[id] = config;
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
     pub fn config(&self, dir: &std::path::Path) -> Result<(Value, Value), Error> {
         let mut config = self.disk_config(dir);
         for (_, provider) in config["providers"].entries_mut() {

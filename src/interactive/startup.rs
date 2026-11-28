@@ -29,7 +29,7 @@ fn listed_section<'a>(
     if items.is_empty() {
         return None;
     }
-    let mut lines = vec![format!("[{title}]")];
+    let mut lines = vec![crate::canvas::muted(&format!("[{title}]"))];
     let mut groups = BTreeMap::new();
     let mut labels = Vec::new();
     for (name, info) in &items {
@@ -126,7 +126,7 @@ fn listed_section<'a>(
         }
     } else {
         labels.sort();
-        lines.push(format!("  {}", labels.join(", ")));
+        lines.push(crate::canvas::dim(&format!("  {}", labels.join(", "))));
     }
     Some(lines.join("\n"))
 }
@@ -233,8 +233,12 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
             rows.push((
                 false,
                 format!(
-                    "[Context]\n  {}",
-                    paths.join(if expanded { "\n  " } else { ", " })
+                    "{}\n{}",
+                    crate::canvas::muted("[Context]"),
+                    crate::canvas::dim(&format!(
+                        "  {}",
+                        paths.join(if expanded { "\n  " } else { ", " })
+                    ))
                 ),
             ));
         }

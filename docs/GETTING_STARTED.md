@@ -21,7 +21,28 @@ typo --version
 typo --help
 ```
 
-## 2. Configure a Model Provider
+## 2. First-Run Color Modes & Interactive Provider Setup
+
+On your first interactive fullscreen launch, Typo displays a live-preview **Color Mode Picker** (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
+
+- **Obsidian** *(default)* — Pure black canvas with off-white text & electric cyan accents
+- **Ember** — Deep espresso dark canvas with warm cream text & amber accents
+- **Nord** — Cool polar night slate with frost white text & glacier blue accents
+- **Paper** — Clean warm off-white daylight canvas with charcoal ink & cobalt accents
+- **System** — Inherit your terminal's native background and color palette
+
+Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme system`).
+
+### Adding a Provider, API Key, or Custom Model (`/provider` or `/setup`)
+
+Run **`/provider`** (or **`/setup`**) inside the TUI for a guided setup menu:
+
+1. **Add API key** — Pick a built-in provider (Anthropic, OpenAI, OpenRouter, Gemini, xAI, Mistral, Groq, DeepSeek, etc.), paste your key, and Typo auto-selects its default model.
+2. **Sign in with account / OAuth** — Browser/device OAuth login (same as `/login`).
+3. **Add custom provider** — 5-step wizard for Ollama, LM Studio, vLLM, or any OpenAI/Anthropic-compatible endpoint (writes `~/.typo/agent/models.json` and activates the model immediately).
+4. **Add a model to an existing provider** — Register any new model ID on an existing provider (also directly via `/model add`).
+
+## 3. Configure a Model Provider via CLI / Environment
 
 Typo supports API keys, OAuth subscriptions, and custom endpoints:
 

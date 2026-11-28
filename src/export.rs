@@ -362,6 +362,12 @@ pub(crate) fn theme_vars(
 ) -> Result<std::borrow::Cow<'static, str>, Error> {
     let (selected, light) = resolve_theme(theme, colorfgbg);
     Ok(match selected {
+        Some("obsidian") => {
+            std::borrow::Cow::Borrowed(include_str!("../assets/export/obsidian.css"))
+        }
+        Some("ember") => std::borrow::Cow::Borrowed(include_str!("../assets/export/ember.css")),
+        Some("nord") => std::borrow::Cow::Borrowed(include_str!("../assets/export/nord.css")),
+        Some("paper") => std::borrow::Cow::Borrowed(include_str!("../assets/export/paper.css")),
         Some("light") => std::borrow::Cow::Borrowed(include_str!("../assets/export/light.css")),
         None | Some("system") if crate::terminal_palette::has_background() => {
             let colors = crate::terminal_palette::colors();
@@ -417,7 +423,7 @@ pub(crate) fn terminal_theme_vars(
         .into());
     }
     match selected {
-        Some(name) if !matches!(name, "light" | "dark" | "system") => Ok(theme::load(
+        Some(name) if !crate::canvas::is_builtin_theme(name) => Ok(theme::load(
             files
                 .get(name)
                 .ok_or_else(|| format!("Theme not found: {name}"))?,

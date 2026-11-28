@@ -2048,7 +2048,8 @@ impl Editor {
                             after.clone(),
                             PasteUndo::Truncate(pastes.0.len()),
                         ));
-                        let submit = menu.submit_after_apply();
+                        let submit =
+                            menu.submit_after_apply() || before.trim_start().starts_with('/');
                         menu.apply(&self.commands, &mut before, &mut after)?;
                         menu.dismiss();
                         key = if submit && menu_action == Key::Enter && key == Key::Enter {

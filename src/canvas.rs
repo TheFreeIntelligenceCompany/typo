@@ -1,0 +1,317 @@
+//! Active terminal color theme and fullscreen canvas painting.
+//!
+//! Typo's curated color modes (`obsidian`, `ember`, `nord`, `paper`) paint a
+//! consistent full-screen background and foreground canvas (defaulting to
+//! `obsidian`: pure black `#000000` with crisp warm off-white `#eceae4` text)
+//! while preserving terminal-native rendering for `system`, `dark`, and `light`.
+
+use std::sync::{LazyLock, Mutex};
+
+#[derive(Clone, Debug)]
+pub(crate) struct CanvasTheme {
+    pub(crate) styled: bool,
+    pub(crate) bg: String,
+    pub(crate) fg: String,
+    pub(crate) accent: String,
+    pub(crate) border: String,
+    pub(crate) border_accent: String,
+    pub(crate) muted: String,
+    pub(crate) dim: String,
+    pub(crate) success: String,
+    pub(crate) warning: String,
+    pub(crate) error: String,
+    pub(crate) selected_bg: String,
+}
+
+impl Default for CanvasTheme {
+    fn default() -> Self {
+        Self {
+            styled: false,
+            bg: String::new(),
+            fg: String::new(),
+            accent: String::new(),
+            border: String::new(),
+            border_accent: String::new(),
+            muted: String::new(),
+            dim: String::new(),
+            success: String::new(),
+            warning: String::new(),
+            error: String::new(),
+            selected_bg: String::new(),
+        }
+    }
+}
+
+impl CanvasTheme {
+    pub(crate) fn has_canvas(&self) -> bool {
+        self.styled && !self.bg.is_empty()
+    }
+
+    pub(crate) fn base_seq(&self) -> String {
+        if !self.styled {
+            return String::new();
+        }
+        format!("{}{}", self.bg, self.fg)
+    }
+
+    pub(crate) fn reset_to_base(&self) -> String {
+        if !self.styled {
+            return String::new();
+        }
+        if self.bg.is_empty() && self.fg.is_empty() {
+            "\x1b[0m".to_owned()
+        } else {
+            format!("\x1b[0m{}{}", self.bg, self.fg)
+        }
+    }
+}
+
+static ACTIVE: LazyLock<Mutex<CanvasTheme>> = LazyLock::new(|| Mutex::new(CanvasTheme::default()));
+
+/// Curated Typo color modes shown in first-run onboarding and `/theme`.
+pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
+    (
+        "obsidian",
+        "Obsidian",
+        "Pure black canvas with crisp off-white text & cyan accents (default)",
+    ),
+    (
+        "ember",
+        "Ember",
+        "Deep espresso dark canvas with warm cream text & amber accents",
+    ),
+    (
+        "nord",
+        "Nord",
+        "Cool polar night slate with frost white text & glacier blue",
+    ),
+    (
+        "paper",
+        "Paper",
+        "Warm off-white daylight canvas with charcoal ink & cobalt blue",
+    ),
+    (
+        "system",
+        "System",
+        "Inherit your terminal's native background and color palette",
+    ),
+];
+
+/// Built-in canvas background/foreground RGB pairs for Typo's full-screen themes.
+pub(crate) fn builtin_canvas_rgb(name: &str) -> Option<([u8; 3], [u8; 3])> {
+    match name {
+        "obsidian" => Some(([0, 0, 0], [236, 234, 228])),
+        "ember" => Some(([11, 9, 8], [243, 236, 226])),
+        "nord" => Some(([20, 25, 35], [236, 239, 244])),
+        "paper" => Some(([248, 246, 241], [26, 28, 32])),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_builtin_theme(name: &str) -> bool {
+    matches!(
+        name,
+        "obsidian" | "ember" | "nord" | "paper" | "dark" | "light" | "system"
+    )
+}
+
+fn fg_rgb([r, g, b]: [u8; 3]) -> String {
+    format!("\x1b[38;2;{r};{g};{b}m")
+}
+
+fn bg_rgb([r, g, b]: [u8; 3]) -> String {
+    format!("\x1b[48;2;{r};{g};{b}m")
+}
+
+/// Resolve the effective theme name for interactive rendering.
+///
+/// Fullscreen interactive mode defaults to `"obsidian"` (pure black + off-white)
+/// when the user has not saved an explicit theme preference yet. Regular mode
+/// and non-interactive/extension queries keep `"system"` for Pi compatibility.
+pub(crate) fn effective_theme_name<'a>(
+    explicit: Option<&'a str>,
+    fullscreen: bool,
+) -> Option<&'a str> {
+    match explicit {
+        Some(name) => Some(name),
+        None if fullscreen => Some("obsidian"),
+        None => None,
+    }
+}
+
+pub(crate) fn sync_from_markdown(
+    resolved_name: Option<&str>,
+    fullscreen: bool,
+    md: &crate::interactive::markdown::Markdown,
+) {
+    let styled = md.is_styled();
+    let (bg, fg) = if styled && fullscreen {
+        resolved_name
+            .and_then(builtin_canvas_rgb)
+            .map(|(bg, fg)| (bg_rgb(bg), fg_rgb(fg)))
+            .unwrap_or_default()
+    } else {
+        (String::new(), String::new())
+    };
+    let theme = if styled {
+        CanvasTheme {
+            styled: true,
+            bg,
+            fg,
+            accent: md.token_fg("accent"),
+            border: md.token_fg("border"),
+            border_accent: md.token_fg("borderAccent"),
+            muted: md.token_fg("muted"),
+            dim: md.token_fg("dim"),
+            success: md.token_fg("success"),
+            warning: md.token_fg("warning"),
+            error: md.token_fg("error"),
+            selected_bg: md.token_bg("selectedBg"),
+        }
+    } else {
+        CanvasTheme::default()
+    };
+    if let Ok(mut guard) = ACTIVE.lock() {
+        *guard = theme;
+    }
+}
+
+pub(crate) fn current() -> CanvasTheme {
+    ACTIVE.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+pub(crate) fn border_accent(text: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    let color = if !theme.border_accent.is_empty() {
+        &theme.border_accent
+    } else {
+        &theme.accent
+    };
+    style_with(color, text)
+}
+
+#[allow(dead_code)]
+pub(crate) fn reset() {
+    if let Ok(mut guard) = ACTIVE.lock() {
+        *guard = CanvasTheme::default();
+    }
+}
+
+/// Clear screen while filling every cell with the active canvas background/foreground.
+pub(crate) fn clear_screen_seq() -> String {
+    let theme = current();
+    if theme.has_canvas() {
+        format!("{}\x1b[H\x1b[2J", theme.base_seq())
+    } else {
+        "\x1b[H\x1b[2J".to_owned()
+    }
+}
+
+/// Ensure a rendered line preserves the active full-screen canvas background
+/// across embedded SGR resets and clears the row with the canvas background
+/// *before* drawing content so the final terminal column is never erased under
+/// disabled autowrap (`DECAWM` off).
+pub(crate) fn paint_line(line: &str) -> String {
+    let theme = current();
+    if !theme.has_canvas() {
+        return line.to_owned();
+    }
+    let base = theme.base_seq();
+    let mut out = String::with_capacity(line.len() + base.len() * 3 + 12);
+    out.push_str("\x1b[0m");
+    out.push_str(&base);
+    out.push_str("\x1b[K");
+    let replaced = line
+        .replace("\x1b[0m", &format!("\x1b[0m{base}"))
+        .replace("\x1b[m", &format!("\x1b[0m{base}"))
+        .replace("\x1b[49m", &theme.bg)
+        .replace("\x1b[39m", &theme.fg);
+    out.push_str(&replaced);
+    out.push_str("\x1b[0m");
+    out.push_str(&base);
+    out
+}
+
+pub(crate) fn style_with(prefix: &str, text: &str) -> String {
+    let theme = current();
+    if !theme.styled || prefix.is_empty() {
+        return text.to_owned();
+    }
+    format!("{prefix}{text}{}", theme.reset_to_base())
+}
+
+pub(crate) fn accent(text: &str) -> String {
+    let theme = current();
+    style_with(&theme.accent, text)
+}
+
+pub(crate) fn bold_accent(text: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    format!("\x1b[1m{}{text}{}", theme.accent, theme.reset_to_base())
+}
+
+pub(crate) fn muted(text: &str) -> String {
+    let theme = current();
+    style_with(&theme.muted, text)
+}
+
+pub(crate) fn dim(text: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    if theme.dim.is_empty() {
+        format!("\x1b[2m{text}{}", theme.reset_to_base())
+    } else {
+        format!("{}{text}{}", theme.dim, theme.reset_to_base())
+    }
+}
+
+pub(crate) fn success(text: &str) -> String {
+    let theme = current();
+    style_with(&theme.success, text)
+}
+
+pub(crate) fn warning(text: &str) -> String {
+    let theme = current();
+    style_with(&theme.warning, text)
+}
+
+pub(crate) fn error(text: &str) -> String {
+    let theme = current();
+    style_with(&theme.error, text)
+}
+
+pub(crate) fn selected_row(text: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    format!(
+        "{}\x1b[1m{}{text}{}",
+        theme.selected_bg,
+        theme.accent,
+        theme.reset_to_base()
+    )
+}
+
+pub(crate) fn border_pair() -> Option<(String, String)> {
+    let theme = current();
+    if !theme.styled {
+        return None;
+    }
+    let start = if !theme.border.is_empty() {
+        theme.border.clone()
+    } else if !theme.dim.is_empty() {
+        theme.dim.clone()
+    } else {
+        return None;
+    };
+    Some((start, theme.reset_to_base()))
+}

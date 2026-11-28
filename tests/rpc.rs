@@ -5229,7 +5229,11 @@ fn rpc_with_no_model_can_select_one_after_local_configuration_changes() {
         error.starts_with("No API key found for the selected model.\n\nUse /login"),
         "{error}"
     );
-    assert!(error.contains("providers.md") && error.ends_with("models.md"));
+    assert!(
+        error.contains("/provider")
+            || (error.contains("providers.md") && error.ends_with("models.md")),
+        "{error}"
+    );
     assert!(c.cmd("get_messages")["data"]["messages"].is_empty());
     fs::write(c.dir.join("models.json"),r#"{"providers":{"local":{"baseUrl":"http://fixture.invalid","apiKey":"fixture","models":[{"id":"first"}]}}}"#).unwrap();
     c.send(object! {"type":"set_model",id:"switch",provider:"local",modelId:"first"});

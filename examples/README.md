@@ -22,6 +22,7 @@ python3 examples/run_all.py target/debug/typo
 
 | Example | What It Demonstrates |
 |---|---|
+| [rust_embed.rs](rust_embed.rs) | **In-process Rust SDK**: `AgentBuilder`, `AgentSession`, streaming `StreamEvent`s, and native Rust `CustomTool` (`cargo run --locked --example rust_embed`) |
 | [01_print_and_tools.py](01_print_and_tools.py) | Single-shot `-p` print mode with built-in `read` and `write` tool execution |
 | [02_json_streaming.py](02_json_streaming.py) | Consuming `--mode json` newline-delimited turn, delta, and tool lifecycle events |
 | [03_rpc_client.py](03_rpc_client.py) | Driving `typo --mode rpc` over duplex stdin/stdout JSONL (`get_state`, multi-turn `prompt`, `get_messages`, `compact`) |

@@ -8,6 +8,8 @@ mod changelog;
 mod llama;
 pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
+mod provider_setup;
+#[cfg(any(unix, windows))]
 mod scoped_models;
 #[cfg(any(unix, windows))]
 pub(crate) mod settings;
@@ -411,11 +413,21 @@ fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Resul
 
 fn select_model(
     agent: &mut Agent,
+    args: &Args,
     fullscreen: bool,
     arg: &str,
     sink: &Events,
 ) -> Result<(), Error> {
     use crate::model_scope::key;
+    let query = arg.trim();
+    #[cfg(any(unix, windows))]
+    if query.eq_ignore_ascii_case("add") {
+        let _ = provider_setup::add_model(agent, sink)?;
+        if fullscreen {
+            show_document(agent);
+        }
+        return Ok(());
+    }
     let mut models = crate::catalog::available(&agent.prompt_resources.providers)?;
     let available: std::collections::HashSet<_> = models.iter().map(key).collect();
     let extra = agent
@@ -427,9 +439,23 @@ fn select_model(
     models.extend(extra);
     let scope: std::collections::HashSet<_> = agent.scope.iter().map(|s| key(&s.model)).collect();
     if models.is_empty() {
+        #[cfg(any(unix, windows))]
+        if std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::io::IsTerminal::is_terminal(&std::io::stdout())
+        {
+            if provider_setup::run(agent, args, "", sink)? {
+                if fullscreen {
+                    show_document(agent);
+                }
+                return Ok(());
+            }
+            if fullscreen {
+                show_document(agent);
+            }
+            return Err("No models available. Run /setup or /provider to add an API key or custom provider.".into());
+        }
         return Err("No models available".into());
     }
-    let query = arg.trim();
     let candidates = models
         .iter()
         .filter(|m| scope.is_empty() || scope.contains(&key(m)));
@@ -746,6 +772,19 @@ fn command(
         #[cfg(any(unix, windows))]
         "/settings" if arg.trim().is_empty() => settings::show(agent, sink)?,
         #[cfg(any(unix, windows))]
+        "/theme" => {
+            if let Some(theme) = settings::theme_command(agent, sink, arg)? {
+                println!(
+                    "{}",
+                    crate::canvas::success(&format!("Theme: {theme}"))
+                );
+            }
+        }
+        #[cfg(any(unix, windows))]
+        "/provider" | "/setup" => {
+            let _ = provider_setup::run(agent, args, arg, sink)?;
+        }
+        #[cfg(any(unix, windows))]
         "/login" => {
             auth::login(agent, args, arg, sink)?;
             agent.update_footer_providers()?;
@@ -755,7 +794,7 @@ fn command(
             auth::logout(agent)?;
             agent.update_footer_providers()?;
         }
-        "/model" => select_model(agent, fullscreen, arg, sink)?,
+        "/model" => select_model(agent, args, fullscreen, arg, sink)?,
         "/copy" if arg.trim().is_empty() => {
             copy_message(agent)?;
         }
@@ -1112,15 +1151,99 @@ fn show_model_config_error() -> Result<(), Error> {
     Ok(())
 }
 
-fn builtin_header(agent: &Agent) -> String {
+fn card_row(inner: usize, content: &str) -> String {
+    let truncated = crate::footer::truncate(content, inner, "…");
+    let pad = inner.saturating_sub(crate::width::visible_width(&truncated));
     format!(
-        "typo {}   {}",
-        env!("CARGO_PKG_VERSION"),
-        agent.connection.as_ref().map_or_else(
-            || "No model selected".into(),
-            |c| printable(&format!("{}/{}", c.provider, c.model))
-        )
+        "{} {truncated}{} {}",
+        crate::canvas::border_accent("│"),
+        " ".repeat(pad),
+        crate::canvas::border_accent("│")
     )
+}
+
+fn builtin_header(agent: &Agent) -> String {
+    let md = markdown::Markdown::for_agent(agent);
+    let cols = terminal_width();
+    if cols < 52 {
+        return format!(
+            "{}   {}",
+            crate::canvas::bold_accent(&format!("typo {}", env!("CARGO_PKG_VERSION"))),
+            agent.connection.as_ref().map_or_else(
+                || crate::canvas::warning("No model selected"),
+                |c| crate::canvas::success(&printable(&format!("{}/{}", c.provider, c.model)))
+            )
+        );
+    }
+    let width = cols.clamp(52, 88);
+    let inner = width.saturating_sub(4);
+    let top = crate::canvas::border_accent(&format!("╭{}╮", "─".repeat(width - 2)));
+    let bottom = crate::canvas::border_accent(&format!("╰{}╯", "─".repeat(width - 2)));
+
+    let home = crate::path_input::home_dir();
+    let cwd = crate::footer::format_cwd(&agent.settings.shell.cwd, home.as_deref());
+    let theme_name = agent
+        .extension_commands()
+        .active_theme()
+        .or_else(|| agent.settings.theme.clone())
+        .unwrap_or_else(|| {
+            if agent.settings.fullscreen {
+                "obsidian".into()
+            } else {
+                "system".into()
+            }
+        });
+    let subtitle = if agent.connection.is_some() {
+        "Fast, lightweight Rust coding-agent harness."
+    } else {
+        "Run /provider or /login to get started."
+    };
+    let model_value = match agent.connection.as_ref() {
+        Some(c) => crate::canvas::success(&format!(
+            "● {}",
+            printable(&format!("{}/{}", c.provider, c.model))
+        )),
+        None => crate::canvas::warning("not set — run /provider or /login"),
+    };
+    let theme_value = format!(
+        "{}  {}",
+        crate::canvas::accent(&theme_name),
+        md.paint("dim", "(run /theme to change)")
+    );
+    let badge_top = crate::canvas::bold_accent("▀█▀ █▄█ █▀█ █▀█");
+    let badge_bot = crate::canvas::accent(" █   █  █▀▀ █▄█");
+    let welcome = format!(
+        "{}  {}",
+        crate::canvas::bold_accent("Welcome to Typo!"),
+        md.paint("dim", &format!("typo {}", env!("CARGO_PKG_VERSION")))
+    );
+    let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
+
+    let rows = [
+        top,
+        card_row(inner, &format!(" {badge_top}   {welcome}")),
+        card_row(inner, &format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
+        card_row(inner, ""),
+        card_row(inner, &format!(" {} {}", key("Directory:"), printable(&cwd))),
+        card_row(inner, &format!(" {} {model_value}", key("Model:"))),
+        card_row(inner, &format!(" {} {theme_value}", key("Theme:"))),
+        bottom,
+        format!(
+            " {} {}  {} {}  {} {}  {} {}  {} {}",
+            crate::canvas::accent("/provider"),
+            md.paint("dim", "setup"),
+            crate::canvas::accent("/model"),
+            md.paint("dim", "switch/add"),
+            crate::canvas::accent("/theme"),
+            md.paint("dim", "colors"),
+            crate::canvas::accent("@"),
+            md.paint("dim", "files"),
+            crate::canvas::accent("!"),
+            md.paint("dim", "shell"),
+        ),
+        String::new(),
+    ];
+    rows.join("\n")
 }
 
 #[cfg(any(unix, windows))]
@@ -1348,6 +1471,7 @@ pub fn run(
         theme_markdown.scrollbar_styles(),
     );
     editor.set_search_styles(theme_markdown.search_styles());
+    editor.set_border_color(crate::canvas::border_pair());
     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
     editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
     editor.set_wheel_scroll_lines(agent.settings.fullscreen_wheel_scroll_lines);
@@ -1397,6 +1521,40 @@ pub fn run(
     if agent.session.is_none() {
         agent.session = Some(Session::memory(args.session_id.as_deref())?);
     }
+    let mut sink = Events::terminal(
+        fullscreen,
+        agent.settings.hide_thinking,
+        agent.settings.show_cache_miss_notices,
+    );
+    #[cfg(any(unix, windows))]
+    if fullscreen
+        && agent.settings.theme.is_none()
+        && args.tui_mode.is_none()
+        && args.use_theme.is_none()
+        && args.session.is_none()
+        && args.session_dir.is_none()
+        && !args.continue_session
+        && !args.resume
+        && !args.no_session
+        && !args.offline
+        && args.extension.is_empty()
+        && args.model.is_none()
+        && args.provider.is_none()
+        && prompts.is_empty()
+        && std::env::var_os("PI_CODING_AGENT_DIR").is_none()
+        && std::env::var_os("TYPO_SKIP_ONBOARDING").is_none()
+    {
+        if let Err(error) = settings::onboarding_theme(&mut agent, &sink) {
+            eprintln!("{}", printable(&error.to_string()));
+        }
+        let refreshed = markdown::Markdown::for_agent(&agent);
+        editor.set_scrollbar(
+            agent.settings.fullscreen_scrollbar,
+            refreshed.scrollbar_styles(),
+        );
+        editor.set_search_styles(refreshed.search_styles());
+        editor.set_border_color(crate::canvas::border_pair());
+    }
     #[cfg(any(unix, windows))]
     populate_history(&mut editor, &agent);
     #[cfg(any(unix, windows))]
@@ -1411,11 +1569,6 @@ pub fn run(
     // editor accepts input. Without this, search silently depends on the
     // user's PATH even though Pi provisions its own copies.
     crate::tools_manager::ensure_interactive();
-    let mut sink = Events::terminal(
-        fullscreen,
-        agent.settings.hide_thinking,
-        agent.settings.show_cache_miss_notices,
-    );
     // SIGTERM/SIGHUP: upstream disposes the session (session_shutdown) before
     // restoring the terminal and exits 0. Keep the handle alive until the
     // editor has been dropped below; the cell tracks cancel replacement.
@@ -1478,6 +1631,7 @@ pub fn run(
                         markdown.scrollbar_styles(),
                     );
                     editor.set_search_styles(markdown.search_styles());
+                    editor.set_border_color(crate::canvas::border_pair());
                     editor.set_padding_x(agent.settings.editor_padding_x);
                     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
                     editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
@@ -1636,6 +1790,7 @@ pub fn run(
                                     agent.settings.fullscreen_scrollbar,
                                     markdown.scrollbar_styles(),
                                 );
+                                editor.set_border_color(crate::canvas::border_pair());
                                 editor.markdown = Some(markdown);
                                 editor.set_footer(crate::footer::Footer::from_agent(&agent));
                                 if fullscreen
@@ -1665,7 +1820,8 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::SelectModel => {
-                                if let Err(error) = select_model(&mut agent, fullscreen, "", &sink)
+                                if let Err(error) =
+                                    select_model(&mut agent, args, fullscreen, "", &sink)
                                 {
                                     eprintln!("{}", printable(&error.to_string()));
                                 }
@@ -1775,6 +1931,26 @@ pub fn run(
                                 }
                             } else if fullscreen {
                                 editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                            }
+                        }
+                        #[cfg(any(unix, windows))]
+                        {
+                            let cmd_name = line.trim().split_whitespace().next().unwrap_or("");
+                            if matches!(
+                                cmd_name,
+                                "/theme" | "/provider" | "/setup" | "/login" | "/logout" | "/model"
+                            ) {
+                                let md = markdown::Markdown::for_agent(&agent);
+                                editor.set_scrollbar(
+                                    agent.settings.fullscreen_scrollbar,
+                                    md.scrollbar_styles(),
+                                );
+                                editor.set_search_styles(md.search_styles());
+                                editor.set_border_color(crate::canvas::border_pair());
+                                editor.markdown = Some(md);
+                                if fullscreen {
+                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                }
                             }
                         }
                         #[cfg(any(unix, windows))]

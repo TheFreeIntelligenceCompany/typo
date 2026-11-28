@@ -213,6 +213,14 @@ same-file regression also passed 32 consecutive runs. The fork and nested-picker
 PTY tests now wait for the new token total in the idle editor before sending
 keys that assume the turn has completed.
 
+The full Rust run at 7f013b3 passed 1,108 tests on macOS arm64 and 1,109 on
+Linux arm64, with ten explicitly ignored on each. Linux has one additional
+PTY hangup regression. On production code 4484144, all 53 approved comparison
+suites passed together on macOS, covering 1,260 literal upstream cases, and
+the Win64 GNU/LLVM cross-build succeeded. The change from 4484144 to 7f013b3
+only updated documentation and the editor fixture. Native Windows execution
+and native Linux x86-64 verification remain open.
+
 ### Remaining compaction retry cancellation difference
 
 Send RPC `compact` to a local provider that returns one HTTP 503 and then

@@ -50,7 +50,8 @@
       "line": 135,
       "title": "returns empty array for empty session",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "fullName": "SessionManager append and tree traversal getPath returns empty array for empty session"
     },
     {
       "line": 140,
@@ -74,7 +75,8 @@
       "line": 177,
       "title": "returns empty array for empty session",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "fullName": "SessionManager append and tree traversal getTree returns empty array for empty session"
     },
     {
       "line": 182,
@@ -110,7 +112,8 @@
       "line": 301,
       "title": "throws for non-existent entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "fullName": "SessionManager append and tree traversal branch throws for non-existent entry"
     },
     {
       "line": 308,
@@ -128,7 +131,8 @@
       "line": 354,
       "title": "throws for non-existent entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "fullName": "SessionManager append and tree traversal branchWithSummary throws for non-existent entry"
     },
     {
       "line": 363,
@@ -164,7 +168,8 @@
       "line": 431,
       "title": "throws for non-existent entry",
       "status": "verified",
-      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)"
+      "evidence": "tests/reference/session-manager-sdk.py (official pi and rust pi; public @earendil-works/pi-coding-agent SessionManager)",
+      "fullName": "createBranchedSession throws for non-existent entry"
     },
     {
       "line": 438,

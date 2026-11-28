@@ -189,12 +189,17 @@ impl Drop for Registry {
     }
 }
 
+enum ConnectionFailure {
+    NeedsAuth,
+    Failed(String),
+}
+
 struct ServerStatus {
     order: usize,
     server: list::Server,
     exposure: String,
     disabled: bool,
-    failure: Option<String>,
+    failure: Option<ConnectionFailure>,
     oauth_url: Option<url::Url>,
 }
 
@@ -315,11 +320,7 @@ impl Registry {
                 let name = &entry.server.name;
                 let state = if entry.disabled {
                     "disabled"
-                } else if self
-                    .awaiting_sign_in
-                    .iter()
-                    .any(|pending| pending.server.name == *name)
-                {
+                } else if matches!(entry.failure, Some(ConnectionFailure::NeedsAuth)) {
                     "needs sign-in"
                 } else if self
                     .connections
@@ -533,6 +534,7 @@ impl Registry {
                 match store.and_then(|store| store.remove().map(|removed| (store, removed))) {
                     Ok((store, removed)) => {
                         self.withdraw_servers(&HashSet::from([name.clone()]), definitions);
+                        self.set_failure(&name, Some(ConnectionFailure::NeedsAuth));
                         self.awaiting_sign_in.push(PendingSignIn {
                             config_order: order,
                             server: config,
@@ -618,6 +620,12 @@ impl Registry {
         }
     }
 
+    fn set_failure(&mut self, name: &str, failure: Option<ConnectionFailure>) {
+        if let Some(status) = self.status_entries.iter_mut().find(|entry| entry.server.name == name) {
+            status.failure = failure;
+        }
+    }
+
     fn note_disconnected(&mut self, name: &str) {
         if let Some(index) = self
             .connections
@@ -657,13 +665,7 @@ impl Registry {
                 tokens,
             });
         }
-        if let Some(status) = self
-            .status_entries
-            .iter_mut()
-            .find(|entry| entry.server.name == name)
-        {
-            status.failure = Some(Self::sign_in_message(&server));
-        }
+        self.set_failure(name, Some(ConnectionFailure::NeedsAuth));
     }
 
     fn ensure_connection(&mut self, server: &str) -> Result<(), String> {
@@ -677,10 +679,10 @@ impl Registry {
             }
             self.note_disconnected(server);
         }
-        let awaited = self
-            .awaiting_sign_in
-            .iter()
-            .any(|pending| pending.server.name == server);
+        let awaited = self.status_entries.iter().any(|entry| {
+            entry.server.name == server
+                && matches!(entry.failure, Some(ConnectionFailure::NeedsAuth))
+        });
         if !awaited && !self.disconnected.contains_key(server) {
             return Err("Missing MCP connection".into());
         }
@@ -713,13 +715,6 @@ impl Registry {
                 self.disconnected.remove(server_name);
                 self.awaiting_sign_in
                     .retain(|pending| pending.server.name != server_name);
-                if let Some(status) = self
-                    .status_entries
-                    .iter_mut()
-                    .find(|entry| entry.server.name == server_name)
-                {
-                    status.failure = None;
-                }
                 self.insert_connection(Connection {
                     config_order: order,
                     server,
@@ -761,7 +756,7 @@ impl Registry {
                 ..
             } = entry;
             let name = &server.name;
-            let state = if self.awaiting_sign_in.iter().any(|p| p.server.name == *name) {
+            let state = if matches!(failure, Some(ConnectionFailure::NeedsAuth)) {
                 format!("needs sign-in, run /mcp login {name}")
             } else if let Some(connection) =
                 self.connections.iter().find(|c| c.server.name == *name)
@@ -777,7 +772,7 @@ impl Registry {
             };
             lines.push(format!("{name}: {state} ({exposure})"));
             if state == "failed"
-                && let Some(error) = failure
+                && let Some(ConnectionFailure::Failed(error)) = failure
             {
                 lines.extend(error.lines().map(|line| format!("    {line}")));
             }
@@ -838,16 +833,9 @@ impl Registry {
         }
         let mut auto = None;
         if builtin_enabled && replacement.is_none() {
-            auto = list::load(&resources.agent, "global", &mut servers, &mut errors);
-            if resources.trusted {
-                auto = list::load(
-                    &resources.cwd.join(".pi"),
-                    "project",
-                    &mut servers,
-                    &mut errors,
-                )
-                .or(auto);
-            }
+            auto = list::load_scopes(
+                &resources.agent, &resources.cwd, resources.trusted, &mut servers, &mut errors,
+            );
             let configured = servers
                 .iter()
                 .map(|s| s.name.replace('-', "_"))
@@ -1063,7 +1051,7 @@ impl Registry {
                     .iter_mut()
                     .find(|status| status.server.name == pending_server.name)
                 {
-                    status.failure = Some(message.clone());
+                    status.failure = Some(ConnectionFailure::Failed(message.clone()));
                 }
                 eprintln!("Warning: MCP: {message}");
             }
@@ -1114,9 +1102,9 @@ impl Registry {
                     .find(|status| status.server.name == server.name)
                 {
                     status.failure = Some(if needs_auth {
-                        Self::sign_in_message(&server)
+                        ConnectionFailure::NeedsAuth
                     } else {
-                        e.clone()
+                        ConnectionFailure::Failed(e.clone())
                     });
                 }
                 errors.push(format!("{}: {e}", server.name));
@@ -1280,6 +1268,7 @@ impl Registry {
     }
 
     fn insert_connection(&mut self, connection: Connection) {
+        self.set_failure(&connection.server.name, None);
         let index = self
             .connections
             .partition_point(|existing| existing.config_order < connection.config_order);
@@ -1719,6 +1708,7 @@ impl Registry {
                     Err(error) => {
                         eprintln!("Warning: MCP: {}: {error}", server.name);
                         if !error.is::<super::http::AuthRequired>() {
+                            self.set_failure(&server.name, Some(ConnectionFailure::Failed(error.to_string())));
                             continue;
                         }
                     }

@@ -125,16 +125,24 @@ fn block_content(block: &Value, server: &str, readable: bool) -> Result<Value, E
     }
 }
 
-pub(super) fn middle_bounds(text: &str, limit: usize) -> (usize, usize) {
+pub(super) fn truncate_middle(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
     let mut head = limit / 2;
     while !text.is_char_boundary(head) {
         head -= 1;
     }
-    let mut tail = text.len() - limit / 2;
+    let mut tail = text.len() - (limit - limit / 2);
     while !text.is_char_boundary(tail) {
         tail += 1;
     }
-    (head, tail)
+    format!(
+        "{}…{} chars truncated…{}",
+        &text[..head],
+        text[head..tail].chars().count(),
+        &text[tail..]
+    )
 }
 
 pub(super) fn convert(
@@ -164,7 +172,6 @@ pub(super) fn convert(
     let mut details = object! {server:server,tool:tool};
     const LIMIT: usize = 20 * 1024;
     if combined.len() > LIMIT {
-        let (head, tail) = middle_bounds(&combined, LIMIT);
         let location = match save(combined.as_bytes(), "txt") {
             Ok(path) => {
                 details["fullOutputPath"] = path.to_string_lossy().as_ref().into();
@@ -176,12 +183,10 @@ pub(super) fn convert(
             Err(e) => format!("[Could not save the full output: {e}]"),
         };
         let summary = format!(
-            "Warning: truncated output (original token count: {})\nTotal output lines: {}\n\n{}…{} chars truncated…{}\n\n{location}",
+            "Warning: truncated output (original token count: {})\nTotal output lines: {}\n\n{}\n\n{location}",
             combined.len().div_ceil(4),
             combined.lines().count(),
-            &combined[..head],
-            combined[head..tail].chars().count(),
-            &combined[tail..]
+            truncate_middle(&combined, LIMIT)
         );
         content.retain(|v| v["type"] == "image");
         content.insert(0, text(summary));

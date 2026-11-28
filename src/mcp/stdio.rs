@@ -17,7 +17,7 @@ pub(super) struct StdioTransport {
     closed: bool,
 }
 
-pub(super) fn expand_home(value: &str) -> String {
+fn expand_home(value: &str) -> String {
     let rest = value
         .strip_prefix("~/")
         .or_else(|| (cfg!(windows) && value.starts_with("~\\")).then(|| &value[2..]))

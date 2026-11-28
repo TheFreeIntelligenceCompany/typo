@@ -159,6 +159,21 @@ fn normalize_aliases(cfg: &mut Value) {
     }
 }
 
+pub(super) fn load_scopes(
+    agent: &Path,
+    cwd: &Path,
+    project_trusted: bool,
+    servers: &mut Vec<Server>,
+    errors: &mut Vec<String>,
+) -> Option<bool> {
+    let global = load(agent, "global", servers, errors);
+    if project_trusted {
+        load(&cwd.join(".pi"), "project", servers, errors).or(global)
+    } else {
+        global
+    }
+}
+
 pub(super) fn load(
     dir: &Path,
     scope: &'static str,
@@ -291,8 +306,6 @@ fn report(server: Server) -> Value {
             Ok(()) => report["state"] = "connected".into(),
             Err(e) if e.is::<super::http::AuthRequired>() => {
                 report["state"] = "needs-auth".into();
-                report["error"] =
-                    format!("MCP server \"{}\" requires sign-in.", report["name"]).into();
             }
             Err(e) => {
                 report["state"] = "failed".into();
@@ -326,12 +339,10 @@ fn configured() -> Result<Config, Error> {
         resources::saved_trust(&store, &cwd.canonicalize()?)?.is_some_and(|(_, trusted)| trusted);
     let mut servers = Vec::new();
     let mut errors = Vec::new();
-    load(&agent, "global", &mut servers, &mut errors);
+    load_scopes(&agent, &cwd, trusted, &mut servers, &mut errors);
     let project_file = project.join("mcp.json");
     let mut note = None;
-    if trusted {
-        load(&project, "project", &mut servers, &mut errors);
-    } else if project_file.exists() {
+    if !trusted && project_file.exists() {
         note = Some(format!(
             "{} is ignored because the project is not trusted. Start pi-port in the project to trust it.",
             project_file.display()

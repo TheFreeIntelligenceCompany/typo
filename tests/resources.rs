@@ -2378,6 +2378,7 @@ fn mcp_list_distinguishes_sign_in_challenges_and_invalid_provider_auth() {
     assert_eq!(out.status.code(), Some(1));
     let doc = json::parse(std::str::from_utf8(&out.stdout).unwrap()).unwrap();
     assert_eq!(doc["servers"][0]["state"], "needs-auth");
+    assert!(!doc["servers"][0].has_key("error"));
     assert_eq!(doc["servers"][1]["state"], "failed");
     assert!(
         doc["errors"][0]

@@ -63,16 +63,9 @@
     "rust": {
       "tests": 24,
       "passed": 24,
-      "failed": 0,
-      "seconds": 2.43
+      "failed": 0
     },
     "comparison": "tests/reference/compare-vitest-rust.py matches all 24 runtime titles and requires each verified Rust test to appear as passing.",
-    "timing": {
-      "oracle_seconds": 3.757,
-      "rust_suite_seconds": 2.43,
-      "candidate_comparison_seconds": 10.153,
-      "candidate_wall_seconds": 10.784
-    },
     "candidate": {
       "exit": 0,
       "literal_cases": 23,
@@ -156,7 +149,7 @@
       "title": "cuts multi-byte text only at character boundaries",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::multibyte_truncation_uses_character_boundaries",
-      "reason": "Asserts UTF-8 character boundaries, no replacement characters, preserved tail, and a positive removed-character count."
+      "reason": "Exercises the production Unicode truncation formatter with 1,001 bytes including 500 head bytes and 501 tail bytes, then checks the removal count from the returned marker."
     },
     {
       "line": 415,
@@ -184,7 +177,7 @@
       "title": "retries HTTP connections that fail with a transient error",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::transient_http_connections_retry_but_permanent_failures_do_not",
-      "reason": "Loopback HTML fixture fails the first initialize with 503 and permanently fails another with 400; asserts one retry succeeds and a permanent error does not retry."
+      "reason": "Loopback HTTP fixture fails the first initialize with 503 and permanently fails another with 400; asserts one retry succeeds and a permanent error does not retry."
     },
     {
       "line": 537,
@@ -198,14 +191,14 @@
       "title": "asks OAuth servers that keep rejecting requests for a new sign-in",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::oauth_rejection_asks_for_sign_in",
-      "reason": "Loopback 401 with resource_metadata produces the production connect error 'MCP server requires sign-in' and the exact /mcp sign-in message. The registry needs-auth surface is separately exercised by the cited integration test."
+      "reason": "Connects a session registry to a loopback OAuth challenge. Verifies the needs-sign-in status, absence of a bearer token, and exact message on retry."
     },
     {
       "line": 573,
       "title": "sends the provider token and asks for the provider login when the server rejects it",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::provider_auth_asks_for_the_provider_login",
-      "reason": "The mapped unit asserts the exact /login provider message. Provider-token delivery and refresh are exercised by the cited integration tests, which run the real provider credential path at the curl boundary."
+      "reason": "Uses isolated provider credentials and a real loopback 401 response. Checks that only one initial request delivered Bearer tok, the status requests sign-in, the server has no OAuth URL, and a retry returns the provider-specific login message."
     },
     {
       "line": 607,
@@ -250,7 +243,9 @@
       "fullName": "MCP connections expands ~ in the command, arguments, and cwd of stdio servers",
       "status": "verified",
       "evidence": "src/mcp/registry/extension_suite.rs::stdio_expands_home_in_command_arguments_and_cwd",
-      "reason": "The literal extractor sees 23 it(...) registrations; this row is registered with it.skipIf(process.platform === \"win32\"), so it is recorded as generated. The Rust test checks the production expand_home function and then spawns a real stdio peer with cwd \"~\" and asserts the peer's process cwd is the user's home."
+      "reason": "A POSIX child process uses an isolated HOME and a real stdio peer. Its executable, script argument and working directory all use tilde paths.",
+      "kind": "conditional-skip",
+      "condition": "it.skipIf(process.platform === \"win32\")"
     }
   ],
   "rust_test_count": 24

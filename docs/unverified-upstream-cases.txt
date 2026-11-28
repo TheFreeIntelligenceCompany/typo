@@ -3113,30 +3113,6 @@ packages/ai/test/stream.test.ts:1725 :: should handle tool calling
 packages/ai/test/stream.test.ts:1729 :: should handle streaming
 packages/ai/test/stream.test.ts:1733 :: should handle thinking mode
 packages/ai/test/stream.test.ts:1737 :: should handle multi-turn with thinking and tools
-packages/ai/test/supports-xhigh.test.ts:5 :: includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API
-packages/ai/test/supports-xhigh.test.ts:12 :: includes xhigh and max for Anthropic Opus 4.8 on anthropic-messages API
-packages/ai/test/supports-xhigh.test.ts:19 :: includes xhigh and max for Anthropic Opus 5 on anthropic-messages API
-packages/ai/test/supports-xhigh.test.ts:26 :: includes Claude Opus 5.5 with its always-on effort levels and official pricing
-packages/ai/test/supports-xhigh.test.ts:42 :: includes Claude Sonnet 5.5 with managed effort levels and official pricing
-packages/ai/test/supports-xhigh.test.ts:59 :: includes max but not xhigh for Anthropic Sonnet 4.6 on anthropic-messages API
-packages/ai/test/supports-xhigh.test.ts:66 :: includes xhigh and max for Anthropic Sonnet 5 on anthropic-messages API
-packages/ai/test/supports-xhigh.test.ts:73 :: includes xhigh and max but not off for Anthropic Claude Fable 5 on anthropic-messages API
-packages/ai/test/supports-xhigh.test.ts:81 :: does not include xhigh or max for Claude Sonnet 4.5
-packages/ai/test/supports-xhigh.test.ts:113 :: does not support off for GPT-6.1 Sol
-packages/ai/test/supports-xhigh.test.ts:160 :: includes only medium/high/xhigh for OpenAI GPT-5.5 Pro
-packages/ai/test/supports-xhigh.test.ts:166 :: includes only medium/high/xhigh for OpenRouter GPT-5.5 Pro
-packages/ai/test/supports-xhigh.test.ts:172 :: includes low/high/max plus off for DeepSeek V4.1 Flash on the DeepSeek provider
-packages/ai/test/supports-xhigh.test.ts:178 :: includes low/high/max plus off for DeepSeek V4 Flash on opencode-go
-packages/ai/test/supports-xhigh.test.ts:184 :: preserves low/high/max metadata for DeepSeek V4.1 Flash on OpenRouter
-packages/ai/test/supports-xhigh.test.ts:190 :: preserves low/high/max metadata for DeepSeek V4.1 Flash on opencode-go
-packages/ai/test/supports-xhigh.test.ts:196 :: excludes thinking off for Moonshot Kimi K2.7 Code models
-packages/ai/test/supports-xhigh.test.ts:211 :: includes only low, high, max for Kimi Coding K3
-packages/ai/test/supports-xhigh.test.ts:217 :: includes only high for OpenCode Grok Build
-packages/ai/test/supports-xhigh.test.ts:223 :: includes only high/xhigh plus off for DeepSeek V4 Flash on OpenRouter
-packages/ai/test/supports-xhigh.test.ts:229 :: includes max but not xhigh for OpenRouter Opus 4.6 (openai-completions API)
-packages/ai/test/supports-xhigh.test.ts:236 :: includes xhigh and max for Bedrock Claude Opus 5
-packages/ai/test/supports-xhigh.test.ts:243 :: includes xhigh but not off or max for xAI Grok 4.6
-packages/ai/test/supports-xhigh.test.ts:249 :: includes xhigh and max but not off for Bedrock Claude Fable 5
 packages/ai/test/system-message-replay.test.ts:44 :: replays content, sections, and tools into one leading message
 packages/ai/test/system-message-replay.test.ts:56 :: collapse keeps only non-system messages after the replayed head
 packages/ai/test/system-message-replay.test.ts:62 :: replay of a transcript without system messages is empty

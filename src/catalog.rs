@@ -3,6 +3,8 @@ mod auth_result;
 mod availability;
 mod remote_cache;
 mod remote_http;
+#[cfg(test)]
+mod upstream_suite_tests;
 use crate::{Error, resources};
 pub(crate) use auth_result::provider_auth_result;
 pub(crate) use availability::available_of_type;

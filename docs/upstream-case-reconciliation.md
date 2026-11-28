@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1090 normalized keys
+- Rust tests indexed: 1091 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -4444,7 +4444,35 @@ Cases in `packages/ai/test/stream.test.ts`:
 - L1733 `should handle thinking mode` → **UNVERIFIED** —
 - L1737 `should handle multi-turn with thinking and tools` → **UNVERIFIED** —
 
-| `supports-xhigh.test.ts` | 24 | PARTIAL | 0/0/0/0/24 |
+| `supports-xhigh.test.ts` | 24 | DIFF | 24/0/0/0/0 |
+
+Cases in `packages/ai/test/supports-xhigh.test.ts`:
+
+- L5 `includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L12 `includes xhigh and max for Anthropic Opus 4.8 on anthropic-messages API` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L19 `includes xhigh and max for Anthropic Opus 5 on anthropic-messages API` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L26 `includes Claude Opus 5.5 with its always-on effort levels and official pricing` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L42 `includes Claude Sonnet 5.5 with managed effort levels and official pricing` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L59 `includes max but not xhigh for Anthropic Sonnet 4.6 on anthropic-messages API` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L66 `includes xhigh and max for Anthropic Sonnet 5 on anthropic-messages API` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L73 `includes xhigh and max but not off for Anthropic Claude Fable 5 on anthropic-messages API` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L81 `does not include xhigh or max for Claude Sonnet 4.5` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L113 `does not support off for GPT-6.1 Sol` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L160 `includes only medium/high/xhigh for OpenAI GPT-5.5 Pro` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L166 `includes only medium/high/xhigh for OpenRouter GPT-5.5 Pro` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L172 `includes low/high/max plus off for DeepSeek V4.1 Flash on the DeepSeek provider` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L178 `includes low/high/max plus off for DeepSeek V4 Flash on opencode-go` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L184 `preserves low/high/max metadata for DeepSeek V4.1 Flash on OpenRouter` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L190 `preserves low/high/max metadata for DeepSeek V4.1 Flash on opencode-go` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L196 `excludes thinking off for Moonshot Kimi K2.7 Code models` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L211 `includes only low, high, max for Kimi Coding K3` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L217 `includes only high for OpenCode Grok Build` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L223 `includes only high/xhigh plus off for DeepSeek V4 Flash on OpenRouter` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L229 `includes max but not xhigh for OpenRouter Opus 4.6 (openai-completions API)` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L236 `includes xhigh and max for Bedrock Claude Opus 5` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L243 `includes xhigh but not off or max for xAI Grok 4.6` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+- L249 `includes xhigh and max but not off for Bedrock Claude Fable 5` → **REVIEWED** src/catalog/upstream_suite_tests.rs::upstream_suite_adapter
+
 | `system-message-replay.test.ts` | 9 | PARTIAL | 0/0/0/0/9 |
 
 Cases in `packages/ai/test/system-message-replay.test.ts`:
@@ -5312,10 +5340,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1118
+- REVIEWED: 1142
 - RUST: 1
 - DIFF: 271
 - TS-ONLY: 37
-- UNVERIFIED: 3617
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3926 entries)
+- UNVERIFIED: 3593
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3902 entries)
 

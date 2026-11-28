@@ -1,0 +1,356 @@
+{
+  "suite": "packages/ai/test/supports-xhigh.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "{python} tests/reference/vitest-json-suite.py --upstream {upstream} --suite {suite} --module ../src/compat.ts --exports getModel,getSupportedThinkingLevels --rust-tests {rust_tests} --test catalog::upstream_suite_tests::upstream_suite_adapter --rust {rust}",
+  "seconds": 6.789,
+  "registered_cases": 42,
+  "skipped_cases": 0,
+  "adapter_calls": 102,
+  "phase_seconds": {
+    "native": {
+      "pi": 2.533,
+      "rust_adapter": 0.652,
+      "rust": 0.706
+    },
+    "extension": {
+      "pi": 1.999,
+      "rust_adapter": 0.271,
+      "rust": 0.575
+    }
+  },
+  "cases": [
+    {
+      "line": 5,
+      "title": "includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 12,
+      "title": "includes xhigh and max for Anthropic Opus 4.8 on anthropic-messages API",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 19,
+      "title": "includes xhigh and max for Anthropic Opus 5 on anthropic-messages API",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 26,
+      "title": "includes Claude Opus 5.5 with its always-on effort levels and official pricing",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 42,
+      "title": "includes Claude Sonnet 5.5 with managed effort levels and official pricing",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 59,
+      "title": "includes max but not xhigh for Anthropic Sonnet 4.6 on anthropic-messages API",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 66,
+      "title": "includes xhigh and max for Anthropic Sonnet 5 on anthropic-messages API",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 73,
+      "title": "includes xhigh and max but not off for Anthropic Claude Fable 5 on anthropic-messages API",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 81,
+      "title": "does not include xhigh or max for Claude Sonnet 4.5",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 113,
+      "title": "does not support off for GPT-6.1 Sol",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 160,
+      "title": "includes only medium/high/xhigh for OpenAI GPT-5.5 Pro",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 166,
+      "title": "includes only medium/high/xhigh for OpenRouter GPT-5.5 Pro",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 172,
+      "title": "includes low/high/max plus off for DeepSeek V4.1 Flash on the DeepSeek provider",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 178,
+      "title": "includes low/high/max plus off for DeepSeek V4 Flash on opencode-go",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 184,
+      "title": "preserves low/high/max metadata for DeepSeek V4.1 Flash on OpenRouter",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 190,
+      "title": "preserves low/high/max metadata for DeepSeek V4.1 Flash on opencode-go",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 196,
+      "title": "excludes thinking off for Moonshot Kimi K2.7 Code models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 211,
+      "title": "includes only low, high, max for Kimi Coding K3",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 217,
+      "title": "includes only high for OpenCode Grok Build",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 223,
+      "title": "includes only high/xhigh plus off for DeepSeek V4 Flash on OpenRouter",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 229,
+      "title": "includes max but not xhigh for OpenRouter Opus 4.6 (openai-completions API)",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 236,
+      "title": "includes xhigh and max for Bedrock Claude Opus 5",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 243,
+      "title": "includes xhigh but not off or max for xAI Grok 4.6",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 249,
+      "title": "includes xhigh and max but not off for Bedrock Claude Fable 5",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-5.5 models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-5.5 models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-5.6-sol models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-5.6-sol models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-5.6-terra models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-5.6-terra models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-5.6-luna models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-5.6-luna models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-6-astra models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-6-astra models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-6-sol models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-6-sol models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-6-luna models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-6-luna models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 88,
+      "title": "includes xhigh for openai-codex gpt-6.1-sol models",
+      "fullName": "getSupportedThinkingLevels includes xhigh for openai-codex gpt-6.1-sol models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 103,
+      "title": "includes xhigh and max for OpenAI gpt-5.6-sol models",
+      "fullName": "getSupportedThinkingLevels includes xhigh and max for OpenAI gpt-5.6-sol models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 103,
+      "title": "includes xhigh and max for OpenAI gpt-5.6-terra models",
+      "fullName": "getSupportedThinkingLevels includes xhigh and max for OpenAI gpt-5.6-terra models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 103,
+      "title": "includes xhigh and max for OpenAI gpt-5.6-luna models",
+      "fullName": "getSupportedThinkingLevels includes xhigh and max for OpenAI gpt-5.6-luna models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 103,
+      "title": "includes xhigh and max for OpenAI gpt-6-sol models",
+      "fullName": "getSupportedThinkingLevels includes xhigh and max for OpenAI gpt-6-sol models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 103,
+      "title": "includes xhigh and max for OpenAI gpt-6-luna models",
+      "fullName": "getSupportedThinkingLevels includes xhigh and max for OpenAI gpt-6-luna models",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 127,
+      "title": "includes official metadata for OpenAI and Codex gpt-6-sol",
+      "fullName": "getSupportedThinkingLevels includes official metadata for OpenAI and Codex gpt-6-sol",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 127,
+      "title": "includes official metadata for OpenAI and Codex gpt-6-luna",
+      "fullName": "getSupportedThinkingLevels includes official metadata for OpenAI and Codex gpt-6-luna",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 127,
+      "title": "includes official metadata for OpenAI and Codex gpt-6.1-sol",
+      "fullName": "getSupportedThinkingLevels includes official metadata for OpenAI and Codex gpt-6.1-sol",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 205,
+      "title": "uses the verified effort options for moonshotai Kimi K3",
+      "fullName": "getSupportedThinkingLevels uses the verified effort options for moonshotai Kimi K3",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    },
+    {
+      "line": 205,
+      "title": "uses the verified effort options for moonshotai-cn Kimi K3",
+      "fullName": "getSupportedThinkingLevels uses the verified effort options for moonshotai-cn Kimi K3",
+      "status": "verified",
+      "evidence": "src/catalog/upstream_suite_tests.rs::upstream_suite_adapter",
+      "reason": "The pinned Vitest assertions replay against native catalog and thinking functions and a loaded extension calling the shipped compatibility SDK."
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/vitest-json-suite.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--module",
+    "../src/compat.ts",
+    "--exports",
+    "getModel,getSupportedThinkingLevels",
+    "--rust-tests",
+    "{rust_tests}",
+    "--test",
+    "catalog::upstream_suite_tests::upstream_suite_adapter",
+    "--rust",
+    "{rust}"
+  ],
+  "adapter_inputs": 82
+}

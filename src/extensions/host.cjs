@@ -893,10 +893,11 @@ export default exports_value;
         export async function completeSimple(model, context, options) {
             return streamSimple(model, context, options).result();
         }
-        const modelCatalog = globalThis[Symbol.for("pi-port.model-catalog")];
-        export const getModel = (provider,id) => modelCatalog?.model("chat",provider,id);
-        export const getModels = provider => modelCatalog?.models("chat",provider) ?? [];
-        export const getProviders = () => modelCatalog?.providers() ?? [];
+        export {
+            getBuiltinModel as getModel,
+            getBuiltinModels as getModels,
+            getBuiltinProviders as getProviders,
+        } from "@earendil-works/pi-ai/providers/all";
     `;
     const providersAll = `
         // The pinned built-in package catalog, independent of the runtime model
@@ -2121,11 +2122,6 @@ async function initialize(request) {
         globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
         globalThis[Symbol.for("pi-port.registry-operation")] = (name, model, context, options) =>
             registryOperation(name, model, context, options, undefined, true);
-        globalThis[Symbol.for("pi-port.model-catalog")]={
-            model:(type,provider,id) => registryGroup(type,provider)?.get(id),
-            models:(type,provider) => [...(registryGroup(type,provider)?.values() ?? [])],
-            providers:() => Object.entries(registryProviders).filter(([,provider]) => provider.builtin).map(([id]) => id).sort()
-        };
         installModuleHooks(request, transcriptUrl);
         customUi=await import("data:text/javascript;base64,"+Buffer.from(request.customUi).toString("base64"));
         componentTools=await import("data:text/javascript;base64,"+Buffer.from(request.renderComponents).toString("base64"));

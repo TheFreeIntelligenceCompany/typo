@@ -48,7 +48,7 @@ const good = { name: "x", count: 1 };
 const bad = { name: "x", count: 1.5 };
 
 export default function (pi) {
-  pi.registerCommand("surface-check", { description: "Package/SDK surface fixture", handler: async () => {
+  pi.registerCommand("surface-check", { description: "Package/SDK surface fixture", handler: async (_args, ctx) => {
     const log = process.env.PI_FIXTURE_LOG;
     const record = (key, data) => fs.appendFileSync(log, JSON.stringify({ key, data }) + "\n");
     const validator = compile.Compile(schema);
@@ -85,6 +85,15 @@ export default function (pi) {
       compatGetModel: compat.getModel("anthropic", "claude-haiku-4-5")?.name,
       compatGetModels: compat.getModels("anthropic").some(m => m.id === "claude-haiku-4-5"),
       compatGetProviders: compat.getProviders().includes("anthropic"),
+    });
+
+    record("compatCatalog", {
+      aliases: [compat.getModel === providersAll.getBuiltinModel,
+                compat.getModels === providersAll.getBuiltinModels,
+                compat.getProviders === providersAll.getBuiltinProviders],
+      staticNames: ["gpt-4.1", "fixture-only"].map(id => compat.getModel("openai", id)?.name ?? null),
+      configuredNames: ["gpt-4.1", "fixture-only"].map(id => ctx.modelRegistry.find("openai", id)?.name ?? null),
+      listsCustom: compat.getModels("openai").some(model => model.id === "fixture-only"),
     });
 
     const builtin1 = providersAll.builtinProviders();
@@ -324,6 +333,9 @@ def scenario(binary):
     root = Path(tempfile.mkdtemp(prefix="sdk-surface-")).resolve()
     try:
         (root / "agent").mkdir(); (root / "work").mkdir()
+        configured = {"api": "openai-completions", "apiKey": "fixture", "baseUrl": "http://127.0.0.1:1",
+                      "models": [{"id": id, "name": "Fixture override"} for id in ("gpt-4.1", "fixture-only")]}
+        (root / "agent" / "models.json").write_text(json.dumps({"providers": {"openai": configured}}))
         (root / "surface.ts").write_text(EXT)
         out = {}
         code, stdout, stderr = run(binary, root, ["--mode", "rpc", "--offline", "--no-session", "-e", str(root / "surface.ts")],
@@ -360,6 +372,10 @@ def main():
             "independentReads": [["legacy"], True, ["legacy"], []],
             "replacement": 0, "deleted": True, "remaining": 0, "freshCatalog": True,
         }
+        catalog = {"aliases": [True, True, True], "staticNames": ["GPT-4.1", None],
+                   "configuredNames": ["Fixture override", "Fixture override"], "listsCustom": False}
+        if results[label]["records"].get("compatCatalog") != catalog:
+            FAIL.append(f"{label} compatCatalog")
         if results[label]["records"].get("mutableCatalog") != expected:
             FAIL.append(f"{label} mutableCatalog")
         print(f"--- {label} ---")

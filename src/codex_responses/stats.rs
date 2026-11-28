@@ -66,11 +66,10 @@ fn registry() -> &'static Mutex<HashMap<String, Session>> {
     STATS.get_or_init(Mutex::default)
 }
 
-fn with_session(session: &str, update: impl FnOnce(&mut Session)) -> Value {
+fn with_session(session: &str, update: impl FnOnce(&mut Session)) {
     let mut stats = registry().lock().unwrap();
     let entry = stats.entry(session.to_owned()).or_default();
     update(entry);
-    entry.snapshot()
 }
 
 /// Record one WebSocket request after its frame has been prepared, mirroring
@@ -80,7 +79,7 @@ pub(crate) fn record_request(
     reused: bool,
     cached_context: bool,
     frame: &Value,
-) -> Value {
+) {
     let previous = frame["previous_response_id"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -114,7 +113,7 @@ pub(crate) fn record_request(
 
 /// A WebSocket transport failure permanently switches the session to SSE and
 /// records the message the debug accessor reports.
-pub(crate) fn record_failure(session: &str, error: &str) -> Value {
+pub(crate) fn record_failure(session: &str, error: &str) {
     with_session(session, |stats| {
         stats.websocket_failures += 1;
         stats.last_websocket_error = Some(error.to_owned());
@@ -124,7 +123,7 @@ pub(crate) fn record_failure(session: &str, error: &str) -> Value {
 
 /// Count one attempt that was routed to SSE because the session previously
 /// failed. Upstream also calls this for every suppressed WebSocket attempt.
-pub(crate) fn record_sse_fallback(session: &str) -> Value {
+pub(crate) fn record_sse_fallback(session: &str) {
     with_session(session, |stats| {
         stats.sse_fallbacks += 1;
         stats.websocket_fallback_active = Some(true);
@@ -152,27 +151,22 @@ pub(crate) fn reset(session: Option<&str>) {
 mod tests {
     use super::*;
 
-    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(Mutex::default).lock().unwrap()
-    }
-
     fn frame(body: &str) -> Value {
         json::parse(body).unwrap()
     }
 
     #[test]
     fn records_the_upstream_request_lifecycle_including_delta_clearing() {
-        let _guard = test_lock();
         let session = "stats-lifecycle";
         reset(Some(session));
 
-        let cold = record_request(
+        record_request(
             session,
             false,
             false,
             &frame(r#"{"input":[{"role":"user"}],"store":true}"#),
         );
+        let cold = snapshot(session).unwrap();
         assert_eq!(cold["requests"], 1);
         assert_eq!(cold["connectionsCreated"], 1);
         assert_eq!(cold["connectionsReused"], 0);
@@ -184,12 +178,13 @@ mod tests {
         assert!(!cold.has_key("lastDeltaInputItems"));
         assert!(!cold.has_key("lastPreviousResponseId"));
 
-        let delta = record_request(
+        record_request(
             session,
             true,
             true,
             &frame(r#"{"input":[1,2],"previous_response_id":"resp_1","store":true}"#),
         );
+        let delta = snapshot(session).unwrap();
         assert_eq!(delta["requests"], 2);
         assert_eq!(delta["connectionsCreated"], 1);
         assert_eq!(delta["connectionsReused"], 1);
@@ -200,7 +195,8 @@ mod tests {
         assert_eq!(delta["lastDeltaInputItems"], 2);
         assert_eq!(delta["lastPreviousResponseId"], "resp_1");
 
-        let full = record_request(session, true, true, &frame(r#"{"input":[1]}"#));
+        record_request(session, true, true, &frame(r#"{"input":[1]}"#));
+        let full = snapshot(session).unwrap();
         assert_eq!(full["requests"], 3);
         assert_eq!(full["fullContextRequests"], 2);
         assert_eq!(full["deltaRequests"], 1);
@@ -214,13 +210,13 @@ mod tests {
 
     #[test]
     fn records_failures_and_suppressed_sse_fallbacks() {
-        let _guard = test_lock();
         let session = "stats-failure";
         reset(Some(session));
 
         record_request(session, false, false, &frame(r#"{"input":[]}"#));
         record_failure(session, "WebSocket connect timeout after 100ms");
-        let failed = record_sse_fallback(session);
+        record_sse_fallback(session);
+        let failed = snapshot(session).unwrap();
         assert_eq!(failed["requests"], 1);
         assert_eq!(failed["websocketFailures"], 1);
         assert_eq!(failed["sseFallbacks"], 1);
@@ -236,10 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn scopes_counters_per_session_and_resets_all_sessions() {
-        let _guard = test_lock();
-        reset(None);
-
+    fn scopes_counters_and_resets_individual_sessions() {
         record_request("stats-session-a", false, false, &frame(r#"{"input":[]}"#));
         record_request("stats-session-b", false, false, &frame(r#"{"input":[]}"#));
         record_request("stats-session-b", true, true, &frame(r#"{"input":[]}"#));
@@ -247,8 +240,10 @@ mod tests {
         assert_eq!(snapshot("stats-session-b").unwrap()["requests"], 2);
         assert_eq!(snapshot("stats-session-b").unwrap()["connectionsReused"], 1);
 
-        reset(None);
+        reset(Some("stats-session-a"));
         assert!(snapshot("stats-session-a").is_none());
+        assert_eq!(snapshot("stats-session-b").unwrap()["requests"], 2);
+        reset(Some("stats-session-b"));
         assert!(snapshot("stats-session-b").is_none());
     }
 }

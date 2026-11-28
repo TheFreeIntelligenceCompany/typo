@@ -1500,10 +1500,14 @@ fn upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit() {
     let run = Run::default()
         .transport("websocket-cached")
         .session("aged-session");
-    let conversation = transcript(run.system.as_deref(), "First");
+    let mut conversation = transcript(run.system.as_deref(), "First");
     execute_combined_transcript(&server, &model, &conversation, &run)
         .0
         .unwrap();
+    conversation
+        .push(assistant_message(&model, "Hello", "msg_1"))
+        .unwrap();
+    conversation.push(user("Now finish")).unwrap();
     websocket::age_session_cache_for_test(
         "openai-codex",
         "acct-test",
@@ -1514,6 +1518,9 @@ fn upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit() {
         .0
         .unwrap();
     assert_eq!(server.connections(), 2);
+    let stats = super::stats::snapshot("aged-session").unwrap();
+    assert_eq!(stats["connectionsCreated"], 2);
+    assert_eq!(stats["connectionsReused"], 0);
     let records = server.request_records();
     assert_eq!(
         records.iter().map(|(id, _)| *id).collect::<Vec<_>>(),

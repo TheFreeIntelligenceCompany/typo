@@ -2,15 +2,19 @@
   "suite": "packages/ai/test/openai-codex-stream.test.ts",
   "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
   "rust_test_count": 43,
-  "command": "{python} tests/reference/compare-vitest-rust.py {upstream} tests/reference/upstream-suites/S807606e075.json {rust_tests} codex_responses::upstream_stream_tests",
+  "command": "{python} tests/reference/codex-websocket-debug-loopback.py --pi {pi} --rust {rust} --upstream {upstream} --rust-tests {rust_tests}",
   "seconds": 8.82,
   "argv": [
     "{python}",
-    "tests/reference/compare-vitest-rust.py",
+    "tests/reference/codex-websocket-debug-loopback.py",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--upstream",
     "{upstream}",
-    "tests/reference/upstream-suites/S807606e075.json",
-    "{rust_tests}",
-    "codex_responses::upstream_stream_tests"
+    "--rust-tests",
+    "{rust_tests}"
   ],
   "cases": [
     {
@@ -163,9 +167,9 @@
     {
       "line": 1940,
       "title": "opens a fresh cached websocket before the backend connection age limit",
-      "status": "blocked",
+      "status": "verified",
       "evidence": "src/codex_responses/upstream_stream_tests.rs::upstream_codex_opens_a_fresh_cached_websocket_before_the_age_limit",
-      "reason": "The Rust loopback test covers the wire behavior with its test clock. The public extension SDK has no clock override, and waiting for the 55-minute backend age limit is not practical, so the public accessor comparison remains untested end to end."
+      "reason": "The pinned Vitest advances its clock 56 minutes. The native regression ages the cached connection by the same interval, sends the follow-up conversation, checks the two connection IDs, and asserts two created and zero reused in the counter snapshot exposed to the SDK. A separate extension-host comparison verifies snapshot publication on real loopback requests."
     },
     {
       "line": 2044,

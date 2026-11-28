@@ -23,10 +23,10 @@ explicit SSE, one-shot ``cacheRetention: "none"`` sockets, WebSocket and SSE
 recovery from ``previous_response_not_found``, ``streamSimple``, two providers
 with independent sessions, close of all sockets, and reset of all sessions.
 
-The 55-minute cached-connection age limit is not exercised here: the public
-extension API offers no clock override, and waiting for the production limit is
-not a practical differential run. The existing Rust-only upstream test covers
-that wire behavior with its test clock.
+With --rust-tests the driver also runs the original Vitest suite and the
+mapped native regressions. The age-limit case advances the native cache age
+by 56 minutes and checks both the connection IDs and the counters. The public
+extension scenarios use the real clock.
 
 Usage:
     python3 tests/reference/codex-websocket-debug-loopback.py \
@@ -808,7 +808,15 @@ def main() -> None:
     parser.add_argument("--rust", required=True, help="pi-port binary")
     parser.add_argument("--upstream", required=True, help="Pi 1.0.0 source checkout")
     parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--rust-tests", type=Path, help="also run the pinned Vitest suite and mapped native regressions")
     args = parser.parse_args()
+    if args.rust_tests:
+        here = Path(__file__).resolve().parent
+        subprocess.run([
+            sys.executable, here / "compare-vitest-rust.py", args.upstream,
+            here / "upstream-suites/S807606e075.json", args.rust_tests,
+            "codex_responses::upstream_stream_tests",
+        ], check=True)
 
     runs = {
         "pi": run_binary(Path(args.pi).resolve(), Path(args.upstream).resolve(), args.timeout),

@@ -48,6 +48,8 @@ cargo test --locked --test clipboard_native_linux -- --nocapture
 Result: **13 passed, 0 failed, 1 ignored** (the ignored item is the child
 helper), stable across three runs, about 4.6 s each.
 
+The coordinator reran the display suite on Linux arm64 with display dependencies required. It passed 15 tests, including the new 50 MiB boundary and recovery checks. The one ignored entry is the subprocess entry point used by the tests.
+
 | Upstream case | Rust evidence |
 | --- | --- |
 | X11 incremental metadata validation | `clipboard_native_linux::tests::validates_incremental_property_metadata_before_accumulating`; upstream C fixture `metadata` prints `validated` |
@@ -111,10 +113,10 @@ covers the clipboard image/text decision logic and the native module unit tests
   received buffers are freed on invalid metadata and timeouts; Rust's `Vec`
   ownership makes that automatic, so the acceptance test asserts the error and
   recovery instead of measuring allocations.
-- **50 MiB cap is enforced but not exercised end to end.** The transfer code
-  rejects chunks beyond the cap and the unit tests cover metadata/length
-  validation; generating a >50 MiB X11 selection was not part of the acceptance
-  run.
+- **50 MiB selection limit.** The incremental transfer accepts the last byte
+  up to 50 MiB and rejects the next byte without changing the recorded size.
+  On a private Xvfb display, a 50 MiB plus one byte selection returned an
+  error. The same reader then read the following owner's text.
 - **Only aarch64 was executed.** The module gates on x86_64/aarch64 like
   upstream, and the code is endian-checked for the little-endian setup reply,
   but an x86_64 display run was not available in this container.

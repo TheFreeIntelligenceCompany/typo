@@ -880,6 +880,21 @@ mod tests {
     }
 
     #[test]
+    fn incremental_selection_accepts_the_limit_and_rejects_the_next_byte() {
+        let mut selection = Property {
+            kind: ATOM_STRING,
+            format: 8,
+            items: (MAX_CLIPBOARD_BYTES - 1) as u32,
+            data: vec![0; MAX_CLIPBOARD_BYTES - 1],
+        };
+        let byte = Property { kind: ATOM_STRING, format: 8, items: 1, data: vec![42] };
+        assert!(append_property(&mut selection, &byte).is_ok());
+        assert_eq!(selection.data.len(), MAX_CLIPBOARD_BYTES);
+        assert!(append_property(&mut selection, &byte).is_err());
+        assert_eq!(selection.items as usize, MAX_CLIPBOARD_BYTES);
+    }
+
+    #[test]
     fn validates_incremental_property_metadata_before_accumulating() {
         let atom = ATOM_STRING.to_le_bytes();
         let mut result = chunk(ATOM_NONE, 0, 0, Vec::new());

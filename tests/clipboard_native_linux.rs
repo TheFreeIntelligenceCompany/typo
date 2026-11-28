@@ -440,6 +440,24 @@ fn native_available_requires_display() {
 }
 
 #[test]
+fn rejects_oversized_incremental_selections_and_reads_the_next_owner() {
+    if x11_dependencies("selection size limit") {
+        return;
+    }
+    let work = temporary_directory("clipboard-limit");
+    let xvfb = Xvfb::start(&work);
+    let output = work.join("read.bin");
+    let oversized = vec![b'x'; 50 * 1024 * 1024 + 1];
+    write_xclip(xvfb.display(), "UTF8_STRING", &oversized);
+    let read = read_text(xvfb.display(), &output);
+    assert!(read.available);
+    assert!(matches!(read.outcome, Outcome::Error(_)));
+    write_xclip(xvfb.display(), "UTF8_STRING", b"next owner");
+    assert_bytes(&read_text(xvfb.display(), &output), b"next owner", "after oversized selection");
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
 fn reads_utf8_latin1_and_large_incremental_text_and_images() {
     if x11_dependencies("text and image transfers") {
         return;

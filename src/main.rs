@@ -339,6 +339,7 @@ mod system_prompt;
 mod templates;
 #[cfg(any(unix, windows))]
 mod terminal;
+mod terminal_image;
 mod thinking;
 mod tool_arguments;
 mod tool_history;

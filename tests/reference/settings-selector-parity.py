@@ -108,16 +108,17 @@ def setup(images=True):
     (root / "settings.json").write_text(json.dumps(SEED, indent=2))
     (root / "models.json").write_text(json.dumps(MODELS))
     env = base_env(root)
-    if not images:
-        for key in ("ITERM_SESSION_ID", "KITTY_WINDOW_ID", "WEZTERM_PANE", "WT_SESSION", "GHOSTTY_RESOURCES_DIR"):
-            env.pop(key, None)
-    else:
-        env["ITERM_SESSION_ID"] = "parity"
+    for key in ("ITERM_SESSION_ID", "KITTY_WINDOW_ID", "WEZTERM_PANE", "WT_SESSION",
+                "GHOSTTY_RESOURCES_DIR", "WARP_SESSION_ID", "WARP_TERMINAL_SESSION_UUID",
+                "PI_IMAGE_PROTOCOL"):
+        env.pop(key, None)
+    if images:
+        env["KITTY_WINDOW_ID"] = "42"
     return root, env
 
 
-def launch(exe, args, root, env):
-    p = Pty(exe, [*args, "--offline", "--tui-mode", "fullscreen", "--model", "fake/a", "--no-session"], env, root, 110, 34)
+def launch(exe, args, root, env, mode="fullscreen"):
+    p = Pty(exe, [*args, "--offline", "--tui-mode", mode, "--model", "fake/a", "--no-session"], env, root, 110, 34)
     p.settle(0.5, 20)
     return p
 
@@ -175,9 +176,27 @@ def run_theme(binary, exe, args):
         p.close()
 
 
-def check_images(binary, exe, args, supported):
-    root, env = setup(images=supported)
-    p = launch(exe, args, root, env)
+IMAGE_CASES = [
+    ("kitty fullscreen", "fullscreen", {"KITTY_WINDOW_ID": "42"}, None, True),
+    ("iterm fullscreen", "fullscreen", {"ITERM_SESSION_ID": "fixture"}, None, False),
+    ("iterm regular", "regular", {"ITERM_SESSION_ID": "fixture"}, None, True),
+    ("plain terminal", "regular", {}, None, False),
+    ("tmux around kitty", "regular", {"TERM": "tmux-256color", "KITTY_WINDOW_ID": "42"}, None, False),
+    ("protocol override in tmux", "fullscreen", {"TERM": "tmux-256color", "PI_IMAGE_PROTOCOL": "KITTY"}, None, True),
+    ("settings disable kitty", "regular", {"KITTY_WINDOW_ID": "42"}, False, False),
+    ("settings override disabled env", "fullscreen", {"PI_IMAGE_PROTOCOL": "none"}, "kitty", True),
+    ("settings choose iterm fullscreen", "fullscreen", {"KITTY_WINDOW_ID": "42"}, "iterm2", False),
+]
+
+
+def check_images(exe, args, mode, hints, setting, supported):
+    root, env = setup(images=False)
+    env.update(hints)
+    if setting is not None:
+        settings = read_json(root)
+        settings.setdefault("terminal", {})["images"] = setting
+        (root / "settings.json").write_text(json.dumps(settings))
+    p = launch(exe, args, root, env, mode)
     try:
         p.send(b"/settings\r")
         p.send(b"image")
@@ -281,12 +300,12 @@ def main():
             if not ok:
                 failures.append((name, "Theme", result))
             print(f"{name:4} {'Theme':28} {str(result['before']):16} -> {str(result['after']):16} json={result['stored']!r} {'ok' if ok else 'FAIL'}")
-            for supported in (True, False):
-                got, expected = check_images(name, exe, args, supported)
+            for label, mode, hints, setting, supported in IMAGE_CASES:
+                got, expected = check_images(exe, args, mode, hints, setting, supported)
                 ok = got == expected
                 if not ok:
-                    failures.append((name, f"images supported={supported}", got))
-                print(f"{name:4} images supported={str(supported):5} {got} {'ok' if ok else 'FAIL'}")
+                    failures.append((name, label, got))
+                print(f"{name:4} {label:32} {got} {'ok' if ok else 'FAIL'}")
             for check, ok, detail in restart_checks(name, exe, args):
                 if not ok:
                     failures.append((name, check, detail))

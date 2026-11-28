@@ -298,34 +298,6 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     }
 }
 
-/// Same positive detection as Pi's terminal capabilities. The native renderer
-/// does not draw images yet, but the setting gates image-aware extension
-/// renderers and must follow the same platform conditions.
-pub(crate) fn images_supported() -> bool {
-    let env = std::env::var("TERM_PROGRAM")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let term = std::env::var("TERM")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let present = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if present("TMUX") || term.starts_with("tmux") || term.starts_with("screen") {
-        return false;
-    }
-    present("KITTY_WINDOW_ID")
-        || env == "kitty"
-        || env == "ghostty"
-        || term.contains("ghostty")
-        || present("GHOSTTY_RESOURCES_DIR")
-        || present("WEZTERM_PANE")
-        || env == "wezterm"
-        || env == "warpterminal"
-        || present("WARP_SESSION_ID")
-        || present("WARP_TERMINAL_SESSION_UUID")
-        || present("ITERM_SESSION_ID")
-        || env == "iterm.app"
-}
-
 struct Handler<'a> {
     agent: &'a mut Agent,
     sink: &'a Events,
@@ -473,7 +445,11 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     let active: Vec<&Setting> = SETTINGS
         .iter()
         .filter(|setting| {
-            !matches!(setting.id, "show-images" | "image-width") || images_supported()
+            !matches!(setting.id, "show-images" | "image-width")
+                || agent
+                    .settings
+                    .image_protocol
+                    .is_some_and(|protocol| protocol.available_in(agent.settings.fullscreen))
         })
         .collect();
     let mut rows: Vec<_> = active

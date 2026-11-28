@@ -249,6 +249,7 @@ pub struct AgentSettings {
     pub output_pad: usize,
     pub show_images: bool,
     pub image_width_cells: usize,
+    pub image_protocol: Option<crate::terminal_image::ImageProtocol>,
     pub quiet_startup: String,
     pub default_project_trust: String,
     pub double_escape_action: String,
@@ -365,6 +366,7 @@ impl AgentSettings {
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
             image_width_cells,
+            image_protocol: crate::terminal_image::ImageProtocol::detect(&resources.setting("terminal")["images"]),
             transcript_display: resources
                 .bootstrap_host
                 .as_ref()

@@ -1,0 +1,1177 @@
+{
+  "suite": "packages/tui/test/editor.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "command": "{python} tests/reference/editor-suite-parity.py --upstream {upstream} --suite {suite} --rust-tests {rust_tests} --report tests/reference/upstream-suites/S7c1a0a9c6f.json --log editor-suite.log",
+  "seconds": 4.678,
+  "cases": [
+    {
+      "line": 47,
+      "title": "does nothing on Up arrow when history is empty",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 55,
+      "title": "shows most recent history entry on Up arrow when editor is empty",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 66,
+      "title": "cycles through history entries on repeated Up arrow",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 86,
+      "title": "jumps to start before entering history from a non-empty draft",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 106,
+      "title": "navigates forward through history with Down arrow",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 131,
+      "title": "exits history mode when typing a character",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 142,
+      "title": "exits history mode on setText",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 156,
+      "title": "does not add empty strings to history",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 171,
+      "title": "does not add consecutive duplicates to history",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 185,
+      "title": "allows non-consecutive duplicates in history",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 202,
+      "title": "uses cursor movement instead of history when editor has content",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 218,
+      "title": "limits history to 100 entries",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 239,
+      "title": "places cursor at start after browsing history upward",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 254,
+      "title": "places cursor at end after browsing history downward",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 273,
+      "title": "allows opposite-direction cursor movement within multi-line history entry",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 292,
+      "title": "returns cursor position",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 307,
+      "title": "returns lines as a defensive copy",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 320,
+      "title": "inserts backslash immediately (no buffering)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 329,
+      "title": "converts standalone backslash to newline on Enter",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 338,
+      "title": "inserts backslash normally when followed by other characters",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 347,
+      "title": "does not trigger newline when backslash is not immediately before cursor",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 363,
+      "title": "only removes one backslash when multiple are present",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 378,
+      "title": "ignores printable CSI-u sequences with unsupported modifiers",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 386,
+      "title": "inserts shifted CSI-u letters as text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 394,
+      "title": "inserts shifted xterm modifyOtherKeys letters as text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 404,
+      "title": "inserts mixed ASCII, umlauts, and emojis as literal text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 423,
+      "title": "deletes single-code-unit unicode characters (umlauts) with Backspace",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 437,
+      "title": "deletes multi-code-unit emojis with single Backspace",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 450,
+      "title": "inserts characters at the correct position after cursor movement over umlauts",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 468,
+      "title": "moves cursor across multi-code-unit emojis with single arrow key",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 488,
+      "title": "preserves umlauts across line breaks",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 503,
+      "title": "replaces the entire document with unicode text via setText (paste simulation)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 513,
+      "title": "moves cursor to document start on Ctrl+A and inserts at the beginning",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 525,
+      "title": "deletes words correctly with Ctrl+W and Alt+Backspace",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 575,
+      "title": "navigates words correctly with Ctrl+Left/Right",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 629,
+      "title": "stops at fullwidth Chinese punctuation (issue #4972)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 661,
+      "title": "handles mixed CJK and ASCII word movement",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 707,
+      "title": "centers scroll indicators on wide borders",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 720,
+      "title": "keeps truncated scroll indicators within width and preserves their color (issue #6962)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 745,
+      "title": "wraps lines correctly when text contains wide emojis",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 760,
+      "title": "wraps long text with emojis at correct positions",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 777,
+      "title": "renders isolated Thai and Lao AM clusters without width drift",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 789,
+      "title": "wraps CJK characters correctly (each is 2 columns wide)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 809,
+      "title": "handles mixed ASCII and wide characters in wrapping",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 825,
+      "title": "renders cursor correctly on wide characters",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 841,
+      "title": "does not exceed terminal width with emoji at wrap boundary",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 856,
+      "title": "shows cursor at end of line before wrap, wraps on next char",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 878,
+      "title": "wraps at word boundaries instead of mid-word",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 900,
+      "title": "does not start lines with leading whitespace after word wrap",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 921,
+      "title": "breaks long words (URLs) at character level",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 935,
+      "title": "preserves multiple spaces within words on same line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 947,
+      "title": "handles empty string",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 958,
+      "title": "handles single word that fits exactly",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 971,
+      "title": "wraps word to next line when it ends exactly at terminal width",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 981,
+      "title": "keeps whitespace at terminal width boundary on same line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 991,
+      "title": "handles unbreakable word filling width exactly followed by space",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 999,
+      "title": "wraps word to next line when it fits width but not remaining space",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1007,
+      "title": "keeps word with multi-space and following word together when they fit",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1015,
+      "title": "keeps word with multi-space and following word when they fill width exactly",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1023,
+      "title": "splits when word plus multi-space plus word exceeds width",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1032,
+      "title": "breaks long whitespace at line boundary",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1041,
+      "title": "breaks long whitespace at line boundary 2",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1050,
+      "title": "breaks whitespace spanning full lines",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1059,
+      "title": "force-breaks when wide char after word boundary wrap still overflows",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1077,
+      "title": "splits oversized atomic segment across multiple chunks",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1102,
+      "title": "splits oversized atomic segment at start of line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1122,
+      "title": "splits oversized atomic segment at end of line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1141,
+      "title": "splits consecutive oversized atomic segments",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1163,
+      "title": "wraps normally after oversized atomic segment",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1201,
+      "title": "Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1214,
+      "title": "Ctrl+U saves deleted text to kill ring",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1234,
+      "title": "Ctrl+K saves deleted text to kill ring",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1247,
+      "title": "Ctrl+Y does nothing when kill ring is empty",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1255,
+      "title": "Alt+Y cycles through kill ring after Ctrl+Y",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1282,
+      "title": "Alt+Y does nothing if not preceded by yank",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1298,
+      "title": "Alt+Y does nothing if kill ring has \u22641 entry",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1311,
+      "title": "consecutive Ctrl+W accumulates into one kill ring entry",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1326,
+      "title": "Ctrl+U accumulates multiline deletes including newlines",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1358,
+      "title": "backward deletions prepend, forward deletions append during accumulation",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1374,
+      "title": "non-delete actions break kill accumulation",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1397,
+      "title": "non-yank actions break Alt+Y chain",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1416,
+      "title": "kill ring rotation persists after cycling",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1444,
+      "title": "consecutive deletions across lines coalesce into one entry",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1469,
+      "title": "Ctrl+K at line end deletes newline and coalesces",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1496,
+      "title": "handles yank in middle of text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1511,
+      "title": "handles yank-pop in middle of text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1536,
+      "title": "multiline yank and yank-pop in middle of text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1564,
+      "title": "Alt+D deletes word forward and saves to kill ring",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1581,
+      "title": "Alt+D at end of line deletes newline",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1598,
+      "title": "does nothing when undo stack is empty",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1605,
+      "title": "coalesces consecutive word characters into one undo unit",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1630,
+      "title": "undoes spaces one at a time",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1652,
+      "title": "undoes newlines and signals next word to capture state",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1678,
+      "title": "undoes backspace",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1693,
+      "title": "undoes forward delete",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1710,
+      "title": "undoes Ctrl+W (delete word backward)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1733,
+      "title": "undoes Ctrl+K (delete to line end)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1760,
+      "title": "undoes Ctrl+U (delete to line start)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1784,
+      "title": "undoes yank",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1801,
+      "title": "undoes single-line paste atomically",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1820,
+      "title": "does not trigger autocomplete during single-line paste",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1840,
+      "title": "decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux popup)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1850,
+      "title": "undoes multi-line paste atomically",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1869,
+      "title": "undoes insertTextAtCursor atomically",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1888,
+      "title": "insertTextAtCursor handles multiline text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1909,
+      "title": "insertTextAtCursor normalizes CRLF and CR line endings",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1926,
+      "title": "undoes setText to empty string",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1949,
+      "title": "clears undo stack on submit",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 1971,
+      "title": "exits history browsing mode on undo",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2003,
+      "title": "undo restores to pre-history state even after multiple history navigations",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2042,
+      "title": "cursor movement starts new undo unit",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2075,
+      "title": "no-op delete operations do not push undo snapshots",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2096,
+      "title": "undoes autocomplete",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2135,
+      "title": "triggers and debounces symbol completion after CJK punctuation",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2178,
+      "title": "does not auto-trigger after CJK letters or for unprefixed paths",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2221,
+      "title": "requests path completion after CJK punctuation only on Tab",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2242,
+      "title": "completes Chinese path prefixes after whitespace or CJK punctuation with Tab",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2264,
+      "title": "ends unquoted trigger and debounce contexts at whitespace or CJK punctuation",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2297,
+      "title": "re-triggers CJK path completion after accepting directories and deleting",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2347,
+      "title": "auto-applies single force-file suggestion without showing menu",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2388,
+      "title": "shows menu when force-file has multiple suggestions",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2432,
+      "title": "keeps suggestions open when typing in force mode (Tab-triggered)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2484,
+      "title": "debounces @ autocomplete while typing",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2517,
+      "title": "re-queries the autocomplete picker when the cursor moves back into the command name",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2576,
+      "title": "debounces # autocomplete while typing",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2609,
+      "title": "debounces custom triggerCharacters autocomplete while typing",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2635,
+      "title": "resets custom triggerCharacters when provider changes",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2661,
+      "title": "aborts active @ autocomplete when typing continues",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2698,
+      "title": "hides autocomplete when backspacing slash command to empty",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2738,
+      "title": "applies exact typed slash-argument value on Enter even when first item is highlighted",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2794,
+      "title": "selects first prefix match on Enter when typed arg is not exact match",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2845,
+      "title": "highlights unique prefix match as user types (before full exact match)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2894,
+      "title": "selects first prefix match when multiple items match",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 2940,
+      "title": "works for built-in-style command argument completion path (model-like)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3003,
+      "title": "awaits async slash command argument completions",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3028,
+      "title": "ignores invalid slash command argument completion results",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3051,
+      "title": "does not show argument completions when command has no argument completer",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3079,
+      "title": "jumps forward to first occurrence of character on same line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3092,
+      "title": "jumps forward to next occurrence after cursor",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3107,
+      "title": "jumps forward across multiple lines",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3123,
+      "title": "jumps backward to first occurrence before cursor on same line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3136,
+      "title": "jumps backward across multiple lines",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3149,
+      "title": "does nothing when character is not found (forward)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3162,
+      "title": "does nothing when character is not found (backward)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3175,
+      "title": "is case-sensitive",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3195,
+      "title": "cancels jump mode when Ctrl+] is pressed again",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3210,
+      "title": "cancels jump mode on Escape and processes the Escape",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3228,
+      "title": "cancels backward jump mode when Ctrl+Alt+] is pressed again",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3243,
+      "title": "searches for special characters",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3263,
+      "title": "handles empty text gracefully",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3275,
+      "title": "resets lastAction when jumping",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3311,
+      "title": "preserves target column when moving up through a shorter line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3334,
+      "title": "preserves target column when moving down through a shorter line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3355,
+      "title": "resets sticky column on horizontal movement (left arrow)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3380,
+      "title": "resets sticky column on horizontal movement (right arrow)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3407,
+      "title": "resets sticky column on typing",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3431,
+      "title": "resets sticky column on backspace",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3455,
+      "title": "resets sticky column on Ctrl+A (move to line start)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3476,
+      "title": "resets sticky column on Ctrl+E (move to line end)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3500,
+      "title": "resets sticky column on word movement (Ctrl+Left)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3523,
+      "title": "resets sticky column on word movement (Ctrl+Right)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3549,
+      "title": "resets sticky column on undo",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3587,
+      "title": "handles multiple consecutive up/down movements",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3612,
+      "title": "moves correctly through wrapped visual lines without getting stuck",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3636,
+      "title": "handles setText resetting sticky column",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3656,
+      "title": "sets preferredVisualCol when pressing right at end of prompt (last line)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3685,
+      "title": "handles editor resizes when preferredVisualCol is on the same line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3710,
+      "title": "handles editor resizes when preferredVisualCol is on a different line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3748,
+      "title": "rewrapped lines: target fits current visual column",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3774,
+      "title": "rewrapped lines: target shorter than current visual column",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3815,
+      "title": "creates a paste marker for large pastes",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3821,
+      "title": "treats paste marker as single unit for right arrow",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3846,
+      "title": "treats paste marker as single unit for left arrow",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3868,
+      "title": "treats paste marker as single unit for backspace",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3890,
+      "title": "treats paste marker as single unit for forward delete",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3906,
+      "title": "treats paste marker as single unit for word movement",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3930,
+      "title": "undo restores marker after backspace deletion",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3952,
+      "title": "undo after paste marker deletion restores the paste registry",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3967,
+      "title": "undo after deleting the first of two paste markers restores both registry entries",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 3986,
+      "title": "renumbers the paste registry in ascending id order when markers are out of order in text",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4007,
+      "title": "undo after setText restores paste markers and registry",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4022,
+      "title": "handles multiple paste markers in same line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4051,
+      "title": "does not treat manually typed marker-like text as atomic (no valid paste ID)",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4066,
+      "title": "does not crash when paste marker is wider than terminal width",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4089,
+      "title": "does not crash when text + paste marker exceeds terminal width with cursor on marker",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4124,
+      "title": "wordWrapLine re-checks overflow after backtracking to wrap opportunity",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4153,
+      "title": "expands large pasted content literally in getExpandedText",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4175,
+      "title": "snaps to the paste marker start when navigating down into it",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4210,
+      "title": "preserves sticky column when navigating through paste marker line",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4252,
+      "title": "does not get stuck moving down from a multi-visual-line paste marker",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4313,
+      "title": "skips marker continuation VLs when preferred col falls in marker tail",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    },
+    {
+      "line": 4354,
+      "title": "submits large pasted content literally",
+      "status": "verified",
+      "evidence": "src/editor.rs::editor_suite_adapter"
+    }
+  ],
+  "generated_cases": [],
+  "cli_comparisons": 0,
+  "argv": [
+    "{python}",
+    "tests/reference/editor-suite-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--suite",
+    "{suite}",
+    "--rust-tests",
+    "{rust_tests}",
+    "--report",
+    "tests/reference/upstream-suites/S7c1a0a9c6f.json",
+    "--log",
+    "editor-suite.log"
+  ],
+  "rust_test_count": 1
+}

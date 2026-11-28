@@ -299,7 +299,7 @@ pub(crate) struct Terminal {
     #[cfg(windows)]
     pub output: crate::windows_console::Output,
     #[cfg(unix)]
-    restore: InputMode,
+    restore: Option<InputMode>,
     #[cfg(windows)]
     raw: Option<crate::windows_console::RawInput>,
     #[cfg(windows)]
@@ -545,7 +545,32 @@ impl Terminal {
             entered: false,
             file,
             output,
-            restore,
+            restore: Some(restore),
+            height,
+            width,
+        }
+    }
+    #[cfg(all(test, unix))]
+    pub(crate) fn for_suite(file: File, output: File, width: usize, height: usize) -> Self {
+        let mut readiness = popol::Sources::new();
+        readiness.register((), &file, popol::interest::READ);
+        Self {
+            live_reader: false,
+            bindings: crate::keybindings::Bindings::builtin(Mode::InlineEditor),
+            menu_visible: false,
+            menu_action: None,
+            key_bytes: None,
+            editor_input: None,
+            input: Arc::new(Mutex::new(TerminalInput::new())),
+            pending_paste: None,
+            readiness,
+            events: Vec::with_capacity(1),
+            mode: Mode::InlineEditor,
+            entered: false,
+            file,
+            output,
+            // `leave` never reads this when the terminal was not entered.
+            restore: None,
             height,
             width,
         }
@@ -605,7 +630,10 @@ impl Terminal {
         self.entered = true;
         if parent.is_none() {
             #[cfg(unix)]
-            let original = self.restore.clone();
+            let original = self
+                .restore
+                .clone()
+                .expect("an entered terminal has a saved input mode");
             #[cfg(windows)]
             let original = self.raw.as_ref().unwrap().original();
             ORIGINAL_INPUT.with_borrow_mut(|slot| *slot = Some(original));
@@ -1441,7 +1469,9 @@ impl Terminal {
                 self.output.flush()?;
             }
             #[cfg(unix)]
-            Self::restore_input(&self.file, &self.restore)?;
+            if let Some(restore) = &self.restore {
+                Self::restore_input(&self.file, restore)?;
+            }
             if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
                 dialog_focus(false)?;
             }

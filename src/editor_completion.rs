@@ -4,6 +4,7 @@ use crate::{Error, extensions::Host};
 use crate::{agent::Agent, fuzzy::score_word};
 use json::{JsonValue as Value, object};
 use std::sync::Arc;
+use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -45,6 +46,46 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("quit", "Quit pi"),
 ];
+
+/// A completion source supplied by an embedding application. The editor owns
+/// debouncing, selection, cancellation and applying the returned edits.
+///
+/// Extension-provided completion does not use this seam: it is delivered by the
+/// JavaScript host through `Menu::update`'s `completion_query` RPC.
+pub trait AutocompleteProvider: Send + Sync {
+    fn trigger_characters(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn should_trigger_file_completion(&self, _lines: &[String], _line: usize, _column: usize) -> bool {
+        true
+    }
+    fn get_suggestions(
+        &self,
+        lines: &[String],
+        line: usize,
+        column: usize,
+        force: bool,
+    ) -> Result<Option<Value>, Error>;
+    fn apply_completion(
+        &self,
+        lines: &[String],
+        line: usize,
+        column: usize,
+        item: &Value,
+        prefix: &str,
+    ) -> Result<Value, Error>;
+    /// Cancel the request currently in flight. Synchronous providers ignore
+    /// this; it lets asynchronous providers release their work.
+    fn cancel_current(&self) {}
+    /// Whether a cancelled request still expects an abort notification.
+    fn awaiting_abort(&self) -> bool {
+        false
+    }
+    /// Verify that every interaction expected by a replay was consumed.
+    fn finish(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub struct Catalog {
@@ -280,6 +321,33 @@ pub struct Menu {
     served: u64,
     forced: bool,
     auto_apply: bool,
+    provider: Option<Arc<dyn AutocompleteProvider>>,
+    provider_triggers: Vec<String>,
+    provider_due: u64,
+    provider_request: Option<ProviderRequest>,
+    provider_active: bool,
+    clock: Clock,
+}
+
+struct ProviderRequest {
+    lines: Vec<String>,
+    line: usize,
+    column: usize,
+    force: bool,
+}
+
+enum Clock {
+    Real(Instant),
+    Virtual(u64),
+}
+
+impl Clock {
+    fn now(&self) -> u64 {
+        match self {
+            Self::Real(origin) => u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX),
+            Self::Virtual(now) => *now,
+        }
+    }
 }
 impl Default for Menu {
     fn default() -> Self {
@@ -293,6 +361,12 @@ impl Default for Menu {
             served: 0,
             forced: false,
             auto_apply: false,
+            provider: None,
+            provider_triggers: Vec::new(),
+            provider_due: 0,
+            provider_request: None,
+            provider_active: false,
+            clock: Clock::Real(Instant::now()),
         }
     }
 }
@@ -306,13 +380,133 @@ impl Menu {
         if let Some((host, id)) = self.request.take() {
             host.cancel_completion(id);
         }
+        let pending = self.provider_request.take().is_some();
+        if (pending || self.provider_active)
+            && let Some(provider) = &self.provider
+        {
+            provider.cancel_current();
+        }
+        self.provider_active = false;
         self.files.clear();
         self.result = Value::Null;
         self.served = 0;
         self.auto_apply = false;
     }
     pub fn pending(&self) -> bool {
-        !self.files.is_empty()
+        !self.files.is_empty() || self.provider_request.is_some()
+    }
+
+    pub fn set_provider(&mut self, provider: Arc<dyn AutocompleteProvider>) {
+        self.cancel();
+        self.provider_triggers = ["@", "#"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for character in provider.trigger_characters() {
+            if character.chars().count() != 1
+                || character == "/"
+                || character.chars().next().is_some_and(char::is_whitespace)
+                || self.provider_triggers.iter().any(|known| known == &character)
+            {
+                continue;
+            }
+            self.provider_triggers.push(character);
+        }
+        self.provider = Some(provider);
+    }
+
+    pub fn clear_provider(&mut self) {
+        self.cancel();
+        self.provider = None;
+        self.provider_triggers.clear();
+    }
+
+    pub fn has_provider(&self) -> bool {
+        self.provider.is_some()
+    }
+
+    pub fn set_virtual_clock(&mut self) {
+        self.clock = Clock::Virtual(0);
+    }
+
+    pub fn tick(&mut self, milliseconds: u64, data: &Value) -> Result<(), Error> {
+        if let Clock::Virtual(now) = &mut self.clock {
+            *now = now.saturating_add(milliseconds);
+        }
+        self.poll_provider(data)
+    }
+
+    fn poll_provider(&mut self, _data: &Value) -> Result<(), Error> {
+        if self.provider_request.is_none() || self.clock.now() < self.provider_due {
+            return Ok(());
+        }
+        let request = self.provider_request.take().unwrap();
+        let Some(provider) = self.provider.clone() else {
+            return Ok(());
+        };
+        self.provider_active = true;
+        let result = provider.get_suggestions(
+            &request.lines,
+            request.line,
+            request.column,
+            request.force,
+        )?;
+        self.provider_active = result.is_none() && provider.awaiting_abort();
+        let Some(result) = result.filter(|result| {
+            result["items"].is_array() && !result["items"].is_empty()
+        }) else {
+            self.result = Value::Null;
+            self.forced = false;
+            self.auto_apply = false;
+            return Ok(());
+        };
+        let prefix = result["prefix"].as_str().unwrap_or("");
+        self.selected = result["items"]
+            .members()
+            .position(|item| item["value"].as_str() == Some(prefix))
+            .or_else(|| {
+                result["items"]
+                    .members()
+                    .position(|item| item["value"].as_str().is_some_and(|value| value.starts_with(prefix)))
+            })
+            .unwrap_or(0);
+        self.result = result;
+        self.forced = request.force;
+        Ok(())
+    }
+
+    fn provider_request(
+        &mut self,
+        before: &str,
+        after: &str,
+        force: bool,
+        debounce: u64,
+    ) {
+        let text = format!("{before}{after}");
+        let line = before.bytes().filter(|byte| *byte == b'\n').count();
+        let column = before
+            .rsplit('\n')
+            .next()
+            .unwrap_or("")
+            .encode_utf16()
+            .count();
+        self.provider_request = Some(ProviderRequest {
+            lines: text.split('\n').map(str::to_owned).collect(),
+            line,
+            column,
+            force,
+        });
+        self.provider_due = self.clock.now().saturating_add(debounce);
+    }
+
+    fn provider_token<'a>(&self, line: &'a str) -> (&'a str, bool) {
+        let token = paths::prefix(line);
+        let symbol = token.starts_with('@')
+            || self
+                .provider_triggers
+                .iter()
+                .any(|trigger| token.starts_with(trigger.as_str()));
+        (token, symbol)
     }
     fn deliver(&mut self, result: Value, delegate: Option<u64>) -> Result<(), Error> {
         if let Some(token) = delegate {
@@ -407,7 +601,7 @@ impl Menu {
         data: &Value,
         host: Option<&Arc<Host>>,
     ) -> Result<(), Error> {
-        if catalog.limit == 0 {
+        if catalog.limit == 0 && self.provider.is_none() {
             return Ok(());
         }
         let generation = data["completionGeneration"].as_u64();
@@ -415,6 +609,51 @@ impl Menu {
             self.cancel();
             self.last = None;
             self.generation = generation;
+        }
+        if self.provider.is_some() {
+            if !explicit
+                && self
+                    .last
+                    .as_ref()
+                    .is_some_and(|(a, b)| a == before && b == after)
+            {
+                return self.poll_provider(data);
+            }
+            let was_visible = self.visible();
+            let force = if explicit {
+                let slash = !before.contains('\n') && before.trim_start().starts_with('/');
+                !slash || before.trim_start().contains(' ')
+            } else {
+                self.forced && self.visible()
+            };
+            self.cancel();
+            self.forced = force;
+            self.auto_apply = force && explicit;
+            self.last = Some((before.into(), after.into()));
+            let line = before.rsplit('\n').next().unwrap_or("");
+            let slash = !before.contains('\n') && line.trim_start().starts_with('/');
+            let (token, symbol) = self.provider_token(line);
+            if !force && !slash && !symbol && !was_visible {
+                return Ok(());
+            }
+            if force {
+                let lines: Vec<String> =
+                    format!("{before}{after}").split('\n').map(str::to_owned).collect();
+                let row = before.bytes().filter(|byte| *byte == b'\n').count();
+                let column = line.encode_utf16().count();
+                if let Some(provider) = self.provider.clone()
+                    && !provider.should_trigger_file_completion(&lines, row, column)
+                {
+                    return Ok(());
+                }
+            }
+            let debounce = if !force && !explicit && (symbol || token.starts_with('@')) {
+                20
+            } else {
+                0
+            };
+            self.provider_request(before, after, force, debounce);
+            return Ok(());
         }
         if !explicit
             && self
@@ -486,7 +725,50 @@ impl Menu {
         before: &mut String,
         after: &mut String,
     ) -> Result<(), Error> {
-        if let Some((host, id)) = &self.request {
+        if let Some(provider) = self.provider.clone() {
+            let prefix = self.result["prefix"].as_str().unwrap_or("").to_owned();
+            let item = self.result["items"][self.selected].clone();
+            let text = format!("{before}{after}");
+            let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+            let line = before.bytes().filter(|byte| *byte == b'\n').count();
+            let column = before
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .encode_utf16()
+                .count();
+            let result = provider.apply_completion(&lines, line, column, &item, &prefix)?;
+            if let (Some(line), Some(col)) = (
+                result["cursorLine"].as_usize(),
+                result["cursorCol"].as_usize(),
+            ) {
+                let lines: Vec<_> = result["lines"]
+                    .members()
+                    .filter_map(Value::as_str)
+                    .collect();
+                if let Some(current) = lines.get(line) {
+                    let mut units = 0;
+                    let offset = current
+                        .char_indices()
+                        .find(|(_, character)| {
+                            units += character.len_utf16();
+                            units > col
+                        })
+                        .map_or(current.len(), |(index, _)| index);
+                    *before = lines[..line]
+                        .iter()
+                        .copied()
+                        .chain([&current[..offset]])
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    *after = [&current[offset..]]
+                        .into_iter()
+                        .chain(lines[line + 1..].iter().copied())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
+            }
+        } else if let Some((host, id)) = &self.request {
             let result = host.apply_completion(*id, self.selected)?;
             if let (Some(line), Some(col)) = (
                 result["cursorLine"].as_usize(),
@@ -553,7 +835,8 @@ impl Menu {
     }
     pub fn rows(&self, catalog: &Catalog, width: usize, height: usize) -> Vec<String> {
         let items = &self.result["items"];
-        let count = catalog.limit.min(height.saturating_sub(3)).min(items.len());
+        let limit = if catalog.limit == 0 { 5 } else { catalog.limit };
+        let count = limit.min(height.saturating_sub(3)).min(items.len());
         let start = self
             .selected
             .saturating_sub(count / 2)

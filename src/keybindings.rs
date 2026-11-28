@@ -281,6 +281,15 @@ impl Bindings {
         let config = crate::resources::agent_dir()
             .and_then(|dir| crate::keybinding_config::load(&dir))
             .unwrap_or(json::JsonValue::Null);
+        Self::with_config(mode, config)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn builtin(mode: crate::terminal::Mode) -> Self {
+        Self::with_config(mode, json::JsonValue::Null)
+    }
+
+    fn with_config(mode: crate::terminal::Mode, config: json::JsonValue) -> Self {
         let mut actions = if mode.is_selector() { SELECTOR } else { EDITOR }.to_vec();
         if mode == crate::terminal::Mode::SessionSelector {
             actions.extend([

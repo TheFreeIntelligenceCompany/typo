@@ -536,6 +536,9 @@ fn run(mut args: Args) -> Result<(), Error> {
 fn main() -> ExitCode {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     process_env::configure(&arguments);
+    if arguments.first().is_none_or(|arg| arg != "auth") {
+        packages::cleanup_on_startup();
+    }
     let mut args = arguments.into_iter().peekable();
     let result = if args.peek().is_some_and(|arg| {
         matches!(

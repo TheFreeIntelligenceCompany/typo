@@ -332,6 +332,7 @@ pub fn update_json_if(
 
 #[derive(Clone, Copy)]
 struct LockTiming {
+    recover_legacy_files: bool,
     wait: Duration,
     stale: Duration,
     heartbeat: Option<Duration>,
@@ -339,11 +340,13 @@ struct LockTiming {
 
 // Pi's synchronous callback runs to completion without yielding to timers.
 const SYNC_LOCK: LockTiming = LockTiming {
+    recover_legacy_files: true,
     wait: Duration::from_millis(180),
     stale: Duration::from_secs(10),
     heartbeat: None,
 };
 const ASYNC_LOCK: LockTiming = LockTiming {
+    recover_legacy_files: true,
     wait: Duration::from_secs(30),
     stale: Duration::from_secs(30),
     heartbeat: Some(Duration::from_secs(15)),
@@ -727,6 +730,26 @@ pub(crate) fn lock_json(
     lock_json_with_timing(dir, name, cancelled, ASYNC_LOCK, cancel)
 }
 
+/// Acquire the installer's empty update.lock directory without waiting.
+pub(crate) fn lock_managed_update(root: &Path) -> Result<JsonLock, Error> {
+    let timing = LockTiming {
+        recover_legacy_files: false,
+        wait: Duration::ZERO,
+        stale: Duration::from_secs(10),
+        heartbeat: Some(Duration::from_secs(5)),
+    };
+    lock_json_with_timing(root, "update", "", timing, || false).map_err(|error| {
+        if error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
+        {
+            "Another managed Pi update is already running.".into()
+        } else {
+            error
+        }
+    })
+}
+
 fn lock_json_with_timing(
     dir: &Path,
     name: &str,
@@ -755,7 +778,7 @@ fn lock_json_with_timing(
             if is_stale(&snapshot, timing.stale) && reclaim_observed_lock(&path, &snapshot)? {
                 continue;
             }
-        } else if reclaim_legacy_lock_file(&path)? {
+        } else if timing.recover_legacy_files && reclaim_legacy_lock_file(&path)? {
             continue;
         }
         if start.elapsed() >= timing.wait {

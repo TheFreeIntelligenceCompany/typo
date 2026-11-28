@@ -1,5 +1,9 @@
 # Platform verification
 
+## Native fixes and installable artifacts at `08c9d2f`
+
+The complete Rust suite passed on all four native runners. Windows x86-64 passed 826 tests with 16 ignored. Linux x86-64 and arm64 each passed 1,400 with 17 ignored, including mandatory Xvfb and Weston clipboard acceptance. macOS arm64 passed 1,380 with 16 ignored. The distribution workflow built and verified a clean installation from each of the four archives and uploaded them with their checksums and manifests. [Platform matrix](https://github.com/dennisonbertram/pi-port/actions/runs/46162639502) · [All four packaged artifacts](https://github.com/dennisonbertram/pi-port/actions/runs/46162691931)
+
 ## Native GitHub runners at `5031a56`
 
 On November 28, the full Rust suite passed on Linux x86-64 (1,399 passed, 17 ignored), Linux arm64 (1,399 passed, 17 ignored), and macOS arm64 (1,379 passed, 16 ignored). All three native jobs built the release binary and verified the first-use search downloads and offline cache reuse. The Windows GNU cross-compile also passed. [Platform matrix](https://github.com/dennisonbertram/pi-port/actions/runs/46161918429)

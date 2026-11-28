@@ -112,6 +112,30 @@ impl Drop for ProgressIndicator {
     }
 }
 
+/// Lifetime of the inference a print session's original prompt is awaiting.
+/// A competing hook that completes while this is active is rejected instead
+/// of starting another turn, even when the provider transport is blocked.
+#[derive(Default)]
+pub(crate) struct PrintRun {
+    pub(crate) active: std::sync::atomic::AtomicBool,
+    pub(crate) rejected: std::sync::atomic::AtomicBool,
+    pub(crate) late: Mutex<Option<Result<Value, String>>>,
+}
+
+impl PrintRun {
+    pub(crate) fn reset(&self) {
+        self.active
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.rejected
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.late.lock().unwrap().take();
+    }
+    pub(crate) fn finish(&self) {
+        self.active
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 pub struct Events {
     enabled: bool,
     terminal: bool,
@@ -132,6 +156,7 @@ pub struct Events {
     pub(crate) preflight_turns: Option<crate::rpc::PreflightTurns>,
     pub(crate) preflight_turn: bool,
     pub(crate) print_preflight_collisions: usize,
+    pub(crate) print_run: std::sync::Arc<PrintRun>,
     pub(crate) preflight_request: Option<Value>,
     pub queue: Option<crate::rpc::SharedQueue>,
     pub cancel: crate::provider::Cancellation,
@@ -158,6 +183,7 @@ impl Events {
             preflight_turns: None,
             preflight_turn: false,
             print_preflight_collisions: 0,
+            print_run: Default::default(),
             preflight_request: None,
             queue: Some(Default::default()),
             cancel: Default::default(),

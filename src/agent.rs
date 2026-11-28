@@ -4974,6 +4974,9 @@ impl Agent {
         event["willRetry"] = will_retry.into();
         self.nested.clear();
         sink.emit(event)?;
+        if !will_retry {
+            sink.print_run.finish();
+        }
         Ok(will_retry)
     }
     fn start_turn(&mut self, index: &mut usize, sink: &Events) -> Result<(), Error> {
@@ -5282,6 +5285,7 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         use std::sync::mpsc;
+        sink.print_run.reset();
         let original_index = candidates.len();
         candidates.push(original);
         let commands = self.extension_commands().clone();
@@ -5331,7 +5335,29 @@ impl Agent {
             collisions += 1;
             original_collided |= index == original_index;
         }
-        let late_original = hooks[original_index].take();
+        let late_original = hooks[original_index].take().map(|hook| {
+            let (input, outcome, service) = (hook.input, hook.outcome, hook.service);
+            let state = sink.print_run.clone();
+            let cancel = sink.cancel.clone();
+            let watch = std::thread::spawn(move || {
+                let result = match outcome.recv() {
+                    Ok(result) => result,
+                    Err(_) => Err("Extension hook exited".to_owned()),
+                };
+                *state.late.lock().unwrap() = Some(result);
+                // The original prompt's turn lifetime decides whether its hook
+                // starts a run or is rejected. If the winner is still running,
+                // the original cannot acquire the agent; dispose the run the
+                // way print mode does when the awaited prompt rejects.
+                if state.active.load(std::sync::atomic::Ordering::Acquire) {
+                    state
+                        .rejected
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    cancel.abort();
+                }
+            });
+            (input, service, watch)
+        });
         self.print_followups.extend(hooks.into_iter().flatten());
         if original_collided {
             self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
@@ -5348,12 +5374,57 @@ impl Agent {
         sink.print_preflight_collisions = collisions;
         let result = self.finish_user_prompt(prompt, &before, sink);
         sink.print_preflight_collisions = 0;
-        if let Some(hook) = late_original {
-            let before = self.wait_hook_outcome(&hook.outcome, &hook.service, sink)?;
-            let crate::rpc::StartedInput::User(prompt, _) = hook.input.input else { unreachable!() };
+        sink.print_run.finish();
+        if sink
+            .print_run
+            .rejected
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            if let Some((_, service, watch)) = late_original {
+                while let Ok(request) = service.try_recv() {
+                    self.service_hook_request(request, sink)?;
+                }
+                let _ = watch.join();
+                // A hook that failed before the rejected run never reached
+                // agent.prompt, so it has no settlement of its own.
+                if let Some(Err(error)) = sink.print_run.late.lock().unwrap().take() {
+                    return Err(error.into());
+                }
+            }
+            self.emit_lifecycle(object! {"type":"agent_settled"}, sink)?;
+            return Err(PROMPT_IN_PROGRESS.into());
+        }
+        if let Some((input, service, watch)) = late_original {
+            let before = self.wait_watched_hook(&service, sink)?;
+            let _ = watch.join();
+            let crate::rpc::StartedInput::User(prompt, _) = input.input else { unreachable!() };
             self.finish_user_prompt(prompt, &before, sink)
         } else {
             result
+        }
+    }
+
+    /// Wait for a hook whose completion channel is owned by a lifetime watcher.
+    /// The watcher publishes the outcome before it decides whether the hook
+    /// collides with an active run, so this observes the same result.
+    fn wait_watched_hook(
+        &mut self,
+        service: &std::sync::mpsc::Receiver<HookService>,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        loop {
+            if let Some(result) = sink.print_run.late.lock().unwrap().take() {
+                self.drain_hook_service(service, sink)?;
+                return result.map_err(Into::into);
+            }
+            if sink.cancel.aborted() {
+                return Err("Request aborted".into());
+            }
+            match service.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(request) => self.service_hook_request(request, sink)?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+            }
         }
     }
 
@@ -6184,11 +6255,13 @@ impl Agent {
                 self.settings.resize_images,
             );
         }
-        self.run_inference(
+        let result = self.run_inference(
             crate::rpc::TurnInput::User((prompt, images)),
             before_start,
             sink,
-        )
+        );
+        sink.print_run.finish();
+        result
     }
 
     pub(crate) fn prompt_custom(
@@ -6349,6 +6422,13 @@ impl Agent {
                 }
             }
             result = self.run_turns(None, before_start, sink, pending);
+        }
+        if sink
+            .print_run
+            .rejected
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return result;
         }
         self.sync_rpc_selection();
         self.cache_warmer
@@ -6579,6 +6659,9 @@ impl Agent {
         } else {
             None
         };
+        sink.print_run
+            .active
+            .store(true, std::sync::atomic::Ordering::Release);
         self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
         let collisions = std::mem::take(&mut sink.print_preflight_collisions);
         for _ in 0..collisions {
@@ -6758,6 +6841,15 @@ impl Agent {
                     )
                 })
             };
+            if sink
+                .print_run
+                .rejected
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                // Print mode disposes the run when its awaited prompt rejects;
+                // the aborted assistant attempt is not persisted or announced.
+                return Err(PROMPT_IN_PROGRESS.into());
+            }
             let needs_start = !start.emitted();
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;

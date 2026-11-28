@@ -4222,6 +4222,32 @@ impl Agent {
         Ok(())
     }
 
+    /// Applies each tool's `prepareArguments` shim to the assistant tool call in place.
+    /// Pi shares the raw argument object between the persisted history, the events and
+    /// the tool preparer, so an in-place normalization (currently only `edit`) is
+    /// visible to later turns and boundary events.
+    fn prepare_history_arguments(&self, assistant: &mut Value) {
+        for block in assistant["content"].members_mut() {
+            if block["type"] != "toolCall" {
+                continue;
+            }
+            let name = block["name"].as_str().unwrap_or_default().to_owned();
+            // Extensions and MCP servers may shadow a built-in name; Pi then uses
+            // the registered tool's own `prepareArguments`, not the built-in shim.
+            if self.extensions.contains(&name) || self.mcp.contains(&name) {
+                continue;
+            }
+            if !self
+                .definitions
+                .members()
+                .any(|tool| tool["function"]["name"] == name.as_str())
+            {
+                continue;
+            }
+            crate::tool_arguments::prepare_history(&name, &mut block["arguments"]);
+        }
+    }
+
     fn dispatch_tool(
         &mut self,
         call: &Value,
@@ -7132,7 +7158,14 @@ impl Agent {
                 }
                 entry["message"]["role"] == "assistant"
             });
-            if let Some(entry) = assistant.filter(|entry| entry["message"] == *message) {
+            if let Some(entry) = assistant.filter(|entry| {
+                // Tool preparation can mutate the live message after it was persisted
+                // (Pi's `prepareArguments` contract), so fall back to the timestamp
+                // that both the stored entry and the live message carry.
+                entry["message"] == *message
+                    || (message["timestamp"].is_number()
+                        && entry["message"]["timestamp"] == message["timestamp"])
+            }) {
                 let id = entry["id"].clone();
                 result_ids.reverse();
                 let outcome = match message["stopReason"].as_str() {
@@ -7420,8 +7453,8 @@ impl Agent {
             {
                 reply = decoded;
             }
-            let stop = assistant["stopReason"].as_str().unwrap_or("stop");
-            if !transport_failed || !matches!(stop, "aborted" | "error") {
+            let stop = assistant["stopReason"].as_str().unwrap_or("stop").to_owned();
+            if !transport_failed || !matches!(stop.as_str(), "aborted" | "error") {
                 self.estimate.observe(&assistant, now);
             }
             self.publish_cache_warms(sink)?;
@@ -7440,8 +7473,14 @@ impl Agent {
                 }
             }
             self.record(&assistant, sink)?;
+            // Pi's `prepareArguments` shims mutate the assistant tool call in place, so
+            // the next request and boundary events see the prepared shape while the
+            // session entry and `message_end` event keep the raw model output.
+            if stop == "toolUse" {
+                self.prepare_history_arguments(&mut assistant);
+            }
             new_messages.push(assistant.clone())?;
-            if transport_failed && matches!(stop, "aborted" | "error") {
+            if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
                 if virtual_model {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
@@ -7508,30 +7547,30 @@ impl Agent {
             }
             let mut results = json::JsonValue::new_array();
             if attempts > 0 {
-                let mut event = object! {"type":"auto_retry_end",success:!matches!(stop,"error"|"aborted"),attempt:attempts};
-                if matches!(stop, "error" | "aborted") {
+                let mut event = object! {"type":"auto_retry_end",success:!matches!(stop.as_str(),"error"|"aborted"),attempt:attempts};
+                if matches!(stop.as_str(), "error" | "aborted") {
                     event["finalError"] = assistant["errorMessage"].clone();
                 }
                 sink.emit(event)?;
                 attempts = 0;
             }
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
-            if !matches!(stop, "error" | "length" | "aborted") {
+            if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
             }
             let cut_short = reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
-            let overflow = matches!(stop, "error" | "length")
+            let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
                     conn.descriptor["contextWindow"].as_u64(),
                 );
-            if !matches!(stop, "error" | "aborted") {
+            if !matches!(stop.as_str(), "error" | "aborted") {
                 self.messages.push(
                     session_message::decode(&assistant)?.ok_or("Missing assistant message")?,
                 )?;
             }
-            if reply["tool_calls"].is_empty() || matches!(stop, "error" | "aborted") {
+            if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, results, sink)?;
                 if cut_short || overflow {
                     if self.recover_overflow(
@@ -7552,7 +7591,7 @@ impl Agent {
                         Err(AssistantFailure(assistant["errorMessage"].to_string()).into())
                     };
                 }
-                if matches!(stop, "error" | "aborted") {
+                if matches!(stop.as_str(), "error" | "aborted") {
                     self.end_agent_run(new_messages, false, sink)?;
                     if stop == "error" {
                         self.check_threshold(sink, true)?;
@@ -7580,7 +7619,7 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
-            let parallel = self.parallel_tool_batch(&reply["tool_calls"], stop, sink, false)?;
+            let parallel = self.parallel_tool_batch(&reply["tool_calls"], &stop, sink, false)?;
             for (index, call) in reply["tool_calls"]
                 .members()
                 .take(parallel.as_ref().map_or(usize::MAX, Vec::len))

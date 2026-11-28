@@ -174,18 +174,7 @@ fn single_edit(v: &Value) -> bool {
 }
 
 fn prepare_edit(args: &mut Value) {
-    if !args.is_object() {
-        return;
-    }
-    if let Some(parsed) = args["edits"].as_str().and_then(|s| json::parse(s).ok()) {
-        if parsed.is_array() {
-            args["edits"] = parsed;
-        } else if single_edit(&parsed) {
-            args["edits"] = vec![parsed].into();
-        }
-    } else if single_edit(&args["edits"]) {
-        args["edits"] = vec![args["edits"].clone()].into();
-    }
+    prepare_edit_in_place(args);
     if single_edit(args) {
         let old = args.remove("oldText");
         let new = args.remove("newText");
@@ -198,10 +187,44 @@ fn prepare_edit(args: &mut Value) {
     }
 }
 
-pub fn validate(name: &str, mut arguments: Value, schema: &Value) -> Result<Value, Error> {
-    if name == "edit" {
-        prepare_edit(&mut arguments);
+/// The part of `prepareEditArguments` that mutates the caller's object. Pi
+/// returns a new object for the legacy top-level shape, so only these edits
+/// conversions are observable in the live assistant message.
+fn prepare_edit_in_place(args: &mut Value) {
+    if !args.is_object() {
+        return;
     }
+    if let Some(parsed) = args["edits"].as_str().and_then(|s| json::parse(s).ok()) {
+        if parsed.is_array() {
+            args["edits"] = parsed;
+        } else if single_edit(&parsed) {
+            args["edits"] = vec![parsed].into();
+        }
+    } else if single_edit(&args["edits"]) {
+        args["edits"] = vec![args["edits"].clone()].into();
+    }
+}
+
+/// Applies a tool's ``prepareArguments`` compatibility shim in place for
+/// validation and execution. Pi's edit tool also folds the legacy top-level
+/// shape into `edits`.
+pub(crate) fn prepare(name: &str, arguments: &mut Value) {
+    if name == "edit" {
+        prepare_edit(arguments);
+    }
+}
+
+/// The subset of ``prepareArguments`` that Pi mutates in the caller's object.
+/// Only these changes reach the live assistant message and later turns; the
+/// legacy top-level rewrite returns a new object and leaves history untouched.
+pub(crate) fn prepare_history(name: &str, arguments: &mut Value) {
+    if name == "edit" {
+        prepare_edit_in_place(arguments);
+    }
+}
+
+pub fn validate(name: &str, mut arguments: Value, schema: &Value) -> Result<Value, Error> {
+    prepare(name, &mut arguments);
     let mut coerced = arguments.clone();
     let mut errors = Vec::new();
     convert(&mut coerced, schema, "", &mut errors);
@@ -253,6 +276,45 @@ mod tests {
                 "Validation failed for tool \"edit\":\n  - path: must have required properties path\n  - edits.0.newText: must have required properties newText\n  - edits.0.oldText: must be string\n\nReceived arguments:\n{}",
                 invalid.pretty(2)
             )
+        );
+    }
+
+    #[test]
+    fn only_in_place_edit_preparation_reaches_live_history() {
+        let string_edits = object! {path:"f",edits:"[{\"oldText\":\"a\",\"newText\":\"b\"}]"};
+        let mut history = string_edits.clone();
+        prepare_history("edit", &mut history);
+        assert_eq!(
+            history,
+            object! {path:"f",edits:[{oldText:"a",newText:"b"}]}
+        );
+        let mut validation = string_edits;
+        prepare("edit", &mut validation);
+        assert_eq!(history, validation);
+
+        let legacy = object! {path:"f",oldText:"a",newText:"b"};
+        let mut history = legacy.clone();
+        prepare_history("edit", &mut history);
+        assert_eq!(history, legacy);
+        let mut validation = legacy;
+        prepare("edit", &mut validation);
+        assert_eq!(
+            validation,
+            object! {path:"f",edits:[{oldText:"a",newText:"b"}]}
+        );
+
+        let both = object! {path:"f",edits:"[{\"oldText\":\"a\",\"newText\":\"b\"}]",oldText:"c",newText:"d"};
+        let mut history = both.clone();
+        prepare_history("edit", &mut history);
+        assert_eq!(
+            history,
+            object! {path:"f",edits:[{oldText:"a",newText:"b"}],oldText:"c",newText:"d"}
+        );
+        let mut validation = both;
+        prepare("edit", &mut validation);
+        assert_eq!(
+            validation,
+            object! {path:"f",edits:[{oldText:"a",newText:"b"},{oldText:"c",newText:"d"}]}
         );
     }
 }

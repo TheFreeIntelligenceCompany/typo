@@ -123,7 +123,9 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
     def start(hide):
         (root/"settings.json").write_text(json.dumps({"hideThinkingBlock":hide,"retry":{"enabled":False}}))
         master,slave=pty.openpty()
-        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",40,90,0,0))
+        # Keep the thinking label above the expanded tool output in view.
+        rows = 60 if custom else 40
+        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",rows,90,0,0))
         proc=subprocess.Popen([sys.argv[1],"--tui-mode","fullscreen","--session",str(path),"-e",str(ext)],
             cwd=root,env=dict(os.environ,NO_COLOR="" if custom else "1",TERM="xterm-256color",PI_CODING_AGENT_DIR=tmp,OPENROUTER_API_KEY="fixture",PI_OFFLINE="1",
                               PATH=tmp+os.pathsep+os.environ["PATH"]),stdin=slave,stdout=slave,stderr=slave)

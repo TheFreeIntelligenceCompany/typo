@@ -82,7 +82,7 @@ module.exports = pi => {
     # may be followed by a terminal title or progress update before that redraw.
     def prompt_ready(data):
         at = data.rfind(b"\x1b[7m")
-        return at >= 0 and re.search(rb"\x1b\[\d+A\r(?:\x1b\[\d+C)?\Z", data[at:]) is not None
+        return at >= 0 and re.search(rb"\x1b\[\d+A\r(?:\x1b\[\d+C)?(?:\x1b\[\?25[hl])?\Z", data[at:]) is not None
 
     def check_clipboard(data):
         if b"Clipboard unavailable" in data:

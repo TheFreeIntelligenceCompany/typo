@@ -90,3 +90,5 @@ One validation case remains open. With JavaScript's global `Function` constructo
 The live Morph dogfood suite passed 24/24 on macOS arm64 at `e6b340f` with a dedicated tmux socket. A simultaneous run on the shared socket missed five terminal cases. All 1,058 Rust tests passed on this revision, with seven ignored.
 
 OpenAI-compatible chat still bypasses an extension's custom `fetch` and `onResponse` callbacks. In a loopback comparison the official extension received the text from its custom fetch and saw the response callback. Rust contacted the local HTTP server and returned its different text. Image and classifier callback comparisons exercise separate code paths.
+
+On macOS arm64, both live OpenRouter regressions passed on published revision `dc14edb` with `openai/gpt-4o-mini`. They cover a text response, streamed read-tool execution, and a resumed session returning the saved marker. The isolated 24-case live Morph suite passed on the same revision. Direct OpenAI, Anthropic, and Gemini credentials remain outstanding.

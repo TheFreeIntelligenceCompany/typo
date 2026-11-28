@@ -2083,7 +2083,7 @@ fn streamable_http_mcp_tool_round_trip_and_session_close() {
 }
 
 #[test]
-fn deferred_search_changes_next_request_and_survives_resume() {
+fn deferred_search_loads_tools_for_the_current_session() {
     check_deferred_search("mcp-search", false);
 }
 
@@ -2167,11 +2167,11 @@ fn check_deferred_search(label: &str, anchored: bool) {
             views,
             [
                 initial.clone(),
-                initial,
+                initial.clone(),
                 discovered.clone(),
-                discovered.clone(),
-                discovered.clone(),
-                discovered
+                discovered,
+                initial.clone(),
+                initial
             ]
         );
     }

@@ -9,10 +9,11 @@ messages = request["messages"]
 assert "- mcp__peer (tool_search)" in messages[0]["content"]
 name = "mcp__peer__echo_count"
 anchored = request["model"] == "fixture/anchored"
+resumed = messages[-1]["content"] == [{"type": "text", "text": "resume check"}]
 if anchored:
     declarations = [m for m in messages if "tools" in m]
     assert names == ["tool_search"]
-    if len(messages) > 2:
+    if len(messages) > 2 and not resumed:
         assert len(declarations) == 1
         declaration = declarations[0]
         assert declaration["role"] == "system"
@@ -22,8 +23,8 @@ if anchored:
         assert not declarations
     messages = [m for m in messages if "tools" not in m]
 assert "mcp__peer__edit" not in names
-if messages[-1]["content"] == [{"type": "text", "text": "resume check"}]:
-    assert anchored or name in names
+if resumed:
+    assert name not in names
     response = {"role": "assistant", "content": "restored"}
 elif messages[-1]["role"] == "user":
     assert names == ["tool_search"]

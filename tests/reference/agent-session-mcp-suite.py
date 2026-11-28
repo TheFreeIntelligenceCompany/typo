@@ -182,6 +182,8 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
             "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
             "apiKey": "fixture-token",
             "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}]}}}
+        if "compat" in spec:
+            model["providers"]["local"]["models"][0]["compat"] = spec["compat"]
         (agent / "models.json").write_text(json.dumps(model))
         cfg = dict(spec["cfg"])
         cfg.setdefault("env", {})["FIXTURE_CALLS"] = str(call_log)
@@ -276,7 +278,9 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
                 entry = json.loads(line)
                 if entry.get("type") == "message":
                     saved.append(entry["message"])
-        return {"session": session.read_text() if session.exists() else None,
+        anchored = [[[tool["function"]["name"] for tool in message["tools"]]
+                     for message in request["messages"] if "tools" in message] for request in requests]
+        return {"anchored": anchored, "session": session.read_text() if session.exists() else None,
                 "saved": saved, "results": results, "wire_order": wire_order, "declared": declared, "descriptions": descriptions,
                 "systems": systems, "calls": calls, "observed": observed,
                 "stderr": stderr[-3000:], "assistant_at": assistant_at,
@@ -817,6 +821,27 @@ def check_startup_declarations():
                 assert observed["gated_requests"] == [1], observed["gated_requests"]
 
 
+def check_resumed_declarations():
+    search = (("s", "tool_search", {"query": "search the docs", "limit": 1}),)
+    name = "mcp__docs__search"
+    for anchored in (False, True):
+        compat = {"supportsMidConvoSystemMessages": anchored, "supportsMidConvoToolAdditions": anchored}
+        for binary in (PI, RUST):
+            with tempfile.TemporaryDirectory(prefix="mcp-resume-cwd-") as cwd:
+                discover = scenario("discover", "deferred", requests=(search, ()))
+                discover["compat"] = compat
+                first = run(binary, discover, save_session=True, cwd=cwd)
+                assert first["wire_order"] == [["tool_search"], ["tool_search"] if anchored else ["tool_search", name]]
+                assert first["anchored"] == [[], [[name]] if anchored else []]
+                resume = scenario("resume", "deferred", init_gate=True, release_after_request=1,
+                                  wait_ready=True, prompts=("resume", "again"))
+                resume["compat"] = compat
+                next_run = run(binary, resume, resume=first["session"], cwd=cwd)
+                assert next_run["gated_requests"] == [1], next_run["gated_requests"]
+                assert next_run["wire_order"] == [["tool_search"], ["tool_search"]], next_run["wire_order"]
+                assert next_run["anchored"] == [[], []], next_run["anchored"]
+
+
 def check_script_catalog():
     tool = plugin("schema.mjs", """
 export default pi => pi.registerTool({name:"footnote-tool", label:"Schema", description:"Schema fixture",
@@ -1031,6 +1056,7 @@ def main():
     subprocess.run([sys.executable,HERE/"mcp-unhandled.py",PI,RUST],check=True)
     check_script_catalog()
     check_startup_declarations()
+    check_resumed_declarations()
     rows, results = [], {}
     pending = {
         "reachable":"The upstream case also checks UI notifications during discovery.",

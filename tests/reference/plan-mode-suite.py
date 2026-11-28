@@ -37,7 +37,7 @@ import json
 import os
 import platform
 import re
-import select
+import queue
 import shutil
 import subprocess
 import sys
@@ -395,70 +395,54 @@ class Session:
         (self.agent_dir / "models.json").write_text(json.dumps(models) + "\n", encoding="utf-8")
 
     def start(self):
-        errors = []
-        for _attempt in range(4):
-            self.mock.start()
-            self.mock.clear()
-            self.runtime_log.write_text("", encoding="utf-8")
-            self.probe_out.unlink(missing_ok=True)
-            self.write_models()
-            self.stderr_file = self.stderr_path.open("w", encoding="utf-8")
-            command = [
-                str(self.binary),
-                "--mode",
-                "rpc",
-                "--offline",
-                "--no-session",
-                "--no-skills",
-                "--no-context-files",
-                "--provider",
-                "mock",
-                "--model",
-                "mock-model",
-            ]
-            for extension in self.extensions:
-                command.extend(["-e", str(extension)])
-            self.proc = subprocess.Popen(
-                command,
-                cwd=self.cwd,
-                env=self.env,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=self.stderr_file,
-                text=True,
-                bufsize=1,
-            )
-            self.events = []
-            self.ui = []
-            self.select_choices = []
-            self.query_seq = 0
-            started = time.monotonic()
-            self.send({"id": "boot", "type": "get_state"})
-            deadline = time.time() + 12
-            booted = False
-            while time.time() < deadline:
-                event = self.read_one(0.2)
-                if event is None:
-                    if self.proc.poll() is not None:
-                        break
-                    continue
-                self.record(event)
-                if event.get("id") == "boot":
-                    booted = True
-                    break
-            if booted:
-                # A second get_state is a barrier: the boot response can be
-                # emitted while extension initialization is still settling,
-                # and a prompt sent in that window is occasionally dropped.
-                self.query("get_state")
-                self.drain(0.2)
-                self.started_seconds = round(time.monotonic() - started, 3)
-                return self
-            self.stderr_file.flush()
-            errors.append(self.stderr_text())
-            self.kill(close_mock=False)
-        self.kill()
-        raise RuntimeError(f"{self.label}: host did not start after 4 attempts: {errors[-1][-2000:]}")
+        self.mock.start()
+        self.mock.clear()
+        self.runtime_log.write_text("", encoding="utf-8")
+        self.probe_out.unlink(missing_ok=True)
+        self.write_models()
+        self.stderr_file = self.stderr_path.open("w", encoding="utf-8")
+        command = [
+            str(self.binary),
+            "--mode",
+            "rpc",
+            "--offline",
+            "--no-session",
+            "--no-skills",
+            "--no-context-files",
+            "--provider",
+            "mock",
+            "--model",
+            "mock-model",
+        ]
+        for extension in self.extensions:
+            command.extend(["-e", str(extension)])
+        self.proc = subprocess.Popen(
+            command,
+            cwd=self.cwd,
+            env=self.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.stderr_file,
+            text=True,
+            bufsize=1,
+        )
+        self.events = []
+        self.ui = []
+        self.select_choices = []
+        self.query_seq = 0
+        # A pipe read can buffer several JSON lines. Keep parsing lines even
+        # when the OS descriptor no longer reports more bytes available.
+        self.lines = queue.Queue()
+        def read_lines():
+            for line in self.proc.stdout:
+                self.lines.put(line)
+            self.lines.put(None)
+        self.reader = threading.Thread(target=read_lines, daemon=True)
+        self.reader.start()
+        started = time.monotonic()
+        self.query("get_state")
+        self.started_seconds = round(time.monotonic() - started, 3)
+        return self
 
     def stderr_text(self):
         if self.stderr_file:
@@ -478,12 +462,10 @@ class Session:
         self.proc.stdin.flush()
 
     def read_one(self, timeout):
-        if self.proc is None or self.proc.stdout is None:
+        try:
+            line = self.lines.get(timeout=timeout)
+        except queue.Empty:
             return None
-        ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
-        if not ready:
-            return None
-        line = self.proc.stdout.readline()
         if not line:
             return None
         line = line.strip()
@@ -542,7 +524,21 @@ class Session:
 
     def prompt(self, text):
         self.query_seq += 1
-        self.send({"id": f"m{self.query_seq}", "type": "prompt", "message": text})
+        identifier = f"m{self.query_seq}"
+        self.send({"id": identifier, "type": "prompt", "message": text})
+        response = self.wait(lambda event: event.get("id") == identifier, label=text)
+        check(response.get("success"), f"{self.label}: {text!r} rejected: {response}")
+
+    def wait_reply_settled(self, since, marker):
+        def ended(event):
+            if event.get("type") != "agent_end":
+                return False
+            replies = [msg for msg in event.get("messages", []) if msg.get("role") == "assistant"]
+            return bool(replies and marker in message_text(replies[-1]))
+        end = self.wait(ended, since=since, label=f"agent_end with {marker!r}")
+        index = next(i for i in range(since, len(self.events)) if self.events[i] is end)
+        self.wait(lambda event: event.get("type") == "agent_settled",
+                  since=index + 1, label=f"settlement after {marker!r}")
 
     def wait_request(self, predicate, start=0, timeout=40, label=""):
         deadline = time.time() + timeout
@@ -583,6 +579,7 @@ class Session:
         identifier = f"q-{request_type}-{self.query_seq}"
         self.send({"id": identifier, "type": request_type})
         response = self.wait(lambda event: event.get("id") == identifier, timeout=30, label=request_type)
+        check(response.get("success"), f"{self.label}: {request_type} rejected: {response}")
         return response.get("data", {})
 
     def dump_debug(self):
@@ -716,6 +713,7 @@ def run_stay(binary, label, work):
 
         # Normal mode: built-in write tools plus the unmanaged custom tool.
         start = len(session.mock.requests())
+        since = len(session.events)
         session.prompt("CALL_SAFE one")
         _index, request = session.wait_request(
             lambda row: row["last_user"] == "CALL_SAFE one" and normal_tools(row["tools"]),
@@ -733,6 +731,8 @@ def run_stay(binary, label, work):
         check(set(normal_mode_tools) == {"read", "bash", "edit", "write", "probe_tool"},
               f"{label}: unexpected normal tool list {normal_mode_tools}")
         check_scratch(session)
+
+        session.wait_reply_settled(since, "OBSERVED")
 
         # /plan enables read-only mode and preserves the custom tool.
         since = len(session.events)
@@ -758,6 +758,9 @@ def run_stay(binary, label, work):
         check(not ({"edit", "write"} & set(plan_mode_tools)),
               f"{label}: plan mode exposed edit/write: {plan_mode_tools}")
         check_scratch(session)
+
+        session.wait_reply_settled(since, "OBSERVED")
+        since = len(session.events)
 
         # A destructive command reaches the real tool_call hook and is blocked
         # before the fake executor can run.
@@ -797,6 +800,8 @@ def run_stay(binary, label, work):
         check("Plan mode: command blocked" in json.dumps(blocked_end),
               f"{label}: tool_execution_end lacks block reason")
 
+        session.wait_reply_settled(since, "OBSERVED")
+
         # Model plan -> extracted todos -> select -> stay.
         since = len(session.events)
         start = len(session.mock.requests())
@@ -830,7 +835,7 @@ def run_stay(binary, label, work):
         expected_notify = "Plan Progress:\n1. ○ Inspect the project files\n2. ○ README documentation"
         check(notify.get("message", "").strip() == expected_notify,
               f"{label}: unexpected todos notify {notify.get('message')!r}")
-        session.drain(0.5)
+        session.wait_reply_settled(since, "Plan:")
 
         entries = session.query("get_entries").get("entries", [])
         states = [entry for entry in entries
@@ -852,6 +857,7 @@ def run_stay(binary, label, work):
                   for event in session.ui),
               f"{label}: plan-mode status was not set")
 
+        since = len(session.events)
         # /plan off restores the normal tool set and clears the plan state.
         start = len(session.mock.requests())
         session.prompt("/plan")
@@ -870,7 +876,7 @@ def run_stay(binary, label, work):
             timeout=60,
             label="plan disabled notify",
         )
-        session.drain(0.4)
+        session.wait_reply_settled(since, "OBSERVED")
         entries = session.query("get_entries").get("entries", [])
         states = [entry for entry in entries
                   if entry.get("type") == "custom" and entry.get("customType") == "plan-mode"]
@@ -943,6 +949,8 @@ def run_execute(binary, label, work):
         check("probe_tool" in exec_request["tools"],
               f"{label}: execution dropped the custom tool: {exec_request['tools']}")
 
+        session.wait_reply_settled(since, "[DONE:1]")
+        since = len(session.events)
         start = len(session.mock.requests())
         session.prompt("continue execution")
         session.wait_request(
@@ -951,7 +959,7 @@ def run_execute(binary, label, work):
             label="exec [DONE:2]",
             timeout=45,
         )
-        session.drain(2.0)
+        session.wait_reply_settled(since, "[DONE:2]")
 
         entries = session.query("get_entries").get("entries", [])
         states = [entry for entry in entries

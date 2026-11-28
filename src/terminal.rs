@@ -1571,7 +1571,13 @@ mod tests {
             .expect("terminal output");
         let mut term = Terminal::reader(slave, output, mode, restore);
         term.enter().expect("raw mode");
-        term.input = Arc::new(Mutex::new(TerminalInput::new()));
+        // These PTYs model a local terminal even when the test runner itself
+        // is on SSH, where Pi gives an ambiguous Escape 100 ms to complete.
+        term.input = Arc::new(Mutex::new(TerminalInput {
+            stdin: StdinBuffer::new(InputOptions::default()),
+            priority_stdin: StdinBuffer::new(InputOptions::default()),
+            ..TerminalInput::new()
+        }));
         (term, File::from(master))
     }
 

@@ -1,6 +1,6 @@
 // Public coding-agent APIs used by extensions. Implemented from Pi v1.0.0.
 import {spawn} from "node:child_process";
-import {constants as fsConstants, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync} from "node:fs";
+import {constants as fsConstants, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync} from "node:fs";
 import {
     access as fsAccess, mkdir as fsMkdir, open as fsOpen, readFile as fsReadFile, readdir as fsReaddir,
     realpath as fsRealpath, stat as fsStat, writeFile as fsWriteFile,
@@ -1604,26 +1604,43 @@ class FileSettingsStorage {
     }
 
     #acquireLockSyncWithRetry(settingsPath) {
-        const maxAttempts = 10;
-        const delayMs = 20;
         const lockPath = settingsPath + ".lock";
-        let lastError;
-        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const removeLock = () => {
+            try {
+                rmdirSync(lockPath);
+            } catch (error) {
+                if (error.code !== "ENOENT") throw error;
+            }
+        };
+        const delay = new Int32Array(new SharedArrayBuffer(4));
+        for (let attempt = 1; ; attempt++) {
             try {
                 mkdirSync(lockPath);
-                return () => {
-                    try { rmdirSync(lockPath); } catch { /* Lock already removed. */ }
-                };
+                return removeLock;
             } catch (error) {
-                if (error?.code !== "EEXIST" || attempt === maxAttempts) throw error;
-                lastError = error;
-                const start = Date.now();
-                while (Date.now() - start < delayMs) {
-                    // Match proper-lockfile's synchronous retry behavior.
+                if (error.code !== "EEXIST") throw error;
+            }
+
+            // Pi uses proper-lockfile's default 10-second stale interval.
+            // A holder may release its lock between mkdir and stat.
+            const lock = statSync(lockPath, {throwIfNoEntry: false});
+            if (!lock || lock.mtimeMs < Date.now() - 10000) {
+                if (lock) removeLock();
+                try {
+                    mkdirSync(lockPath);
+                    return removeLock;
+                } catch (error) {
+                    if (error.code !== "EEXIST") throw error;
                 }
             }
+            if (attempt === 10) {
+                throw Object.assign(new Error("Lock file is already being held"), {
+                    code: "ELOCKED",
+                    file: settingsPath,
+                });
+            }
+            Atomics.wait(delay, 0, 0, 20);
         }
-        throw lastError ?? new Error("Failed to acquire settings lock");
     }
 
     withLock(scope, fn) {

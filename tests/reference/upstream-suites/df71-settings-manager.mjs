@@ -5,7 +5,7 @@
 // The copy changes only the SettingsManager import line and appends a test hook.
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {basename, join} from "node:path";
 import {randomUUID} from "node:crypto";
@@ -121,6 +121,20 @@ async function runSettingsManagerProbes(binary) {
 		const result = shim.runSettingsManagerConcurrencyProbe(project, agent);
 		assert.equal(result.queueOrdered, true, "save queue lost the last writer's value or independent writer updates");
 		assert.equal(result.externalEditsPreserved, true, "settings save did not preserve external unmodified fields");
+		for (const stale of [false, true]) {
+			const lockAgent = join(probeRoot, stale ? "stale" : "active");
+			mkdirSync(lockAgent);
+			const file = join(lockAgent, "settings.json");
+			const lock = file + ".lock";
+			writeFileSync(file, JSON.stringify({theme: "light"}));
+			mkdirSync(lock);
+			if (stale) utimesSync(lock, new Date(0), new Date(0));
+			const manager = shim.SettingsManager.create(project, lockAgent);
+			assert.equal(manager.getTheme(), stale ? "light" : undefined);
+			const errors = manager.drainErrors().map(({scope, error}) => [scope, error.code, error.file]);
+			assert.deepEqual(errors, stale ? [] : [["global", "ELOCKED", file]]);
+			assert.equal(existsSync(lock), !stale);
+		}
 		return result;
 	} finally {
 		await shim.shutdownSettingsManagerAdapter();

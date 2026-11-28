@@ -92,6 +92,13 @@ BLOCKED_CLEANUP = (
     "counter to execute and stays open."
 )
 
+BLOCKED_RESPONSIVENESS = (
+    "The Rust child-process checks verify the X11 outcome, deadline and recovery. "
+    "The original clipboard-reader.cjs also requires its own event loop to tick "
+    "during I/O. The Rust CLI must demonstrate responsive input while the same "
+    "native clipboard read is pending."
+)
+
 CASES = [
     {
         "line": 113,
@@ -119,7 +126,8 @@ CASES = [
     {
         "line": 129,
         "title": "keeps JS responsive during stalled X11 connection setup: ${method}",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "stalled_connection_setup_is_unavailable_within_the_deadline"
@@ -187,7 +195,8 @@ CASES = [
     {
         "line": 214,
         "title": "reports X11 transfer ${mode} as an exception, not an unavailable display",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "transfer_timeout_and_disconnect_are_errors_within_the_deadline"
@@ -208,7 +217,8 @@ CASES = [
     {
         "line": 237,
         "title": "times out stalled X11 ${content} after a partial transfer without blocking JS",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "partial_incremental_transfer_times_out_and_the_next_read_recovers"
@@ -240,7 +250,8 @@ GENERATED = [
     },
     {
         "fullName": "native Linux clipboard keeps JS responsive during stalled X11 connection setup: getText",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "stalled_connection_setup_is_unavailable_within_the_deadline"
@@ -248,7 +259,8 @@ GENERATED = [
     },
     {
         "fullName": "native Linux clipboard keeps JS responsive during stalled X11 connection setup: getImage",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "stalled_connection_setup_is_unavailable_within_the_deadline"
@@ -256,7 +268,8 @@ GENERATED = [
     },
     {
         "fullName": "native Linux clipboard reports X11 transfer disconnect as an exception, not an unavailable display",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "transfer_timeout_and_disconnect_are_errors_within_the_deadline"
@@ -264,7 +277,8 @@ GENERATED = [
     },
     {
         "fullName": "native Linux clipboard reports X11 transfer timeout as an exception, not an unavailable display",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "transfer_timeout_and_disconnect_are_errors_within_the_deadline"
@@ -282,7 +296,8 @@ GENERATED = [
     },
     {
         "fullName": "native Linux clipboard times out stalled X11 text after a partial transfer without blocking JS",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "partial_incremental_transfer_times_out_and_the_next_read_recovers"
@@ -290,7 +305,8 @@ GENERATED = [
     },
     {
         "fullName": "native Linux clipboard times out stalled X11 image after a partial transfer without blocking JS",
-        "status": "verified",
+        "status": "blocked",
+        "reason": BLOCKED_RESPONSIVENESS,
         "evidence": (
             "tests/clipboard_native_linux.rs::"
             "partial_incremental_transfer_times_out_and_the_next_read_recovers"

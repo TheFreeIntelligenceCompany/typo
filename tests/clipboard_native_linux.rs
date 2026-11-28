@@ -887,6 +887,11 @@ fn read_selection_child() {
         "wayland-image" => read_wayland_image(),
         other => panic!("unknown child mode: {other}"),
     };
+    if matches!(mode.as_str(), "text" | "image") {
+        let children = fs::read_to_string("/proc/thread-self/children")
+            .expect("read clipboard caller's children before exit");
+        assert!(children.trim().is_empty(), "clipboard read left children: {children}");
+    }
     match result {
         Ok(Some(bytes)) => {
             fs::write(&output, &bytes).expect("write child clipboard bytes");

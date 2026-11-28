@@ -1814,17 +1814,15 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
     try { assertActive(requestId); }
     catch (error) { return Promise.reject(error); }
     const {signal,...settings} = options;
+    const supportsHooks = sdkProvider || typeof onEvent === "function";
     if (signal?.aborted) {
-        // Match the message each built-in transport emits for a pre-aborted
-        // signal instead of collapsing them to one generic diagnostic.
-        const message = model?.api === "mistral-conversations"
-            ? "The operation was aborted."
-            : model?.api === "openai-codex-responses"
-                ? "Request was aborted"
-                : "Request aborted";
+        let message = "Request was aborted";
+        if (supportsHooks) {
+            if (model?.api === "mistral-conversations") message = "The operation was aborted.";
+            else if (model?.api !== "openai-codex-responses") message = "Request aborted";
+        }
         return Promise.reject(Error(message));
     }
-    const supportsHooks = sdkProvider || typeof onEvent === "function";
     const callbacks = supportsHooks ? {
         fetch:typeof options.fetch === "function" ? options.fetch : undefined,
         onPayload:typeof options.onPayload === "function" ? options.onPayload : undefined,

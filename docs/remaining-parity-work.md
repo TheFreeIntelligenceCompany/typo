@@ -175,5 +175,32 @@ and failed `json_mode_preprompt_compaction_followup_rejects_original_prompt`
 because the original prompt was accepted. The compaction scheduling issue
 remains open. These terminal regressions add no entries to the upstream case count.
 
+### MCP, branch summaries and compaction summaries
+
+The [MCP extension suite](../tests/reference/upstream-suites/Safc764f03e.json)
+adds 23 reviewed literal cases and a separate POSIX tilde-expansion case.
+Revision 42b1499 passed all 24 comparisons against Pi's pinned Vitest suite
+on macOS arm64. The tests exercise real stdio peers and loopback HTTP servers,
+including provider token delivery, OAuth rejection, reconnects and log notifications.
+The CLI reports `needs-auth` without an error field on repeated HTTP 401s,
+as observed on official Pi for both OAuth and provider-backed servers.
+
+The [branch-summary comparison](../tests/reference/branch-summaries.py) adds
+five reviewed literal cases. At eeeec37, `ctx.navigateTree` failed to save a
+valid extension-supplied summary. At 7650aac the five pinned upstream assertions
+passed, and both CLIs passed 23 end-to-end scenarios on macOS arm64 across
+the four comparison groups. These include saved usage, summary output caps,
+tool-call and length-stop errors, transient failures and retry events. The
+provider endpoints in these comparisons are loopback fixtures.
+
+With these 28 cases the ledger has 1,529 reviewed and 3,515 remaining.
+Separately, the native Linux JSON comparison for two synchronous
+compaction follow-ups still diverges. Both binaries rejected the original
+prompt before inference. Official Pi ran both follow-up hooks and emitted
+two settlement events. Rust ran the first follow-up hook and emitted one.
+The Rust-only test for this scenario also intermittently accepts the original
+under load. Reproduce with `tests/reference/agent-loop-followups.py` and
+arguments `--scenario multi-sync --mode json`.
+
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

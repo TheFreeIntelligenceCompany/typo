@@ -113,11 +113,6 @@ packages/coding-agent/test/block-images.test.ts:87 :: should read text files nor
 packages/coding-agent/test/block-images.test.ts:114 :: should always process images (filtering happens at convertToLlm layer)
 packages/coding-agent/test/block-images.test.ts:125 :: should process BMP images from disk as PNG attachments
 packages/coding-agent/test/block-images.test.ts:137 :: should process text files normally
-packages/coding-agent/test/branch-summarization.test.ts:47 :: does not override tool choice for branch summaries
-packages/coding-agent/test/branch-summarization.test.ts:68 :: clamps the branch summary output cap to the model limit
-packages/coding-agent/test/branch-summarization.test.ts:88 :: rejects tool calls from branch summaries
-packages/coding-agent/test/branch-summarization.test.ts:112 :: rejects length-limited branch summaries
-packages/coding-agent/test/branch-summary-extensions.test.ts:15 :: persists extension-provided summary usage in session totals
 packages/coding-agent/test/bug-report.test.ts:22 :: preserves line breaks in pasted descriptions
 packages/coding-agent/test/bug-report.test.ts:90 :: removes URL credentials and secret query parameters
 packages/coding-agent/test/bug-report.test.ts:98 :: redacts nested secret values without hiding token counts
@@ -675,29 +670,6 @@ packages/coding-agent/test/mcp-command.test.ts:98 :: adds HTTP servers and keeps
 packages/coding-agent/test/mcp-command.test.ts:151 :: rejects invalid add invocations without writing
 packages/coding-agent/test/mcp-command.test.ts:169 :: adds and removes project servers
 packages/coding-agent/test/mcp-command.test.ts:185 :: removes global servers
-packages/coding-agent/test/mcp-extension.test.ts:49 :: merges global and trusted project servers and validates entries
-packages/coding-agent/test/mcp-extension.test.ts:84 :: rejects server names that differ only in - and _
-packages/coding-agent/test/mcp-extension.test.ts:91 :: validates exposure and reads autoEnableCodemode with project precedence
-packages/coding-agent/test/mcp-extension.test.ts:128 :: validates the OAuth callback URL, scope, and client name
-packages/coding-agent/test/mcp-extension.test.ts:163 :: resolves per-tool exposure from exact names, then patterns in order
-packages/coding-agent/test/mcp-extension.test.ts:191 :: validates provider auth and accepts it only in the global mcp.json
-packages/coding-agent/test/mcp-extension.test.ts:220 :: creates provider-safe tool names
-packages/coding-agent/test/mcp-extension.test.ts:233 :: converts results, passing the CallToolResult to scripts and flagging errors
-packages/coding-agent/test/mcp-extension.test.ts:271 :: points resource links to read_mcp_resource and saves binary resources
-packages/coding-agent/test/mcp-extension.test.ts:311 :: cuts the middle of model-facing text over 20KB and keeps the full result for scripts
-packages/coding-agent/test/mcp-extension.test.ts:343 :: cuts multi-byte text only at character boundaries
-packages/coding-agent/test/mcp-extension.test.ts:415 :: starts a new session and retries once when the session expired
-packages/coding-agent/test/mcp-extension.test.ts:473 :: connects to servers without the tools capability without listing tools
-packages/coding-agent/test/mcp-extension.test.ts:485 :: marks a dropped connection and reconnects on the next call
-packages/coding-agent/test/mcp-extension.test.ts:501 :: retries HTTP connections that fail with a transient error
-packages/coding-agent/test/mcp-extension.test.ts:537 :: retries resource reads, but not tool calls, after a transient HTTP error
-packages/coding-agent/test/mcp-extension.test.ts:558 :: asks OAuth servers that keep rejecting requests for a new sign-in
-packages/coding-agent/test/mcp-extension.test.ts:573 :: sends the provider token and asks for the provider login when the server rejects it
-packages/coding-agent/test/mcp-extension.test.ts:607 :: appends server log messages to the log file
-packages/coding-agent/test/mcp-extension.test.ts:637 :: resolves the OAuth client secret lazily
-packages/coding-agent/test/mcp-extension.test.ts:661 :: lists servers with how their tools are reached and the first line of their description
-packages/coding-agent/test/mcp-extension.test.ts:676 :: shortens descriptions to fit the size limit
-packages/coding-agent/test/mcp-extension.test.ts:684 :: leaves out the last servers when their names alone do not fit
 packages/coding-agent/test/mcp-oauth-refresh.test.ts:52 :: refreshes once when several processes find the same token rejected
 packages/coding-agent/test/mcp-oauth-refresh.test.ts:75 :: waits for a running refresh to save the new tokens
 packages/coding-agent/test/mcp-oauth-refresh.test.ts:111 :: rejects an authorization response from another issuer

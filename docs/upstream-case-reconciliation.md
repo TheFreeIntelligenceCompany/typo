@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1167 normalized keys
+- Rust tests indexed: 1192 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -303,20 +303,20 @@ Cases in `packages/coding-agent/test/block-images.test.ts`:
 - L125 `should process BMP images from disk as PNG attachments` → **UNVERIFIED** —
 - L137 `should process text files normally` → **UNVERIFIED** —
 
-| `branch-summarization.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
+| `branch-summarization.test.ts` | 4 | PARTIAL | 4/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/branch-summarization.test.ts`:
 
-- L47 `does not override tool choice for branch summaries` → **UNVERIFIED** —
-- L68 `clamps the branch summary output cap to the model limit` → **UNVERIFIED** —
-- L88 `rejects tool calls from branch summaries` → **UNVERIFIED** —
-- L112 `rejects length-limited branch summaries` → **UNVERIFIED** —
+- L47 `does not override tool choice for branch summaries` → **REVIEWED** tests/reference/branch-summaries.py::request_cap (8192-token model, exactly 4096, no tool_choice)
+- L68 `clamps the branch summary output cap to the model limit` → **REVIEWED** tests/reference/branch-summaries.py::request_cap (1024-token model, exactly 1024)
+- L88 `rejects tool calls from branch summaries` → **REVIEWED** tests/reference/branch-summaries.py::rejected (tool)
+- L112 `rejects length-limited branch summaries` → **REVIEWED** tests/reference/branch-summaries.py::rejected (length)
 
-| `branch-summary-extensions.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
+| `branch-summary-extensions.test.ts` | 1 | PARTIAL | 1/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/branch-summary-extensions.test.ts`:
 
-- L15 `persists extension-provided summary usage in session totals` → **UNVERIFIED** —
+- L15 `persists extension-provided summary usage in session totals` → **REVIEWED** tests/reference/branch-summaries.py::check_extension_summary (/tree and ctx.navigateTree over RPC)
 
 | `bug-report.test.ts` | 3 | RUST | 0/0/0/0/3 |
 
@@ -1144,7 +1144,34 @@ Cases in `packages/coding-agent/test/mcp-command.test.ts`:
 - L169 `adds and removes project servers` → **DIFF** [tests/rpc.rs::custom_mcp_command_replaces_builtin_before_servers_connect](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 - L185 `removes global servers` → **DIFF** [tests/rpc.rs::custom_mcp_command_replaces_builtin_before_servers_connect](../tests/rpc.rs) + DIFF: [mcp-dynamic-batch.py](../tests/reference/mcp-dynamic-batch.py)
 
-| `mcp-extension.test.ts` | 23 | RUST | 0/0/23/0/0 |
+| `mcp-extension.test.ts` | 23 | RUST | 23/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/mcp-extension.test.ts`:
+
+- L49 `merges global and trusted project servers and validates entries` → **REVIEWED** src/mcp/registry/extension_suite.rs::config_merges_global_and_trusted_project_servers
+- L84 `rejects server names that differ only in - and _` → **REVIEWED** src/mcp/registry/extension_suite.rs::config_rejects_server_names_differing_only_in_dash_and_underscore
+- L91 `validates exposure and reads autoEnableCodemode with project precedence` → **REVIEWED** src/mcp/registry/extension_suite.rs::config_validates_exposure_and_auto_enable_codemode
+- L128 `validates the OAuth callback URL, scope, and client name` → **REVIEWED** src/mcp/registry/extension_suite.rs::config_validates_oauth_callback_url_scope_and_client_name
+- L163 `resolves per-tool exposure from exact names, then patterns in order` → **REVIEWED** src/mcp/registry/extension_suite.rs::config_resolves_per_tool_exposure_from_exact_names_then_patterns
+- L191 `validates provider auth and accepts it only in the global mcp.json` → **REVIEWED** src/mcp/registry/extension_suite.rs::config_validates_provider_auth_global_only
+- L220 `creates provider-safe tool names` → **REVIEWED** src/mcp/registry/extension_suite.rs::tool_names_are_provider_safe
+- L233 `converts results, passing the CallToolResult to scripts and flagging errors` → **REVIEWED** src/mcp/registry/extension_suite.rs::tool_result_conversion_preserves_structured_content
+- L271 `points resource links to read_mcp_resource and saves binary resources` → **REVIEWED** src/mcp/registry/extension_suite.rs::resource_links_and_binary_resources
+- L311 `cuts the middle of model-facing text over 20KB and keeps the full result for scripts` → **REVIEWED** src/mcp/registry/extension_suite.rs::truncation_saves_full_output_and_keeps_images
+- L343 `cuts multi-byte text only at character boundaries` → **REVIEWED** src/mcp/registry/extension_suite.rs::multibyte_truncation_uses_character_boundaries
+- L415 `starts a new session and retries once when the session expired` → **REVIEWED** src/mcp/registry/extension_suite.rs::session_expiry_recovers_concurrent_calls
+- L473 `connects to servers without the tools capability without listing tools` → **REVIEWED** src/mcp/registry/extension_suite.rs::connects_without_tools_capability_without_listing
+- L485 `marks a dropped connection and reconnects on the next call` → **REVIEWED** src/mcp/registry/extension_suite.rs::dropped_connection_reconnects_on_next_call
+- L501 `retries HTTP connections that fail with a transient error` → **REVIEWED** src/mcp/registry/extension_suite.rs::transient_http_connections_retry_but_permanent_failures_do_not
+- L537 `retries resource reads, but not tool calls, after a transient HTTP error` → **REVIEWED** src/mcp/registry/extension_suite.rs::resource_reads_retry_after_transient_http_errors_but_tool_calls_do_not
+- L558 `asks OAuth servers that keep rejecting requests for a new sign-in` → **REVIEWED** src/mcp/registry/extension_suite.rs::oauth_rejection_asks_for_sign_in
+- L573 `sends the provider token and asks for the provider login when the server rejects it` → **REVIEWED** src/mcp/registry/extension_suite.rs::provider_auth_asks_for_the_provider_login
+- L607 `appends server log messages to the log file` → **REVIEWED** src/mcp/registry/extension_suite.rs::server_log_messages_are_appended
+- L637 `resolves the OAuth client secret lazily` → **REVIEWED** src/mcp/registry/extension_suite.rs::oauth_client_secret_is_resolved_lazily
+- L661 `lists servers with how their tools are reached and the first line of their description` → **REVIEWED** src/mcp/registry/extension_suite.rs::servers_section_lists_reachable_servers
+- L676 `shortens descriptions to fit the size limit` → **REVIEWED** src/mcp/registry/extension_suite.rs::servers_section_shortens_descriptions_to_fit
+- L684 `leaves out the last servers when their names alone do not fit` → **REVIEWED** src/mcp/registry/extension_suite.rs::servers_section_omits_servers_that_do_not_fit
+
 | `mcp-oauth-refresh.test.ts` | 5 | RUST | 0/0/5/0/0 |
 
 Cases in `packages/coding-agent/test/mcp-oauth-refresh.test.ts`:
@@ -5659,10 +5686,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1501
+- REVIEWED: 1529
 - RUST: 1
-- DIFF: 227
+- DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3278
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3543 entries)
+- UNVERIFIED: 3273
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3515 entries)
 

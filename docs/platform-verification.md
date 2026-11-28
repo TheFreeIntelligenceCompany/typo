@@ -12,6 +12,8 @@ On macOS arm64 the full default Rust suite passed 1,367 tests. On native Linux x
 
 The macOS managed-update checks passed 13 Rust fixture cases and five original managed-update assertions. Linux x86-64 installed and ran a genuine 198-file package through a controlled HTTP endpoint. The six live MCP catalog comparisons and eight replacement comparisons passed on macOS. Four upstream-suite drivers reproduced their recorded outcomes across 100 reviewed literal cases. Native Windows verification and the two MCP registry differences documented in the catalog report remain open. [Linux package result](../tests/reference/managed-self-update-linux-x86_64.json) · [MCP catalog behavior](mcp-catalog-visibility.md)
 
+At `a111fe3` the tool path suite passed all 13 pinned cases on macOS arm64. The native CLI and the public extension tool factories also passed the same behavioral probes on Linux x86-64 with the integrated SDK change. The checks include both letter cases of the macOS screenshot suffix, Unicode normalization on a case-sensitive Linux filesystem, percent-encoded file URLs, a file URL as the base directory, and rejection of an encoded path separator. [Tool path comparison](../tests/reference/tool-path-suite.py)
+
 ## Native test and release checks at `4d65113`
 
 The full default Rust suite passed on native Linux x86-64 and Linux arm64 at `4d65113` (1,354 passed on each) and on native macOS arm64 at `fb8038b` (1,353 passed). Each run ignored 16 tests. The difference between those revisions is limited to three documentation and coverage files. Native Windows verification remains open.

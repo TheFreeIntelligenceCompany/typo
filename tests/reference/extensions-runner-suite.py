@@ -374,6 +374,7 @@ def main() -> int:
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--suite", type=Path)
     parser.add_argument("--rust", type=Path, default=ROOT / "target/debug/pi-port")
+    parser.add_argument("--rust-tests", type=Path)
     parser.add_argument("--out", type=Path, default=Path(tempfile.mktemp(prefix="pi-ext-runner-suite-", suffix=".json")))
     parser.add_argument("--oracle-json", type=Path, help="reuse an existing vitest JSON result")
     parser.add_argument("--skip-shortcut-tests", action="store_true")
@@ -408,8 +409,11 @@ def main() -> int:
 
     shortcut_checks: dict[str, str] = {}
     if not args.skip_shortcut_tests:
+        command = ([args.rust_tests, "keybindings::extension_shortcut_tests", "--nocapture"]
+                   if args.rust_tests else ["cargo", "test", "--locked", "--bin", "pi-port",
+                                            "keybindings::extension_shortcut_tests", "--", "--nocapture"])
         shortcut = subprocess.run(
-            ["cargo", "test", "--locked", "--bin", "pi-port", "keybindings::extension_shortcut_tests", "--", "--nocapture"],
+            command,
             cwd=ROOT,
             text=True,
             capture_output=True,

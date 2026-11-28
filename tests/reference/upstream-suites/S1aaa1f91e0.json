@@ -9,7 +9,11 @@
     "--suite",
     "{suite}",
     "--rust",
-    "{rust}"
+    "{rust}",
+    "--rust-tests",
+    "{rust_tests}",
+    "--check",
+    "tests/reference/upstream-suites/S1aaa1f91e0.json"
   ],
   "command": "python3 tests/reference/extensions-runner-suite.py --upstream <pin> --suite <suite> --rust <pi-port>",
   "seconds": 21.56,
@@ -75,7 +79,7 @@
     "oracle": "55 passed",
     "hostDriverSeconds": 8.54,
     "oracleOutputTail": [
-      " \u2713 test/extensions-runner.test.ts > ExtensionRunner > before_provider_headers > isolates a throwing handler and still applies the others 14ms",
+      " ✓ test/extensions-runner.test.ts > ExtensionRunner > before_provider_headers > isolates a throwing handler and still applies the others 14ms",
       "",
       " Test Files  1 passed (1)",
       "      Tests  55 passed (55)",

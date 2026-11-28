@@ -1,14 +1,40 @@
 // Generates a copy of Pi's package-manager suite with the Rust-backed shim and runs it.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
 
-const [upstream, vitest] = process.argv.slice(2);
+const [upstream, vitest, rustTests, pi, rust, python] = process.argv.slice(2);
 if (!upstream || !vitest) {
 	console.error("usage: package-manager.mjs <pi-source-root> <vitest-bin>");
 	process.exit(2);
 }
-const testPath = join(upstream, "packages/coding-agent/test/package-manager.upstream.test.ts");
+const suiteDir = join(upstream, "packages/coding-agent");
+const originalName = "package-manager.test.ts";
+const testPath = join(suiteDir, "test", `package-manager.${randomUUID()}.test.ts`);
+const expected = JSON.parse(readFileSync(new URL("./Sb23b38817c.json", import.meta.url))).cases.map(c => c.title).sort();
+if (rustTests) process.env.PI_PM_ADAPTER_BIN = rustTests;
+
+function runSuite(name) {
+    const output = join(tmpdir(), `pi-package-${randomUUID()}.json`);
+    try {
+        const result = spawnSync(vitest, ["run", "test/" + name, "--maxWorkers=1", "--reporter=json", "--outputFile=" + output],
+            { cwd: suiteDir, stdio: "inherit" });
+        assert.equal(result.status, 0, `Vitest failed for ${name}`);
+        const report = JSON.parse(readFileSync(output));
+        assert.equal(report.testResults.length, 1);
+        const rows = report.testResults[0].assertionResults;
+        assert.deepEqual(rows.map(row => row.title).sort(), expected);
+        assert.ok(rows.every(row => row.status === "passed"));
+        if (name !== originalName && process.env.PI_PM_JSON) writeFileSync(process.env.PI_PM_JSON, JSON.stringify(report));
+    } finally {
+        rmSync(output, { force: true });
+    }
+}
+runSuite(originalName);
 const shimUrl = new URL("./package-manager-shim.mjs", import.meta.url).href;
 const prelude = `import { afterAll as __piAfterAll, beforeEach as __piBeforeEach } from "vitest";
 import { shutdownAdapter as __piShutdownAdapter } from ${JSON.stringify(shimUrl)};
@@ -19,15 +45,14 @@ const source = prelude +
 	readFileSync(join(upstream, "packages/coding-agent/test/package-manager.test.ts"), "utf8")
 		.replace('from "../src/core/package-manager.ts"', `from ${JSON.stringify(shimUrl)}`)
 		.replace('from "../src/core/settings-manager.ts"', `from ${JSON.stringify(shimUrl)}`);
-writeFileSync(testPath, source);
+writeFileSync(testPath, source, {flag: "wx"});
 try {
-	const args = ["run", "test/package-manager.upstream.test.ts", "--maxWorkers=1"];
-	if (process.env.PI_PM_JSON) args.push("--reporter=json", `--outputFile=${process.env.PI_PM_JSON}`);
-	const result = spawnSync(vitest, args, {
-		cwd: join(upstream, "packages/coding-agent"),
-		stdio: "inherit",
-	});
-	process.exitCode = result.status ?? 1;
+    runSuite(basename(testPath));
 } finally {
-	rmSync(testPath, { force: true });
+    rmSync(testPath, { force: true });
+}
+if (pi && rust && python) {
+    const driver = fileURLToPath(new URL("../package-manager-cli.py", import.meta.url));
+    const result = spawnSync(python, [driver, "--pi", pi, "--rust", rust], {stdio: "inherit"});
+    assert.equal(result.status, 0, "Package-manager CLI comparison failed");
 }

@@ -7,8 +7,14 @@
   "generated_cases": [],
   "skips": [],
   "argv": [
-    "scripts/run-upstream-package-manager.sh",
-    "{upstream}"
+    "node",
+    "tests/reference/upstream-suites/package-manager.mjs",
+    "{upstream}",
+    "{upstream}/node_modules/.bin/vitest",
+    "{rust_tests}",
+    "{pi}",
+    "{rust}",
+    "{python}"
   ],
   "adapter_argv": [
     "node",

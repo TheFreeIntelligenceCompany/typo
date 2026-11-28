@@ -1325,13 +1325,19 @@ impl Editor {
                         && self.term.is_fullscreen()
                         && self.viewport.as_mut().is_some_and(|v| v.copy_selection()) => {}
                 Key::Edit(EditKey::App(event)) => {
-                    if !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug) {
+                    let edits_queue = matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
+                    if !edits_queue && !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug) {
                         self.viewport = None;
                     }
-                    frame.clear(&mut self.term.output)?;
+                    // Queue edits stay in the live viewport. Only an inline dequeue
+                    // prints its status outside the frame, above the draft.
+                    if !edits_queue || (event == EditorEvent::Dequeue && self.viewport.is_none()) {
+                        frame.clear(&mut self.term.output)?;
+                        frame = crate::editor_layout::Frame::default();
+                    }
                     let history_len = self.history.len();
                     // Queue restoration uses the visible editor text, including paste labels.
-                    let (left, right) = if matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue) {
+                    let (left, right) = if edits_queue {
                         (before.clone(), after.clone())
                     } else {
                         (pastes.expand(&before), pastes.expand(&after))
@@ -1345,7 +1351,6 @@ impl Editor {
                         index = self.history.len();
                         preferred = None;
                     }
-                    frame = crate::editor_layout::Frame::default();
                 }
                 Key::Edit(EditKey::External) => {
                     self.viewport = None;

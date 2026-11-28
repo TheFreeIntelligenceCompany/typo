@@ -120,7 +120,7 @@ def run(binary, url, mode, resumed, scenario=None):
             notice = " Reloaded keybindings, extensions, skills, prompts, themes, and context files"
             assert lines.count(notice) == 1, f"expected one complete reload notice:\n{screen()}"
 
-        subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "100", "-y", "20" if scenario in ("page-up", "page-up-streaming", "error") else "60",
+        subprocess.run([*tmux, "new-session", "-d", "-s", "p", "-x", "100", "-y", "20" if scenario in ("page-up", "page-up-streaming", "dequeue-page-up-streaming", "error") else "60",
                         "-c", str(project), command], check=True)
         try:
             wait("(auto)")
@@ -132,18 +132,24 @@ def run(binary, url, mode, resumed, scenario=None):
                 keys("Enter")
                 wait(marker or f"reply-to-{word}")
 
-            if scenario in ("page-up", "page-up-streaming"):
+            if scenario in ("page-up", "page-up-streaming", "dequeue-page-up-streaming"):
                 # More turns than fit on screen, then page back to the first one.
                 for word in ("first", "second", "third", "fourth", "fifth", "sixth"):
                     submit(word)
-                if scenario == "page-up-streaming":
+                if scenario in ("page-up-streaming", "dequeue-page-up-streaming"):
                     submit("slow", "streamed-3")
+                if scenario == "dequeue-page-up-streaming":
+                    keys("-l", "restore-while-streaming")
+                    keys("Enter")
+                    wait("Steering: restore-while-streaming")
+                    keys("M-Up")
+                    wait("Restored 1 queued message to editor")
                 for _ in range(12):
                     keys("PageUp")
                     time.sleep(0.15)
                 time.sleep(0.5)
                 expect(["first"])
-                if scenario == "page-up-streaming":
+                if scenario in ("page-up-streaming", "dequeue-page-up-streaming"):
                     # The reply keeps arriving without moving the reader.
                     time.sleep(6)
                     expect(["first"])
@@ -208,7 +214,7 @@ def main():
         binary = str(Path(binary).resolve(strict=True))
         plan = [(mode, resumed, None) for mode in ("fullscreen", "regular") for resumed in (False, True)]
         plan += [(mode, resumed, "reload") for mode in ("fullscreen", "regular") for resumed in (False, True)]
-        plan += [("fullscreen", False, name) for name in ("page-up", "page-up-streaming", "error", "session-info")]
+        plan += [("fullscreen", False, name) for name in ("page-up", "page-up-streaming", "dequeue-page-up-streaming", "error", "session-info")]
         for mode, resumed, scenario in plan:
             label = f"{binary} {mode} {'resumed' if resumed else 'fresh'}{' ' + scenario if scenario else ''}"
             try:

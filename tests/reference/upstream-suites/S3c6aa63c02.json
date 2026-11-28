@@ -1,0 +1,204 @@
+{
+  "suite": "packages/coding-agent/test/auth-storage.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "seconds": 2.106,
+  "cases": [
+    {
+      "line": 27,
+      "title": "reads and resolves stored API-key credentials",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_reads_and_resolves_stored_api_key_credentials"
+    },
+    {
+      "line": 40,
+      "title": "resolves command-backed API-key credentials",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_resolves_command_backed_api_key_credentials"
+    },
+    {
+      "line": 46,
+      "title": "returns OAuth credentials unchanged",
+      "status": "blocked",
+      "reason": "The file-backed Rust path returns the OAuth record verbatim. The pinned case exercises the private in-memory store, for which this fixture supplies no equivalent."
+    },
+    {
+      "line": 57,
+      "title": "credential-scoped env takes precedence and remains inspectable",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_credential_scoped_env_takes_precedence_and_remains_inspectable"
+    },
+    {
+      "line": 72,
+      "title": "coalesces file reloads across concurrent readers and storage instances",
+      "status": "blocked",
+      "reason": "File updates are visible on the next Rust read. The upstream test also requires one shared reload across instances, which this comparison does not exercise."
+    },
+    {
+      "line": 116,
+      "title": "keeps a coalesced reload alive while another credential reader is waiting",
+      "status": "blocked",
+      "reason": "Independent cancellation of coalesced credential reads and the surviving reader still need a comparable test."
+    },
+    {
+      "line": 158,
+      "title": "modify persists a credential while preserving unrelated external edits",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_modify_persists_credential_while_preserving_external_edits"
+    },
+    {
+      "line": 174,
+      "title": "modify with undefined leaves the current credential unchanged",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_modify_with_undefined_leaves_current_credential_unchanged"
+    },
+    {
+      "line": 181,
+      "title": "serializes concurrent modifications",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_serializes_concurrent_modifications"
+    },
+    {
+      "line": 195,
+      "title": "delete removes one credential while preserving others",
+      "status": "blocked",
+      "reason": "The Rust test covers the resulting file and remaining records. It does not check the production listing order and types after deletion."
+    },
+    {
+      "line": 216,
+      "title": "in-memory storage implements the same credential-store behavior",
+      "status": "ts-only",
+      "reason": "This case drives the private AuthStorage.inMemory implementation. Pi 1.0.0 exposes readStoredCredential from the coding-agent SDK and keeps the in-memory constructor internal."
+    },
+    {
+      "line": 225,
+      "title": "does not write after lock acquisition failure and recovers on retry",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_does_not_write_after_lock_failure_and_recovers_on_retry"
+    },
+    {
+      "line": 245,
+      "title": "retries a briefly contended file lock",
+      "status": "blocked",
+      "reason": "The Rust check exercises contention and the committed result. Pi also asserts retry, callback and release counts, which the Rust check does not measure."
+    },
+    {
+      "line": 263,
+      "title": "surfaces a compromised file storage lock",
+      "status": "blocked",
+      "reason": "Compromised lock rejection before mutation remains unverified."
+    },
+    {
+      "line": 280,
+      "title": "pre-aborted file operations do not create the backing file or run the mutation",
+      "status": "blocked",
+      "reason": "Pre-aborted mutation must leave the path absent. The native write helper has no cancellation input."
+    },
+    {
+      "line": 293,
+      "title": "aborts while waiting for a held file lock without running the mutation later",
+      "status": "blocked",
+      "reason": "Cancellation while waiting on a contended writer lock remains unverified."
+    },
+    {
+      "line": 314,
+      "title": "releases a file lock acquired concurrently with cancellation before mutation",
+      "status": "blocked",
+      "reason": "Release of a lock acquired concurrently with cancellation remains unverified."
+    },
+    {
+      "line": 333,
+      "title": "holds the file lock until a cancelled active callback settles without committing it",
+      "status": "blocked",
+      "reason": "Cancellation while an active credential write owns the lock still needs a competing-writer comparison."
+    },
+    {
+      "line": 373,
+      "title": "cancels a signalled credential read waiting for a held file lock",
+      "status": "blocked",
+      "reason": "Cancellation of a credential read waiting on a writer still needs an equivalent native comparison."
+    },
+    {
+      "line": 391,
+      "title": "serializes in-memory mutations across providers",
+      "status": "ts-only",
+      "reason": "This case drives the private AuthStorage.inMemory implementation. Pi 1.0.0 exposes readStoredCredential from the coding-agent SDK and keeps the in-memory constructor internal."
+    },
+    {
+      "line": 418,
+      "title": "cancels a queued in-memory mutation without running it later",
+      "status": "ts-only",
+      "reason": "This case drives the private AuthStorage.inMemory implementation. Pi 1.0.0 exposes readStoredCredential from the coding-agent SDK and keeps the in-memory constructor internal."
+    },
+    {
+      "line": 448,
+      "title": "preserves the stored credential after cancelling an active refresh mutation",
+      "status": "blocked",
+      "reason": "The native provider refresh and cancellation path needs a competing-writer test."
+    },
+    {
+      "line": 489,
+      "title": "translates a credential-store refresh failure and allows a later retry",
+      "status": "blocked",
+      "reason": "Custom credential-store refresh failure and recovery need a public model SDK comparison."
+    },
+    {
+      "line": 544,
+      "title": "does not overwrite malformed auth files",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_does_not_overwrite_malformed_auth_files"
+    }
+  ],
+  "generated_cases": [
+    {
+      "line": 142,
+      "title": "creates new auth files with owner-only permissions",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_creates_new_auth_files_with_owner_only_permissions",
+      "fullName": "AuthStorage creates new auth files with owner-only permissions",
+      "kind": "conditional-skip",
+      "condition": "test.skipIf(process.platform === \"win32\")"
+    },
+    {
+      "line": 148,
+      "title": "preserves the mode of an existing auth file",
+      "status": "verified",
+      "evidence": "src/resources/auth_storage_tests.rs::upstream_preserves_mode_of_existing_auth_file",
+      "fullName": "AuthStorage preserves the mode of an existing auth file",
+      "kind": "conditional-skip",
+      "condition": "test.skipIf(process.platform === \"win32\")"
+    }
+  ],
+  "skips": [],
+  "conditional_skips": [
+    {
+      "line": 142,
+      "title": "creates new auth files with owner-only permissions",
+      "condition": "test.skipIf(process.platform === \"win32\")",
+      "ran": true
+    },
+    {
+      "line": 148,
+      "title": "preserves the mode of an existing auth file",
+      "condition": "test.skipIf(process.platform === \"win32\")",
+      "ran": true
+    }
+  ],
+  "argv": [
+    "{python}",
+    "tests/reference/compare-vitest-rust.py",
+    "{upstream}",
+    "tests/reference/upstream-suites/S3c6aa63c02.json",
+    "{rust_tests}",
+    "resources::auth_storage_tests"
+  ],
+  "summary": {
+    "literal_cases": 24,
+    "literal_statuses": {
+      "verified": 8,
+      "blocked": 13,
+      "ts-only": 3
+    },
+    "generated_cases": 2,
+    "scope": "File-backed credential resolution and native locked writes on macOS. The two POSIX mode assertions are conditional upstream cases. Private in-memory operations and cancellation have separate verdicts."
+  }
+}

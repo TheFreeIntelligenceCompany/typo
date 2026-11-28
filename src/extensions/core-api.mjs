@@ -1,12 +1,13 @@
 // Public coding-agent APIs used by extensions. Implemented from Pi v1.0.0.
 import {spawn} from "node:child_process";
-import {constants as fsConstants, createReadStream, createWriteStream} from "node:fs";
+import {constants as fsConstants, createReadStream, createWriteStream, readFileSync} from "node:fs";
 import {
     access as fsAccess, mkdir as fsMkdir, open as fsOpen, readFile as fsReadFile, readdir as fsReaddir,
     realpath as fsRealpath, stat as fsStat, writeFile as fsWriteFile,
 } from "node:fs/promises";
 import {homedir, tmpdir} from "node:os";
 import path from "node:path";
+import {fileURLToPath} from "node:url";
 import {randomBytes} from "node:crypto";
 import {createInterface} from "node:readline";
 
@@ -245,11 +246,32 @@ export function resolveToCwd(filePath, cwd) {
 async function pathExists(filePath) {
     try { await fsAccess(filePath, fsConstants.F_OK); return true; } catch { return false; }
 }
+function normalizeConfigPath(input) {
+    if (process.platform === "win32" && !input.includes("\\")) {
+        const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(input);
+        if (drive) return drive[1].toUpperCase() + ":\\" + (drive[2] ?? "").replaceAll("/", "\\");
+    }
+    if (input === "~") return homedir();
+    if (input.startsWith("~/") || (process.platform === "win32" && input.startsWith("~\\"))) {
+        return path.join(homedir(), input.slice(2));
+    }
+    return input.startsWith("file://") ? fileURLToPath(input) : input;
+}
+
 function getAgentDir() {
     const envDir = process.env.PI_CODING_AGENT_DIR;
-    if (envDir) return envDir.startsWith("~") ? path.join(homedir(), envDir.slice(1)) : envDir;
-    return path.join(homedir(), ".pi", "agent");
+    return envDir ? normalizeConfigPath(envDir) : path.join(homedir(), ".pi", "agent");
 }
+
+export function readStoredCredential(providerId, authPath = path.join(getAgentDir(), "auth.json")) {
+    try {
+        const contents = readFileSync(normalizeConfigPath(authPath), "utf8").replace(/^\uFEFF/, "");
+        return JSON.parse(contents)[providerId];
+    } catch {
+        return undefined;
+    }
+}
+
 async function commandExists(command) {
     if (path.isAbsolute(command)) return pathExists(command);
     for (const directory of String(process.env.PATH ?? "").split(path.delimiter)) {

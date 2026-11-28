@@ -594,13 +594,18 @@ def gateway_cases():
             outputs = []
             for binary in (PI, PORT):
                 root, agent = gateway_profile(url)
+                auth = agent / "auth.json"
+                if os.name == "posix":
+                    auth.chmod(0o660)
                 code, out, err = run(
                     binary,
                     root,
                     agent,
                     ["auth", "print-bearer-token", "--provider", "fixture"],
                 )
-                stored = json.loads((agent / "auth.json").read_text())["fixture"]
+                stored = json.loads(auth.read_text())["fixture"]
+                if os.name == "posix" and mode == "ok":
+                    compare(f"gateway:preserve-auth-mode:{binary.name}", 0o660, auth.stat().st_mode & 0o777)
                 outputs.append((code, out, err, stored.get("access"), stored.get("refresh")))
             compare(f"gateway:{mode}", outputs[0], outputs[1])
             with LOCK:

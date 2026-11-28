@@ -340,11 +340,6 @@ pub fn update_json_with_indent(
     }
     let mut output = options.open(&temp)?;
     let result = (|| -> Result<(), Error> {
-        if name != "auth.json"
-            && let Ok(meta) = fs::metadata(&path)
-        {
-            output.set_permissions(meta.permissions())?;
-        }
         if name == "auth.json" && settings.is_empty() {
             output.write_all(b"{}")?;
         } else if indent.bytes().all(|b| b == b' ') {
@@ -359,6 +354,9 @@ pub fn update_json_with_indent(
                     content
                 )?;
             }
+        }
+        if let Ok(meta) = fs::metadata(&path) {
+            output.set_permissions(meta.permissions())?;
         }
         output.sync_all()?;
         drop(output);
@@ -967,3 +965,6 @@ mod tests {
         assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
     }
 }
+
+#[cfg(test)]
+mod auth_storage_tests;

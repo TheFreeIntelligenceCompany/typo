@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 
@@ -46,6 +47,12 @@ def main():
             name, = (entry["fullName"] for entry in results if entry["title"] == case["title"])
         function = case["evidence"].split("::")[-1]
         rust_name = args.rust_module + "::" + function
+        if (sys.platform == "win32" and case.get("kind") == "conditional-skip"
+                and case.get("condition") == 'test.skipIf(process.platform === "win32")'
+                and any(row["fullName"] == name and row["status"] in ("skipped", "pending")
+                        for row in results) and rust_name not in tests):
+            print(f"SKIP {name} (POSIX mode bits)")
+            continue
         if name not in passed or rust_name not in tests:
             raise ValueError(f"case did not pass both runners: {name} / {rust_name}")
         print(f"PASS {name} / {rust_name}")

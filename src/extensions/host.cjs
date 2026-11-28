@@ -939,7 +939,7 @@ export default exports_value;
             export const {
                 VERSION, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH,
                 formatSize, truncateHead, truncateTail, truncateLine,
-                withFileMutationQueue, convertToLlm, serializeConversation,
+                withFileMutationQueue, convertToLlm, serializeConversation, readStoredCredential,
                 bashExecutionToText, BorderedLoader,
                 createBashTool, createCodingTools, createEditTool, createFindTool,
                 createGrepTool, createLsTool, createPowerShellTool, createReadOnlyTools,

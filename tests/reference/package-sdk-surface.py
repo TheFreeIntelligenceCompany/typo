@@ -24,6 +24,8 @@ EXAMPLE = Path(os.environ.get(
 
 EXT = r'''
 import * as fs from "node:fs";
+import {pathToFileURL} from "node:url";
+import path from "node:path";
 import {createHash} from "node:crypto";
 import { Type } from "typebox";
 import * as compile from "typebox/compile";
@@ -311,6 +313,16 @@ export default function (pi) {
       hints: [typeof coding.keyHint("app.exit", "exit"), typeof coding.rawKeyHint("ctrl+c", "exit")],
       helpers: [coding.defineTool({name:"x"})?.name, coding.isToolCallEventType("read", {toolName:"read"})],
     });
+    const authPath = path.join(coding.getAgentDir(), "auth.json");
+    record("storedCredential", {
+      defaultPath: coding.readStoredCredential("sdk-fixture"),
+      legacyAlias: legacyCoding.readStoredCredential("sdk-fixture", authPath),
+      fileUrl: coding.readStoredCredential("sdk-oauth", pathToFileURL(authPath).href),
+      homeRelative: coding.readStoredCredential("sdk-env", "~/agent/auth.json"),
+      absent: coding.readStoredCredential("other", authPath) === undefined,
+      missingFile: coding.readStoredCredential("other", authPath + ".missing") === undefined,
+      malformed: coding.readStoredCredential("other", authPath + ".malformed") === undefined,
+    });
     record("oauthKeys", Object.keys(oauth).sort());
   }});
 }
@@ -336,6 +348,12 @@ def scenario(binary):
         configured = {"api": "openai-completions", "apiKey": "fixture", "baseUrl": "http://127.0.0.1:1",
                       "models": [{"id": id, "name": "Fixture override"} for id in ("gpt-4.1", "fixture-only")]}
         (root / "agent" / "models.json").write_text(json.dumps({"providers": {"openai": configured}}))
+        (root / "agent" / "auth.json").write_text("\ufeff" + json.dumps({
+            "sdk-fixture": {"type": "api_key", "key": "!echo fixture"},
+            "sdk-env": {"type": "api_key", "key": "$FIXTURE_KEY", "env": {"FIXTURE_KEY": "unused"}},
+            "sdk-oauth": {"type": "oauth", "access": "fake", "expires": 123},
+        }), encoding="utf-8")
+        (root / "agent" / "auth.json.malformed").write_text("{")
         (root / "surface.ts").write_text(EXT)
         out = {}
         code, stdout, stderr = run(binary, root, ["--mode", "rpc", "--offline", "--no-session", "-e", str(root / "surface.ts")],
@@ -364,6 +382,14 @@ def main():
     results = {}
     for label, binary in [("pi", PI), ("rust", RUST)]:
         results[label] = scenario(binary)
+        stored = {"type": "api_key", "key": "!echo fixture"}
+        if results[label]["records"].get("storedCredential") != {
+            "defaultPath": stored, "legacyAlias": stored,
+            "fileUrl": {"type": "oauth", "access": "fake", "expires": 123},
+            "homeRelative": {"type": "api_key", "key": "$FIXTURE_KEY", "env": {"FIXTURE_KEY": "unused"}},
+            "absent": True, "missingFile": True, "malformed": True,
+        }:
+            FAIL.append(f"{label} storedCredential")
         expected = {
             "providers": ["local", "broken"], "sameProvider": True,
             "chat": ["legacy"], "typedChat": True, "available": ["legacy", "picture"],

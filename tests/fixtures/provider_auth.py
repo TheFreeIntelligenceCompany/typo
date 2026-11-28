@@ -62,6 +62,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         auth = root / "auth.json"
         assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key"}}
         assert stat.S_IMODE(auth.stat().st_mode) == 0o600
+        auth.chmod(0o660)
         assert json.loads((root / "settings.json").read_text())["defaultModel"] == "moonshotai/kimi-k2.6"
         send("first call")
         expect(b"fixture completed")
@@ -72,6 +73,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"Enter OpenRouter API key")
         send("rotated-fixture-key")
         expect(b"Saved API key for OpenRouter.")
+        assert stat.S_IMODE(auth.stat().st_mode) == 0o660
         expect(b"\x1b[7m \x1b[0m")
         send("second call")
         expect(b"fixture completed")

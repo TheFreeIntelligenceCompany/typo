@@ -576,6 +576,10 @@ def rpc_during_summary(root, binary, provider, api, abort):
     try:
         send("ready", "get_state")
         response("ready")
+        send("initial-messages", "get_messages")
+        initial_messages = response("initial-messages")["messages"]
+        check([item["role"] for item in initial_messages] == ["user", "assistant", "user", "assistant"],
+              "unexpected initial conversation")
         before = box.session.read_bytes()
         previous_leaf = box.entries()[-1]["id"]
         send("jump", "prompt", message="/jump u1")
@@ -583,6 +587,9 @@ def rpc_during_summary(root, binary, provider, api, abort):
         send("during", "get_state")
         state = response("during")
         check(state["isCompacting"] and not state["isStreaming"], str(state))
+        send("during-messages", "get_messages")
+        check(response("during-messages")["messages"] == initial_messages,
+              "reading messages during the held summary changed the conversation")
         if abort:
             send("cancel", "abort")
             response("cancel")
@@ -609,7 +616,8 @@ def rpc_during_summary(root, binary, provider, api, abort):
             send("retry", "prompt", message="/jump u1")
             response("retry")
             check(len(box.summaries()) == 1, "navigation after abort did not save its summary")
-        return {"cancelled": jump["cancelled"], "saved": len(summaries), "roles": roles}
+        return {"cancelled": jump["cancelled"], "saved": len(summaries), "roles": roles,
+                "messagesWhileHeld": len(initial_messages)}
     finally:
         release.set()
         provider.summary_gate = None

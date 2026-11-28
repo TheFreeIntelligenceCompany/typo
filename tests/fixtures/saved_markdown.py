@@ -13,6 +13,9 @@ import tempfile
 import termios
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
+from pty_cells import Screen
+
 assistant = """# Title
 
 ### Smaller
@@ -83,6 +86,10 @@ for mode in ("regular","fullscreen"):
             assert b"\x1b[38;2;205;154;34m" in output and b"\x1b[4mTitle" in output,output
             assert b"\x1b[1mbold" in output and b"\x1b[3mitalic" in output,output
             plain=re.sub(rb"\x1b\]8;;[^\x1b]*\x1b\\|\x1b\[[0-9;:]*m",b"",output).replace(b"\r",b"")
+            if mode == "fullscreen":
+                screen = Screen(columns, rows)
+                screen.feed(output)
+                plain = ("\n" + "\n".join(row["text"] for row in screen.snapshot()) + "\n").encode()
             for text in ["literal user","Title","### Smaller","Read bold, italic, and a*b.","9. item","  - [x] nested","10. final","│ quoted","┌──────┬───────┐","│ Name │ Count │","│ 界   │ 3     │",'```rust\n'+' '*pad+'  let value = "**literal**";\n'+' '*pad+'```']:
                 assert text.encode() in plain,(text,plain)
             for line in ("width check","Title","Read bold, italic, and a*b."):

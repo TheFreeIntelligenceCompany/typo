@@ -321,7 +321,7 @@ fn image_raw_error(status: u16, body: &str) -> String {
     format!("{status} status code (no body)")
 }
 
-fn hook_error(error: HookError) -> Error {
+pub(crate) fn hook_error(error: HookError) -> Error {
     match error {
         HookError::Aborted => "Request aborted".into(),
         HookError::Timeout => "Request timed out".into(),
@@ -568,7 +568,7 @@ pub(crate) fn chat(
                 .as_str()
                 .filter(|value| !value.is_empty()),
             cache_session: options["sessionId"].as_str(),
-            payload_hook: hooks,
+            sdk_hooks: hooks,
             request_metadata: options["requestMetadata"]
                 .is_object()
                 .then_some(&options["requestMetadata"]),

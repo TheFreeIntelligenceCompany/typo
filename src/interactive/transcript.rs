@@ -198,10 +198,17 @@ impl Images {
     /// Append Pi's image components below a tool result's text. Official Pi
     /// creates the `Spacer` + `Image` children outside every tool renderer, so
     /// this applies to generic renderers as well as the native fallback.
-    fn decorate(&self, result: &Value, fullscreen: bool, width: usize, output: String) -> String {
+    fn decorate(
+        &self,
+        result: &Value,
+        identity: Option<&str>,
+        fullscreen: bool,
+        width: usize,
+        output: String,
+    ) -> String {
         let mut output = output;
         if self.protocol_for(fullscreen).is_some() {
-            for line in self.rendered(result, fullscreen, width) {
+            for line in self.rendered(result, identity, fullscreen, width) {
                 output.push('\n');
                 output.push_str(&line);
             }
@@ -222,34 +229,39 @@ impl Images {
     /// Kitty's `C=1` reserves rows after the sequence; iTerm2 moves the
     /// cursor up on the last reserved row and needs one extra row after it so
     /// following output cannot overwrite the image.
-    fn rendered(&self, result: &Value, fullscreen: bool, width: usize) -> Vec<String> {
+    fn rendered(
+        &self,
+        result: &Value,
+        identity: Option<&str>,
+        fullscreen: bool,
+        width: usize,
+    ) -> Vec<String> {
         let Some(protocol) = self.protocol_for(fullscreen) else {
             return Vec::new();
         };
+        let base_identity = identity
+            .or_else(|| result["toolCallId"].as_str())
+            .or_else(|| result["id"].as_str())
+            .unwrap_or_default();
         let mut lines = Vec::new();
-        for part in result["content"]
+        for (index, part) in result["content"]
             .members()
-            .filter(|part| part["type"] == "image")
+            .enumerate()
+            .filter(|(_, part)| part["type"] == "image")
         {
             let (Some(data), Some(mime)) = (part["data"].as_str(), part["mimeType"].as_str())
             else {
                 continue;
             };
-            if protocol == crate::terminal_image::ImageProtocol::Kitty && mime != "image/png" {
-                continue;
-            }
-            let dimensions = crate::terminal_image::get_image_dimensions(data, mime);
-            let mut image = crate::terminal_image::Image::new(
+            let image_identity = format!("{base_identity}:{index}");
+            let rendered = crate::terminal_image::render_tool_image(
+                &image_identity,
                 data,
                 mime,
-                crate::terminal_image::ImageTheme::new(|text| text.to_owned()),
-                crate::terminal_image::ImageOptions {
-                    max_width_cells: Some(self.width_cells as f64),
-                    ..Default::default()
-                },
-                dimensions,
+                width,
+                Some(self.width_cells as f64),
+                protocol,
             );
-            let rendered = image.render_for(Some(protocol), width);
             let rows = rendered.len();
             lines.push(String::new()); // Pi inserts a Spacer before every image.
             lines.extend(rendered);
@@ -294,7 +306,7 @@ fn tool_result(
     } else {
         output
     };
-    images.decorate(result, fullscreen, width, output)
+    images.decorate(result, None, fullscreen, width, output)
 }
 
 /// Pi renders consecutive reasoning blocks as a single collapsible item.
@@ -442,7 +454,7 @@ pub(super) fn saved(
             };
             let output =
                 if rendered["renderResult"].is_string() || rendered["renderShell"].is_string() {
-                    images.decorate(message, fullscreen, super::terminal_width(), output)
+                    images.decorate(message, None, fullscreen, super::terminal_width(), output)
                 } else {
                     output
                 };
@@ -773,8 +785,13 @@ impl Live {
                 let text = if rendered["renderShell"].is_string()
                     || rendered["renderResult"].is_string()
                 {
-                    self.images
-                        .decorate(result, fullscreen, super::terminal_width(), text)
+                    self.images.decorate(
+                        result,
+                        event["toolCallId"].as_str(),
+                        fullscreen,
+                        super::terminal_width(),
+                        text,
+                    )
                 } else {
                     text
                 }

@@ -616,8 +616,7 @@ fn saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabil
     assert!(
         Command::new("python3")
             .args([
-                "-c",
-                include_str!("fixtures/saved_markdown.py"),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/saved_markdown.py"),
                 env!("CARGO_BIN_EXE_pi-port")
             ])
             .status()

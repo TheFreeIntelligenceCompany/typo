@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::{LazyLock, Mutex};
 
 use json::JsonValue;
@@ -152,6 +153,34 @@ static CELL_DIMENSIONS: LazyLock<Mutex<CellDimensions>> =
     LazyLock::new(|| Mutex::new(CellDimensions::default()));
 static KITTY_REGISTRY: LazyLock<Mutex<KittyRegistry>> =
     LazyLock::new(|| Mutex::new(KittyRegistry::default()));
+
+/// Image IDs and rendered lines survive transcript re-renders (and therefore
+/// repeated Kitty repaints) for one terminal lifetime. Pi's `Image` component
+/// allocates an ID once and keeps it until the TUI is disposed; this cache is
+/// the equivalent for a stateless transcript renderer. `reset_image_lifecycle`
+/// clears it when Pi would mount a fresh component tree (startup, mode switch,
+/// and the regular-screen transcript printed on exit).
+#[derive(Default)]
+struct ImageLifecycle {
+    ids: HashMap<String, u64>,
+    id_order: Vec<String>,
+    renders: HashMap<ImageRenderCacheKey, Vec<String>>,
+    render_order: Vec<ImageRenderCacheKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ImageRenderCacheKey {
+    identity: String,
+    width: usize,
+    protocol: u8,
+    mime: String,
+    data_hash: u64,
+    data_len: usize,
+    max_width_cells: u64,
+}
+
+static IMAGE_LIFECYCLE: LazyLock<Mutex<ImageLifecycle>> =
+    LazyLock::new(|| Mutex::new(ImageLifecycle::default()));
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
@@ -479,6 +508,137 @@ pub fn allocate_image_id() -> u64 {
         return 1;
     }
     u64::from(u32::from_ne_bytes(bytes)) % 0xffff_fffe + 1
+}
+
+/// Stable Kitty ID for one logical image (a tool result plus its image index).
+/// Identical bytes in different messages deliberately get different IDs.
+pub fn stable_image_id(identity: &str) -> u64 {
+    let mut lifecycle = lock(&IMAGE_LIFECYCLE);
+    if let Some(id) = lifecycle.ids.get(identity) {
+        return *id;
+    }
+    let id = allocate_image_id();
+    lifecycle.ids.insert(identity.to_owned(), id);
+    lifecycle.id_order.push(identity.to_owned());
+    while lifecycle.id_order.len() > 4096 {
+        let oldest = lifecycle.id_order.remove(0);
+        lifecycle.ids.remove(&oldest);
+        // A rendered line embeds the ID it was generated with. Drop those
+        // entries too so a later render cannot replay an evicted ID.
+        lifecycle.renders.retain(|key, _| key.identity != oldest);
+        lifecycle.render_order.retain(|key| key.identity != oldest);
+    }
+    id
+}
+
+/// Drop image IDs and rendered lines, as when Pi disposes and re-mounts its
+/// image components. The next render allocates new IDs.
+pub fn reset_image_lifecycle() {
+    *lock(&IMAGE_LIFECYCLE) = ImageLifecycle::default();
+}
+
+fn data_hash(data: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Render one tool-result image with identity-stable Kitty IDs, caching the
+/// encoded lines per width exactly like Pi's `Image.render(width)` cache.
+/// Kitty only carries PNG, so supported non-PNG inputs are converted first.
+pub fn render_tool_image(
+    identity: &str,
+    base64_data: &str,
+    mime_type: &str,
+    width: usize,
+    max_width_cells: Option<f64>,
+    protocol: ImageProtocol,
+) -> Vec<String> {
+    let cache_key = ImageRenderCacheKey {
+        identity: identity.to_owned(),
+        width,
+        protocol: match protocol {
+            ImageProtocol::Kitty => 1,
+            ImageProtocol::Iterm2 => 2,
+        },
+        mime: mime_type.to_owned(),
+        data_hash: data_hash(base64_data),
+        data_len: base64_data.len(),
+        max_width_cells: max_width_cells.unwrap_or(0.0).to_bits(),
+    };
+    if let Some(lines) = lock(&IMAGE_LIFECYCLE).renders.get(&cache_key).cloned() {
+        return lines;
+    }
+
+    let mut data = base64_data.to_owned();
+    let mut mime = mime_type.to_owned();
+    let mut dimensions = get_image_dimensions(base64_data, mime_type);
+    if protocol == ImageProtocol::Kitty && mime_type != "image/png" {
+        match convert_to_png(base64_data, mime_type) {
+            Some((converted, converted_dimensions)) => {
+                data = converted;
+                mime = "image/png".to_owned();
+                dimensions = Some(converted_dimensions);
+            }
+            None => {
+                let fallback = image_fallback(mime_type, dimensions, None);
+                let lines = vec![crate::footer::truncate(&fallback, width.max(1), "...")];
+                let mut lifecycle = lock(&IMAGE_LIFECYCLE);
+                lifecycle.renders.insert(cache_key.clone(), lines.clone());
+                lifecycle.render_order.push(cache_key);
+                trim_render_cache(&mut lifecycle);
+                return lines;
+            }
+        }
+    }
+
+    let image_id = (protocol == ImageProtocol::Kitty).then(|| stable_image_id(identity));
+    let mut image = Image::new(
+        data,
+        mime,
+        ImageTheme::new(|text| text.to_owned()),
+        ImageOptions {
+            max_width_cells,
+            image_id,
+            ..ImageOptions::default()
+        },
+        dimensions,
+    );
+    let lines = image.render_for(Some(protocol), width);
+    let mut lifecycle = lock(&IMAGE_LIFECYCLE);
+    lifecycle.renders.insert(cache_key.clone(), lines.clone());
+    lifecycle.render_order.push(cache_key);
+    trim_render_cache(&mut lifecycle);
+    lines
+}
+
+fn trim_render_cache(lifecycle: &mut ImageLifecycle) {
+    while lifecycle.render_order.len() > 1024 {
+        let oldest = lifecycle.render_order.remove(0);
+        lifecycle.renders.remove(&oldest);
+    }
+}
+
+/// Convert a supported non-PNG image to PNG, applying EXIF orientation the way
+/// Pi's Photon-backed `convertToPng` does. Returns the PNG payload and its
+/// dimensions.
+pub fn convert_to_png(base64_data: &str, mime_type: &str) -> Option<(String, ImageDimensions)> {
+    if mime_type == "image/png" {
+        return get_image_dimensions(base64_data, mime_type)
+            .map(|dimensions| (base64_data.to_owned(), dimensions));
+    }
+    let bytes = crate::image::decode_image_data(base64_data);
+    let decoded = image_codec::load_from_memory(&bytes).ok()?;
+    let orientation = crate::image::exif_orientation(&bytes).unwrap_or(1);
+    let pixels = crate::image::orient(decoded.into_rgba8(), orientation);
+    let png = crate::image::encode_png(&pixels)?;
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    let dimensions = ImageDimensions {
+        width_px: f64::from(pixels.width()),
+        height_px: f64::from(pixels.height()),
+    };
+    Some((encoded, dimensions))
 }
 
 pub fn encode_kitty(
@@ -1374,6 +1534,104 @@ mod tests {
             },
             None => JsonValue::Null,
         }
+    }
+
+    const PNG_FIXTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4z8AARAAI/gH/xp559wAAAABJRU5ErkJggg==";
+    const GIF_FIXTURE: &str = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    const JPEG_PORTRAIT_FIXTURE: &str = concat!(
+        "/9j/4QAiRXhpZgAASUkqAAgAAAABABIBAwABAAAABgAAAAAAAAD//gAQTGF2YzYyLjExLjEwMAD/",
+        "2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwM",
+        "CwsODg4RERT/xABaAAEBAAAAAAAAAAAAAAAAAAAABwEBAQEAAAAAAAAAAAAAAAAAAAIHEAAABwEAAAAAAAAAAAAAAAAAAgQDBbN0NBEAAQUBAAAAAAAAAAAAAAAABgUDALQ2df/AABEIAAEAAgMBEgACEgADEgD/2gAMAwEAAhEDEQA/AJFId6vQ9YYJDvV6HrDDagTDi/DSaTMAmHF+Gk0mZJnsCPsqdt2DPYEfZU7bs//Z",
+    );
+
+    #[test]
+    fn converts_gif_and_exif_oriented_jpeg_to_png() {
+        let (gif, gif_dimensions) =
+            convert_to_png(GIF_FIXTURE, "image/gif").expect("GIF conversion");
+        assert!(gif.starts_with("iVBORw0KGgo"), "GIF is encoded as PNG");
+        assert_eq!(
+            (gif_dimensions.width_px, gif_dimensions.height_px),
+            (1.0, 1.0)
+        );
+
+        let (jpeg, jpeg_dimensions) =
+            convert_to_png(JPEG_PORTRAIT_FIXTURE, "image/jpeg").expect("JPEG conversion");
+        assert!(jpeg.starts_with("iVBORw0KGgo"), "JPEG is encoded as PNG");
+        // The fixture carries EXIF orientation 6, so Photon (and this port)
+        // reports the rotated 1x2 dimensions.
+        assert_eq!(
+            (jpeg_dimensions.width_px, jpeg_dimensions.height_px),
+            (1.0, 2.0)
+        );
+        let bytes = crate::image::decode_image_data(&jpeg);
+        let decoded = image_codec::load_from_memory(&bytes).expect("decode converted PNG");
+        assert_eq!((decoded.width(), decoded.height()), (1, 2));
+    }
+
+    #[test]
+    fn kitty_ids_are_stable_per_identity_and_cached_per_width() {
+        reset_image_lifecycle();
+        let first = render_tool_image(
+            "tool-a:1",
+            PNG_FIXTURE,
+            "image/png",
+            40,
+            Some(20.0),
+            ImageProtocol::Kitty,
+        );
+        let first_placement = get_kitty_image_placement(&first[0]).expect("first placement");
+        let repeated = render_tool_image(
+            "tool-a:1",
+            PNG_FIXTURE,
+            "image/png",
+            40,
+            Some(20.0),
+            ImageProtocol::Kitty,
+        );
+        let repeated_placement =
+            get_kitty_image_placement(&repeated[0]).expect("repeated placement");
+        assert_eq!(first, repeated);
+        assert_eq!(
+            first_placement.image_id, repeated_placement.image_id,
+            "same logical image reuses its Kitty ID"
+        );
+        assert_eq!(
+            first_placement.transmission_generation, repeated_placement.transmission_generation,
+            "an unchanged render does not invalidate its transmission"
+        );
+
+        let other = render_tool_image(
+            "tool-b:1",
+            PNG_FIXTURE,
+            "image/png",
+            40,
+            Some(20.0),
+            ImageProtocol::Kitty,
+        );
+        let other_placement = get_kitty_image_placement(&other[0]).expect("other placement");
+        assert_ne!(
+            first_placement.image_id, other_placement.image_id,
+            "identical bytes in a different message get a different Kitty ID"
+        );
+
+        let resized = render_tool_image(
+            "tool-a:1",
+            PNG_FIXTURE,
+            "image/png",
+            30,
+            Some(15.0),
+            ImageProtocol::Kitty,
+        );
+        let resized_placement = get_kitty_image_placement(&resized[0]).expect("resized placement");
+        assert_eq!(
+            first_placement.image_id, resized_placement.image_id,
+            "a width change keeps the image ID"
+        );
+        assert!(
+            resized_placement.transmission_generation > first_placement.transmission_generation,
+            "a width change requires a fresh transmission"
+        );
+        reset_image_lifecycle();
     }
 
     fn env_of(value: &JsonValue) -> HashMap<String, String> {

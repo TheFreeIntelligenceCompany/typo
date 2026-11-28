@@ -93,6 +93,8 @@ pub struct PreflightCompletion {
     pub(crate) discarded: Arc<AtomicBool>,
     /// Competing hooks may start a new turn if they finish after settlement.
     pub(crate) arbitrated: bool,
+    /// A completed RPC preflight can acknowledge before an intercepted extension turn starts.
+    pub(crate) acknowledge_before_start: bool,
     /// Ignore a queued completion once its prompt wins or its batch ends.
     pub(crate) suppressed: Arc<AtomicBool>,
 }
@@ -1782,7 +1784,11 @@ impl Server {
         });
     }
 
-    fn interrupt_preflight(&mut self, completion: PreflightCompletion) -> Result<bool, Error> {
+    fn interrupt_preflight(
+        &mut self,
+        completion: PreflightCompletion,
+        acknowledged: bool,
+    ) -> Result<bool, Error> {
         if completion.suppressed.load(Ordering::Acquire) {
             return Ok(false);
         }
@@ -1810,7 +1816,7 @@ impl Server {
         } else {
             self.pending_prompt.take()
         };
-        let report_error = cmd.is_none();
+        let report_error = cmd.is_none() && !acknowledged;
         if let Some(cmd) = cmd {
             write(response(&cmd, Ok(Some(object! {disposition:"started"}))))?;
         }
@@ -1831,7 +1837,7 @@ impl Server {
     fn write_preflight_collision() -> Result<(), Error> {
         write(
             object! {"type":"extension_error",extensionPath:"<runtime>",event:"send_user_message",
-            error:"Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."},
+            error:crate::agent::PROMPT_IN_PROGRESS},
         )
     }
     fn write_history(&self, cmd: &Value) -> Result<(), Error> {
@@ -2166,12 +2172,27 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     e["willRetry"] = false.into();
                 }
                 let is_agent_start = e["type"] == "agent_start";
+                // An intercepted extension prompt yields to input handlers before
+                // inference. When the original RPC preflight has already finished,
+                // its acceptance is visible before the nested turn starts.
+                let mut acknowledged_original = false;
+                if is_agent_start
+                    && s.preflight_inference
+                    && s.armed_discards.iter().any(|candidate| {
+                        candidate.acknowledge_before_start && !candidate.suppressed.load(Ordering::Acquire)
+                    })
+                    && let Some(cmd) = s.pending_prompt.take()
+                {
+                    write(response(&cmd, Ok(Some(object! {disposition:"started"}))))?;
+                    acknowledged_original = true;
+                }
                 write(e)?;
                 if is_agent_start && s.preflight_inference {
                     s.preflight_agent_started = true;
                     let mut collisions = 0;
                     while let Some(completion) = s.armed_discards.pop_front() {
-                        collisions += usize::from(s.interrupt_preflight(completion)?);
+                        let acknowledged = acknowledged_original && !completion.nested;
+                        collisions += usize::from(s.interrupt_preflight(completion, acknowledged)?);
                     }
                     // Rejection handlers run after the ready prompts settle.
                     for _ in 0..collisions {
@@ -2330,7 +2351,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 {
                     // Settle each losing prompt after the winning agent_start is visible.
                     s.armed_discards.push_back(completion);
-                } else if s.interrupt_preflight(completion)? {
+                } else if s.interrupt_preflight(completion, false)? {
                     Server::write_preflight_collision()?;
                 }
             }

@@ -65,6 +65,11 @@ image handling in `Images`:
   iTerm2 protocol behind.
 - `fallbacks` renders Pi's text form, for example
   `[Image: [image/png] 20x20]`.
+- `rendered` gives each image a logical identity (`toolCallId` plus its
+  content index) and delegates to `render_tool_image`. The Kitty ID therefore
+  survives repeated transcript renders and width changes for the same tool
+  result, while identical bytes in different tool results receive different
+  IDs.
 - `rendered` inserts the same spacer-before-image structure as Pi. Kitty's
   `C=1` reserves one empty row per image row. iTerm2 emits cursor-up on the
   last reserved row and, for multi-row images, leaves one additional empty row
@@ -78,6 +83,39 @@ Fallbacks are therefore shown when images are disabled, when the terminal has
 no image protocol, and for iTerm2 in fullscreen mode. They are not inserted
 next to a successful Kitty/iTerm2 placement. Fallback text is valid for both
 regular and fullscreen mode.
+
+`render_tool_image` caches encoded rows by identity, width, protocol, mime,
+payload hash, and maximum cell width. That mirrors Pi's `Image.render(width)`
+cache and prevents every streamed update from retransmitting an unchanged
+image. `reset_image_lifecycle` clears IDs and cached rows when Pi would mount a
+fresh component tree: entering fullscreen, switching modes, and printing the
+regular-screen transcript on exit.
+
+For Kitty, supported non-PNG images (JPEG, GIF, and WebP) are decoded and
+re-encoded as PNG before transmission, including EXIF orientation, matching
+Pi's `convertToPng` path. Unsupported images retain the text fallback.
+
+## Fullscreen Kitty lifetime
+
+[src/editor_viewport.rs](../src/editor_viewport.rs) owns the alternate-screen
+image cache. Its `KittyCache` mirrors Pi's `prepareKittyScreen`:
+
+- The first Kitty frame deletes all images (`d=A`). Later frames with uploads
+  delete placements (`d=a`) and reuse the cached transmission through a
+  placement-only command.
+- A cached image is retransmitted when its rendered transmission generation
+  changes, which happens when the width changes. The logical Kitty ID remains
+  the same.
+- Scrolled-off images are retained up to Pi's limits: 16 offscreen images,
+  32 MiB of transmissions, and 64 MiB of estimated decoded data. Older
+  offscreen images are removed with `d=I`.
+- `Viewport::visible_screen` crops images at the bottom and top viewport
+  edges with Pi's `y`/`h`/`r` source controls. The scrollbar skips image rows
+  rather than overpainting them.
+- `redraw_transcript` updates the existing viewport instead of recreating it,
+  so a live transcript refresh does not lose uploads, IDs, or scroll state.
+- `Editor::drop` deletes all Kitty images when leaving a fullscreen Kitty
+  session, and the regular-screen exit transcript is rendered with fresh IDs.
 
 ## Extension host
 
@@ -149,20 +187,45 @@ images disabled, `showImages: false`, and the extension capability snapshot in
 regular Kitty and fullscreen iTerm2. The harness checks the transmitted PNG payload and header, the exact fallback
 text and its position in the transcript.
 
+Raw Kitty lifetime differential:
+
+```bash
+python3 tests/reference/terminal-image-kitty-redraw.py \
+  /path/to/pinned/pi/pi target/debug/pi-port
+```
+
+This launches each executable in a fullscreen Kitty PTY with two tool results
+carrying identical PNG payloads, then scrolls, pages, resizes, redraws, and
+quits. It parses Kitty APC commands from raw bytes and asserts stable per-result
+IDs, distinct IDs for identical bytes in different results, placement-only
+repaints, cropped source controls, retransmission after a width change,
+delete-all on exit with fresh regular-screen IDs, and GIF/JPEG-to-PNG
+conversion. The script also runs the same invariants against official Pi; it
+intentionally does not require byte-identical terminal layout.
+
 Rust unit tests:
 
 ```bash
 cargo test --bin pi-port interactive::transcript::tests
 cargo test --bin pi-port terminal_image::
+cargo test --bin pi-port editor_viewport::tests
 ```
 
 The transcript regressions cover fallback-only behavior, Kitty's reserved
-rows, and iTerm2's last-row cursor-up plus fullscreen suppression.
+rows, and iTerm2's last-row cursor-up plus fullscreen suppression. The viewport
+tests cover edge cropping and the upload/placement/eviction cache, and the
+terminal-image tests cover stable IDs plus GIF and EXIF-oriented JPEG
+conversion.
 
 ## Verification limits
 
-The PTY check compares the emitted protocol, fallback text and ordering for a
-saved tool result. Stable Kitty image IDs across repeated repaints, crop/delete
-sequences after scrolling, and non-PNG conversion still need comparisons in
-the running CLI. The Rust suite separately exercises the image component and
-its metadata operations against the pinned TypeScript assertions.
+The raw Kitty differential covers stable IDs, repeated repaints, scrolling
+crops, resize retransmission, exit cleanup, and non-PNG conversion in the
+running CLI. It observes command semantics rather than requiring byte-for-byte
+screen output, because the Rust renderer intentionally paints complete frames
+while Pi diffs some layouts.
+
+Known limits: the cache-eviction ceiling is covered by the Rust viewport unit
+test rather than by a >16-image PTY scenario. The Rust suite separately
+exercises the image component and its metadata operations against the pinned
+TypeScript assertions.

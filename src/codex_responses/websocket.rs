@@ -243,6 +243,7 @@ pub(crate) fn complete(
     model: &Value,
     sink: &Events,
     observer: Option<&ProviderObserver>,
+    sdk_hook: Option<&crate::extensions::ModelHooks>,
     start: Option<&crate::provider::MessageStart>,
 ) -> Result<Option<Completion>, Error> {
     if let Some(id) = options.session
@@ -278,6 +279,10 @@ pub(crate) fn complete(
                 let event = json::parse(&text).map_err(|err| {
                     Failure::Provider(format!("Invalid Codex WebSocket JSON: {err}").into())
                 })?;
+                if let Some(hook) = sdk_hook.filter(|hook| hook.has_stream_event()) {
+                    hook.on_stream_event(&event, model, &sink.cancel)
+                        .map_err(|error| Failure::Provider(crate::model_call::hook_error(error)))?;
+                }
                 if let Some(observer) = observer {
                     observer.dispatch(&object! {type:"provider_stream_event",provider:model["provider"].clone(),api:model["api"].clone(),model:model["id"].clone(),data:event.clone()},sink).map_err(Failure::Provider)?;
                 }
@@ -479,6 +484,7 @@ mod tests {
             &mut sink,
             None,
             None,
+            None,
         )
         .unwrap()
         .unwrap();
@@ -494,6 +500,7 @@ mod tests {
             &mut Response::default(),
             &model,
             &mut sink,
+            None,
             None,
             None,
         )
@@ -523,6 +530,7 @@ mod tests {
             &mut response,
             &model,
             &Events::new(false),
+            None,
             None,
             None,
         );

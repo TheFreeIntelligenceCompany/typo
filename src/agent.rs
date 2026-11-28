@@ -7,6 +7,8 @@ use json::{JsonValue as Value, object};
 use pi_port::Args;
 pub(crate) use selection::ActiveRun;
 
+pub(crate) const PROMPT_IN_PROGRESS: &str = "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.";
+
 #[derive(Debug)]
 pub(crate) struct AssistantFailure(String);
 
@@ -4807,7 +4809,7 @@ impl Agent {
             block_images: self.settings.block_images,
             cache_session: self.session.as_ref().and_then(|s| s.header["id"].as_str()),
             cache_retention: None,
-            payload_hook: None,
+            sdk_hooks: None,
             request_metadata: None,
         }
     }
@@ -5190,12 +5192,16 @@ impl Agent {
                 if self.extensions.listens("before_agent_start")
                     && !self.extensions.commands.intercepts_input
                 {
-                    return self.run_json_followup_race(
-                        (text, followup_images),
-                        expand,
-                        (prompt, images),
-                        sink,
-                    );
+                    let mut candidates = vec![(text, followup_images)];
+                    while matches!(self.triggered_messages.get(queued_before_compaction),
+                        Some(crate::rpc::StartedInput::ExtensionUser(..)))
+                    {
+                        let Some(crate::rpc::StartedInput::ExtensionUser((text, images), expand)) =
+                            self.triggered_messages.remove(queued_before_compaction)
+                        else { unreachable!() };
+                        candidates.push((if expand { self.expand_prompt(text, sink)? } else { text }, images));
+                    }
+                    return self.run_json_followup_race(candidates, (prompt, images), sink);
                 }
                 if self.run_before_agent_start(&text, &followup_images, sink)?.is_some() {
                     // The follow-up starts while the original is still in preflight.
@@ -5205,7 +5211,7 @@ impl Agent {
                     let result = self.run_before_agent_start(&prompt, &images, sink);
                     self.emit_lifecycle(object! {"type":"agent_settled"}, sink)?;
                     result?;
-                    return Err("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.".into());
+                    return Err(PROMPT_IN_PROGRESS.into());
                 }
             }
         }
@@ -5217,6 +5223,20 @@ impl Agent {
         Ok(text)
     }
 
+    /// Emit the extension updates a hook already published. A hook thread
+    /// sends each update before its outcome, so draining once the outcome is
+    /// visible replays all of them without waiting for anything further.
+    fn drain_hook_service(
+        &mut self,
+        service: &std::sync::mpsc::Receiver<HookService>,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        while let Ok(request) = service.try_recv() {
+            self.service_hook_request(request, sink)?;
+        }
+        Ok(())
+    }
+
     fn wait_hook_outcome(
         &mut self,
         outcome: &std::sync::mpsc::Receiver<Result<Value, String>>,
@@ -5225,8 +5245,10 @@ impl Agent {
     ) -> Result<Value, Error> {
         loop {
             match outcome.try_recv() {
-                Ok(Ok(value)) => return Ok(value),
-                Ok(Err(error)) => return Err(error.into()),
+                Ok(result) => {
+                    self.drain_hook_service(service, sink)?;
+                    return result.map_err(Into::into);
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     return Err("Extension hook exited".into());
                 }
@@ -5243,150 +5265,89 @@ impl Agent {
         }
     }
 
-    /// Single-shot counterpart of the RPC preflight race: the follow-up
-    /// queued by a compaction hook and the original prompt run their
-    /// `before_agent_start` hooks concurrently, and the first hook to
-    /// complete owns the next turn. If the winner's turn settles before
-    /// the losing hook completes, the losing prompt runs its own turn;
-    /// a follow-up that loses runs after disposal, so its turn reaches
-    /// the provider without emitting new lifecycle boundaries.
+    /// The print session awaits its original prompt. Compaction can start other
+    /// prompts concurrently. Their hooks start in submission order, but whichever
+    /// hook finishes first acquires the agent. The host reports completion order
+    /// before the hook worker threads wake up.
     fn run_json_followup_race(
         &mut self,
-        followup: crate::rpc::Prompt,
-        expand: bool,
+        mut candidates: Vec<crate::rpc::Prompt>,
         original: crate::rpc::Prompt,
         sink: &mut Events,
     ) -> Result<String, Error> {
-        let (followup_text, followup_images) = followup.clone();
-        let followup_event = self.before_agent_start_event(&followup_text, &followup_images)?;
-        let followup_context = self.extension_context(sink)?;
-        let original_event = self.before_agent_start_event(&original.0, &original.1)?;
-        let original_context = self.extension_context(sink)?;
+        use std::sync::mpsc;
+        let original_index = candidates.len();
+        candidates.push(original);
         let commands = self.extension_commands().clone();
-        let (service_tx, service_rx) = std::sync::mpsc::channel::<HookService>();
-        let (sent_tx, sent_rx) = std::sync::mpsc::channel::<()>();
-        let followup_rx = Self::spawn_hook(
-            commands.clone(),
-            followup_event,
-            followup_context,
-            sink.cancel.clone(),
-            service_tx.clone(),
-            None,
-            Some(sent_tx),
-            None,
-        );
-        // The follow-up's hook starts before the original's, mirroring
-        // the order in which Pi invokes them.
-        let _ = sent_rx.recv_timeout(std::time::Duration::from_secs(5));
-        let original_rx = Self::spawn_hook(
-            commands,
-            original_event,
-            original_context,
-            sink.cancel.clone(),
-            service_tx,
-            None,
-            None,
-            None,
-        );
-        enum Winner {
-            Followup(Result<Value, String>),
-            Original(Result<Value, String>),
+        let (ready_tx, ready) = mpsc::channel();
+        let mut hooks = Vec::with_capacity(candidates.len());
+        for (index, prompt) in candidates.into_iter().enumerate() {
+            let event = self.before_agent_start_event(&prompt.0, &prompt.1)?;
+            let context = self.extension_context(sink)?;
+            let (service_tx, service) = mpsc::channel();
+            let (sent_tx, sent) = mpsc::channel();
+            let outcome = Self::spawn_hook(
+                commands.clone(), event, context, sink.cancel.clone(), service_tx,
+                None, Some(sent_tx), Some(crate::extensions::OrderedHookCompletion {
+                    index, ready: ready_tx.clone(), completion: None, delivered: Default::default(),
+                }),
+            );
+            sent.recv().map_err(|_| "Extension hook could not be sent")?;
+            hooks.push(Some(DeferredHook {
+                input: crate::rpc::PreflightInput {
+                    input: crate::rpc::StartedInput::User(prompt, false), request: None,
+                },
+                outcome, service,
+            }));
         }
+        drop(ready_tx);
+        commands.preflight_dispatched(&sink.cancel)?;
         let winner = loop {
-            match followup_rx.try_recv() {
-                Ok(outcome) => break Winner::Followup(outcome),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    break Winner::Followup(Err("Extension hook exited".into()));
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-            match original_rx.try_recv() {
-                Ok(outcome) => break Winner::Original(outcome),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    break Winner::Original(Err("Extension hook exited".into()));
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            for hook in hooks.iter().flatten() {
+                self.drain_hook_service(&hook.service, sink)?;
             }
             if sink.cancel.aborted() {
                 return Err("Request aborted".into());
             }
-            match service_rx.recv_timeout(std::time::Duration::from_millis(5)) {
-                Ok(request) => self.service_hook_request(request, sink)?,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+            match ready.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(index) => break index,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("Extension hook exited".into()),
             }
         };
-        // A losing hook that completes before the winner's turn starts is
-        // a concurrent prompt in Pi: the awaited original fails and the
-        // follow-up is disposed before it reaches a provider. A losing
-        // hook held past that point instead runs after the winner settles.
-        let poll_loser = |this: &mut Self,
-                          outcome: &std::sync::mpsc::Receiver<Result<Value, String>>|
-         -> Option<Result<Value, String>> {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
-            loop {
-                match outcome.try_recv() {
-                    Ok(result) => return Some(result),
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        return Some(Err("Extension hook exited".into()));
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                }
-                if std::time::Instant::now() >= deadline || sink.cancel.aborted() {
-                    return None;
-                }
-                match service_rx.recv_timeout(std::time::Duration::from_millis(5)) {
-                    Ok(request) => {
-                        if this.service_hook_request(request, sink).is_err() {
-                            return None;
-                        }
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
-                }
+        let winner_hook = hooks[winner].take().unwrap();
+        let before = self.wait_hook_outcome(&winner_hook.outcome, &winner_hook.service, sink)?;
+        let mut original_collided = false;
+        let mut collisions = 0;
+        for index in ready.try_iter() {
+            let hook = hooks[index].take().ok_or("Duplicate hook completion")?;
+            self.wait_hook_outcome(&hook.outcome, &hook.service, sink)?;
+            collisions += 1;
+            original_collided |= index == original_index;
+        }
+        let late_original = hooks[original_index].take();
+        self.print_followups.extend(hooks.into_iter().flatten());
+        if original_collided {
+            self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+            for _ in 0..collisions {
+                self.emit_lifecycle(object! {"type":"agent_settled"}, sink)?;
             }
-        };
-        match winner {
-            Winner::Followup(Ok(result)) => {
-                if let Some(original_outcome) = poll_loser(self, &original_rx) {
-                    self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
-                    self.emit_lifecycle(object! {"type":"agent_settled"}, sink)?;
-                    original_outcome.map_err(|error| -> Error { error.into() })?;
-                    return Err("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.".into());
-                }
-                self.hook_stash = Some((followup_text.clone(), result));
-                let _ = self.run_started_input(
-                    crate::rpc::StartedInput::ExtensionUser(followup, expand),
-                    sink,
-                );
-                let before_start = self.wait_hook_outcome(&original_rx, &service_rx, sink)?;
-                let text = self.finish_user_prompt(original, &before_start, sink)?;
-                self.run_deferred_hooks(sink)?;
-                Ok(text)
+            for _ in 1..collisions {
+                eprintln!("Extension error (<runtime>): {PROMPT_IN_PROGRESS}");
             }
-            Winner::Followup(Err(_)) => {
-                let before_start = self.wait_hook_outcome(&original_rx, &service_rx, sink)?;
-                let text = self.finish_user_prompt(original, &before_start, sink)?;
-                self.run_deferred_hooks(sink)?;
-                Ok(text)
-            }
-            Winner::Original(Err(error)) => Err(error.into()),
-            Winner::Original(Ok(result)) => {
-                let concurrent_followup = poll_loser(self, &followup_rx).is_some();
-                let text = self.finish_user_prompt(original, &result, sink)?;
-                self.run_deferred_hooks(sink)?;
-                if !concurrent_followup {
-                    self.print_followups.push(DeferredHook {
-                        input: crate::rpc::PreflightInput {
-                            input: crate::rpc::StartedInput::ExtensionUser(followup, expand),
-                            request: None,
-                        },
-                        outcome: followup_rx,
-                        service: service_rx,
-                    });
-                }
-                Ok(text)
-            }
+            return Err(PROMPT_IN_PROGRESS.into());
+        }
+
+        let crate::rpc::StartedInput::User(prompt, _) = winner_hook.input.input else { unreachable!() };
+        sink.print_preflight_collisions = collisions;
+        let result = self.finish_user_prompt(prompt, &before, sink);
+        sink.print_preflight_collisions = 0;
+        if let Some(hook) = late_original {
+            let before = self.wait_hook_outcome(&hook.outcome, &hook.service, sink)?;
+            let crate::rpc::StartedInput::User(prompt, _) = hook.input.input else { unreachable!() };
+            self.finish_user_prompt(prompt, &before, sink)
+        } else {
+            result
         }
     }
 
@@ -5422,7 +5383,7 @@ impl Agent {
                 let mut quiet = Events::new(false);
                 quiet.cancel = sink.cancel.clone();
                 let _ = self.run_disposed_followup(&value, &quiet);
-            } else if let crate::rpc::StartedInput::ExtensionUser((text, _), _) = &hook.input.input
+            } else if let crate::rpc::StartedInput::User((text, _), _) = &hook.input.input
             {
                 self.hook_stash = Some((text.clone(), value));
                 self.run_started_input(hook.input.input, sink)?;
@@ -5639,6 +5600,7 @@ impl Agent {
                                 request: sink.preflight_request.clone(),
                                 discarded: discarded.clone(),
                                 arbitrated: true,
+                                acknowledge_before_start: false,
                                 suppressed: Arc::new(AtomicBool::new(false)),
                             },
                         ))
@@ -5674,6 +5636,7 @@ impl Agent {
                 request: sink.preflight_request.clone(),
                 discarded: discarded.clone(),
                 arbitrated: false,
+                acknowledge_before_start: false,
                 suppressed: Arc::new(AtomicBool::new(false)),
             },
             sink.cancel.clone(),
@@ -5760,8 +5723,12 @@ impl Agent {
     }
 
     /// Run this prompt's `before_agent_start` concurrently with a follow-up
-    /// queued during preflight. Whichever hook completes first owns the next
-    /// inference; the other is acknowledged or deferred accordingly.
+    /// queued during preflight. The extension host completes the hooks in Pi's
+    /// own order, so the hook whose reply the host published first owns the
+    /// next inference; scheduler wake order must not decide it. Hooks the host
+    /// resolved before the winner's turn starts settle the losing prompt; a
+    /// hook still pending at that point keeps it for its own turn. The other
+    /// hook is acknowledged or deferred accordingly.
     fn arbitrate_before_agent_start(
         &mut self,
         event: Value,
@@ -5775,15 +5742,12 @@ impl Agent {
         let (Some(turns), Some(channel)) = (&sink.preflight_turns, &sink.channel) else {
             return None;
         };
-        if self.extensions.commands.intercepts_input {
-            return None;
-        }
         let multiple = {
             let mut queue = turns.lock().unwrap();
             let queue = queue.as_mut()?;
             if queue.len() <= 1 {
                 None
-            } else if queue.iter().all(|input| {
+            } else if !self.extensions.commands.intercepts_input && queue.iter().all(|input| {
                 matches!(
                     &input.input,
                     crate::rpc::StartedInput::ExtensionUser((_, _), false)
@@ -5809,6 +5773,27 @@ impl Agent {
                 _ => return None,
             }
         };
+        let mut followup = turns.lock().unwrap().as_mut()?.pop_front()?;
+        let (followup_text, followup_images) = if self.extensions.commands.intercepts_input {
+            match self.intercept_prompt(
+                (followup_text, followup_images),
+                "extension",
+                &Value::Null,
+                false,
+                sink,
+            ) {
+                Ok(Some(prompt)) => {
+                    // The nested turn must resume after the input hook. Replaying it
+                    // would transform the text and images a second time.
+                    followup.input = crate::rpc::StartedInput::User(prompt.clone(), false);
+                    prompt
+                }
+                Ok(None) => return None,
+                Err(error) => return Some(Err(error)),
+            }
+        } else {
+            (followup_text, followup_images)
+        };
         let followup_event = match self.before_agent_start_event(&followup_text, &followup_images) {
             Ok(event) => event,
             Err(error) => return Some(Err(error)),
@@ -5817,10 +5802,10 @@ impl Agent {
             Ok(context) => context,
             Err(error) => return Some(Err(error)),
         };
-        let followup = turns.lock().unwrap().as_mut()?.pop_front()?;
         let commands = self.extension_commands().clone();
         let (service_tx, service_rx) = std::sync::mpsc::channel::<HookService>();
         let (sent_tx, sent_rx) = std::sync::mpsc::channel::<()>();
+        let (ready_tx, ready) = std::sync::mpsc::channel::<usize>();
         let followup_rx = Self::spawn_hook(
             commands.clone(),
             followup_event,
@@ -5829,31 +5814,55 @@ impl Agent {
             service_tx.clone(),
             None,
             Some(sent_tx),
-            None,
+            Some(crate::extensions::OrderedHookCompletion {
+                index: 0,
+                ready: ready_tx.clone(),
+                completion: None,
+                delivered: Default::default(),
+            }),
         );
         // The follow-up's hook request must reach the host before the
         // original's, mirroring Pi's hook start order.
         let _ = sent_rx.recv_timeout(std::time::Duration::from_secs(5));
         let discarded = Arc::new(AtomicBool::new(false));
+        let completion = crate::rpc::PreflightCompletion {
+            nested: sink.preflight_turn,
+            request: sink.preflight_request.clone(),
+            discarded: discarded.clone(),
+            arbitrated: true,
+            acknowledge_before_start: !sink.preflight_turn && self.extensions.commands.intercepts_input,
+            suppressed: Arc::new(AtomicBool::new(false)),
+        };
+        let (original_sent_tx, original_sent_rx) = std::sync::mpsc::channel::<()>();
         let original_rx = Self::spawn_hook(
-            commands,
+            commands.clone(),
             event,
             context,
             sink.cancel.clone(),
             service_tx,
-            Some((
-                channel.clone(),
-                crate::rpc::PreflightCompletion {
-                    nested: sink.preflight_turn,
-                    request: sink.preflight_request.clone(),
-                    discarded: discarded.clone(),
-                    arbitrated: true,
-                    suppressed: Arc::new(AtomicBool::new(false)),
-                },
-            )),
             None,
-            None,
+            Some(original_sent_tx),
+            Some(crate::extensions::OrderedHookCompletion {
+                index: 1,
+                ready: ready_tx,
+                completion: Some((channel.clone(), completion)),
+                delivered: Default::default(),
+            }),
         );
+        // Only ask the host to confirm dispatch once both hook requests are on
+        // the wire; the answer is produced from a later event-loop turn, so
+        // every hook that resolved immediately has published its reply before
+        // that answer reaches us (and none waits for a pending hook).
+        let (dispatched_tx, dispatched) = std::sync::mpsc::channel::<()>();
+        let _ = original_sent_rx.recv_timeout(std::time::Duration::from_secs(5));
+        {
+            let commands = commands.clone();
+            let cancel = sink.cancel.clone();
+            std::thread::spawn(move || {
+                let _ = commands.preflight_dispatched(&cancel);
+                let _ = dispatched_tx.send(());
+            });
+        }
         let service_wait = |this: &mut Self,
                             service_rx: &std::sync::mpsc::Receiver<HookService>,
                             sink: &Events|
@@ -5868,20 +5877,46 @@ impl Agent {
             Followup(Result<Value, String>),
             Original(Result<Value, String>),
         }
+        // The reader publishes the index of every hook whose reply it has
+        // already forwarded, in wire order. That order is the extension
+        // host's completion order, so it decides the winner even when the
+        // losing hook's thread happens to be scheduled first.
         let winner = loop {
-            match followup_rx.try_recv() {
-                Ok(outcome) => break Winner::Followup(outcome),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    break Winner::Followup(Err("Extension hook exited".into()));
+            match ready.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(0) => {
+                    // The follow-up owns the next turn, so the losing original
+                    // prompt must be settled with the replies the host already
+                    // published. Wait for the dispatch barrier before the turn
+                    // starts: its answer only follows those replies on the wire.
+                    loop {
+                        match dispatched.recv_timeout(std::time::Duration::from_millis(5)) {
+                            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                break;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        }
+                        if sink.cancel.aborted() {
+                            return Some(Err("Request aborted".into()));
+                        }
+                        if let Err(error) = service_wait(self, &service_rx, sink) {
+                            return Some(Err(error));
+                        }
+                    }
+                    let outcome = self
+                        .wait_hook_outcome(&followup_rx, &service_rx, sink)
+                        .map_err(|error| error.to_string());
+                    break Winner::Followup(outcome);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-            match original_rx.try_recv() {
-                Ok(outcome) => break Winner::Original(outcome),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    break Winner::Original(Err("Extension hook exited".into()));
+                Ok(_) => {
+                    let outcome = self
+                        .wait_hook_outcome(&original_rx, &service_rx, sink)
+                        .map_err(|error| error.to_string());
+                    break Winner::Original(outcome);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Some(Err("Extension hook exited".into()));
+                }
             }
             if sink.cancel.aborted() {
                 return Some(Err("Request aborted".into()));
@@ -5896,8 +5931,10 @@ impl Agent {
          -> Result<Value, Error> {
             loop {
                 match original_rx.try_recv() {
-                    Ok(Ok(value)) => return Ok(value),
-                    Ok(Err(error)) => return Err(error.into()),
+                    Ok(result) => {
+                        this.drain_hook_service(service_rx, sink)?;
+                        return result.map_err(Into::into);
+                    }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         return Err("Extension hook exited".into());
                     }
@@ -5963,13 +6000,13 @@ impl Agent {
                     },
                     discarded: Default::default(),
                     arbitrated: true,
+                    acknowledge_before_start: false,
                     suppressed: Default::default(),
                 };
                 let ordered = crate::extensions::OrderedHookCompletion {
                     index: pending.len(),
                     ready: ready_tx.clone(),
-                    channel: channel.clone(),
-                    completion: completion.clone(),
+                    completion: Some((channel.clone(), completion.clone())),
                     delivered: Default::default(),
                 };
                 let (service_tx, service) = std::sync::mpsc::channel();
@@ -6109,7 +6146,8 @@ impl Agent {
             let Ok(value) = result else {
                 continue;
             };
-            if let crate::rpc::StartedInput::ExtensionUser((text, _), _) = &input.input {
+            if let crate::rpc::StartedInput::ExtensionUser((text, _), _)
+                | crate::rpc::StartedInput::User((text, _), _) = &input.input {
                 self.hook_stash = Some((text.clone(), value));
             }
             self.run_preflight_turn(input, sink)?;
@@ -6536,6 +6574,13 @@ impl Agent {
             None
         };
         self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+        let collisions = std::mem::take(&mut sink.print_preflight_collisions);
+        for _ in 0..collisions {
+            self.emit_lifecycle(object! {"type":"agent_settled"}, sink)?;
+        }
+        for _ in 0..collisions {
+            eprintln!("Extension error (<runtime>): {PROMPT_IN_PROGRESS}");
+        }
         let mut turn_index = 0;
         self.start_turn(&mut turn_index, sink)?;
         let mut new_messages = Value::new_array();

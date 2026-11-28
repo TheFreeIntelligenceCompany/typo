@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1233 normalized keys
+- Rust tests indexed: 1237 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -1217,7 +1217,98 @@ Cases in `packages/coding-agent/test/model-catalog-refresh.test.ts`:
 - L38 `keeps the shared refresh alive when one caller stops waiting` → **UNVERIFIED** —
 - L60 `aborts an abandoned refresh and allows a later refresh to start` → **UNVERIFIED** —
 
-| `model-registry.test.ts` | 87 | RUST | 0/0/0/0/87 |
+| `model-registry.test.ts` | 87 | RUST | 87/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/model-registry.test.ts`:
+
+- L95 `overriding baseUrl keeps all built-in models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L108 `overriding baseUrl changes URL on all built-in models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L122 `overriding headers resolves at request time` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L141 `headers-only override resolves at request time` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L163 `unconfigured compatibility auth includes static model headers` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L177 `baseUrl-only override does not affect other providers` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L190 `can mix baseUrl override and models merge` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L215 `refresh() picks up baseUrl override changes` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L234 `built-in provider custom models inherit api and baseUrl without explicit fields` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L259 `non-built-in provider custom models still require baseUrl` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L278 `reports every provider composition error` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L291 `custom provider with same name as built-in merges with built-in models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L304 `custom model with same id replaces built-in model by id` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L321 `custom provider with same name as built-in does not affect other built-in providers` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L332 `provider-level baseUrl applies to both built-in and custom models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L345 `provider-level compat applies to custom models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L375 `model-level compat overrides provider-level compat for custom models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L409 `provider-level compat applies to built-in models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L430 `model schema accepts thinkingLevelMap and compat schema accepts supportsStrictMode and cacheControlFormat` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L467 `compat schema accepts chat template thinking configuration` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L523 `compat schema accepts Anthropic eager tool input streaming flag` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L552 `compat schema accepts long cache retention flag` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L581 `model-level baseUrl overrides provider-level baseUrl for custom models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L618 `modelOverrides still apply when provider also defines models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L652 `refresh() reloads merged custom models from disk` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L671 `removing custom models from models.json keeps built-in provider models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L689 `model override applies to a single built-in model` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L711 `Anthropic model override replaces allowed fallback metadata` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L741 `empty allowed fallback model override disables server-side fallback` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L757 `custom model and model override carry sampling params` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L790 `custom model and model override carry prompt cache lifetimes` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L819 `model override deep-merges image resize limits` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L866 `model override with compat.openRouterRouting` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L887 `supportsFinishReason can be configured at provider and model levels` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L907 `model override deep merges compat settings` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L929 `multiple model overrides on same provider` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L955 `model override combined with baseUrl override` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L981 `model override for non-existent model ID is ignored` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1001 `model override can change cost fields partially` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1022 `model override can add headers at request time` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1045 `refresh() picks up model override changes` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1078 `removing model override restores built-in values` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1107 `getProviderDisplayName resolves registered, OAuth, built-in, and fallback names` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1158 `modelOverrides apply to dynamically registered provider models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1215 `stored API key env propagates to request auth and resolves headers` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1253 `registerProvider treats uppercase apiKey and headers as literals` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1306 `failed registerProvider does not persist invalid streamSimple config` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1320 `failed registerProvider does not remove existing provider models` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1365 `unregisterProvider removes the runtime OAuth overlay without mutating global state` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1388 `streamSimple overlays do not mutate the global compat API registry` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1419 `baseUrl-only override keeps built-in provider models after refresh` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1430 `models-only override replaces built-in provider models after refresh` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1443 `models plus baseUrl override replaces built-in provider models after refresh` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1457 `models-only custom provider registration survives refresh` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1472 `baseUrl-only override keeps custom provider models after refresh` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1493 `headers-only override keeps custom provider models after refresh` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1535 `apiKey with ! prefix executes command and uses stdout` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1546 `apiKey with ! prefix trims whitespace from command output` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1557 `apiKey with ! prefix handles multiline output (uses trimmed result)` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1568 `apiKey with ! prefix returns undefined on command failure` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1579 `apiKey with ! prefix returns undefined on nonexistent command` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1590 `apiKey with ! prefix returns undefined on empty output` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1601 `apiKey with $ prefix resolves to env value` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1623 `apiKey with braced env syntax resolves to env value` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1646 `apiKey interpolates braced env references inside literals` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1678 `apiKey with $$ prefix escapes a leading dollar` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1689 `apiKey with $! escapes a literal bang and still interpolates later env refs` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1711 `plain apiKey is used directly even when it matches an env var` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1733 `apiKey as literal value is used directly when not an env var` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1747 `apiKey command can use shell features like pipes` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1759 `command is executed on every provider lookup` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1778 `commands are re-executed across registry instances` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1798 `different commands resolve independently` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1813 `failed commands are retried` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1834 `provider auth status reports apiKey environment variables from models.json` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1861 `provider auth status reports interpolated apiKey environment variables` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1896 `provider auth status reports non-env apiKey values from models.json as a config key` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1909 `missing explicit env apiKey keeps provider unavailable` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1932 `provider auth status reports command apiKey values from models.json without executing them` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1950 `environment variables are not cached (changes are picked up)` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1979 `getAvailable does not execute command-backed apiKey resolution` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L1997 `getAvailable filters GitHub Copilot OAuth models to account picker availability` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L2019 `getApiKeyAndHeaders resolves authHeader on every request` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L2052 `getApiKeyAndHeaders resolves configured auth exactly once` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L2076 `stored credentials bypass lower-priority configured auth commands` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L2092 `getApiKeyAndHeaders preserves the legacy missing-key authHeader error` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+- L2108 `getApiKeyAndHeaders returns an error for failed authHeader resolution` → **REVIEWED** tests/reference/model-registry-public-suite.py::run_case
+
 | `model-resolver.test.ts` | 51 | PARTIAL | 47/0/0/0/4 |
 
 Cases in `packages/coding-agent/test/model-resolver.test.ts`:
@@ -1419,7 +1510,44 @@ Cases in `packages/coding-agent/test/plan-mode-extension.test.ts`:
 - L140 `queues plan refinement as a follow-up user message` → **UNVERIFIED** —
 - L152 `queues plan execution as a follow-up custom message` → **UNVERIFIED** —
 
-| `plan-mode-utils.test.ts` | 33 | UNRESOLVED | 0/0/0/0/33 |
+| `plan-mode-utils.test.ts` | 33 | UNRESOLVED | 33/0/0/0/0 |
+
+Cases in `packages/coding-agent/test/plan-mode-utils.test.ts`:
+
+- L13 `allows basic read commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L22 `allows git read commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L29 `allows npm/yarn read commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L35 `allows other safe commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L45 `blocks file modification commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L54 `blocks git write commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L62 `blocks package manager installs` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L69 `blocks redirects` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L75 `blocks dangerous commands` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L81 `blocks editors` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L89 `requires command to be in safe list (not just non-destructive)` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L94 `handles commands with leading whitespace` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L102 `removes markdown bold/italic` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L107 `removes markdown code` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L112 `removes leading action words` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L118 `capitalizes first letter` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L122 `truncates long text` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L129 `normalizes whitespace` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L135 `extracts numbered items after Plan: header` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L150 `handles bold Plan header` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L158 `handles parenthesis-style numbering` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L167 `returns empty array without Plan header` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L176 `filters out short items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L186 `filters out code-like items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L197 `extracts single DONE marker` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L202 `extracts multiple DONE markers` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L207 `handles case insensitivity` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L212 `returns empty array with no markers` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L217 `ignores malformed markers` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L224 `marks matching items as completed` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L239 `returns count of completed items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L246 `ignores markers for non-existent steps` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+- L255 `doesn't double-complete already completed items` → **REVIEWED** tests/reference/plan-mode-suite.py::run_helper_probe
+
 | `powershell-tool.test.ts` | 1 | PARTIAL | 0/0/0/0/1 |
 
 Cases in `packages/coding-agent/test/powershell-tool.test.ts`:
@@ -5847,10 +5975,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1693
+- REVIEWED: 1813
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3109
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3351 entries)
+- UNVERIFIED: 2989
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3231 entries)
 

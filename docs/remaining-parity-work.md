@@ -299,9 +299,19 @@ At `ce937f9`, **58 reviewed suites passed together on macOS, covering 1,345 lite
 
 At `675ca2d`, all 85 upstream Vitest assertions in `tools.test.ts` passed in both runs. The native tools and the port's public extension factories verified **79 literal cases and two generated cases**. Four cases use upstream shell-resolution internals and remain open in the ledger. The public factory comparison exposed a race on timeout and cancellation. The port now finishes writing truncated output before returning its file path. The ledger covers **1,693 of 5,044 cases**, with **3,351 open**. [Tools suite evidence](../tests/reference/upstream-suites/S13eeb01daf.json)
 
-### Work awaiting integration
+At `d2606a6`, all 59 reviewed suites ran together on macOS and passed 1,424 literal cases. The full Rust runs for the tools changes passed 1,152 tests on macOS arm64 and 1,153 on Linux arm64, with 12 ignored on each. The Windows x86-64 executable cross-built successfully.
 
-- The [print arbitration review](https://github.com/dennisonbertram/pi-port/tree/review/print-arbitration-current) dispatches synchronous compaction follow-ups in host order. The synchronous JSON case now invokes both follow-up hooks and settles both collisions before exiting. RPC plain, transformed and handled input match their reference request and acknowledgment order. All ten single-follow-up and disposal comparisons passed on macOS.
+### Model registry and the bundled plan-mode extension
+
+At `7bfe479`, the official Pi 1.0.0 and Rust executables passed all 87 model-registry cases through the public extension SDK. The comparison exercises provider authentication, runtime registration, caller-supplied model headers, environment changes after startup and request routing to a loopback server. A separate check passed on both hosts for caller-supplied headers with a registered provider and with an unknown provider. [Model-registry evidence](../tests/reference/upstream-suites/S8d8833bcc0.json)
+
+Both executables ran the 33 pinned plan-mode utility cases through the bundled TypeScript example. The RPC checks also toggled read-only tools, showed the todo list, executed a two-step plan and checked the persisted completion state. The package check verified the shipped example files against the pinned source. The ledger covers **1,813 of 5,044 cases**, with **3,231 open**. [Plan-mode evidence](../tests/reference/upstream-suites/S8c2d7d4caf.json)
+
+The terminal comparison now checks the exact Alt+Up status for zero, one and two queued messages in regular and fullscreen modes, including an empty queue while idle. Both executables passed those checks. One Rust run missed the visible draft on its first screen sample after Escape in regular mode. The draft and cursor survived and the next request contained the expected text. Six follow-up runs per executable observed the draft at first sample. [Active editor comparison](../tests/reference/interactive-turn-input.py)
+
+### Prompt arbitration and remaining ordering differences
+
+- The [print-mode implementation](../src/agent.rs) dispatches synchronous compaction follow-ups in host order. The synchronous JSON case now invokes both follow-up hooks and settles both collisions before exiting. RPC plain, transformed and handled input match their reference request and acknowledgment order. All ten single-follow-up and disposal comparisons passed on macOS.
 - A delayed original can finish either during or after a competing turn. The unheld JSON fixture produced both outcomes on official Pi. In the controlled `multi-settled-delay-original` JSON case, both CLIs send two provider turns. In `multi-held-delay-original`, official Pi rejects the original while the first provider request is held. Rust waits for the request to finish, so that comparison remains open. The `multi-delay-original` and `multi-delay-followup` RPC races also remain open. Run [the prompt-order comparisons](../tests/reference/agent-loop-followups.py).
 
 The [case ledger](upstream-case-reconciliation.md) and

@@ -677,93 +677,6 @@ packages/coding-agent/test/model-catalog-protocol.test.ts:110 :: negotiates the 
 packages/coding-agent/test/model-catalog-refresh.test.ts:23 :: shares one runtime refresh between concurrent callers
 packages/coding-agent/test/model-catalog-refresh.test.ts:38 :: keeps the shared refresh alive when one caller stops waiting
 packages/coding-agent/test/model-catalog-refresh.test.ts:60 :: aborts an abandoned refresh and allows a later refresh to start
-packages/coding-agent/test/model-registry.test.ts:95 :: overriding baseUrl keeps all built-in models
-packages/coding-agent/test/model-registry.test.ts:108 :: overriding baseUrl changes URL on all built-in models
-packages/coding-agent/test/model-registry.test.ts:122 :: overriding headers resolves at request time
-packages/coding-agent/test/model-registry.test.ts:141 :: headers-only override resolves at request time
-packages/coding-agent/test/model-registry.test.ts:163 :: unconfigured compatibility auth includes static model headers
-packages/coding-agent/test/model-registry.test.ts:177 :: baseUrl-only override does not affect other providers
-packages/coding-agent/test/model-registry.test.ts:190 :: can mix baseUrl override and models merge
-packages/coding-agent/test/model-registry.test.ts:215 :: refresh() picks up baseUrl override changes
-packages/coding-agent/test/model-registry.test.ts:234 :: built-in provider custom models inherit api and baseUrl without explicit fields
-packages/coding-agent/test/model-registry.test.ts:259 :: non-built-in provider custom models still require baseUrl
-packages/coding-agent/test/model-registry.test.ts:278 :: reports every provider composition error
-packages/coding-agent/test/model-registry.test.ts:291 :: custom provider with same name as built-in merges with built-in models
-packages/coding-agent/test/model-registry.test.ts:304 :: custom model with same id replaces built-in model by id
-packages/coding-agent/test/model-registry.test.ts:321 :: custom provider with same name as built-in does not affect other built-in providers
-packages/coding-agent/test/model-registry.test.ts:332 :: provider-level baseUrl applies to both built-in and custom models
-packages/coding-agent/test/model-registry.test.ts:345 :: provider-level compat applies to custom models
-packages/coding-agent/test/model-registry.test.ts:375 :: model-level compat overrides provider-level compat for custom models
-packages/coding-agent/test/model-registry.test.ts:409 :: provider-level compat applies to built-in models
-packages/coding-agent/test/model-registry.test.ts:430 :: model schema accepts thinkingLevelMap and compat schema accepts supportsStrictMode and cacheControlFormat
-packages/coding-agent/test/model-registry.test.ts:467 :: compat schema accepts chat template thinking configuration
-packages/coding-agent/test/model-registry.test.ts:523 :: compat schema accepts Anthropic eager tool input streaming flag
-packages/coding-agent/test/model-registry.test.ts:552 :: compat schema accepts long cache retention flag
-packages/coding-agent/test/model-registry.test.ts:581 :: model-level baseUrl overrides provider-level baseUrl for custom models
-packages/coding-agent/test/model-registry.test.ts:618 :: modelOverrides still apply when provider also defines models
-packages/coding-agent/test/model-registry.test.ts:652 :: refresh() reloads merged custom models from disk
-packages/coding-agent/test/model-registry.test.ts:671 :: removing custom models from models.json keeps built-in provider models
-packages/coding-agent/test/model-registry.test.ts:689 :: model override applies to a single built-in model
-packages/coding-agent/test/model-registry.test.ts:711 :: Anthropic model override replaces allowed fallback metadata
-packages/coding-agent/test/model-registry.test.ts:741 :: empty allowed fallback model override disables server-side fallback
-packages/coding-agent/test/model-registry.test.ts:757 :: custom model and model override carry sampling params
-packages/coding-agent/test/model-registry.test.ts:790 :: custom model and model override carry prompt cache lifetimes
-packages/coding-agent/test/model-registry.test.ts:819 :: model override deep-merges image resize limits
-packages/coding-agent/test/model-registry.test.ts:866 :: model override with compat.openRouterRouting
-packages/coding-agent/test/model-registry.test.ts:887 :: supportsFinishReason can be configured at provider and model levels
-packages/coding-agent/test/model-registry.test.ts:907 :: model override deep merges compat settings
-packages/coding-agent/test/model-registry.test.ts:929 :: multiple model overrides on same provider
-packages/coding-agent/test/model-registry.test.ts:955 :: model override combined with baseUrl override
-packages/coding-agent/test/model-registry.test.ts:981 :: model override for non-existent model ID is ignored
-packages/coding-agent/test/model-registry.test.ts:1001 :: model override can change cost fields partially
-packages/coding-agent/test/model-registry.test.ts:1022 :: model override can add headers at request time
-packages/coding-agent/test/model-registry.test.ts:1045 :: refresh() picks up model override changes
-packages/coding-agent/test/model-registry.test.ts:1078 :: removing model override restores built-in values
-packages/coding-agent/test/model-registry.test.ts:1107 :: getProviderDisplayName resolves registered, OAuth, built-in, and fallback names
-packages/coding-agent/test/model-registry.test.ts:1158 :: modelOverrides apply to dynamically registered provider models
-packages/coding-agent/test/model-registry.test.ts:1215 :: stored API key env propagates to request auth and resolves headers
-packages/coding-agent/test/model-registry.test.ts:1253 :: registerProvider treats uppercase apiKey and headers as literals
-packages/coding-agent/test/model-registry.test.ts:1306 :: failed registerProvider does not persist invalid streamSimple config
-packages/coding-agent/test/model-registry.test.ts:1320 :: failed registerProvider does not remove existing provider models
-packages/coding-agent/test/model-registry.test.ts:1365 :: unregisterProvider removes the runtime OAuth overlay without mutating global state
-packages/coding-agent/test/model-registry.test.ts:1388 :: streamSimple overlays do not mutate the global compat API registry
-packages/coding-agent/test/model-registry.test.ts:1419 :: baseUrl-only override keeps built-in provider models after refresh
-packages/coding-agent/test/model-registry.test.ts:1430 :: models-only override replaces built-in provider models after refresh
-packages/coding-agent/test/model-registry.test.ts:1443 :: models plus baseUrl override replaces built-in provider models after refresh
-packages/coding-agent/test/model-registry.test.ts:1457 :: models-only custom provider registration survives refresh
-packages/coding-agent/test/model-registry.test.ts:1472 :: baseUrl-only override keeps custom provider models after refresh
-packages/coding-agent/test/model-registry.test.ts:1493 :: headers-only override keeps custom provider models after refresh
-packages/coding-agent/test/model-registry.test.ts:1535 :: apiKey with ! prefix executes command and uses stdout
-packages/coding-agent/test/model-registry.test.ts:1546 :: apiKey with ! prefix trims whitespace from command output
-packages/coding-agent/test/model-registry.test.ts:1557 :: apiKey with ! prefix handles multiline output (uses trimmed result)
-packages/coding-agent/test/model-registry.test.ts:1568 :: apiKey with ! prefix returns undefined on command failure
-packages/coding-agent/test/model-registry.test.ts:1579 :: apiKey with ! prefix returns undefined on nonexistent command
-packages/coding-agent/test/model-registry.test.ts:1590 :: apiKey with ! prefix returns undefined on empty output
-packages/coding-agent/test/model-registry.test.ts:1601 :: apiKey with $ prefix resolves to env value
-packages/coding-agent/test/model-registry.test.ts:1623 :: apiKey with braced env syntax resolves to env value
-packages/coding-agent/test/model-registry.test.ts:1646 :: apiKey interpolates braced env references inside literals
-packages/coding-agent/test/model-registry.test.ts:1678 :: apiKey with $$ prefix escapes a leading dollar
-packages/coding-agent/test/model-registry.test.ts:1689 :: apiKey with $! escapes a literal bang and still interpolates later env refs
-packages/coding-agent/test/model-registry.test.ts:1711 :: plain apiKey is used directly even when it matches an env var
-packages/coding-agent/test/model-registry.test.ts:1733 :: apiKey as literal value is used directly when not an env var
-packages/coding-agent/test/model-registry.test.ts:1747 :: apiKey command can use shell features like pipes
-packages/coding-agent/test/model-registry.test.ts:1759 :: command is executed on every provider lookup
-packages/coding-agent/test/model-registry.test.ts:1778 :: commands are re-executed across registry instances
-packages/coding-agent/test/model-registry.test.ts:1798 :: different commands resolve independently
-packages/coding-agent/test/model-registry.test.ts:1813 :: failed commands are retried
-packages/coding-agent/test/model-registry.test.ts:1834 :: provider auth status reports apiKey environment variables from models.json
-packages/coding-agent/test/model-registry.test.ts:1861 :: provider auth status reports interpolated apiKey environment variables
-packages/coding-agent/test/model-registry.test.ts:1896 :: provider auth status reports non-env apiKey values from models.json as a config key
-packages/coding-agent/test/model-registry.test.ts:1909 :: missing explicit env apiKey keeps provider unavailable
-packages/coding-agent/test/model-registry.test.ts:1932 :: provider auth status reports command apiKey values from models.json without executing them
-packages/coding-agent/test/model-registry.test.ts:1950 :: environment variables are not cached (changes are picked up)
-packages/coding-agent/test/model-registry.test.ts:1979 :: getAvailable does not execute command-backed apiKey resolution
-packages/coding-agent/test/model-registry.test.ts:1997 :: getAvailable filters GitHub Copilot OAuth models to account picker availability
-packages/coding-agent/test/model-registry.test.ts:2019 :: getApiKeyAndHeaders resolves authHeader on every request
-packages/coding-agent/test/model-registry.test.ts:2052 :: getApiKeyAndHeaders resolves configured auth exactly once
-packages/coding-agent/test/model-registry.test.ts:2076 :: stored credentials bypass lower-priority configured auth commands
-packages/coding-agent/test/model-registry.test.ts:2092 :: getApiKeyAndHeaders preserves the legacy missing-key authHeader error
-packages/coding-agent/test/model-registry.test.ts:2108 :: getApiKeyAndHeaders returns an error for failed authHeader resolution
 packages/coding-agent/test/model-resolver.test.ts:224 :: returns scoped models and structured diagnostics without writing console warnings
 packages/coding-agent/test/model-resolver.test.ts:878 :: adds a persisted default to an existing scoped model list
 packages/coding-agent/test/model-resolver.test.ts:898 :: does not create a scoped model list when all models are available
@@ -1033,39 +946,6 @@ packages/coding-agent/test/plan-mode-extension.test.ts:106 :: preserves custom a
 packages/coding-agent/test/plan-mode-extension.test.ts:130 :: does not prompt when the assistant response contains no plan
 packages/coding-agent/test/plan-mode-extension.test.ts:140 :: queues plan refinement as a follow-up user message
 packages/coding-agent/test/plan-mode-extension.test.ts:152 :: queues plan execution as a follow-up custom message
-packages/coding-agent/test/plan-mode-utils.test.ts:13 :: allows basic read commands
-packages/coding-agent/test/plan-mode-utils.test.ts:22 :: allows git read commands
-packages/coding-agent/test/plan-mode-utils.test.ts:29 :: allows npm/yarn read commands
-packages/coding-agent/test/plan-mode-utils.test.ts:35 :: allows other safe commands
-packages/coding-agent/test/plan-mode-utils.test.ts:45 :: blocks file modification commands
-packages/coding-agent/test/plan-mode-utils.test.ts:54 :: blocks git write commands
-packages/coding-agent/test/plan-mode-utils.test.ts:62 :: blocks package manager installs
-packages/coding-agent/test/plan-mode-utils.test.ts:69 :: blocks redirects
-packages/coding-agent/test/plan-mode-utils.test.ts:75 :: blocks dangerous commands
-packages/coding-agent/test/plan-mode-utils.test.ts:81 :: blocks editors
-packages/coding-agent/test/plan-mode-utils.test.ts:89 :: requires command to be in safe list (not just non-destructive)
-packages/coding-agent/test/plan-mode-utils.test.ts:94 :: handles commands with leading whitespace
-packages/coding-agent/test/plan-mode-utils.test.ts:102 :: removes markdown bold/italic
-packages/coding-agent/test/plan-mode-utils.test.ts:107 :: removes markdown code
-packages/coding-agent/test/plan-mode-utils.test.ts:112 :: removes leading action words
-packages/coding-agent/test/plan-mode-utils.test.ts:118 :: capitalizes first letter
-packages/coding-agent/test/plan-mode-utils.test.ts:122 :: truncates long text
-packages/coding-agent/test/plan-mode-utils.test.ts:129 :: normalizes whitespace
-packages/coding-agent/test/plan-mode-utils.test.ts:135 :: extracts numbered items after Plan: header
-packages/coding-agent/test/plan-mode-utils.test.ts:150 :: handles bold Plan header
-packages/coding-agent/test/plan-mode-utils.test.ts:158 :: handles parenthesis-style numbering
-packages/coding-agent/test/plan-mode-utils.test.ts:167 :: returns empty array without Plan header
-packages/coding-agent/test/plan-mode-utils.test.ts:176 :: filters out short items
-packages/coding-agent/test/plan-mode-utils.test.ts:186 :: filters out code-like items
-packages/coding-agent/test/plan-mode-utils.test.ts:197 :: extracts single DONE marker
-packages/coding-agent/test/plan-mode-utils.test.ts:202 :: extracts multiple DONE markers
-packages/coding-agent/test/plan-mode-utils.test.ts:207 :: handles case insensitivity
-packages/coding-agent/test/plan-mode-utils.test.ts:212 :: returns empty array with no markers
-packages/coding-agent/test/plan-mode-utils.test.ts:217 :: ignores malformed markers
-packages/coding-agent/test/plan-mode-utils.test.ts:224 :: marks matching items as completed
-packages/coding-agent/test/plan-mode-utils.test.ts:239 :: returns count of completed items
-packages/coding-agent/test/plan-mode-utils.test.ts:246 :: ignores markers for non-existent steps
-packages/coding-agent/test/plan-mode-utils.test.ts:255 :: doesn't double-complete already completed items
 packages/coding-agent/test/powershell-tool.test.ts:13 :: uses process-local execution policy bypass
 packages/coding-agent/test/print-mode.test.ts:94 :: emits session_shutdown in text mode
 packages/coding-agent/test/print-mode.test.ts:111 :: emits session_shutdown in json mode

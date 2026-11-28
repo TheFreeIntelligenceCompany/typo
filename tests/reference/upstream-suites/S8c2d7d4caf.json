@@ -12,21 +12,21 @@
     "{rust}"
   ],
   "command": "{python} tests/reference/plan-mode-suite.py --upstream {upstream} --pi {pi} --rust {rust}",
-  "seconds": 52.896,
+  "seconds": 34.22,
   "hosts": {
     "official": {
       "binary": "/private/tmp/pi-v100-darwin-reference/pi/pi",
       "version": "1.0.0",
-      "probe_seconds": 2.154,
-      "stay_seconds": 5.16,
-      "execute_seconds": 4.82
+      "probe_seconds": 1.984,
+      "stay_seconds": 4.242,
+      "execute_seconds": 2.839
     },
     "rust": {
-      "binary": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target/debug/pi-port",
+      "binary": "/Users/dennison/develop/pi-morph-queue-AUo9Ig/target-review-thinking/debug/pi-port",
       "version": "0.1.0",
-      "probe_seconds": 2.258,
-      "stay_seconds": 4.534,
-      "execute_seconds": 4.226
+      "probe_seconds": 0.974,
+      "stay_seconds": 3.49,
+      "execute_seconds": 2.154
     }
   },
   "pinned_assets": {
@@ -48,15 +48,15 @@
   },
   "distribution": {
     "archive": "pi-port-0.1.0-aarch64-apple-darwin.tar.gz",
-    "archive_sha256": "c62a69692a08fc2b331243e139aff3a094711385cde164f98104b1905e7dff37",
-    "manifest_sha256": "879d47d2094e48bab9f723989a4ec096cd4e226e9a2fa54a1181d685ca71de8e",
+    "archive_sha256": "cb583a8a061669dfbcde411750ceee61948b1f181424427ed3ac7fd4ea44c4b6",
+    "manifest_sha256": "645aeb24a6d412f60b75aed9baaaa7062bea80305ff94facf421bf313950a197",
     "target": "aarch64-apple-darwin",
     "asset_sha256": {
       "examples/extensions/plan-mode/README.md": "1ff8d611b8fbafef4ca1e3dbc72136fbcc166461b69f859b5e961b15147bff39",
       "examples/extensions/plan-mode/index.ts": "90fae53e2fada97165f7488520bd54f3cbfe5d2c7e4cfd3bd2aa07ee796e61e8",
       "examples/extensions/plan-mode/utils.ts": "12ea28d57cc55e68e8d52a2f1d16df8b2e7f2749cd694d41453028002a2bdad9"
     },
-    "staged_files": 195,
+    "staged_files": 196,
     "note": "The archive and manifest hashes cover the full release and vary with the binary build; the staged and extracted plan-mode asset hashes are the stable check."
   },
   "oracle": {
@@ -71,7 +71,7 @@
   "runtime_checks": {
     "official": {
       "stay": {
-        "seconds": 5.16,
+        "seconds": 4.242,
         "normal_mode_tools": [
           "read",
           "bash",
@@ -112,7 +112,7 @@
         }
       },
       "execute": {
-        "seconds": 4.82,
+        "seconds": 2.839,
         "exec_tools": [
           "read",
           "bash",
@@ -148,7 +148,7 @@
     },
     "rust": {
       "stay": {
-        "seconds": 4.534,
+        "seconds": 3.49,
         "normal_mode_tools": [
           "read",
           "bash",
@@ -189,7 +189,7 @@
         }
       },
       "execute": {
-        "seconds": 4.226,
+        "seconds": 2.154,
         "exec_tools": [
           "read",
           "bash",
@@ -228,8 +228,7 @@
     "The plan-mode extension is the unmodified Pi 1.0.0 example; the test file is byte-identical except for its single vitest import line.",
     "src/plan_mode.rs is not built, imported, or called by this adapter. The host adapter is the shipped src/extensions/host.cjs (Rust host) or the official Pi binary's Bun loader.",
     "The interactive checks use a local loopback mock provider and a fake bash tool that never executes a shell command.",
-    "The distribution check runs scripts/package_distribution.py and hash-compares the staged/extracted plan-mode assets with the pinned checkout.",
-    "A timed-out interactive host session is retried up to three times; any retry error is retained in runtime_checks."
+    "The distribution check runs scripts/package_distribution.py and hash-compares the staged/extracted plan-mode assets with the pinned checkout."
   ],
   "cases": [
     {

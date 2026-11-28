@@ -326,6 +326,7 @@ pub struct Editor {
     header_changed: bool,
     last_display: crate::interactive::transcript::Display,
     widget_data: json::JsonValue,
+    footer: Option<crate::footer::Footer>,
     widgets: crate::editor_layout::Widgets,
     viewport: Option<crate::editor_viewport::Viewport>,
     scrollbar: crate::editor_viewport::Scrollbar,
@@ -365,6 +366,7 @@ impl Editor {
             header_changed: false,
             last_display: Default::default(),
             widget_data: json::JsonValue::Null,
+            footer: None,
             widgets: Default::default(),
             viewport: None,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -440,6 +442,28 @@ impl Editor {
         self.widget_data = json::JsonValue::Null;
         self.widgets = Default::default();
     }
+    pub fn set_footer(&mut self, footer: crate::footer::Footer) {
+        self.footer = Some(footer);
+        self.rebuild_widgets();
+    }
+
+    fn default_footer(&self) -> Vec<String> {
+        match (&self.footer, &self.markdown) {
+            (Some(footer), Some(theme)) => footer.render(
+                self.term.width,
+                theme,
+                self.widget_data["status"].as_str(),
+            ),
+            _ => Vec::new(),
+        }
+    }
+
+    fn rebuild_widgets(&mut self) {
+        let footer = self.default_footer();
+        self.widgets =
+            crate::editor_layout::Widgets::new(&self.widget_data, self.term.width, &footer);
+    }
+
     fn refresh_widgets(&mut self) -> bool {
         let Some((revision, data)) = self
             .widget_host
@@ -451,7 +475,7 @@ impl Editor {
         self.widget_revision = revision;
         self.header_changed |= self.widget_data["header"] != data["header"];
         self.widget_data = data;
-        self.widgets = crate::editor_layout::Widgets::new(&self.widget_data, self.term.width);
+        self.rebuild_widgets();
         true
     }
     pub fn sync_header(&mut self) -> bool {
@@ -560,6 +584,9 @@ impl Editor {
         warm_status: impl Fn() -> (bool, bool),
         mut on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
     ) -> Result<Option<String>, Error> {
+        use std::time::{Duration, Instant};
+        let branch_interval = Duration::from_secs(1);
+        let mut next_branch_check = Instant::now() + branch_interval;
         self.read_with(
             changes,
             external_editor,
@@ -579,6 +606,21 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshTranscript)));
                     }
                 }
+                let watch_branch = editor
+                    .footer
+                    .as_ref()
+                    .is_some_and(crate::footer::Footer::watches_branch);
+                if watch_branch && Instant::now() >= next_branch_check {
+                    next_branch_check = Instant::now() + branch_interval;
+                    if editor
+                        .footer
+                        .as_mut()
+                        .is_some_and(crate::footer::Footer::refresh_branch)
+                    {
+                        editor.rebuild_widgets();
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
+                }
                 let widgets_changed = editor.refresh_widgets();
                 if std::mem::take(&mut editor.header_changed) {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
@@ -590,18 +632,19 @@ impl Editor {
                 if pending {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::CacheWarmed)));
                 }
-                if editor.widget_host.is_none()
-                    && !warming
-                    && !editor.completion_pending
-                    && editor.viewport_hide_pending().is_none()
+                let interval = if editor.completion_pending {
+                    Duration::from_millis(20)
+                } else if editor.widget_host.is_some()
+                    || warming
+                    || editor.viewport_hide_pending().is_some()
                 {
+                    Duration::from_millis(80)
+                } else if watch_branch {
+                    next_branch_check.saturating_duration_since(Instant::now())
+                } else {
                     return editor.term.key();
-                }
-                let interval = if editor.completion_pending { 20 } else { 80 };
-                if let Some(key) = editor
-                    .term
-                    .wait_key(std::time::Duration::from_millis(interval))?
-                {
+                };
+                if let Some(key) = editor.term.wait_key(interval)? {
                     return Ok(key);
                 }
                 if editor.completion_pending {
@@ -923,8 +966,9 @@ impl Editor {
                     }
                     if let Some(host) = &self.widget_host {
                         host.resize_widgets(self.term.width, self.term.height)?;
-                        self.widgets =
-                            crate::editor_layout::Widgets::new(&self.widget_data, self.term.width);
+                    }
+                    if self.widget_host.is_some() || self.footer.is_some() {
+                        self.rebuild_widgets();
                     }
                     action = previous;
                 }

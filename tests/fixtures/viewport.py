@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory() as tmp:
     master, slave = pty.openpty()
     def resize(height,width):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height,width,0,0))
-    resize(9,40)
+    # Three editor rows and two footer rows leave six rows for the transcript.
+    resize(11,40)
     proc = subprocess.Popen([sys.argv[1], "--session",str(path),"--tui-mode","fullscreen"],
         stdin=slave,stdout=slave,stderr=slave,cwd=root,env=dict(os.environ,HOME=tmp,PI_OFFLINE="1",
         PI_CODING_AGENT_DIR=tmp,WT_SESSION="fixture",SSH_CONNECTION="",SSH_CLIENT="",SSH_TTY=""))
@@ -58,7 +59,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(screen,proc.poll())
             screen.extend(os.read(master,32768))
         return bytes(screen)
-    def frame(keys, first, last, height=9):
+    def frame(keys, first, last):
         if keys:
             while select.select([master],[],[],0)[0]:
                 os.read(master,32768)
@@ -106,8 +107,8 @@ with tempfile.TemporaryDirectory() as tmp:
         frame(b"\x1b[1;6B",4,9)
         frame(b"\x1b[6~",6,11)
         frame(b"\x1b[F",12,17)
-        resize(7,32)
-        frame(b"",14,17,height=7)
+        resize(9,32)
+        frame(b"",14,17)
         os.write(master,b"!")
         until(b"ab!\x1b[7mc\x1b[0m")
         os.write(master,b"\x03/quit\r")

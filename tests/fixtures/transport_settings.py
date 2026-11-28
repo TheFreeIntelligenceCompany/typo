@@ -75,8 +75,8 @@ with tempfile.TemporaryDirectory() as folder:
                     expect(("> "+query+"    "+after).encode())
                     os.write(master,b"\x1b")
                     expect(b"\x1b[7m \x1b[0m")
-                # The regular editor places its hardware cursor one cell into the new row.
-                expect(b"\x1b[1A\r\x1b[1C")
+                # From below the border and the two footer lines, return to the padded input cell.
+                expect(b"\x1b[3A\r\x1b[1C")
                 saved=json.loads(settings.read_text())
                 assert saved["editorPaddingX"] == 1
                 assert saved["httpIdleTimeoutMs"] == 0

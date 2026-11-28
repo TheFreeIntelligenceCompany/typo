@@ -386,6 +386,7 @@ function publishWidgets() {
         layout.header=customHeader.render(widgetTerminal.columns).filter(line=>typeof line==="string").map(safeRendererLine);
     }
     if (customFooter) {
+        layout.customFooter = true;
         layout.footer = customFooter.component.render(widgetTerminal.columns)
             .slice(0,widgetTerminal.rows).filter(line=>typeof line==="string").map(safeRendererLine);
     } else if (terminalStatuses.size) {

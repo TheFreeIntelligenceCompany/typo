@@ -54,6 +54,14 @@ with tempfile.TemporaryDirectory() as d:
         return found
     def send(line):
         os.write(master,line.encode()+b"\r")
+    def settle(done):
+        # The prompt stays live while a turn runs, so the cursor cell only says
+        # that the editor redrew. Wait for what the turn itself produces.
+        end=time.monotonic()+45
+        while not done():
+            assert time.monotonic()<end,(buf[-500:],)
+            if select.select([master],[],[],0.05)[0]:
+                buf.extend(os.read(master,32768))
     def login():
         expect(b"\x1b[7m \x1b[0m")
         send("/login openai\t")
@@ -81,7 +89,9 @@ with tempfile.TemporaryDirectory() as d:
         auth.write_text(json.dumps(doc))
         send("hello")
         expect(b"\x1b[7m \x1b[0m")
-        assert (root/"inferred").exists() and json.loads(auth.read_text())["openai"]["access"]=="second"
+        def refreshed():
+            return (root/"inferred").exists() and json.loads(auth.read_text())["openai"]["access"]=="second"
+        settle(refreshed)
         send("/quit")
         assert drain_wait(proc, 15, master) == 0
         (root/"missing-scope").touch()

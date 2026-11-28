@@ -123,6 +123,7 @@ pub struct Agent {
     pub session: Option<session::Session>,
     pub connection: Option<Connection>,
     pub scope: Vec<crate::model_scope::ScopedModel>,
+    pub(crate) footer_provider_count: usize,
     pub settings: AgentSettings,
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
@@ -796,6 +797,7 @@ impl Agent {
             session,
             connection,
             scope,
+            footer_provider_count: 0,
             cache_warmer: Default::default(),
             settings: AgentSettings::load(&resources, args)?,
             messages,
@@ -833,11 +835,10 @@ impl Agent {
             .update_session_name(self.session.as_ref().ok_or("Missing session")?)
     }
 
-    #[cfg(any(unix, windows))]
-    pub(crate) fn update_footer_providers(&self) -> Result<(), Error> {
-        let Some(host) = self.extension_commands().widget_host() else {
-            return Ok(());
-        };
+    /// Number of distinct providers represented by the active model scope.
+    /// Empty scope means every available model provider; a named scope only
+    /// counts the providers it names.
+    fn count_footer_providers(&self) -> Result<usize, Error> {
         let providers: std::collections::HashSet<String> = if self.scope.is_empty() {
             crate::catalog::available(&self.prompt_resources.providers)?
                 .iter()
@@ -849,7 +850,20 @@ impl Agent {
                 .filter_map(|m| m.model["provider"].as_str().map(str::to_owned))
                 .collect()
         };
-        host.footer_provider_count(providers.len())
+        Ok(providers.len())
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn update_footer_providers(&mut self) -> Result<(), Error> {
+        let count = self.count_footer_providers();
+        self.footer_provider_count = if let Some(host) = self.extension_commands().widget_host() {
+            let count = count?;
+            host.footer_provider_count(count)?;
+            count
+        } else {
+            count.unwrap_or(0)
+        };
+        Ok(())
     }
 
     pub fn session_event(&mut self, event: Value, sink: &Events) -> Result<(), Error> {

@@ -26,6 +26,10 @@ pub(crate) struct Markdown {
     /// Base text style used for content that Pi renders with a default style,
     /// such as collapsed reasoning traces.
     default_style: Option<DefaultStyle>,
+    /// Pi's generated system theme paints its `dim` token with the terminal's
+    /// default foreground plus SGR faint, unlike file themes which use the
+    /// token's own color.
+    faint_dim: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -69,7 +73,7 @@ fn hyperlinks() -> bool {
 
 impl Markdown {
     #[cfg(test)]
-    pub(super) fn with_styles(styled: bool) -> Self {
+    pub(crate) fn with_styles(styled: bool) -> Self {
         Self { styled, ..Self::default() }
     }
 
@@ -106,18 +110,22 @@ impl Markdown {
             preserve_backslash_escapes: false,
             render_latex: true,
             default_style: None,
+            faint_dim: false,
         }
     }
     pub(crate) fn for_agent(agent: &Agent) -> Self {
         let selected = agent.extension_commands().active_theme();
+        let setting = selected.as_deref().or(agent.settings.theme.as_deref());
+        let colorfgbg = env::var("COLORFGBG").ok();
         let palette = crate::export::theme_vars(
-            selected.as_deref().or(agent.settings.theme.as_deref()),
-            env::var("COLORFGBG").ok().as_deref(),
+            setting,
+            colorfgbg.as_deref(),
             &agent.settings.theme_files,
         );
         let mut theme = palette.map(|css| Self::palette(&css)).unwrap_or_default();
         theme.output_pad = agent.settings.output_pad;
         theme.transformer = agent.extension_commands().markdown_transformer();
+        theme.faint_dim = matches!(crate::export::resolve_theme(setting, colorfgbg.as_deref()).0, None | Some("system"));
         theme
     }
     pub(crate) fn scrollbar_styles(&self) -> crate::editor_viewport::ScrollbarStyles {
@@ -145,6 +153,25 @@ impl Markdown {
             "{}{attribute}",
             self.colors.get(color).map_or("", String::as_str)
         )
+    }
+    /// Paint plain text with one theme foreground color. Unlike Markdown
+    /// spans this resets only the foreground (`SGR 39`), matching Pi's
+    /// `theme.fg`, so it can wrap nested status/ANSI content safely.
+    pub(crate) fn paint(&self, color: &str, text: &str) -> String {
+        if !self.styled || text.is_empty() {
+            return text.to_owned();
+        }
+        if self.faint_dim {
+            match color {
+                "dim" => return format!("\x1b[39m\x1b[2m{text}\x1b[22;39m"),
+                // The generated system theme keeps the terminal palette for
+                // signal colors (red/yellow) instead of RGB approximations.
+                "error" => return format!("\x1b[38;5;1m{text}\x1b[39m"),
+                "warning" => return format!("\x1b[38;5;3m{text}\x1b[39m"),
+                _ => {}
+            }
+        }
+        format!("{}{text}\x1b[39m", self.style(color, ""))
     }
     pub(crate) fn render(&self, src: &str, width: usize, kind: &str, streaming: bool) -> String {
         let width = width.saturating_sub(2 * self.output_pad).max(1);
@@ -1142,6 +1169,28 @@ mod tests {
             narrow.lines().collect::<Vec<_>>(),
             ["| Word", "| N |", "| --- |", "--- |", "| a", "long", "row |", "界 |"]
         );
+    }
+
+    #[test]
+    fn paint_matches_file_theme_and_system_theme_fg_semantics() {
+        let file_theme = Markdown {
+            styled: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            file_theme.paint("dim", "x"),
+            format!("{}x\x1b[39m", file_theme.style("dim", ""))
+        );
+
+        let system = Markdown {
+            styled: true,
+            faint_dim: true,
+            ..Default::default()
+        };
+        assert_eq!(system.paint("dim", "x"), "\x1b[39m\x1b[2mx\x1b[22;39m");
+        assert_eq!(system.paint("warning", "x"), "\x1b[38;5;3mx\x1b[39m");
+        assert_eq!(system.paint("error", "x"), "\x1b[38;5;1mx\x1b[39m");
+        assert_eq!(system.paint("accent", "x"), format!("{}x\x1b[39m", system.style("accent", "")));
     }
 }
 

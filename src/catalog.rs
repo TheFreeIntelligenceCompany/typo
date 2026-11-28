@@ -71,6 +71,19 @@ impl ProviderRegistrations {
         }
         Ok((cfg, registered))
     }
+    pub(crate) fn supports_subscription(&self, provider: &str) -> bool {
+        let registrations = self.entries.read().unwrap();
+        let oauth = &registrations[provider]["oauth"];
+        if oauth.is_object() {
+            oauth["isSubscription"] == true
+        } else {
+            matches!(
+                provider,
+                "openai" | "openai-codex" | "anthropic" | "xai" | "github-copilot" | "meta" | "kimi-coding"
+            )
+        }
+    }
+
     pub fn has_extension_oauth(&self, provider: &str) -> bool {
         self.entries.read().unwrap()[provider]["oauth"].is_object()
     }

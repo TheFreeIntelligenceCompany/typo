@@ -16,7 +16,10 @@ pub struct Widgets {
     below: Vec<String>,
 }
 impl Widgets {
-    pub fn new(layout: &json::JsonValue, width: usize) -> Self {
+    /// Build the widget rows. `default_footer` is the built-in footer; a
+    /// extension footer (even an empty one) suppresses both it and extension
+    /// statuses, matching Pi's `FooterComponent` replacement semantics.
+    pub fn new(layout: &json::JsonValue, width: usize, default_footer: &[String]) -> Self {
         let rows = |key: &str| {
             layout[key]
                 .members()
@@ -36,10 +39,18 @@ impl Widgets {
             above.insert(0, String::new());
         }
         let mut below = rows("below");
+        let custom_footer = layout["customFooter"] == true
+            || layout["footer"].members().any(|line| line.is_string());
         below.extend(rows("footer"));
-        if let Some(status) = layout["status"].as_str() {
-            let status = crate::interactive::transcript::renderer_text(status);
-            below.push(status_line(&status, width));
+        if !custom_footer {
+            if default_footer.is_empty() {
+                if let Some(status) = layout["status"].as_str() {
+                    let status = crate::interactive::transcript::renderer_text(status);
+                    below.push(status_line(&status, width));
+                }
+            } else {
+                below.extend(default_footer.iter().cloned());
+            }
         }
         Self {
             suggestions: Vec::new(),

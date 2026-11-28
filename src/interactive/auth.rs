@@ -45,20 +45,7 @@ fn providers(registry: &catalog::ProviderRegistrations) -> Result<Vec<Provider>,
             name: printable(name),
             key_name: key.into(),
             oauth: crate::extensions::oauth::supported(id, &config["providers"][id]),
-            subscription: if registrations[id]["oauth"].is_object() {
-                registrations[id]["oauth"]["isSubscription"] == true
-            } else {
-                matches!(
-                    id,
-                    "openai"
-                        | "openai-codex"
-                        | "anthropic"
-                        | "xai"
-                        | "github-copilot"
-                        | "meta"
-                        | "kimi-coding"
-                )
-            },
+            subscription: registry.supports_subscription(id),
             radius_gateway: crate::radius_catalog::gateway(id, &config["providers"][id])
                 .map(str::to_owned),
             api: PROVIDERS.iter().any(|(p, _, _)| *p == id)

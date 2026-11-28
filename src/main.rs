@@ -25,6 +25,7 @@ mod events;
 mod export;
 mod extensions;
 mod file_mutation;
+mod footer;
 mod fuzzy;
 mod google;
 mod ignore;

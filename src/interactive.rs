@@ -1289,6 +1289,7 @@ pub fn run(
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());
+                    editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
                 #[cfg(any(unix, windows))]
                 let edited = editor.read(
@@ -1465,6 +1466,8 @@ pub fn run(
                                 }
                             }
                         }
+                        #[cfg(any(unix, windows))]
+                        editor.set_footer(crate::footer::Footer::from_agent(&agent));
                         sink.take_editor_changes()
                     },
                 )?;

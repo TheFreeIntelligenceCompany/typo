@@ -1,0 +1,931 @@
+//! Built-in interactive footer: working directory, git branch, session name,
+//! token totals, cost, context usage, and the selected model.
+//!
+//! Pi renders this as `FooterComponent` below the editor. The extension host
+//! owns the replacement footer and extension status strings; this module only
+//! supplies the built-in lines when no custom footer is registered.
+use crate::interactive::markdown::Markdown;
+use json::JsonValue as Value;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Default, Clone)]
+struct Totals {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    cost: f64,
+}
+
+impl Totals {
+    fn add(&mut self, usage: &Value) {
+        let token = |name: &str| usage[name].as_u64().unwrap_or(0);
+        self.input = self.input.saturating_add(token("input"));
+        self.output = self.output.saturating_add(token("output"));
+        self.cache_read = self.cache_read.saturating_add(token("cacheRead"));
+        self.cache_write = self.cache_write.saturating_add(token("cacheWrite"));
+        self.cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
+    }
+}
+
+#[derive(Clone)]
+struct Model {
+    provider: String,
+    id: String,
+    reasoning: bool,
+    thinking: Option<String>,
+}
+
+#[derive(Default, Clone)]
+struct Git {
+    paths: Option<GitPaths>,
+    branch: Option<String>,
+}
+
+#[derive(Clone)]
+struct GitPaths {
+    repo: PathBuf,
+    head: PathBuf,
+}
+
+pub(crate) struct Footer {
+    cwd: PathBuf,
+    home: Option<PathBuf>,
+    git: Git,
+    session_name: Option<String>,
+    totals: Totals,
+    latest_cache_hit: Option<f64>,
+    context_available: bool,
+    context_percent: Option<f64>,
+    context_window: u64,
+    auto_compact: bool,
+    model: Option<Model>,
+    routed: Option<Model>,
+    provider_count: usize,
+    subscription: bool,
+}
+
+fn nonempty_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Lexical `path.resolve`: make a path absolute and remove `.`/`..` without
+/// consulting the filesystem. Node's `path.resolve` does not canonicalize
+/// symlinks, and the footer must preserve the user's path spelling.
+fn resolve(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(path)
+    };
+    let mut result = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(prefix) => result.push(prefix.as_os_str()),
+            Component::RootDir => result.push(Component::RootDir.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !result.pop() {
+                    result.push("..");
+                }
+            }
+            Component::Normal(part) => result.push(part),
+        }
+    }
+    result
+}
+
+/// Pi's `formatCwdForFooter`: only paths inside the home directory are
+/// abbreviated, so a sibling such as `/home/user2` keeps its absolute form.
+pub(crate) fn format_cwd(cwd: &Path, home: Option<&Path>) -> String {
+    let cwd = resolve(cwd);
+    let Some(home) = home.map(resolve) else {
+        return cwd.to_string_lossy().into_owned();
+    };
+    if cwd == home {
+        return "~".into();
+    }
+    if cwd.starts_with(&home) {
+        let relative = cwd.strip_prefix(&home).expect("checked prefix");
+        return format!("~{}{}", std::path::MAIN_SEPARATOR, relative.display());
+    }
+    cwd.to_string_lossy().into_owned()
+}
+
+fn find_git_paths(cwd: &Path) -> Option<GitPaths> {
+    let mut directory = resolve(cwd);
+    loop {
+        let marker = directory.join(".git");
+        if let Ok(metadata) = std::fs::metadata(&marker) {
+            let head = if metadata.is_file() {
+                let content = std::fs::read_to_string(&marker).ok()?;
+                let content = content.trim();
+                let pointer = content.strip_prefix("gitdir: ")?;
+                let git_dir = resolve(&directory.join(pointer.trim()));
+                let head = git_dir.join("HEAD");
+                if !head.exists() {
+                    return None;
+                }
+                head
+            } else if metadata.is_dir() {
+                let head = marker.join("HEAD");
+                if !head.exists() {
+                    return None;
+                }
+                head
+            } else {
+                return None;
+            };
+            return Some(GitPaths {
+                repo: directory,
+                head,
+            });
+        }
+        let parent = directory.parent()?.to_path_buf();
+        if parent == directory {
+            return None;
+        }
+        directory = parent;
+    }
+}
+
+fn symbolic_ref(repo: &Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args([
+            "--no-optional-locks",
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "HEAD",
+        ])
+        .current_dir(repo)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let branch = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!branch.is_empty()).then_some(branch)
+}
+
+fn read_branch(paths: Option<&GitPaths>) -> Option<String> {
+    let paths = paths?;
+    let content = std::fs::read_to_string(&paths.head).ok()?;
+    if let Some(branch) = content.trim().strip_prefix("ref: refs/heads/") {
+        if branch == ".invalid" {
+            return symbolic_ref(&paths.repo).or_else(|| Some("detached".into()));
+        }
+        return Some(branch.to_owned());
+    }
+    Some("detached".into())
+}
+
+impl Git {
+    fn load(cwd: &Path) -> Self {
+        let paths = find_git_paths(cwd);
+        let branch = read_branch(paths.as_ref());
+        Self { paths, branch }
+    }
+
+    /// Re-read HEAD. Returns true when the displayed branch changed.
+    fn refresh(&mut self) -> bool {
+        let next = read_branch(self.paths.as_ref());
+        if next == self.branch {
+            return false;
+        }
+        self.branch = next;
+        true
+    }
+}
+
+fn model(descriptor: &Value, provider: &str, id: &str, thinking: Option<&str>) -> Model {
+    Model {
+        provider: provider.to_owned(),
+        id: id.to_owned(),
+        reasoning: descriptor["reasoning"] == true,
+        thinking: thinking.map(str::to_owned),
+    }
+}
+
+fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistrations) -> bool {
+    if provider == "kimi-coding" {
+        return true;
+    }
+    let Ok(dir) = crate::resources::agent_dir() else {
+        return false;
+    };
+    let Ok(auth) = crate::resources::auth_config(&dir) else {
+        return false;
+    };
+    crate::connection::stored_kind(&auth[provider]) == crate::connection::StoredKind::OAuth
+        && registry.supports_subscription(provider)
+}
+
+impl Footer {
+    pub(crate) fn from_agent(agent: &crate::agent::Agent) -> Self {
+        let cwd = agent.settings.shell.cwd.clone();
+        let session = agent.session.as_ref();
+        let mut totals = Totals::default();
+        let mut latest_cache_hit = None;
+        if let Some(session) = session {
+            for entry in &session.transcript {
+                let message = &entry["message"];
+                match entry["type"].as_str() {
+                    Some("usage") => totals.add(&entry["usage"]),
+                    Some("message") if message["role"] == "assistant" => {
+                        let usage = &message["usage"];
+                        totals.add(usage);
+                        let input = usage["input"].as_u64().unwrap_or(0);
+                        let read = usage["cacheRead"].as_u64().unwrap_or(0);
+                        let write = usage["cacheWrite"].as_u64().unwrap_or(0);
+                        let prompt = input.saturating_add(read).saturating_add(write);
+                        latest_cache_hit =
+                            (prompt > 0).then_some(read as f64 / prompt as f64 * 100.);
+                    }
+                    Some("message") if message["role"] == "toolResult" => {
+                        if message["usage"].is_object() {
+                            totals.add(&message["usage"]);
+                        }
+                    }
+                    Some("branch_summary" | "compaction") => {
+                        if entry["usage"].is_object() {
+                            totals.add(&entry["usage"]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let connection = agent.connection.as_ref();
+        let selected = connection.map(|connection| {
+            model(
+                &connection.descriptor,
+                &connection.provider,
+                &connection.model,
+                Some(connection.thinking),
+            )
+        });
+        let routed = connection.and_then(|connection| {
+            crate::context::routed_model(
+                &connection.descriptor,
+                agent
+                    .session
+                    .iter()
+                    .flat_map(|session| session.branch_entries()),
+                &agent.prompt_resources.providers,
+            )
+            .map(|physical| {
+                let thinking = agent
+                    .session
+                    .iter()
+                    .flat_map(|session| session.branch_entries())
+                    .find(|entry| {
+                        let message = &entry["message"];
+                        message["role"] == "assistant"
+                            && message["provider"] == physical["provider"].as_str().unwrap_or("")
+                            && message["model"] == physical["id"].as_str().unwrap_or("")
+                    })
+                    .and_then(|entry| entry["message"]["thinkingLevel"].as_str())
+                    .map(str::to_owned);
+                Model {
+                    provider: physical["provider"].as_str().unwrap_or("").to_owned(),
+                    id: physical["id"].as_str().unwrap_or("").to_owned(),
+                    reasoning: physical["reasoning"] == true,
+                    thinking,
+                }
+            })
+        });
+        let limits = routed
+            .as_ref()
+            .and_then(|routed| {
+                crate::catalog::physical_model(
+                    &routed.provider,
+                    &routed.id,
+                    &agent.prompt_resources.providers,
+                )
+                .ok()
+                .flatten()
+            })
+            .or_else(|| connection.map(|connection| connection.descriptor.clone()));
+        let context_window = limits
+            .as_ref()
+            .map_or(0, |model| model["contextWindow"].as_u64().unwrap_or(0));
+        let usage = (context_window > 0)
+            .then(|| {
+                session.map(|session| {
+                    crate::context::session_usage(&session.transcript, context_window)
+                })
+            })
+            .flatten();
+        let context_available = usage.is_some();
+        let context_percent = usage.as_ref().and_then(|usage| usage["percent"].as_f64());
+
+        Self {
+            cwd: cwd.clone(),
+            home: nonempty_env("HOME")
+                .or_else(|| nonempty_env("USERPROFILE"))
+                .map(PathBuf::from),
+            git: Git::load(&cwd),
+            session_name: session.and_then(|session| session.name().map(str::to_owned)),
+            totals,
+            latest_cache_hit,
+            context_available,
+            context_percent,
+            context_window,
+            auto_compact: agent.settings.auto_compaction.get(),
+            subscription: selected.as_ref().is_some_and(|model| {
+                using_subscription(&model.provider, &agent.prompt_resources.providers)
+            }),
+            model: selected,
+            routed,
+            provider_count: agent.footer_provider_count,
+        }
+    }
+
+    pub(crate) fn watches_branch(&self) -> bool {
+        self.git.paths.is_some()
+    }
+
+    /// Re-read the git HEAD file. Custom footer watchers live in the extension
+    /// host; this keeps the built-in footer live when no host is loaded.
+    pub(crate) fn refresh_branch(&mut self) -> bool {
+        self.git.refresh()
+    }
+
+    pub(crate) fn render(
+        &self,
+        width: usize,
+        theme: &Markdown,
+        status: Option<&str>,
+    ) -> Vec<String> {
+        let mut pwd = format_cwd(&self.cwd, self.home.as_deref());
+        if let Some(branch) = &self.git.branch {
+            pwd = format!("{pwd} ({branch})");
+        }
+        if let Some(name) = &self.session_name {
+            pwd = format!("{pwd} • {name}");
+        }
+
+        let mut stats = Vec::new();
+        if self.totals.input > 0 {
+            stats.push(format!(
+                "↑{}",
+                crate::usage::format_tokens(self.totals.input)
+            ));
+        }
+        if self.totals.output > 0 {
+            stats.push(format!(
+                "↓{}",
+                crate::usage::format_tokens(self.totals.output)
+            ));
+        }
+        if self.totals.cache_read > 0 {
+            stats.push(format!(
+                "R{}",
+                crate::usage::format_tokens(self.totals.cache_read)
+            ));
+        }
+        if self.totals.cache_write > 0 {
+            stats.push(format!(
+                "W{}",
+                crate::usage::format_tokens(self.totals.cache_write)
+            ));
+        }
+        if (self.totals.cache_read > 0 || self.totals.cache_write > 0)
+            && let Some(rate) = self.latest_cache_hit
+        {
+            stats.push(format!("CH{rate:.1}%"));
+        }
+        if self.totals.cost != 0. || self.subscription {
+            stats.push(format!(
+                "${:.3}{}",
+                self.totals.cost,
+                if self.subscription { " (sub)" } else { "" }
+            ));
+        }
+
+        let percent_value = self.context_percent.unwrap_or(0.);
+        let percent = if self.context_available && self.context_percent.is_none() {
+            "?".to_owned()
+        } else {
+            format!("{percent_value:.1}")
+        };
+        let auto = if self.auto_compact { " (auto)" } else { "" };
+        let context = if percent == "?" {
+            format!(
+                "?/{}{auto}",
+                crate::usage::format_tokens(self.context_window)
+            )
+        } else {
+            format!(
+                "{percent}%/{}{auto}",
+                crate::usage::format_tokens(self.context_window)
+            )
+        };
+        let context = if percent_value > 90. {
+            theme.paint("error", &context)
+        } else if percent_value > 70. {
+            theme.paint("warning", &context)
+        } else {
+            context
+        };
+        stats.push(context);
+
+        let mut left = stats.join(" ");
+        let mut left_width = crate::width::visible_width(&left);
+        if left_width > width {
+            left = crate::footer::truncate(&left, width, "...");
+            left_width = crate::width::visible_width(&left);
+        }
+
+        let mut right = self
+            .model
+            .as_ref()
+            .map_or_else(|| "no-model".into(), |model| model.id.clone());
+        if let Some(model) = &self.model
+            && model.reasoning
+        {
+            let level = model.thinking.as_deref().unwrap_or("off");
+            right = if level == "off" {
+                format!("{right} • thinking off")
+            } else {
+                format!("{right} • {level}")
+            };
+        }
+        if let Some(routed) = &self.routed {
+            right.push_str(&format!(" → {}", routed.id));
+            if routed.reasoning
+                && let Some(level) = routed.thinking.as_deref()
+            {
+                right.push_str(&format!(" • {level}"));
+            }
+        }
+        let right_without_provider = right.clone();
+        if self.provider_count > 1
+            && let Some(model) = &self.model
+        {
+            let candidate = format!("({}) {right_without_provider}", model.provider);
+            if left_width + 2 + crate::width::visible_width(&candidate) <= width {
+                right = candidate;
+            }
+        }
+
+        let right_width = crate::width::visible_width(&right);
+        let stats_line = if left_width + 2 + right_width <= width {
+            let padding = width - left_width - right_width;
+            format!("{left}{}{right}", " ".repeat(padding))
+        } else {
+            let available = width.saturating_sub(left_width + 2);
+            if available > 0 {
+                let truncated = truncate(&right, available, "");
+                let truncated_width = crate::width::visible_width(&truncated);
+                format!(
+                    "{left}{}{truncated}",
+                    " ".repeat(width.saturating_sub(left_width + truncated_width))
+                )
+            } else {
+                left.clone()
+            }
+        };
+        let stats_line = format!(
+            "{}{}",
+            theme.paint("dim", &left),
+            theme.paint("dim", &stats_line[left.len()..])
+        );
+
+        let pwd = theme.paint("dim", &pwd);
+        let pwd = truncate(&pwd, width, &theme.paint("dim", "..."));
+        let mut lines = vec![pwd, stats_line];
+        if let Some(status) = status {
+            let status = crate::interactive::transcript::renderer_text(status);
+            lines.push(truncate(&status, width, &theme.paint("dim", "...")));
+        }
+        lines
+    }
+}
+
+/// ANSI-aware `truncateToWidth` from `packages/tui/src/utils.ts`. Footer
+/// content is plain or truecolor-styled, but status text can carry arbitrary
+/// extension ANSI, so escapes never count toward the limit and are closed
+/// before the ellipsis.
+pub(crate) fn truncate(text: &str, width: usize, ellipsis: &str) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if text.is_empty() {
+        return String::new();
+    }
+    let ellipsis_width = crate::width::visible_width(ellipsis);
+    if ellipsis_width >= width {
+        if crate::width::visible_width(text) <= width {
+            return text.to_owned();
+        }
+        let clipped = truncate_fragment(ellipsis, width);
+        if clipped.1 == 0 {
+            return String::new();
+        }
+        return finalize("", &clipped.0, clipped.1);
+    }
+    if text.bytes().all(|byte| matches!(byte, 0x20..=0x7e)) {
+        if text.len() <= width {
+            return text.to_owned();
+        }
+        let target = width - ellipsis_width;
+        return finalize(&text[..target], ellipsis, ellipsis_width);
+    }
+
+    let target = width - ellipsis_width;
+    let mut result = String::new();
+    let mut pending = String::new();
+    let mut visible = 0;
+    let mut kept = 0;
+    let mut contiguous = true;
+    let mut overflowed = false;
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((code, length)) = ansi_at(text, index) {
+            pending.push_str(code);
+            index += length;
+            continue;
+        }
+        if text[index..].starts_with('\t') {
+            if contiguous && kept + 3 <= target {
+                result.push_str(&pending);
+                pending.clear();
+                result.push('\t');
+                kept += 3;
+            } else {
+                contiguous = false;
+                pending.clear();
+            }
+            visible += 3;
+            if visible > width {
+                overflowed = true;
+                break;
+            }
+            index += 1;
+            continue;
+        }
+        let mut end = index;
+        while end < text.len() && !text[end..].starts_with('\t') && ansi_at(text, end).is_none() {
+            end += text[end..].chars().next().map_or(1, char::len_utf8);
+        }
+        for grapheme in
+            unicode_segmentation::UnicodeSegmentation::graphemes(&text[index..end], true)
+        {
+            let size = crate::width::grapheme_width(grapheme);
+            if contiguous && kept + size <= target {
+                result.push_str(&pending);
+                pending.clear();
+                result.push_str(grapheme);
+                kept += size;
+            } else {
+                contiguous = false;
+                pending.clear();
+            }
+            visible += size;
+            if visible > width {
+                overflowed = true;
+                break;
+            }
+        }
+        if overflowed {
+            break;
+        }
+        index = end;
+    }
+    if !overflowed {
+        return text.to_owned();
+    }
+    finalize(&result, ellipsis, ellipsis_width)
+}
+
+fn finalize(prefix: &str, ellipsis: &str, _ellipsis_width: usize) -> String {
+    let hyperlink_close = active_osc8_close(prefix);
+    if ellipsis.is_empty() {
+        format!("{prefix}{hyperlink_close}\x1b[0m")
+    } else {
+        format!("{prefix}{hyperlink_close}\x1b[0m{ellipsis}\x1b[0m")
+    }
+}
+
+/// Close an unterminated OSC 8 hyperlink before the truncation reset, using the
+/// same BEL/ST terminator as the link that was kept.
+fn active_osc8_close(prefix: &str) -> &'static str {
+    if !prefix.contains("\x1b]8;") {
+        return "";
+    }
+    let mut active: Option<&'static str> = None;
+    let mut index = 0;
+    while index < prefix.len() {
+        if let Some((code, length)) = ansi_at(prefix, index) {
+            if let Some(rest) = code.strip_prefix("\x1b]8;") {
+                let terminator = if rest.ends_with('\x07') {
+                    Some("\x07")
+                } else if rest.ends_with("\x1b\\") {
+                    Some("\x1b\\")
+                } else {
+                    None
+                };
+                if let Some(terminator) = terminator {
+                    let body = &rest[..rest.len() - terminator.len()];
+                    if let Some((_, url)) = body.split_once(';') {
+                        active = (!url.is_empty()).then_some(terminator);
+                    }
+                }
+            }
+            index += length;
+        } else {
+            index += prefix[index..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    match active {
+        Some("\x07") => "\x1b]8;;\x07",
+        Some(_) => "\x1b]8;;\x1b\\",
+        None => "",
+    }
+}
+
+fn truncate_fragment(text: &str, width: usize) -> (String, usize) {
+    if width == 0 || text.is_empty() {
+        return (String::new(), 0);
+    }
+    if text.bytes().all(|byte| matches!(byte, 0x20..=0x7e)) {
+        let clipped = &text[..text.len().min(width)];
+        return (clipped.to_owned(), clipped.len());
+    }
+    let mut result = String::new();
+    let mut pending = String::new();
+    let mut kept = 0;
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((code, length)) = ansi_at(text, index) {
+            pending.push_str(code);
+            index += length;
+            continue;
+        }
+        if text[index..].starts_with('\t') {
+            if kept + 3 > width {
+                break;
+            }
+            result.push_str(&pending);
+            pending.clear();
+            result.push('\t');
+            kept += 3;
+            index += 1;
+            continue;
+        }
+        let mut end = index;
+        while end < text.len() && !text[end..].starts_with('\t') && ansi_at(text, end).is_none() {
+            end += text[end..].chars().next().map_or(1, char::len_utf8);
+        }
+        for grapheme in
+            unicode_segmentation::UnicodeSegmentation::graphemes(&text[index..end], true)
+        {
+            let size = crate::width::grapheme_width(grapheme);
+            if kept + size > width {
+                return (result, kept);
+            }
+            result.push_str(&pending);
+            pending.clear();
+            result.push_str(grapheme);
+            kept += size;
+        }
+        index = end;
+    }
+    (result, kept)
+}
+
+/// Length and text of a Pi-recognized ANSI/OSC/APC sequence starting at `pos`.
+fn ansi_at(text: &str, pos: usize) -> Option<(&str, usize)> {
+    let bytes = text.as_bytes();
+    if bytes.get(pos) != Some(&0x1b) {
+        return None;
+    }
+    match bytes.get(pos + 1) {
+        Some(b'[') => {
+            let mut end = pos + 2;
+            while let Some(byte) = bytes.get(end) {
+                end += 1;
+                if matches!(byte, b'm' | b'G' | b'K' | b'H' | b'J') {
+                    return Some((&text[pos..end], end - pos));
+                }
+            }
+            None
+        }
+        Some(b']' | b'_') => {
+            let mut end = pos + 2;
+            while let Some(byte) = bytes.get(end) {
+                if *byte == 0x07 {
+                    return Some((&text[pos..end + 1], end + 1 - pos));
+                }
+                if *byte == 0x1b && bytes.get(end + 1) == Some(&b'\\') {
+                    return Some((&text[pos..end + 2], end + 2 - pos));
+                }
+                end += 1;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Footer {
+        Footer {
+            cwd: "/tmp/project".into(),
+            home: Some("/tmp".into()),
+            git: Git {
+                paths: None,
+                branch: Some("main".into()),
+            },
+            session_name: Some("Demo".into()),
+            totals: Totals {
+                input: 100,
+                output: 10,
+                cache_read: 50,
+                cache_write: 50,
+                cost: 0.12,
+            },
+            latest_cache_hit: Some(25.),
+            context_available: true,
+            context_percent: Some(11.),
+            context_window: 1000,
+            auto_compact: true,
+            model: Some(Model {
+                provider: "mock".into(),
+                id: "echo-a".into(),
+                reasoning: true,
+                thinking: Some("medium".into()),
+            }),
+            routed: None,
+            provider_count: 1,
+            subscription: false,
+        }
+    }
+
+    fn plain(footer: &Footer, width: usize) -> Vec<String> {
+        footer.render(width, &Markdown::with_styles(false), None)
+    }
+
+    #[test]
+    fn abbreviates_only_descendants_of_home() {
+        assert_eq!(
+            format_cwd(Path::new("/home/user2"), Some(Path::new("/home/user"))),
+            "/home/user2"
+        );
+        assert_eq!(
+            format_cwd(Path::new("/home/user"), Some(Path::new("/home/user"))),
+            "~"
+        );
+        assert_eq!(
+            format_cwd(
+                Path::new("/home/user/project"),
+                Some(Path::new("/home/user"))
+            ),
+            "~/project"
+        );
+    }
+
+    #[test]
+    fn wide_session_and_model_names_stay_within_width() {
+        let width = 60;
+        let mut footer = sample();
+        footer.session_name =
+            Some("a very wide session name that definitely cannot fit at all".into());
+        let lines = plain(&footer, width);
+        assert!(
+            lines
+                .iter()
+                .all(|line| crate::width::visible_width(line) <= width)
+        );
+        assert!(lines[0].ends_with("...\x1b[0m"), "{:?}", lines[0]);
+
+        footer.session_name = None;
+        footer.provider_count = 4;
+        footer.model = Some(Model {
+            provider: "wide-provider".into(),
+            id: "a-very-wide-model-name-that-cannot-fit".into(),
+            reasoning: true,
+            thinking: Some("high".into()),
+        });
+        let line = &plain(&footer, width)[1];
+        assert_eq!(crate::width::visible_width(line), width, "{line:?}");
+        assert!(line.contains("11.0%/1.0k"), "{line:?}");
+    }
+
+    #[test]
+    fn kimi_coding_is_subscription_backed_without_oauth_metadata() {
+        assert!(using_subscription("kimi-coding", &Default::default()));
+    }
+
+    #[test]
+    fn renders_pwd_stats_and_model_like_pi() {
+        let lines = plain(&sample(), 100);
+        assert_eq!(lines[0], "~/project (main) • Demo");
+        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto)";
+        assert_eq!(
+            lines[1],
+            format!(
+                "{left}{}echo-a • medium",
+                " ".repeat(100 - crate::width::visible_width(left) - 15)
+            )
+        );
+    }
+
+    #[test]
+    fn shows_provider_when_the_scope_has_more_than_one() {
+        let mut footer = sample();
+        footer.provider_count = 2;
+        let line = &plain(&footer, 100)[1];
+        assert!(line.contains("(mock) echo-a • medium"), "{line}");
+    }
+
+    #[test]
+    fn subscription_cost_and_routed_models_use_pi_suffixes() {
+        let mut footer = sample();
+        footer.subscription = true;
+        footer.routed = Some(Model {
+            provider: "physical".into(),
+            id: "gpt-5.6-luna".into(),
+            reasoning: true,
+            thinking: Some("medium".into()),
+        });
+        footer.model.as_mut().unwrap().id = "auto".into();
+        let line = &plain(&footer, 120)[1];
+        assert!(line.contains("$0.120 (sub)"), "{line}");
+        assert!(
+            line.contains("auto • medium → gpt-5.6-luna • medium"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn null_context_percent_is_question_mark_without_auto_suffix() {
+        let mut footer = sample();
+        footer.context_percent = None;
+        footer.auto_compact = false;
+        let line = &plain(&footer, 120)[1];
+        assert!(line.contains("?/1.0k"), "{line}");
+        assert!(!line.contains("(auto)"), "{line}");
+    }
+
+    #[test]
+    fn statuses_are_truncated_with_an_ellipsis() {
+        let mut footer = sample();
+        footer.session_name = None;
+        let width = 20;
+        let lines = footer.render(
+            width,
+            &Markdown::with_styles(false),
+            Some("First status Second status"),
+        );
+        assert_eq!(lines.len(), 3);
+        assert_eq!(crate::width::visible_width(&lines[2]), width);
+        assert!(lines[2].ends_with("...\x1b[0m"), "{:?}", lines[2]);
+    }
+
+    #[test]
+    fn truncation_tracks_wide_graphemes_and_ansi() {
+        assert_eq!(truncate("한글한글", 4, ""), "한글\x1b[0m");
+        assert_eq!(truncate("한글한글", 5, "..."), "한\x1b[0m...\x1b[0m");
+        let styled = "\x1b[31mabcdef\x1b[0m";
+        let clipped = truncate(styled, 4, "...");
+        assert_eq!(crate::width::visible_width(&clipped), 4);
+        assert!(clipped.contains("a"));
+        assert!(clipped.ends_with("\x1b[0m...\x1b[0m"));
+    }
+
+    #[test]
+    fn branch_reader_handles_regular_and_detached_heads() {
+        let root = std::env::temp_dir().join(format!(
+            "pi-footer-branch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
+        let paths = find_git_paths(&root).unwrap();
+        assert_eq!(read_branch(Some(&paths)).as_deref(), Some("topic"));
+        std::fs::write(root.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
+        assert_eq!(read_branch(Some(&paths)).as_deref(), Some("detached"));
+
+        std::fs::create_dir_all(root.join("worktree-meta")).unwrap();
+        std::fs::write(root.join("worktree-meta/HEAD"), "ref: refs/heads/wt\n").unwrap();
+        std::fs::remove_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git"), "gitdir: worktree-meta\n").unwrap();
+        let paths = find_git_paths(&root).unwrap();
+        assert_eq!(read_branch(Some(&paths)).as_deref(), Some("wt"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

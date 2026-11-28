@@ -257,13 +257,10 @@ impl<'a> From<&'a Session> for Snapshot<'a> {
         }
     }
 }
-// System palettes are generated from Pi v1.0.0's indexed-color fallback for
-// terminals that have not reported RGB colors. COLORFGBG chooses the background.
-pub(crate) fn theme_vars(
-    theme: Option<&str>,
+pub(crate) fn resolve_theme<'a>(
+    theme: Option<&'a str>,
     colorfgbg: Option<&str>,
-    files: &ThemeFiles,
-) -> Result<std::borrow::Cow<'static, str>, Error> {
+) -> (Option<&'a str>, bool) {
     let light = colorfgbg
         .and_then(|s| s.rsplit(';').next())
         .map(str::trim)
@@ -281,6 +278,17 @@ pub(crate) fn theme_vars(
             Some(setting)
         }
     });
+    (selected, light)
+}
+
+// System palettes are generated from Pi v1.0.0's indexed-color fallback for
+// terminals that have not reported RGB colors. COLORFGBG chooses the background.
+pub(crate) fn theme_vars(
+    theme: Option<&str>,
+    colorfgbg: Option<&str>,
+    files: &ThemeFiles,
+) -> Result<std::borrow::Cow<'static, str>, Error> {
+    let (selected, light) = resolve_theme(theme, colorfgbg);
     Ok(match selected {
         Some("light") => include_str!("../assets/export/light.css"),
         None | Some("system") if light => include_str!("../assets/export/system-light.css"),

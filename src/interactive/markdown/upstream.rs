@@ -60,6 +60,7 @@ fn render(request: &json::JsonValue) -> Markdown {
             .as_bool()
             .unwrap_or(false),
         render_latex: options["renderLatex"].as_bool().unwrap_or(true),
+        faint_dim: false,
         default_style: default_style(request),
     }
 }

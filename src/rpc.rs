@@ -1837,7 +1837,7 @@ impl Server {
     fn write_preflight_collision() -> Result<(), Error> {
         write(
             object! {"type":"extension_error",extensionPath:"<runtime>",event:"send_user_message",
-            error:"Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."},
+            error:crate::agent::PROMPT_IN_PROGRESS},
         )
     }
     fn write_history(&self, cmd: &Value) -> Result<(), Error> {

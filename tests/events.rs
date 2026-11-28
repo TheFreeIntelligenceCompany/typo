@@ -9308,7 +9308,7 @@ fn json_mode_preprompt_compaction_delayed_followup_reaches_provider_after_settle
 }
 
 #[test]
-fn json_multiple_compaction_followups_reject_original_and_pin_first_hook_only() {
+fn json_multiple_compaction_followups_dispatch_every_hook_and_reject_the_original() {
     let f = Fixture::new("probe-multi", r#"#!/bin/sh
 set -eu
 cat > request
@@ -9350,17 +9350,15 @@ export default function(pi) {
     fs::remove_file(f.0.join("reqlog")).unwrap();
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let out = run("original RPC prompt");
-    // Pi parity for multiple queued follow-ups is not yet verified (see
-    // tests/reference/agent-loop-followups.py); this pins current Rust
-    // behavior: the original is rejected, only the first follow-up's
-    // before_agent_start hook runs, and no prompt reaches the provider.
+    // Pi dispatches both extension hooks before the original and settles each
+    // collision before print mode exits. No competing prompt reaches inference.
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("Agent is already processing a prompt."));
     assert_eq!(fs::read_to_string(f.0.join("reqlog")).unwrap(), "SUMMARY\n");
     let hooks: Vec<String> = fs::read_to_string(f.0.join("hook-prompts.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
-    assert_eq!(hooks, ["seed fixture history", "followup one", "original RPC prompt"]);
+    assert_eq!(hooks, ["seed fixture history", "followup one", "followup two", "original RPC prompt"]);
     let boundaries: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|l| json::parse(l).unwrap()["type"].as_str().unwrap_or("?").to_owned()).filter(|t| ["compaction_start", "compaction_end", "agent_start", "agent_end", "agent_settled"].contains(&t.as_str())).collect();
-    assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled"]);
+    assert_eq!(boundaries, ["compaction_start", "compaction_end", "agent_start", "agent_settled", "agent_settled"]);
 }
 
 #[test]

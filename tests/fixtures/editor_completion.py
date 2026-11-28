@@ -146,6 +146,9 @@ export default pi => {
             send(b"delegated\r")
             expect("GREETED [delegated]")
             send(b"/qt")
+            # The extension resolves each prefix asynchronously. "/q" also
+            # suggests quit, so wait for the frame that contains the full query.
+            expect("/qt\x1b[7m")
             expect("→ quit")
             if mode == "fullscreen":
                 send(complete)

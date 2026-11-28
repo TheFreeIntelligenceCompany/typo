@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1192 normalized keys
+- Rust tests indexed: 1209 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -332,21 +332,21 @@ Cases in `packages/coding-agent/test/builtin-tool-strict-mode.test.ts`:
 
 - L34 `preserves explicit opt-outs when wrapping definitions for execution` → **UNVERIFIED** —
 
-| `cache-stats.test.ts` | 11 | UNRESOLVED | 0/0/0/0/11 |
+| `cache-stats.test.ts` | 11 | UNRESOLVED | 11/0/0/0/0 |
 
 Cases in `packages/coding-agent/test/cache-stats.test.ts`:
 
-- L80 `accumulates missed tokens and cost across turns` → **UNVERIFIED** —
-- L89 `counts nothing for healthy sessions` → **UNVERIFIED** —
-- L95 `skips the turn after a compaction reset` → **UNVERIFIED** —
-- L102 `counts misses caused by model switches` → **UNVERIFIED** —
-- L109 `skips providers that report no cache activity` → **UNVERIFIED** —
-- L118 `maps counted misses to their assistant messages by reference` → **UNVERIFIED** —
-- L127 `detects a miss on a just-completed message with idle time` → **UNVERIFIED** —
-- L138 `flags model switches on detected misses` → **UNVERIFIED** —
-- L150 `uses only cache-warm usage entries as cache refreshes` → **UNVERIFIED** —
-- L164 `returns undefined for healthy turns` → **UNVERIFIED** —
-- L174 `returns undefined for the first turn of a session` → **UNVERIFIED** —
+- L80 `accumulates missed tokens and cost across turns` → **REVIEWED** src/cache_stats/upstream_tests.rs::accumulates_missed_tokens_and_cost
+- L89 `counts nothing for healthy sessions` → **REVIEWED** src/cache_stats/upstream_tests.rs::counts_nothing_for_healthy_sessions
+- L95 `skips the turn after a compaction reset` → **REVIEWED** src/cache_stats/upstream_tests.rs::skips_turn_after_compaction
+- L102 `counts misses caused by model switches` → **REVIEWED** src/cache_stats/upstream_tests.rs::counts_model_switches
+- L109 `skips providers that report no cache activity` → **REVIEWED** src/cache_stats/upstream_tests.rs::ignores_providers_without_cache_activity
+- L118 `maps counted misses to their assistant messages by reference` → **REVIEWED** src/cache_stats/upstream_tests.rs::associates_miss_with_its_message
+- L127 `detects a miss on a just-completed message with idle time` → **REVIEWED** src/cache_stats/upstream_tests.rs::detects_completed_message_with_idle_time
+- L138 `flags model switches on detected misses` → **REVIEWED** src/cache_stats/upstream_tests.rs::flags_switch_on_live_miss
+- L150 `uses only cache-warm usage entries as cache refreshes` → **REVIEWED** src/cache_stats/upstream_tests.rs::only_cache_warm_usage_refreshes_cache
+- L164 `returns undefined for healthy turns` → **REVIEWED** src/cache_stats/upstream_tests.rs::healthy_live_turn_has_no_miss
+- L174 `returns undefined for the first turn of a session` → **REVIEWED** src/cache_stats/upstream_tests.rs::first_turn_has_no_miss
 
 | `cache-warmer.test.ts` | 9 | UNRESOLVED | 0/0/0/0/9 |
 
@@ -5154,7 +5154,47 @@ Cases in `packages/tui/test/fuzzy.test.ts`:
 - L93 `works with custom getText function` → **REVIEWED** src/fuzzy.rs::upstream_filter_works_with_custom_get_text_function
 - L106 `matches slash-separated provider/model queries against reordered text` → **REVIEWED** src/fuzzy.rs::upstream_filter_matches_slash_separated_provider_model_queries_against_reordered_text
 
-| `input.test.ts` | 36 | PARTIAL | 0/0/0/0/36 |
+| `input.test.ts` | 36 | PARTIAL | 36/0/0/0/0 |
+
+Cases in `packages/tui/test/input.test.ts`:
+
+- L7 `submits value including backslash on Enter` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L28 `inserts backslash as regular character` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L38 `supports a custom prompt and styled placeholder` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L55 `does not overflow with wide CJK and fullwidth text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L88 `keeps the cursor visible when horizontally scrolling wide text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L104 `Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L120 `Ctrl+W preserves ASCII punctuation boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L134 `Ctrl+W handles Unicode word boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L154 `Ctrl+U saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L169 `Ctrl+K saves deleted text to kill ring` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L182 `Ctrl+Y does nothing when kill ring is empty` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L191 `Alt+Y cycles through kill ring after Ctrl+Y` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L220 `Alt+Y does nothing if not preceded by yank` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L237 `Alt+Y does nothing if kill ring has one entry` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L251 `consecutive Ctrl+W accumulates into one kill ring entry` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L266 `non-delete actions break kill accumulation` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L287 `non-yank actions break Alt+Y chain` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L308 `kill ring rotation persists after cycling` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L335 `backward deletions prepend, forward deletions append during accumulation` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L350 `Alt+D deletes word forward and saves to kill ring` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L367 `Alt+D preserves ASCII punctuation boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L380 `Alt+D handles Unicode word boundaries` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L400 `handles yank in middle of text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L415 `handles yank-pop in middle of text` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L440 `does nothing when undo stack is empty` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L447 `coalesces consecutive word characters into one undo unit` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L472 `undoes spaces one at a time` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L494 `undoes backspace` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L509 `undoes forward delete` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L526 `undoes Ctrl+W (delete word backward)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L549 `undoes Ctrl+K (delete to line end)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L573 `undoes Ctrl+U (delete to line start)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L597 `undoes yank` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L614 `undoes paste atomically` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L630 `undoes Alt+D (delete word forward)` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+- L643 `cursor movement starts new undo unit` → **REVIEWED** tests/reference/tui-input-sdk.py::public Input
+
 | `keybindings.test.ts` | 7 | PARTIAL | 0/0/0/0/7 |
 
 Cases in `packages/tui/test/keybindings.test.ts`:
@@ -5686,10 +5726,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1529
+- REVIEWED: 1576
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3273
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3515 entries)
+- UNVERIFIED: 3226
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3468 entries)
 

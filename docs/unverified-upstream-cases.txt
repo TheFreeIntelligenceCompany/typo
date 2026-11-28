@@ -117,17 +117,6 @@ packages/coding-agent/test/bug-report.test.ts:22 :: preserves line breaks in pas
 packages/coding-agent/test/bug-report.test.ts:90 :: removes URL credentials and secret query parameters
 packages/coding-agent/test/bug-report.test.ts:98 :: redacts nested secret values without hiding token counts
 packages/coding-agent/test/builtin-tool-strict-mode.test.ts:34 :: preserves explicit opt-outs when wrapping definitions for execution
-packages/coding-agent/test/cache-stats.test.ts:80 :: accumulates missed tokens and cost across turns
-packages/coding-agent/test/cache-stats.test.ts:89 :: counts nothing for healthy sessions
-packages/coding-agent/test/cache-stats.test.ts:95 :: skips the turn after a compaction reset
-packages/coding-agent/test/cache-stats.test.ts:102 :: counts misses caused by model switches
-packages/coding-agent/test/cache-stats.test.ts:109 :: skips providers that report no cache activity
-packages/coding-agent/test/cache-stats.test.ts:118 :: maps counted misses to their assistant messages by reference
-packages/coding-agent/test/cache-stats.test.ts:127 :: detects a miss on a just-completed message with idle time
-packages/coding-agent/test/cache-stats.test.ts:138 :: flags model switches on detected misses
-packages/coding-agent/test/cache-stats.test.ts:150 :: uses only cache-warm usage entries as cache refreshes
-packages/coding-agent/test/cache-stats.test.ts:164 :: returns undefined for healthy turns
-packages/coding-agent/test/cache-stats.test.ts:174 :: returns undefined for the first turn of a session
 packages/coding-agent/test/cache-warmer.test.ts:127 :: derives eligibility and timing from retention and provider behavior
 packages/coding-agent/test/cache-warmer.test.ts:147 :: replays profitable requests and preserves options across repeated refreshes
 packages/coding-agent/test/cache-warmer.test.ts:182 :: does not issue refreshes after their safe deadline
@@ -3159,42 +3148,6 @@ packages/tui/test/editor.test.ts:4210 :: preserves sticky column when navigating
 packages/tui/test/editor.test.ts:4252 :: does not get stuck moving down from a multi-visual-line paste marker
 packages/tui/test/editor.test.ts:4313 :: skips marker continuation VLs when preferred col falls in marker tail
 packages/tui/test/editor.test.ts:4354 :: submits large pasted content literally
-packages/tui/test/input.test.ts:7 :: submits value including backslash on Enter
-packages/tui/test/input.test.ts:28 :: inserts backslash as regular character
-packages/tui/test/input.test.ts:38 :: supports a custom prompt and styled placeholder
-packages/tui/test/input.test.ts:55 :: does not overflow with wide CJK and fullwidth text
-packages/tui/test/input.test.ts:88 :: keeps the cursor visible when horizontally scrolling wide text
-packages/tui/test/input.test.ts:104 :: Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it
-packages/tui/test/input.test.ts:120 :: Ctrl+W preserves ASCII punctuation boundaries
-packages/tui/test/input.test.ts:134 :: Ctrl+W handles Unicode word boundaries
-packages/tui/test/input.test.ts:154 :: Ctrl+U saves deleted text to kill ring
-packages/tui/test/input.test.ts:169 :: Ctrl+K saves deleted text to kill ring
-packages/tui/test/input.test.ts:182 :: Ctrl+Y does nothing when kill ring is empty
-packages/tui/test/input.test.ts:191 :: Alt+Y cycles through kill ring after Ctrl+Y
-packages/tui/test/input.test.ts:220 :: Alt+Y does nothing if not preceded by yank
-packages/tui/test/input.test.ts:237 :: Alt+Y does nothing if kill ring has one entry
-packages/tui/test/input.test.ts:251 :: consecutive Ctrl+W accumulates into one kill ring entry
-packages/tui/test/input.test.ts:266 :: non-delete actions break kill accumulation
-packages/tui/test/input.test.ts:287 :: non-yank actions break Alt+Y chain
-packages/tui/test/input.test.ts:308 :: kill ring rotation persists after cycling
-packages/tui/test/input.test.ts:335 :: backward deletions prepend, forward deletions append during accumulation
-packages/tui/test/input.test.ts:350 :: Alt+D deletes word forward and saves to kill ring
-packages/tui/test/input.test.ts:367 :: Alt+D preserves ASCII punctuation boundaries
-packages/tui/test/input.test.ts:380 :: Alt+D handles Unicode word boundaries
-packages/tui/test/input.test.ts:400 :: handles yank in middle of text
-packages/tui/test/input.test.ts:415 :: handles yank-pop in middle of text
-packages/tui/test/input.test.ts:440 :: does nothing when undo stack is empty
-packages/tui/test/input.test.ts:447 :: coalesces consecutive word characters into one undo unit
-packages/tui/test/input.test.ts:472 :: undoes spaces one at a time
-packages/tui/test/input.test.ts:494 :: undoes backspace
-packages/tui/test/input.test.ts:509 :: undoes forward delete
-packages/tui/test/input.test.ts:526 :: undoes Ctrl+W (delete word backward)
-packages/tui/test/input.test.ts:549 :: undoes Ctrl+K (delete to line end)
-packages/tui/test/input.test.ts:573 :: undoes Ctrl+U (delete to line start)
-packages/tui/test/input.test.ts:597 :: undoes yank
-packages/tui/test/input.test.ts:614 :: undoes paste atomically
-packages/tui/test/input.test.ts:630 :: undoes Alt+D (delete word forward)
-packages/tui/test/input.test.ts:643 :: cursor movement starts new undo unit
 packages/tui/test/keybindings.test.ts:6 :: binds Ctrl+J as a default newline alias
 packages/tui/test/keybindings.test.ts:14 :: binds modified and unmodified editor viewport navigation
 packages/tui/test/keybindings.test.ts:23 :: leaves dedicated prompt history navigation unbound by default

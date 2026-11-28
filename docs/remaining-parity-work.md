@@ -242,5 +242,23 @@ Use `maxRetries = 2` and a retry delay long enough to send the second RPC
 command before the next attempt. Check the saved session and the ordering of
 both command responses and all retry events.
 
+### Public extension input and cache notices
+
+The public TUI `Input` component passed all 36 pinned Node cases through
+the official and Rust extension hosts on macOS at 9299b1c. The adapter also
+checks 20 additional probes and the native input dialog independently.
+[Input comparison](../tests/reference/tui-input-sdk.py)
+
+All 11 cases in Pi's `cache-stats.test.ts` passed against Rust's session
+accounting, live miss detection and persisted message lookup. A terminal
+comparison checks cache notices and subscription warnings. It also replays
+Anthropic thinking-drop diagnostics, summary costs after reopening a session,
+and fresh compaction costs in both layouts using local fixtures.
+[Terminal comparison](../tests/reference/settings-notices-parity.py)
+
+These two suites bring the ledger to **1,576 of 5,044** reviewed, with
+3,468 cases remaining. The 36 public Input cases exercise the JavaScript
+extension API provided by the Rust CLI.
+
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

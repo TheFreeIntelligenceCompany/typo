@@ -592,14 +592,14 @@ def evaluate(
                 pi_active = oracle_rows[(key, True, data, name)]
             elif function == "parseKey":
                 expected_name = expected_text(call["result"], call["defined"])
-                candidates = fires[key].get(data, set())
+                candidates = sorted(fires[key].get(data, set()))
                 if expected_name is None:
-                    expected = False
-                    actual = bool(candidates)
+                    expected = None
+                    actual = candidates or None
                     check = "no key name fires for these bytes"
                 else:
-                    expected = True
-                    actual = expected_name in candidates
+                    expected = expected_name
+                    actual = expected_name if expected_name in candidates else (candidates or None)
                     check = f"key name {expected_name!r} fires for these bytes"
                 pi_inactive = pi_active = None
             elif function == "decodeKittyPrintable":
@@ -652,7 +652,7 @@ def evaluate(
                         "Kitty keyboard protocol, so this flag state is unreachable; "
                         "the kitty-inactive assertion for the same bytes is verified"
                     )
-            if not agree and function == "parseKey" and expected is False:
+            if not agree and function == "parseKey" and expected is None:
                 reason = reason or (
                     "the port reports a key name for bytes the pinned Pi parses as no key: "
                     + ", ".join(sorted(fires[key].get(data, set())))
@@ -665,7 +665,7 @@ def evaluate(
                     "before the submit check at :908; the pinned Pi's matchesKey/parseKey helpers "
                     "call the same bytes enter (kitty inactive) or shift+enter (kitty active)"
                 )
-            if not agree and function == "parseKey" and expected is True:
+            if not agree and function == "parseKey" and expected_name is not None:
                 reason = reason or (
                     f"no key name the port knows fires for these bytes, so {expected_name!r} "
                     "cannot be resolved"
@@ -693,7 +693,8 @@ def evaluate(
                     "kitty_protocol": kitty,
                     "status": status,
                     "check": check,
-                    **({"expected_name": expected_name} if function == "parseKey" and expected else {}),
+                    **({"expected_name": expected_name} if function == "parseKey" and expected_name else {}),
+                    **({"observed_names": candidates} if function == "parseKey" else {}),
                     **({"reason": reason} if reason else {}),
                 }
             )

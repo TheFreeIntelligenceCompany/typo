@@ -35,7 +35,7 @@
   "pass": 60,
   "fail": 0,
   "skipped": 0,
-  "duration_ms": 302.5
+  "duration_ms": 343.2
  },
  "rust_runs": {
   "base": {
@@ -43,7 +43,7 @@
    "wt_session": false,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 553.7,
+   "duration_ms": 38687.9,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   },
   "wt": {
@@ -51,7 +51,7 @@
    "wt_session": true,
    "ssh": false,
    "batches": 3,
-   "duration_ms": 355.1,
+   "duration_ms": 366.7,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   },
   "wt_ssh": {
@@ -59,16 +59,16 @@
    "wt_session": true,
    "ssh": true,
    "batches": 3,
-   "duration_ms": 309.1,
+   "duration_ms": 258.9,
    "note": "duration includes the cargo build of the pi-port test target under the shared CARGO_TARGET_DIR"
   }
  },
  "timing_ms": {
-  "oracle": 302.5,
-  "export": 225.4,
-  "public": 2714.6,
-  "rust": 1217.9,
-  "pty": 1107.7
+  "oracle": 343.2,
+  "export": 250.7,
+  "public": 3174.6,
+  "rust": 39313.5,
+  "pty": 1205.2
  },
  "matrix_findings_kitty_inactive": [
   {
@@ -13268,7 +13268,7 @@
   "fragments_absent": true,
   "ok": true,
   "exit": 0,
-  "duration_ms": 1107.7090830076486,
+  "duration_ms": 1205.2374169870745,
   "evidence": "tests/fixtures/key_decoding.py (real PTY, production decoder)",
   "stdout": "",
   "stderr": ""
@@ -13457,43 +13457,56 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[107;9u')",
-     "expected": true,
-     "actual": true,
+     "expected": "super+k",
+     "actual": "super+k",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'super+k' fires for these bytes",
-     "expected_name": "super+k"
+     "expected_name": "super+k",
+     "observed_names": [
+      "super+k"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[13;9u')",
-     "expected": true,
-     "actual": true,
+     "expected": "super+enter",
+     "actual": "super+enter",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'super+enter' fires for these bytes",
-     "expected_name": "super+enter"
+     "expected_name": "super+enter",
+     "observed_names": [
+      "super+enter"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[107;13u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+super+k",
+     "actual": "ctrl+super+k",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'ctrl+super+k' fires for these bytes",
-     "expected_name": "ctrl+super+k"
+     "expected_name": "ctrl+super+k",
+     "observed_names": [
+      "ctrl+super+k"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[107;14u')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+ctrl+super+k",
+     "actual": "shift+ctrl+super+k",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'shift+ctrl+super+k' fires for these bytes",
-     "expected_name": "shift+ctrl+super+k"
+     "expected_name": "shift+ctrl+super+k",
+     "observed_names": [
+      "ctrl+shift+super+k",
+      "shift+ctrl+super+k"
+     ]
     }
    ]
   },
@@ -13538,23 +13551,29 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[49u')",
-     "expected": true,
-     "actual": true,
+     "expected": "1",
+     "actual": "1",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name '1' fires for these bytes",
-     "expected_name": "1"
+     "expected_name": "1",
+     "observed_names": [
+      "1"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[49;5u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+1",
+     "actual": "ctrl+1",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'ctrl+1' fires for these bytes",
-     "expected_name": "ctrl+1"
+     "expected_name": "ctrl+1",
+     "observed_names": [
+      "ctrl+1"
+     ]
     }
    ]
   },
@@ -13608,143 +13627,185 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[57399u')",
-     "expected": true,
-     "actual": true,
+     "expected": "0",
+     "actual": "0",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name '0' fires for these bytes",
-     "expected_name": "0"
+     "expected_name": "0",
+     "observed_names": [
+      "0"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57409u')",
-     "expected": true,
-     "actual": true,
+     "expected": ".",
+     "actual": ".",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name '.' fires for these bytes",
-     "expected_name": "."
+     "expected_name": ".",
+     "observed_names": [
+      "."
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57413u')",
-     "expected": true,
-     "actual": true,
+     "expected": "+",
+     "actual": "+",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name '+' fires for these bytes",
-     "expected_name": "+"
+     "expected_name": "+",
+     "observed_names": [
+      "+"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57416u')",
-     "expected": true,
-     "actual": true,
+     "expected": ",",
+     "actual": ",",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name ',' fires for these bytes",
-     "expected_name": ","
+     "expected_name": ",",
+     "observed_names": [
+      ","
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57417u')",
-     "expected": true,
-     "actual": true,
+     "expected": "left",
+     "actual": "left",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'left' fires for these bytes",
-     "expected_name": "left"
+     "expected_name": "left",
+     "observed_names": [
+      "left"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57418u')",
-     "expected": true,
-     "actual": true,
+     "expected": "right",
+     "actual": "right",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'right' fires for these bytes",
-     "expected_name": "right"
+     "expected_name": "right",
+     "observed_names": [
+      "right"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57419u')",
-     "expected": true,
-     "actual": true,
+     "expected": "up",
+     "actual": "up",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'up' fires for these bytes",
-     "expected_name": "up"
+     "expected_name": "up",
+     "observed_names": [
+      "up"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57420u')",
-     "expected": true,
-     "actual": true,
+     "expected": "down",
+     "actual": "down",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'down' fires for these bytes",
-     "expected_name": "down"
+     "expected_name": "down",
+     "observed_names": [
+      "down"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57421u')",
-     "expected": true,
-     "actual": true,
+     "expected": "pageUp",
+     "actual": "pageUp",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'pageUp' fires for these bytes",
-     "expected_name": "pageUp"
+     "expected_name": "pageUp",
+     "observed_names": [
+      "pageUp"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57422u')",
-     "expected": true,
-     "actual": true,
+     "expected": "pageDown",
+     "actual": "pageDown",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'pageDown' fires for these bytes",
-     "expected_name": "pageDown"
+     "expected_name": "pageDown",
+     "observed_names": [
+      "pageDown"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57423u')",
-     "expected": true,
-     "actual": true,
+     "expected": "home",
+     "actual": "home",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'home' fires for these bytes",
-     "expected_name": "home"
+     "expected_name": "home",
+     "observed_names": [
+      "home"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57424u')",
-     "expected": true,
-     "actual": true,
+     "expected": "end",
+     "actual": "end",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'end' fires for these bytes",
-     "expected_name": "end"
+     "expected_name": "end",
+     "observed_names": [
+      "end"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57425u')",
-     "expected": true,
-     "actual": true,
+     "expected": "insert",
+     "actual": "insert",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'insert' fires for these bytes",
-     "expected_name": "insert"
+     "expected_name": "insert",
+     "observed_names": [
+      "insert"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[57426u')",
-     "expected": true,
-     "actual": true,
+     "expected": "delete",
+     "actual": "delete",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'delete' fires for these bytes",
-     "expected_name": "delete"
+     "expected_name": "delete",
+     "observed_names": [
+      "delete"
+     ]
     }
    ]
   },
@@ -13950,13 +14011,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;99~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+c",
+     "actual": "ctrl+c",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+c' fires for these bytes",
-     "expected_name": "ctrl+c"
+     "expected_name": "ctrl+c",
+     "observed_names": [
+      "ctrl+c"
+     ]
     }
    ]
   },
@@ -13983,13 +14047,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;100~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+d",
+     "actual": "ctrl+d",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+d' fires for these bytes",
-     "expected_name": "ctrl+d"
+     "expected_name": "ctrl+d",
+     "observed_names": [
+      "ctrl+d"
+     ]
     }
    ]
   },
@@ -14016,13 +14083,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;122~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+z",
+     "actual": "ctrl+z",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+z' fires for these bytes",
-     "expected_name": "ctrl+z"
+     "expected_name": "ctrl+z",
+     "observed_names": [
+      "ctrl+z"
+     ]
     }
    ]
   },
@@ -14067,33 +14137,42 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;13~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+enter",
+     "actual": "ctrl+enter",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+enter' fires for these bytes",
-     "expected_name": "ctrl+enter"
+     "expected_name": "ctrl+enter",
+     "observed_names": [
+      "ctrl+enter"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;2;13~')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+enter",
+     "actual": "shift+enter",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'shift+enter' fires for these bytes",
-     "expected_name": "shift+enter"
+     "expected_name": "shift+enter",
+     "observed_names": [
+      "shift+enter"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;3;13~')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+enter",
+     "actual": "alt+enter",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+enter' fires for these bytes",
-     "expected_name": "alt+enter"
+     "expected_name": "alt+enter",
+     "observed_names": [
+      "alt+enter"
+     ]
     }
    ]
   },
@@ -14138,33 +14217,42 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;2;9~')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+tab",
+     "actual": "shift+tab",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'shift+tab' fires for these bytes",
-     "expected_name": "shift+tab"
+     "expected_name": "shift+tab",
+     "observed_names": [
+      "shift+tab"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;9~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+tab",
+     "actual": "ctrl+tab",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+tab' fires for these bytes",
-     "expected_name": "ctrl+tab"
+     "expected_name": "ctrl+tab",
+     "observed_names": [
+      "ctrl+tab"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;3;9~')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+tab",
+     "actual": "alt+tab",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+tab' fires for these bytes",
-     "expected_name": "alt+tab"
+     "expected_name": "alt+tab",
+     "observed_names": [
+      "alt+tab"
+     ]
     }
    ]
   },
@@ -14209,33 +14297,42 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;1;127~')",
-     "expected": true,
-     "actual": true,
+     "expected": "backspace",
+     "actual": "backspace",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'backspace' fires for these bytes",
-     "expected_name": "backspace"
+     "expected_name": "backspace",
+     "observed_names": [
+      "backspace"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;127~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+backspace",
+     "actual": "ctrl+backspace",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+backspace' fires for these bytes",
-     "expected_name": "ctrl+backspace"
+     "expected_name": "ctrl+backspace",
+     "observed_names": [
+      "ctrl+backspace"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;3;127~')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+backspace",
+     "actual": "alt+backspace",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+backspace' fires for these bytes",
-     "expected_name": "alt+backspace"
+     "expected_name": "alt+backspace",
+     "observed_names": [
+      "alt+backspace"
+     ]
     }
    ]
   },
@@ -14262,13 +14359,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;1;27~')",
-     "expected": true,
-     "actual": true,
+     "expected": "escape",
+     "actual": "escape",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'escape' fires for these bytes",
-     "expected_name": "escape"
+     "expected_name": "escape",
+     "observed_names": [
+      "escape"
+     ]
     }
    ]
   },
@@ -14304,23 +14404,29 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;1;32~')",
-     "expected": true,
-     "actual": true,
+     "expected": "space",
+     "actual": "space",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'space' fires for these bytes",
-     "expected_name": "space"
+     "expected_name": "space",
+     "observed_names": [
+      "space"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;32~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+space",
+     "actual": "ctrl+space",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+space' fires for these bytes",
-     "expected_name": "ctrl+space"
+     "expected_name": "ctrl+space",
+     "observed_names": [
+      "ctrl+space"
+     ]
     }
    ]
   },
@@ -14347,13 +14453,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;47~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+/",
+     "actual": "ctrl+/",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+/' fires for these bytes",
-     "expected_name": "ctrl+/"
+     "expected_name": "ctrl+/",
+     "observed_names": [
+      "ctrl+/"
+     ]
     }
    ]
   },
@@ -14389,23 +14498,29 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;5;49~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+1",
+     "actual": "ctrl+1",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+1' fires for these bytes",
-     "expected_name": "ctrl+1"
+     "expected_name": "ctrl+1",
+     "observed_names": [
+      "ctrl+1"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;2;49~')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+1",
+     "actual": "shift+1",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'shift+1' fires for these bytes",
-     "expected_name": "shift+1"
+     "expected_name": "shift+1",
+     "observed_names": [
+      "shift+1"
+     ]
     }
    ]
   },
@@ -14441,23 +14556,30 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;2;69~')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+e",
+     "actual": "shift+e",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'shift+e' fires for these bytes",
-     "expected_name": "shift+e"
+     "expected_name": "shift+e",
+     "observed_names": [
+      "shift+e"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[27;6;69~')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+ctrl+e",
+     "actual": "shift+ctrl+e",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'shift+ctrl+e' fires for these bytes",
-     "expected_name": "shift+ctrl+e"
+     "expected_name": "shift+ctrl+e",
+     "observed_names": [
+      "ctrl+shift+e",
+      "shift+ctrl+e"
+     ]
     }
    ]
   },
@@ -14484,13 +14606,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[104;7u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+h",
+     "actual": "ctrl+alt+h",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+h' fires for these bytes",
-     "expected_name": "ctrl+alt+h"
+     "expected_name": "ctrl+alt+h",
+     "observed_names": [
+      "ctrl+alt+h"
+     ]
     }
    ]
   },
@@ -14517,13 +14642,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[27;7;104~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+h",
+     "actual": "ctrl+alt+h",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+h' fires for these bytes",
-     "expected_name": "ctrl+alt+h"
+     "expected_name": "ctrl+alt+h",
+     "observed_names": [
+      "ctrl+alt+h"
+     ]
     }
    ]
   },
@@ -14620,13 +14748,14 @@
     },
     {
      "assertion": "parseKey('\\\\x0a')",
-     "expected": true,
-     "actual": false,
+     "expected": "enter",
+     "actual": null,
      "env": "base",
      "kitty_protocol": false,
      "status": "divergent",
      "check": "key name 'enter' fires for these bytes",
      "expected_name": "enter",
+     "observed_names": [],
      "reason": "documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), pinned by tests/fixtures/editor.py, which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908; the pinned Pi's matchesKey/parseKey helpers call the same bytes enter (kitty inactive) or shift+enter (kitty active)"
     }
    ]
@@ -14665,13 +14794,14 @@
     },
     {
      "assertion": "parseKey('\\\\x0a')",
-     "expected": true,
-     "actual": false,
+     "expected": "shift+enter",
+     "actual": null,
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "key name 'shift+enter' fires for these bytes",
      "expected_name": "shift+enter",
+     "observed_names": [],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     }
    ]
@@ -14699,13 +14829,16 @@
     },
     {
      "assertion": "parseKey('\\\\x00')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+space",
+     "actual": "ctrl+space",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+space' fires for these bytes",
-     "expected_name": "ctrl+space"
+     "expected_name": "ctrl+space",
+     "observed_names": [
+      "ctrl+space"
+     ]
     }
    ]
   },
@@ -14732,13 +14865,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1c')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+\\",
+     "actual": "ctrl+\\",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+\\\\' fires for these bytes",
-     "expected_name": "ctrl+\\"
+     "expected_name": "ctrl+\\",
+     "observed_names": [
+      "ctrl+\\"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1d', 'ctrl+]')",
@@ -14751,13 +14887,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1d')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+]",
+     "actual": "ctrl+]",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+]' fires for these bytes",
-     "expected_name": "ctrl+]"
+     "expected_name": "ctrl+]",
+     "observed_names": [
+      "ctrl+]"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1f', 'ctrl+_')",
@@ -14779,13 +14918,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1f')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+-",
+     "actual": "ctrl+-",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+-' fires for these bytes",
-     "expected_name": "ctrl+-"
+     "expected_name": "ctrl+-",
+     "observed_names": [
+      "ctrl+-",
+      "ctrl+_"
+     ]
     }
    ]
   },
@@ -14812,13 +14955,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x1b')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+[",
+     "actual": "ctrl+alt+[",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+[' fires for these bytes",
-     "expected_name": "ctrl+alt+["
+     "expected_name": "ctrl+alt+[",
+     "observed_names": [
+      "ctrl+alt+["
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x1c', 'ctrl+alt+\\\\')",
@@ -14831,13 +14977,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x1c')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+\\",
+     "actual": "ctrl+alt+\\",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+\\\\' fires for these bytes",
-     "expected_name": "ctrl+alt+\\"
+     "expected_name": "ctrl+alt+\\",
+     "observed_names": [
+      "ctrl+alt+\\"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x1d', 'ctrl+alt+]')",
@@ -14850,13 +14999,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x1d')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+]",
+     "actual": "ctrl+alt+]",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+]' fires for these bytes",
-     "expected_name": "ctrl+alt+]"
+     "expected_name": "ctrl+alt+]",
+     "observed_names": [
+      "ctrl+alt+]"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x1f', 'ctrl+alt+_')",
@@ -14878,13 +15030,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x1f')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+-",
+     "actual": "ctrl+alt+-",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+-' fires for these bytes",
-     "expected_name": "ctrl+alt+-"
+     "expected_name": "ctrl+alt+-",
+     "observed_names": [
+      "ctrl+alt+-",
+      "ctrl+alt+_"
+     ]
     }
    ]
   },
@@ -14920,13 +15076,16 @@
     },
     {
      "assertion": "parseKey('\\\\x7f')",
-     "expected": true,
-     "actual": true,
+     "expected": "backspace",
+     "actual": "backspace",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'backspace' fires for these bytes",
-     "expected_name": "backspace"
+     "expected_name": "backspace",
+     "observed_names": [
+      "backspace"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x08', 'backspace')",
@@ -14948,13 +15107,17 @@
     },
     {
      "assertion": "parseKey('\\\\x08')",
-     "expected": true,
-     "actual": true,
+     "expected": "backspace",
+     "actual": "backspace",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'backspace' fires for these bytes",
-     "expected_name": "backspace"
+     "expected_name": "backspace",
+     "observed_names": [
+      "backspace",
+      "ctrl+h"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x08', 'ctrl+h')",
@@ -14999,13 +15162,17 @@
     },
     {
      "assertion": "parseKey('\\\\x08')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+backspace",
+     "actual": "ctrl+backspace",
      "env": "wt",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+backspace' fires for these bytes",
-     "expected_name": "ctrl+backspace"
+     "expected_name": "ctrl+backspace",
+     "observed_names": [
+      "ctrl+backspace",
+      "ctrl+h"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x08', 'ctrl+h')",
@@ -15050,13 +15217,17 @@
     },
     {
      "assertion": "parseKey('\\\\x08')",
-     "expected": true,
-     "actual": true,
+     "expected": "backspace",
+     "actual": "backspace",
      "env": "wt_ssh",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'backspace' fires for these bytes",
-     "expected_name": "backspace"
+     "expected_name": "backspace",
+     "observed_names": [
+      "backspace",
+      "ctrl+h"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x08', 'ctrl+h')",
@@ -15092,13 +15263,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b ')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+space",
+     "actual": "alt+space",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+space' fires for these bytes",
-     "expected_name": "alt+space"
+     "expected_name": "alt+space",
+     "observed_names": [
+      "alt+space"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x08', 'alt+backspace')",
@@ -15111,13 +15285,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x08')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+backspace",
+     "actual": "alt+backspace",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+backspace' fires for these bytes",
-     "expected_name": "alt+backspace"
+     "expected_name": "alt+backspace",
+     "observed_names": [
+      "alt+backspace",
+      "ctrl+alt+h"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x03', 'ctrl+alt+c')",
@@ -15130,13 +15308,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x03')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+alt+c",
+     "actual": "ctrl+alt+c",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+alt+c' fires for these bytes",
-     "expected_name": "ctrl+alt+c"
+     "expected_name": "ctrl+alt+c",
+     "observed_names": [
+      "ctrl+alt+c"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1bB', 'alt+left')",
@@ -15149,13 +15330,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1bB')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+left",
+     "actual": "alt+left",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+left' fires for these bytes",
-     "expected_name": "alt+left"
+     "expected_name": "alt+left",
+     "observed_names": [
+      "alt+left"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1bF', 'alt+right')",
@@ -15168,13 +15352,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1bF')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+right",
+     "actual": "alt+right",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+right' fires for these bytes",
-     "expected_name": "alt+right"
+     "expected_name": "alt+right",
+     "observed_names": [
+      "alt+right"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1ba', 'alt+a')",
@@ -15187,13 +15374,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1ba')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+a",
+     "actual": "alt+a",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+a' fires for these bytes",
-     "expected_name": "alt+a"
+     "expected_name": "alt+a",
+     "observed_names": [
+      "alt+a"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b1', 'alt+1')",
@@ -15206,13 +15396,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b1')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+1",
+     "actual": "alt+1",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+1' fires for these bytes",
-     "expected_name": "alt+1"
+     "expected_name": "alt+1",
+     "observed_names": [
+      "alt+1"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b,', 'alt+,')",
@@ -15225,13 +15418,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b,')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+,",
+     "actual": "alt+,",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+,' fires for these bytes",
-     "expected_name": "alt+,"
+     "expected_name": "alt+,",
+     "observed_names": [
+      "alt+,"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b.', 'alt+.')",
@@ -15244,13 +15440,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b.')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+.",
+     "actual": "alt+.",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+.' fires for these bytes",
-     "expected_name": "alt+."
+     "expected_name": "alt+.",
+     "observed_names": [
+      "alt+."
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1by', 'alt+y')",
@@ -15263,13 +15462,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1by')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+y",
+     "actual": "alt+y",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+y' fires for these bytes",
-     "expected_name": "alt+y"
+     "expected_name": "alt+y",
+     "observed_names": [
+      "alt+y"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1bz', 'alt+z')",
@@ -15282,13 +15484,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1bz')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+z",
+     "actual": "alt+z",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+z' fires for these bytes",
-     "expected_name": "alt+z"
+     "expected_name": "alt+z",
+     "observed_names": [
+      "alt+z"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b ', 'alt+space')",
@@ -15302,12 +15507,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b ')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+space"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+space"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15321,13 +15531,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x08')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+backspace",
+     "actual": "alt+backspace",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'alt+backspace' fires for these bytes",
-     "expected_name": "alt+backspace"
+     "expected_name": "alt+backspace",
+     "observed_names": [
+      "alt+backspace",
+      "ctrl+alt+h"
+     ]
     },
     {
      "assertion": "matchesKey('\\\\x1b\\\\x03', 'ctrl+alt+c')",
@@ -15341,12 +15555,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b\\\\x03')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "ctrl+alt+c"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "ctrl+alt+c"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15361,12 +15580,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1bB')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+left"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+left"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15381,12 +15605,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1bF')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+right"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+right"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15401,12 +15630,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1ba')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+a"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+a"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15421,12 +15655,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b1')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+1"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+1"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15441,12 +15680,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b,')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+,"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+,"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15461,12 +15705,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1b.')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+."
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+."
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     },
     {
@@ -15481,12 +15730,17 @@
     },
     {
      "assertion": "parseKey('\\\\x1by')",
-     "expected": false,
-     "actual": true,
+     "expected": null,
+     "actual": [
+      "alt+y"
+     ],
      "env": "base",
      "kitty_protocol": true,
      "status": "ts-only",
      "check": "no key name fires for these bytes",
+     "observed_names": [
+      "alt+y"
+     ],
      "reason": "kitty-active interpretation only: the port never negotiates the Kitty keyboard protocol, so this flag state is unreachable; the kitty-inactive assertion for the same bytes is verified"
     }
    ]
@@ -15659,43 +15913,55 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[1;5H')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+home",
+     "actual": "ctrl+home",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+home' fires for these bytes",
-     "expected_name": "ctrl+home"
+     "expected_name": "ctrl+home",
+     "observed_names": [
+      "ctrl+home"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[1;5F')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+end",
+     "actual": "ctrl+end",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+end' fires for these bytes",
-     "expected_name": "ctrl+end"
+     "expected_name": "ctrl+end",
+     "observed_names": [
+      "ctrl+end"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[5;5~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+pageUp",
+     "actual": "ctrl+pageUp",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+pageUp' fires for these bytes",
-     "expected_name": "ctrl+pageUp"
+     "expected_name": "ctrl+pageUp",
+     "observed_names": [
+      "ctrl+pageUp"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[6;5~')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+pageDown",
+     "actual": "ctrl+pageDown",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+pageDown' fires for these bytes",
-     "expected_name": "ctrl+pageDown"
+     "expected_name": "ctrl+pageDown",
+     "observed_names": [
+      "ctrl+pageDown"
+     ]
     }
    ]
   },
@@ -16006,13 +16272,16 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[1089::99;5u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+c",
+     "actual": "ctrl+c",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'ctrl+c' fires for these bytes",
-     "expected_name": "ctrl+c"
+     "expected_name": "ctrl+c",
+     "observed_names": [
+      "ctrl+c"
+     ]
     }
    ]
   },
@@ -16030,13 +16299,16 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[107::118;5u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+k",
+     "actual": "ctrl+k",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'ctrl+k' fires for these bytes",
-     "expected_name": "ctrl+k"
+     "expected_name": "ctrl+k",
+     "observed_names": [
+      "ctrl+k"
+     ]
     }
    ]
   },
@@ -16054,13 +16326,16 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[47::91;5u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+/",
+     "actual": "ctrl+/",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'ctrl+/' fires for these bytes",
-     "expected_name": "ctrl+/"
+     "expected_name": "ctrl+/",
+     "observed_names": [
+      "ctrl+/"
+     ]
     }
    ]
   },
@@ -16078,13 +16353,16 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[99;5u')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+c",
+     "actual": "ctrl+c",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'ctrl+c' fires for these bytes",
-     "expected_name": "ctrl+c"
+     "expected_name": "ctrl+c",
+     "observed_names": [
+      "ctrl+c"
+     ]
     }
    ]
   },
@@ -16111,13 +16389,16 @@
     },
     {
      "assertion": "parseKey('\\\\x1b[69;2u')",
-     "expected": true,
-     "actual": true,
+     "expected": "shift+e",
+     "actual": "shift+e",
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
      "check": "key name 'shift+e' fires for these bytes",
-     "expected_name": "shift+e"
+     "expected_name": "shift+e",
+     "observed_names": [
+      "shift+e"
+     ]
     }
    ]
   },
@@ -16135,12 +16416,13 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[99;17u')",
-     "expected": false,
-     "actual": false,
+     "expected": null,
+     "actual": null,
      "env": "base",
      "kitty_protocol": true,
      "status": "verified",
-     "check": "no key name fires for these bytes"
+     "check": "no key name fires for these bytes",
+     "observed_names": []
     }
    ]
   },
@@ -16158,23 +16440,29 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x03')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+c",
+     "actual": "ctrl+c",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+c' fires for these bytes",
-     "expected_name": "ctrl+c"
+     "expected_name": "ctrl+c",
+     "observed_names": [
+      "ctrl+c"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x04')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+d",
+     "actual": "ctrl+d",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+d' fires for these bytes",
-     "expected_name": "ctrl+d"
+     "expected_name": "ctrl+d",
+     "observed_names": [
+      "ctrl+d"
+     ]
     }
    ]
   },
@@ -16192,74 +16480,94 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b')",
-     "expected": true,
-     "actual": true,
+     "expected": "escape",
+     "actual": "escape",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'escape' fires for these bytes",
-     "expected_name": "escape"
+     "expected_name": "escape",
+     "observed_names": [
+      "ctrl+[",
+      "escape"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x09')",
-     "expected": true,
-     "actual": true,
+     "expected": "tab",
+     "actual": "tab",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'tab' fires for these bytes",
-     "expected_name": "tab"
+     "expected_name": "tab",
+     "observed_names": [
+      "tab"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x0d')",
-     "expected": true,
-     "actual": true,
+     "expected": "enter",
+     "actual": "enter",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'enter' fires for these bytes",
-     "expected_name": "enter"
+     "expected_name": "enter",
+     "observed_names": [
+      "enter"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x0a')",
-     "expected": true,
-     "actual": false,
+     "expected": "enter",
+     "actual": null,
      "env": "base",
      "kitty_protocol": false,
      "status": "divergent",
      "check": "key name 'enter' fires for these bytes",
      "expected_name": "enter",
+     "observed_names": [],
      "reason": "documented divergence: the port maps a bare LF to the editor Newline action (Ctrl+J), pinned by tests/fixtures/editor.py, which matches packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line before the submit check at :908; the pinned Pi's matchesKey/parseKey helpers call the same bytes enter (kitty inactive) or shift+enter (kitty active)"
     },
     {
      "assertion": "parseKey('\\\\x00')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+space",
+     "actual": "ctrl+space",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+space' fires for these bytes",
-     "expected_name": "ctrl+space"
+     "expected_name": "ctrl+space",
+     "observed_names": [
+      "ctrl+space"
+     ]
     },
     {
      "assertion": "parseKey(' ')",
-     "expected": true,
-     "actual": true,
+     "expected": "space",
+     "actual": "space",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'space' fires for these bytes",
-     "expected_name": "space"
+     "expected_name": "space",
+     "observed_names": [
+      "space"
+     ]
     },
     {
      "assertion": "parseKey('1')",
-     "expected": true,
-     "actual": true,
+     "expected": "1",
+     "actual": "1",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name '1' fires for these bytes",
-     "expected_name": "1"
+     "expected_name": "1",
+     "observed_names": [
+      "1"
+     ]
     },
     {
      "assertion": "matchesKey('1', '1')",
@@ -16286,43 +16594,55 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[A')",
-     "expected": true,
-     "actual": true,
+     "expected": "up",
+     "actual": "up",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'up' fires for these bytes",
-     "expected_name": "up"
+     "expected_name": "up",
+     "observed_names": [
+      "up"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[B')",
-     "expected": true,
-     "actual": true,
+     "expected": "down",
+     "actual": "down",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'down' fires for these bytes",
-     "expected_name": "down"
+     "expected_name": "down",
+     "observed_names": [
+      "down"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[C')",
-     "expected": true,
-     "actual": true,
+     "expected": "right",
+     "actual": "right",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'right' fires for these bytes",
-     "expected_name": "right"
+     "expected_name": "right",
+     "observed_names": [
+      "right"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[D')",
-     "expected": true,
-     "actual": true,
+     "expected": "left",
+     "actual": "left",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'left' fires for these bytes",
-     "expected_name": "left"
+     "expected_name": "left",
+     "observed_names": [
+      "left"
+     ]
     }
    ]
   },
@@ -16340,63 +16660,81 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1bOA')",
-     "expected": true,
-     "actual": true,
+     "expected": "up",
+     "actual": "up",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'up' fires for these bytes",
-     "expected_name": "up"
+     "expected_name": "up",
+     "observed_names": [
+      "up"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1bOB')",
-     "expected": true,
-     "actual": true,
+     "expected": "down",
+     "actual": "down",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'down' fires for these bytes",
-     "expected_name": "down"
+     "expected_name": "down",
+     "observed_names": [
+      "down"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1bOC')",
-     "expected": true,
-     "actual": true,
+     "expected": "right",
+     "actual": "right",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'right' fires for these bytes",
-     "expected_name": "right"
+     "expected_name": "right",
+     "observed_names": [
+      "right"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1bOD')",
-     "expected": true,
-     "actual": true,
+     "expected": "left",
+     "actual": "left",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'left' fires for these bytes",
-     "expected_name": "left"
+     "expected_name": "left",
+     "observed_names": [
+      "left"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1bOH')",
-     "expected": true,
-     "actual": true,
+     "expected": "home",
+     "actual": "home",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'home' fires for these bytes",
-     "expected_name": "home"
+     "expected_name": "home",
+     "observed_names": [
+      "home"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1bOF')",
-     "expected": true,
-     "actual": true,
+     "expected": "end",
+     "actual": "end",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'end' fires for these bytes",
-     "expected_name": "end"
+     "expected_name": "end",
+     "observed_names": [
+      "end"
+     ]
     }
    ]
   },
@@ -16414,53 +16752,68 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1bOP')",
-     "expected": true,
-     "actual": true,
+     "expected": "f1",
+     "actual": "f1",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'f1' fires for these bytes",
-     "expected_name": "f1"
+     "expected_name": "f1",
+     "observed_names": [
+      "f1"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[24~')",
-     "expected": true,
-     "actual": true,
+     "expected": "f12",
+     "actual": "f12",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'f12' fires for these bytes",
-     "expected_name": "f12"
+     "expected_name": "f12",
+     "observed_names": [
+      "f12"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[E')",
-     "expected": true,
-     "actual": true,
+     "expected": "clear",
+     "actual": "clear",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'clear' fires for these bytes",
-     "expected_name": "clear"
+     "expected_name": "clear",
+     "observed_names": [
+      "clear"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1b[2^')",
-     "expected": true,
-     "actual": true,
+     "expected": "ctrl+insert",
+     "actual": "ctrl+insert",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'ctrl+insert' fires for these bytes",
-     "expected_name": "ctrl+insert"
+     "expected_name": "ctrl+insert",
+     "observed_names": [
+      "ctrl+insert"
+     ]
     },
     {
      "assertion": "parseKey('\\\\x1bp')",
-     "expected": true,
-     "actual": true,
+     "expected": "alt+up",
+     "actual": "alt+up",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'alt+up' fires for these bytes",
-     "expected_name": "alt+up"
+     "expected_name": "alt+up",
+     "observed_names": [
+      "alt+up"
+     ]
     }
    ]
   },
@@ -16478,13 +16831,16 @@
    "assertions": [
     {
      "assertion": "parseKey('\\\\x1b[[5~')",
-     "expected": true,
-     "actual": true,
+     "expected": "pageUp",
+     "actual": "pageUp",
      "env": "base",
      "kitty_protocol": false,
      "status": "verified",
      "check": "key name 'pageUp' fires for these bytes",
-     "expected_name": "pageUp"
+     "expected_name": "pageUp",
+     "observed_names": [
+      "pageUp"
+     ]
     }
    ]
   }

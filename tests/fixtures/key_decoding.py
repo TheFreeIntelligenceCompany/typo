@@ -15,10 +15,11 @@ The five sequences are typed inside a draft around plain characters; the
 provider request must contain exactly the decoded text.  This exercises the
 bytes -> stdin reassembly -> terminal decoder -> editor -> request path for
 the upstream "should decode printable xterm modifyOtherKeys sequences" case.
-The four printable/ignored outcomes are verified.  Shift+return is not
-printable text: the fixture proves the editor takes its separate Newline path,
-while the internal helper's exact undefined return is not observable and is
-reported as blocked rather than inferred.
+The three printable outcomes are verified.  Shift+return and the ignored
+ctrl+shift+e sequence both have an expected `undefined` helper return; the
+fixture proves the editor takes its Newline path / contributes no draft text,
+but the internal helper's exact return is not observable, so both are reported
+as blocked rather than inferred.
 """
 
 import fcntl

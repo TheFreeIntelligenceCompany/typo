@@ -5,9 +5,10 @@ Upstream: Pi 1.0.0, pinned tree commit a13d35a742c6ef8462812a28fbe1d8c8b7431c32.
 
 The suite asserts on five pure functions of packages/tui/src/keys.ts
 (matchesKey, parseKey, decodeKittyPrintable, decodePrintableKey,
-setKittyProtocolActive).  The Rust port has no module with those names, so this
-script turns the *actual upstream test bodies* into a data fixture and drives a
-single in-crate Rust adapter (src/upstream_keys_cases.rs) over it:
+setKittyProtocolActive).  Four are public exports of the pinned Pi extension
+package; decodePrintableKey is intentionally internal.  This script turns the
+*actual upstream test bodies* into a data fixture and evaluates every assertion
+three ways:
 
  1. ORACLE   run the unmodified upstream test file with `node --test` in an
              isolated copy of src/keys.ts + test/keys.test.ts.  Record the TAP
@@ -21,33 +22,52 @@ single in-crate Rust adapter (src/upstream_keys_cases.rs) over it:
              under the kitty-inactive and kitty-active flag and three
              environment contexts, so per-case neighbours are covered too.
  3. PUBLIC   replay every public assertion through both published extension
-             package names on both the pinned Pi and the Rust host.  The one
-             internal helper (`decodePrintableKey`) is blocked there.
- 4. RUST     one `cargo test --bin pi-port -- --ignored` process per
-             environment context runs every matrix row through production
-             `keybindings::Bindings` (config file -> encodings -> resolve).
+             package names on both the pinned Pi and the Rust host.  The
+             report records the exact helper return for matchesKey, parseKey
+             and decodeKittyPrintable on each host.  `decodePrintableKey`
+             remains blocked there because it is not exported.
+ 4. RUST     one pinned test-binary run per environment context.  Every matrix
+             row goes through production `keybindings::Bindings`; the generated
+             binding for a name is armed during a self-check, then
+             `Bindings::resolve(bytes, Key::Ignore)` reports whether a user
+             binding for that name fires.  This covers the native editor path
+             separately from the public JS compatibility helpers.
  5. PTY      drive the production terminal reader in a real PTY for the
              internal `decodePrintableKey` case (tests/fixtures/
-             key_decoding.py).  Printable contributions are verified; the
-             shift+return sequence is observed as the separate editor
-             Newline action, so the helper's exact undefined return stays
-             blocked instead of being inferred.
+             key_decoding.py).  Printable contributions are verified.  Both
+             undefined-return assertions (shift+return and the ignored
+             ctrl+shift+e sequence) stay blocked: the draft shows that no text
+             is contributed, which cannot distinguish `undefined` from another
+             non-printable return.
  6. REPORT   per-assertion and per-case status into
              tests/reference/upstream-suites/S01758e1bda.json.
 
-Usage:
-    python3 tests/reference/upstream-suites/keys-suite.py            # verify + write report
-    python3 tests/reference/upstream-suites/keys-suite.py --check    # verify only
+Credits are deliberately conservative:
 
-Environment:
-    PI_UPSTREAM   pinned upstream tree  (default /tmp/pi-v100-tag-current)
-    PI_PORT_BIN   pi-port binary        (default target/debug/pi-port)
-    CARGO_TARGET_DIR  passed through to cargo (the queue uses a shared target)
+ * matchesKey: verified only when the exact public helper boolean matches on
+   Pi and the Rust host AND the native binding pipeline agrees.  A public pass
+   with a native binding disagreement is reported as divergent (or ts-only for
+   an unreachable kitty-active interpretation).
+ * parseKey: the exact public helper return is asserted on both hosts.  The
+   native binding name is recorded as integration evidence; it is not treated
+   as a substitute for the helper return.
+ * decodeKittyPrintable: exact public helper return on both hosts.
+ * decodePrintableKey: only printable PTY contributions are verified; the
+   undefined returns are blocked instead of inferred.
 
-No provider call, credential, or network access is involved.
+Usage (canonical `run-reviewed-suites.py --candidate` form):
+    python3 tests/reference/upstream-suites/keys-suite.py \
+        --upstream <pinned-checkout> --pi <official-pi> \
+        --rust <pi-port> --rust-tests <pi-port-test-binary> \
+        --check tests/reference/upstream-suites/S01758e1bda.json
+
+Without --check the report is written; --output redirects it.  --keep keeps
+the isolated work directory.  No provider call, credential, or network access
+is involved.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -61,16 +81,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-UPSTREAM = Path(os.environ.get("PI_UPSTREAM", "/tmp/pi-v100-tag-current"))
 PIN = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
 SUITE = "packages/tui/test/keys.test.ts"
 KEYS_SRC = "packages/tui/src/keys.ts"
 REPORT = HERE / "S01758e1bda.json"
 PUBLIC = HERE.parent / "tui-text-sdk.py"
+DEFAULT_UPSTREAM = "/tmp/pi-v100-tag-current"
+DEFAULT_PI = "/tmp/pi-v100-darwin-reference/pi/pi"
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 PTY_FIXTURE = REPO / "tests/fixtures/key_decoding.py"
 PUBLIC_PACKAGES = ("@earendil-works/pi-tui", "@mariozechner/pi-tui")
+PRIVATE_TITLE = "should decode printable xterm modifyOtherKeys sequences"
+
+# Files that carry the evidence named in the report.
+PUBLIC_EVIDENCE = ("tests/reference/tui-text-sdk.py", "vendor/pi-tui/keys.mjs")
+BINDING_EVIDENCE = ("src/upstream_keys_cases.rs", "src/keybindings.rs")
+PTY_EVIDENCE = ("tests/fixtures/key_decoding.py", "src/terminal.rs")
 
 # Environment contexts the suite itself switches between (withEnv/withEnvVars).
 ENVS = {
@@ -233,11 +260,15 @@ def run(command, cwd=None, env=None, timeout=900):
     return result, (time.monotonic() - started) * 1000
 
 
-def prepare(work: Path) -> None:
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def prepare(upstream: Path, work: Path) -> None:
     (work / "src").mkdir(parents=True, exist_ok=True)
     (work / "test").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(UPSTREAM / KEYS_SRC, work / "src" / "keys.ts")
-    test_source = (UPSTREAM / SUITE).read_text()
+    shutil.copyfile(upstream / KEYS_SRC, work / "src" / "keys.ts")
+    test_source = (upstream / SUITE).read_text()
     (work / "test" / "keys.test.ts").write_text(test_source)
     (work / "package.json").write_text(json.dumps({"type": "module"}) + "\n")
 
@@ -288,13 +319,13 @@ def oracle(work: Path) -> dict:
         raise SystemExit(f"unexpected oracle outcome: {summary}")
     if len(rows) != 60:
         raise SystemExit(f"parsed {len(rows)} spec rows, expected 60")
-    return {"cases": rows, "summary": summary, "duration_ms": elapsed, "stdout": result.stdout}
+    return {"cases": rows, "summary": summary, "duration_ms": elapsed}
 
 
-def source_lines() -> list[dict]:
+def source_lines(upstream: Path) -> list[dict]:
     """Ordered (kind, title, line) for every describe/it literal in the suite."""
     entries = []
-    for number, line in enumerate((UPSTREAM / SUITE).read_text().splitlines(), start=1):
+    for number, line in enumerate((upstream / SUITE).read_text().splitlines(), start=1):
         match = re.match(r'^\s*(describe|it)\(("(?:[^"\\]|\\.)*")', line)
         if match:
             entries.append(
@@ -303,16 +334,16 @@ def source_lines() -> list[dict]:
     return entries
 
 
-def record(work: Path) -> dict:
+def record(upstream: Path, work: Path) -> dict:
     root = work / "record"
     (root / "src").mkdir(parents=True, exist_ok=True)
     (root / "test").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(UPSTREAM / KEYS_SRC, root / "src" / "keys.impl.ts")
+    shutil.copyfile(upstream / KEYS_SRC, root / "src" / "keys.impl.ts")
     (root / "src" / "keys-recorded.ts").write_text(WRAPPER)
     (root / "record.mjs").write_text(RECORDER)
     (root / "run.mjs").write_text(RUNNER)
     (root / "package.json").write_text(json.dumps({"type": "module"}) + "\n")
-    bodies = (UPSTREAM / SUITE).read_text()
+    bodies = (upstream / SUITE).read_text()
     for old, new in IMPORT_SUBS:
         if bodies.count(old) != 1:
             raise SystemExit(f"expected exactly one {old!r} in the suite")
@@ -331,14 +362,14 @@ def record(work: Path) -> dict:
     failed = [c for c in trace["cases"] if "error" in c]
     if failed:
         raise SystemExit(f"recorded bodies failed: {failed[:3]}")
-    return {"trace": trace, "matrix": matrix, "duration_ms": elapsed, "stdout": result.stdout}
+    return {"trace": trace, "matrix": matrix, "duration_ms": elapsed}
 
 
-def public_replay(binary: Path, package: str) -> dict:
+def public_replay(upstream: Path, binary: Path, package: str) -> dict:
     """Run the upstream assertion bodies through one published package name."""
     module = runpy.run_path(str(PUBLIC))
-    source = UPSTREAM / SUITE
-    text = module["host_source"](UPSTREAM, source)
+    source = upstream / SUITE
+    text = module["host_source"](upstream, source)
     if text.count('"@earendil-works/pi-tui"') != 1:
         raise SystemExit("public host source did not import exactly one pi-tui package")
     text = text.replace('"@earendil-works/pi-tui"', json.dumps(package))
@@ -375,7 +406,7 @@ def pty_decode(binary: Path) -> dict:
         return data
 
 
-def build_cases(oracle_cases, trace, lines) -> dict:
+def build_cases(upstream: Path, oracle_cases, trace, lines) -> dict:
     """Join oracle verdicts, source lines and recorded expectations."""
     literal_lines = [line for line in lines if line["kind"] == "it"]
     descriptions = [line for line in lines if line["kind"] == "describe"]
@@ -442,7 +473,7 @@ def env_key(env: dict) -> str:
     return "base"
 
 
-def rust_matrix(work: Path, fixture: dict, key: str) -> dict:
+def rust_matrix(work: Path, fixture: dict, key: str, rust_tests: Path | None) -> dict:
     """Run the single ignored adapter test for one environment context."""
     agent = work / "agent" / key
     agent.mkdir(parents=True, exist_ok=True)
@@ -461,9 +492,17 @@ def rust_matrix(work: Path, fixture: dict, key: str) -> dict:
     env["PI_UPSTREAM_KEYS_CASES"] = str(cases_path)
     env["PI_UPSTREAM_KEYS_RESULTS"] = str(results_path)
     env["PI_CODING_AGENT_DIR"] = str(agent)
-    env.setdefault("CARGO_TARGET_DIR", str(REPO.parent / "target"))
-    result, elapsed = run(
-        [
+    if rust_tests is not None:
+        command = [
+            str(rust_tests),
+            "--ignored",
+            "upstream_keys_cases::upstream_keys_cases",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+    else:
+        env.setdefault("CARGO_TARGET_DIR", str(REPO.parent / "target"))
+        command = [
             "cargo",
             "test",
             "--bin",
@@ -472,44 +511,15 @@ def rust_matrix(work: Path, fixture: dict, key: str) -> dict:
             "--ignored",
             "upstream_keys_cases::upstream_keys_cases",
             "--nocapture",
-        ],
-        cwd=REPO,
-        env=env,
-    )
+        ]
+    result, elapsed = run(command, cwd=REPO, env=env)
     if result.returncode != 0 or not results_path.exists():
         sys.stderr.write(result.stdout + result.stderr)
         raise SystemExit(f"rust adapter failed for env {key}")
     data = json.loads(results_path.read_text())
     data["duration_ms"] = elapsed
-    data["stdout"] = result.stdout + result.stderr
+    data["command"] = Path(command[0]).name
     return data
-
-
-def expected_text(value, defined: bool):
-    return value if defined else None
-
-
-def describe_bytes(data: str) -> str:
-    return "".join(
-        ch if " " <= ch <= "~" else "\\x%02x" % ord(ch) for ch in data
-    )
-
-
-# Differences that are deliberate and reproduced by the port's editor behaviour.
-MATRIX_NOTES = {
-    "enter": (
-        "bare LF: the port decodes it as the editor Newline action and "
-        "packages/tui/src/components/editor.ts:896 treats a lone \\n as a new line before "
-        "the submit check at :908, so editor-level behaviour agrees; the pinned Pi's "
-        "matchesKey('\\n', 'enter') helper still reports a match"
-    ),
-    "+": (
-        "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, "
-        "before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's "
-        "matchesKey reports false for that sequence even though parseKey returns '+', "
-        "because parseKeyId('+') splits the name on '+' and returns null for the empty key"
-    ),
-}
 
 
 def recorded_value(value):
@@ -551,14 +561,66 @@ def pty_sequence_values(pty: dict) -> dict:
     return values
 
 
+def describe_bytes(data: str) -> str:
+    return "".join(
+        ch if " " <= ch <= "~" else "\\x%02x" % ord(ch) for ch in data
+    )
+
+
+# Differences that are deliberate and reproduced by the port's editor behaviour.
+MATRIX_NOTES = {
+    "enter": (
+        "bare LF: the port decodes it as the editor Newline action and "
+        "packages/tui/src/components/editor.ts:896 treats a lone \\n as a new line before "
+        "the submit check at :908, so editor-level behaviour agrees; the pinned Pi's "
+        "matchesKey('\\n', 'enter') helper still reports a match"
+    ),
+    "+": (
+        "keypad plus: the port canonicalises Kitty CSI-u, including keypad codepoints, "
+        "before the binding lookup, so a `+` binding matches \\x1b[57413u; the pinned Pi's "
+        "matchesKey reports false for that sequence even though parseKey returns '+', "
+        "because parseKeyId('+') splits the name on '+' and returns null for the empty key"
+    ),
+}
+
+LF_NOTE = (
+    "documented divergence: the port maps a bare LF to the editor Newline action "
+    "(Ctrl+J), which matches packages/tui/src/components/editor.ts:896 handling a lone "
+    "\\n as a new line before the submit check at :908"
+)
+SHIFT_RETURN_NOTE = (
+    "shift+return is handled by the separate editor Newline path, not by "
+    "decodePrintableKey"
+)
+
+
+def public_by_title(public: dict, host: str, package: str) -> dict:
+    return {row["title"]: row for row in public[host][package]}
+
+
+def check_public_registration(public: dict, titles: list[str]) -> None:
+    for host in ("Pi", "Rust"):
+        for package in PUBLIC_PACKAGES:
+            rows = public[host][package]
+            if [row["title"] for row in rows] != titles:
+                raise SystemExit(f"{host} {package}: public registrations differ from the pinned suite")
+            for row in rows:
+                if row["title"] == PRIVATE_TITLE:
+                    if row.get("assertions"):
+                        raise SystemExit(f"{host} {package}: private case unexpectedly executed")
+                elif not row.get("assertions"):
+                    raise SystemExit(f"{host} {package}: missing assertions for {row['title']!r}")
+
+
 def evaluate(
     fixture: dict,
     rust: dict,
     oracle_summary: dict,
     timings: dict,
-    work: Path,
     public: dict,
     pty: dict,
+    suite_sha256: str,
+    keys_sha256: str,
 ) -> dict:
     oracle_rows = {
         (row["env"], row["kitty"], row["data"], row["name"]): row["result"]
@@ -568,14 +630,12 @@ def evaluate(
         key: {data: set(names) for data, names in run["fires"].items()}
         for key, run in rust.items()
     }
-    public_cases = {
-        (label, package): {row["title"]: row for row in rows}
-        for label, packages in public.items()
-        for package, rows in packages.items()
-    }
-    # The PTY fixture frames each sequence with `y`, so its aggregate draft
-    # proves the printable value each upstream assertion expects.  The
-    # non-printable inputs deliberately contribute no draft text.
+    titles = [case["title"] for case in fixture["cases"]]
+    check_public_registration(public, titles)
+    public_rust = public_by_title(public, "Rust", "@earendil-works/pi-tui")
+    public_pi = public_by_title(public, "Pi", "@earendil-works/pi-tui")
+    public_rust_alias = public_by_title(public, "Rust", "@mariozechner/pi-tui")
+    public_pi_alias = public_by_title(public, "Pi", "@mariozechner/pi-tui")
     pty_values = pty_sequence_values(pty)
     pty_actions = {
         "\x1b[27;2;69~": "Text('E')",
@@ -592,65 +652,69 @@ def evaluate(
             for name in fixture["names"]
         )
     }
-    decisions = {
-        "verified": 0,
-        "divergent": 0,
-        "ts-only": 0,
-        "blocked": 0,
-    }
+    decisions = {"verified": 0, "divergent": 0, "ts-only": 0, "blocked": 0}
     severity = {"verified": 0, "ts-only": 1, "blocked": 2, "divergent": 3}
-    cases = []
     assertion_count = 0
+    public_checked = public_passed = 0
+    binding_checked = binding_passed = 0
+    cases = []
     for case in fixture["cases"]:
         rows = []
-        public_decode_index = 0
+        lf_note_needed = False
+        shift_return_note_needed = False
+        pub = public_rust[case["title"]]
+        pub_pi = public_pi[case["title"]]
+        pub_alias = public_rust_alias[case["title"]]
+        pub_pi_alias = public_pi_alias[case["title"]]
+        public_assertions = pub.get("assertions", [])
+        if case["title"] != PRIVATE_TITLE and len(public_assertions) != len(case["calls"]):
+            raise SystemExit(
+                f"{case['title']!r}: {len(public_assertions)} public assertions, "
+                f"{len(case['calls'])} recorded calls"
+            )
         for index, call in enumerate(case["calls"]):
             assertion_count += 1
             function = call["fn"]
             data = call["args"][0]
             key = env_key(call["env"])
             kitty = call["kitty"]
+            expected_name = None
+            binding_actual = None
+            binding_pass = None
+            public_pass = None
+            pi_pass = None
             reason = ""
             forced_status = None
-            expected_name = None
             if function == "matchesKey":
                 name = call["args"][1]
                 expected = call["result"]
                 actual = name in fires[key].get(data, set())
-                check = "Bindings::resolve(bytes, Key::Ignore)"
+                binding_actual = actual
+                binding_pass = actual == expected
+                check = "public matchesKey + native Bindings::resolve"
                 pi_inactive = oracle_rows[(key, False, data, name)]
                 pi_active = oracle_rows[(key, True, data, name)]
             elif function == "parseKey":
-                expected_name = expected_text(call["result"], call["defined"])
+                expected_name = (
+                    call["result"] if call["defined"] else None
+                )
                 candidates = sorted(fires[key].get(data, set()))
                 if expected_name is None:
                     expected = None
-                    actual = candidates or None
-                    check = "no key name fires for these bytes"
+                    binding_actual = candidates or None
+                    binding_pass = not candidates
+                    check = "public parseKey + no known native binding name"
                 else:
                     expected = expected_name
-                    actual = expected_name if expected_name in candidates else (candidates or None)
-                    check = f"key name {expected_name!r} fires for these bytes"
+                    binding_actual = (
+                        expected_name if expected_name in candidates else (candidates or None)
+                    )
+                    binding_pass = binding_actual == expected
+                    check = f"public parseKey + native binding name {expected_name!r}"
                 pi_inactive = pi_active = None
             elif function == "decodeKittyPrintable":
-                public_case = public_cases.get(
-                    ("Rust", "@earendil-works/pi-tui"), {}
-                ).get(case["title"])
-                assertion = (
-                    public_case["assertions"][public_decode_index]
-                    if public_case and public_decode_index < len(public_case.get("assertions", []))
-                    else None
-                )
-                public_decode_index += 1
-                if assertion is None:
-                    expected = expected_text(call["result"], call["defined"])
-                    actual = None
-                    forced_status = "blocked"
-                    reason = "public extension replay did not record this assertion"
-                else:
-                    expected = recorded_value(assertion["expected"])
-                    actual = recorded_value(assertion["observed"])
-                check = "public extension replay @earendil-works/pi-tui on the Rust host"
+                expected = expected_text(call["result"], call["defined"])
+                check = "public decodeKittyPrintable"
                 pi_inactive = pi_active = None
             elif function == "decodePrintableKey":
                 expected = expected_text(call["result"], call["defined"])
@@ -660,18 +724,15 @@ def evaluate(
                 if not pty.get("ok"):
                     forced_status = "blocked"
                     reason = "real PTY decode fixture did not complete"
-                elif data == "\x1b[27;2;13~":
-                    # The PTY proves the sequence is not printable text and is
-                    # handled as the editor's Newline action, but that action
-                    # comes from the key decoder before decodePrintableKey's
-                    # printable fallback.  The helper itself is not callable
-                    # from the public extension surface.
+                elif expected is None:
                     forced_status = "blocked"
                     reason = (
                         "the internal helper return is not observable: the PTY proves the "
-                        "sequence contributes no printable text and is handled by the separate "
-                        "editor Newline path, not by decodePrintableKey"
+                        "sequence contributes no draft text, which cannot distinguish "
+                        "undefined from another non-printable return"
                     )
+                    if data == "\x1b[27;2;13~":
+                        shift_return_note_needed = True
             else:
                 expected = expected_text(call["result"], call["defined"])
                 actual = None
@@ -679,73 +740,165 @@ def evaluate(
                 check = "unknown assertion helper"
                 reason = f"no native check for {function}"
                 pi_inactive = pi_active = None
-            agree = actual == expected
-            status = forced_status or ("verified" if agree else "divergent")
-            if not agree and function in {"matchesKey", "parseKey"} and kitty:
-                flag_matters = (
-                    pi_inactive != pi_active
-                    if function == "matchesKey"
-                    else (key, data) in flag_dependent
-                )
-                if flag_matters:
-                    status = "ts-only"
-                    reason = (
-                        "kitty-active interpretation only: the port never negotiates the "
-                        "Kitty keyboard protocol, so this flag state is unreachable; "
-                        "the kitty-inactive assertion for the same bytes is verified"
+
+            # The public helper is the exact upstream assertion for every case
+            # except the private decodePrintableKey case.
+            if function != "decodePrintableKey":
+                public_assertion = public_assertions[index]
+                public_expected = recorded_value(public_assertion["expected"])
+                public_actual = recorded_value(public_assertion["observed"])
+                if public_expected != expected:
+                    raise SystemExit(
+                        f"{case['title']!r} assertion {index}: public expected "
+                        f"{public_expected!r} != recorded {expected!r}"
                     )
-            if not agree and function == "parseKey" and expected is None:
-                reason = reason or (
-                    "the port reports a key name for bytes the pinned Pi parses as no key: "
-                    + ", ".join(sorted(fires[key].get(data, set())))
+                public_pass = bool(public_assertion.get("pass")) and public_actual == expected
+                pi_assertion = pub_pi.get("assertions", [])[index]
+                pi_pass = bool(pi_assertion.get("pass")) and recorded_value(
+                    pi_assertion["observed"]
+                ) == expected
+                alias_ok = (
+                    bool(pub_alias.get("assertions", [])[index].get("pass"))
+                    and recorded_value(pub_alias["assertions"][index]["observed"]) == expected
                 )
-            if data == "\n":
-                reason = (
-                    reason or "documented divergence: the port maps a bare LF to the editor "
-                    "Newline action (Ctrl+J), pinned by tests/fixtures/editor.py, which matches "
-                    "packages/tui/src/components/editor.ts:896 handling a lone \\n as a new line "
-                    "before the submit check at :908; the pinned Pi's matchesKey/parseKey helpers "
-                    "call the same bytes enter (kitty inactive) or shift+enter (kitty active)"
+                pi_alias_ok = (
+                    bool(pub_pi_alias.get("assertions", [])[index].get("pass"))
+                    and recorded_value(pub_pi_alias["assertions"][index]["observed"]) == expected
                 )
-            if not agree and function == "parseKey" and expected_name is not None:
-                reason = reason or (
-                    f"no key name the port knows fires for these bytes, so {expected_name!r} "
-                    "cannot be resolved"
-                )
-            if not agree and function == "matchesKey":
-                reason = reason or (
-                    f"port {'matches' if actual else 'does not match'} the name; "
-                    f"Pi kitty-inactive={'match' if pi_inactive else 'no match'}, "
-                    f"Pi kitty-active={'match' if pi_active else 'no match'}"
-                )
-            if not agree and function.startswith("decode"):
-                reason = reason or "production decoder returns a different printable result"
+                public_checked += 1
+                public_passed += bool(public_pass and pi_pass and alias_ok and pi_alias_ok)
+                actual = public_actual
+                if function in {"matchesKey", "parseKey"}:
+                    binding_checked += 1
+                    binding_passed += bool(binding_pass)
+
+            if forced_status:
+                status = forced_status
+            elif function == "decodePrintableKey":
+                status = "verified" if actual == expected else "divergent"
+            else:
+                helper_ok = bool(public_pass and pi_pass and actual == expected)
+                if not helper_ok:
+                    status = "divergent"
+                    reason = (
+                        f"public helper result {actual!r} differs from pinned Pi {expected!r}"
+                    )
+                elif binding_pass is None or binding_pass:
+                    status = "verified"
+                elif kitty:
+                    flag_matters = (
+                        pi_inactive != pi_active
+                        if function == "matchesKey"
+                        else (key, data) in flag_dependent
+                    )
+                    status = "ts-only" if flag_matters else "divergent"
+                    if status == "ts-only":
+                        reason = (
+                            "kitty-active interpretation only: the port never negotiates the "
+                            "Kitty keyboard protocol, so this flag state is unreachable; "
+                            "the kitty-inactive assertion for the same bytes is verified"
+                        )
+                else:
+                    status = "divergent"
+
+            if not reason and status == "verified":
+                if binding_checked and binding_pass:
+                    reason = "public helper matches pinned Pi; native binding behavior agrees"
+                elif function == "parseKey" and expected is None:
+                    reason = "public parseKey returns undefined and no known native binding fires"
+                elif function == "decodePrintableKey":
+                    reason = "PTY draft contribution matches the printable expectation"
+                else:
+                    reason = "public helper matches pinned Pi"
+            if not reason and status == "divergent" and binding_pass is False:
+                if function == "matchesKey":
+                    reason = (
+                        f"public helper matches, but the native binding "
+                        f"{'matches' if binding_actual else 'does not match'}; "
+                        f"Pi kitty-inactive={'match' if pi_inactive else 'no match'}, "
+                        f"Pi kitty-active={'match' if pi_active else 'no match'}"
+                    )
+                elif function == "parseKey":
+                    if expected is None:
+                        reason = (
+                            "public parseKey returns undefined, but the native binding "
+                            f"recognises {binding_actual!r}"
+                        )
+                    else:
+                        reason = (
+                            f"public parseKey returns {expected!r}, but no native binding "
+                            f"for that exact name fires (observed {binding_actual!r})"
+                        )
+            if data == "\n" and function in {"matchesKey", "parseKey"} and status != "verified":
+                lf_note_needed = True
             if function == "matchesKey":
                 assertion = f"matchesKey({describe_bytes(data)!r}, {call['args'][1]!r})"
             elif function.startswith("decode"):
                 assertion = f"{function}({describe_bytes(data)!r})"
             else:
                 assertion = f"parseKey({describe_bytes(data)!r})"
-            rows.append(
-                {
-                    "assertion": assertion,
-                    "expected": expected,
-                    "actual": actual,
-                    "env": key,
-                    "kitty_protocol": kitty,
-                    "status": status,
-                    "check": check,
-                    **({"expected_name": expected_name} if function == "parseKey" and expected_name else {}),
-                    **({"observed_names": candidates} if function == "parseKey" else {}),
-                    **({"observed_action": pty_actions[data]}
-                       if function == "decodePrintableKey" and pty.get("ok") and data in pty_actions
-                       else {}),
-                    **({"reason": reason} if reason else {}),
+            row = {
+                "assertion": assertion,
+                "expected": expected,
+                "actual": actual,
+                "env": key,
+                "kitty_protocol": kitty,
+                "status": status,
+                "check": check,
+            }
+            if function == "decodePrintableKey":
+                row["checks"] = {
+                    "real_pty": bool(
+                        pty.get("ok") and expected is not None and actual == expected
+                    ),
                 }
-            )
+            elif binding_pass is not None:
+                row["binding"] = binding_actual
+                row["checks"] = {
+                    "public_helper": bool(public_pass),
+                    "upstream_pi": bool(pi_pass),
+                    "native_binding": bool(binding_pass),
+                }
+            else:
+                row["checks"] = {
+                    "public_helper": bool(public_pass),
+                    "upstream_pi": bool(pi_pass),
+                }
+            if expected_name is not None:
+                row["expected_name"] = expected_name
+                row["observed_names"] = candidates
+            if function == "decodePrintableKey" and pty.get("ok") and data in pty_actions:
+                row["observed_action"] = pty_actions[data]
+            if reason and status != "verified":
+                row["reason"] = reason
+            rows.append(row)
         worst = max((row["status"] for row in rows), key=lambda s: severity[s], default="verified")
         decisions[worst] += 1
         checks = sorted({row["check"] for row in rows})
+        evidence_paths = []
+        if any("public" in row["check"] for row in rows):
+            evidence_paths.extend(PUBLIC_EVIDENCE)
+        if any("native" in row["check"] for row in rows):
+            evidence_paths.extend(BINDING_EVIDENCE)
+        if any("PTY" in row["check"] for row in rows):
+            evidence_paths.extend(PTY_EVIDENCE)
+        reasons = []
+        decode_rows = [row for row in rows if row["assertion"].startswith("decodePrintableKey")]
+        decode_blocked = sum(row["status"] == "blocked" for row in decode_rows)
+        if decode_blocked:
+            reasons.append(
+                f"{len(decode_rows) - decode_blocked} printable outcome(s) verified through "
+                f"the PTY; {decode_blocked} expected-undefined helper return(s) blocked"
+            )
+        for row in rows:
+            if row["status"] != "verified" and row.get("reason") and row["reason"] not in reasons:
+                reasons.append(row["reason"])
+        if lf_note_needed:
+            reasons.append(LF_NOTE)
+        if shift_return_note_needed:
+            reasons.append(SHIFT_RETURN_NOTE)
+        if not reasons:
+            reasons.append("every assertion matches the pinned upstream value")
         cases.append(
             {
                 "line": case["line"],
@@ -755,10 +908,8 @@ def evaluate(
                 "upstream": f"{SUITE}:{case['line']}",
                 "evidence": "; ".join(checks)
                 + f" ({len(rows)} assertion(s), {len({row['env'] for row in rows})} env context(s))",
-                "reason": "; ".join(
-                    sorted({row["reason"] for row in rows if row.get("reason")})
-                )
-                or "every assertion matches the pinned upstream value",
+                "evidence_paths": sorted(set(evidence_paths)),
+                "reason": "; ".join(reasons),
                 "assertions": rows,
             }
         )
@@ -788,11 +939,87 @@ def evaluate(
             self_check.append({**row, "env": key})
         for row in run.get("release_guard", []):
             release_guard.append({**row, "env": key})
+    summary = {
+        "cases": len(cases),
+        **decisions,
+        "assertions": assertion_count,
+        "public_helper_assertions": public_checked,
+        "public_helper_passed": public_passed,
+        "binding_assertions": binding_checked,
+        "binding_passed": binding_passed,
+        "binding_failed": binding_checked - binding_passed,
+        "matrix_rows": len(fixture["matrix"]["rows"]),
+        "matrix_disagreements_kitty_inactive": len(findings),
+        "binding_self_check_failures": len(self_check),
+        "release_guard_checked": len(release_guard),
+        "release_guard_armed": sum(
+            row.get("binding_fires_for_ignore", False) for row in release_guard
+        ),
+        "release_guard_failures": sum(not row["suppressed"] for row in release_guard),
+        "upstream_tests": oracle_summary["tests"],
+        "upstream_skipped": oracle_summary["skipped"],
+        "upstream_failed": oracle_summary["fail"],
+        "public_runs": sum(
+            len(rows)
+            for packages in public.values()
+            for rows in packages.values()
+        ),
+        "public_verified": sum(
+            row["status"] == "verified"
+            for packages in public.values()
+            for rows in packages.values()
+            for row in rows
+        ),
+        "public_blocked": sum(
+            row["status"] == "blocked"
+            for packages in public.values()
+            for rows in packages.values()
+            for row in rows
+        ),
+        "pty_decode_passed": bool(pty.get("ok")),
+        "pty_decode_verified_assertions": sum(
+            row["status"] == "verified"
+            for case in cases
+            for row in case["assertions"]
+            if row["assertion"].startswith("decodePrintableKey")
+        ),
+        "pty_decode_blocked_assertions": sum(
+            row["status"] == "blocked"
+            for case in cases
+            for row in case["assertions"]
+            if row["assertion"].startswith("decodePrintableKey")
+        ),
+    }
+    public_runs = []
+    for host in ("Pi", "Rust"):
+        for package in PUBLIC_PACKAGES:
+            rows = public[host][package]
+            public_runs.append(
+                {
+                    "host": host,
+                    "package": package,
+                    "cases": len(rows),
+                    "verified": sum(row["status"] == "verified" for row in rows),
+                    "blocked": sum(row["status"] == "blocked" for row in rows),
+                    "assertions": sum(len(row.get("assertions", [])) for row in rows),
+                }
+            )
+    remaining = [
+        {
+            "line": case["line"],
+            "title": case["title"],
+            "status": case["status"],
+            "reason": case["reason"],
+        }
+        for case in cases
+        if case["status"] != "verified"
+    ]
     return {
         "id": "S01758e1bda",
         "suite": SUITE,
         "pin": PIN,
-        "upstream_tree": str(UPSTREAM),
+        "suite_sha256": suite_sha256,
+        "keys_source_sha256": keys_sha256,
         "generated_by": "tests/reference/upstream-suites/keys-suite.py",
         "adapter": "src/upstream_keys_cases.rs::upstream_keys_cases",
         "public_adapter": "tests/reference/tui-text-sdk.py",
@@ -801,56 +1028,15 @@ def evaluate(
             "The wt and wt_ssh contexts set WT_SESSION/SSH_* variables on macOS; "
             "no Windows Terminal or Windows ConPTY process was exercised.",
             "Real-PTY decode evidence was collected on macOS arm64 only.",
-            "The port has no single-return parseKey; a parseKey row verifies that the "
-            "canonical name pinned Pi returns is bound and fires, and observed_names "
-            "records every alias Pi's matchesKey accepts for the same bytes.",
+            "matchesKey, parseKey and decodeKittyPrintable are asserted through the "
+            "published @earendil-works/pi-tui module on both hosts.  On the Rust host "
+            "that public module is vendor/pi-tui/keys.mjs; the native Rust decoder is "
+            "covered separately by the keybinding matrix and the PTY fixture.",
+            "The port has no single-return native parseKey.  The exact parseKey return "
+            "is credited to the public helper; the native binding name is recorded as "
+            "integration evidence, not as a substitute for that return value.",
         ],
-        "summary": {
-            "cases": len(cases),
-            **decisions,
-            "assertions": assertion_count,
-            "matrix_rows": len(fixture["matrix"]["rows"]),
-            "matrix_disagreements_kitty_inactive": len(findings),
-            "binding_self_check_failures": len(self_check),
-            "release_guard_checked": len(release_guard),
-            "release_guard_armed": sum(
-                row.get("binding_fires_for_ignore", False) for row in release_guard
-            ),
-            "release_guard_failures": sum(not row["suppressed"] for row in release_guard),
-            "upstream_tests": oracle_summary["tests"],
-            "upstream_skipped": oracle_summary["skipped"],
-            "upstream_failed": oracle_summary["fail"],
-            "public_runs": sum(
-                len(rows)
-                for packages in public.values()
-                for rows in packages.values()
-            ),
-            "public_verified": sum(
-                row["status"] == "verified"
-                for packages in public.values()
-                for rows in packages.values()
-                for row in rows
-            ),
-            "public_blocked": sum(
-                row["status"] == "blocked"
-                for packages in public.values()
-                for rows in packages.values()
-                for row in rows
-            ),
-            "pty_decode_passed": bool(pty.get("ok")),
-            "pty_decode_verified_assertions": sum(
-                row["status"] == "verified"
-                for case in cases
-                for row in case["assertions"]
-                if row["assertion"].startswith("decodePrintableKey")
-            ),
-            "pty_decode_blocked_assertions": sum(
-                row["status"] == "blocked"
-                for case in cases
-                for row in case["assertions"]
-                if row["assertion"].startswith("decodePrintableKey")
-            ),
-        },
+        "summary": summary,
         "oracle": {
             "command": "node --test --test-reporter=spec test/keys.test.ts (isolated copy of the pinned tree)",
             "tests": oracle_summary["tests"],
@@ -866,33 +1052,273 @@ def evaluate(
                 "ssh": run["ssh"],
                 "batches": len(run["batches"]),
                 "duration_ms": round(run["duration_ms"], 1),
-                "note": "duration includes the cargo build of the pi-port test target "
-                "under the shared CARGO_TARGET_DIR",
+                "binary": "pinned test binary"
+                if run.get("command") != "cargo"
+                else "cargo test",
             }
             for key, run in rust.items()
         },
         "timing_ms": {name: round(value, 1) for name, value in timings.items()},
+        "public_replay": {
+            "evidence": "tests/reference/tui-text-sdk.py",
+            "module": "vendor/pi-tui/keys.mjs",
+            "packages": list(PUBLIC_PACKAGES),
+            "private_case": PRIVATE_TITLE,
+            "runs": public_runs,
+        },
+        "pty_decode": {
+            "evidence": "tests/fixtures/key_decoding.py",
+            "ok": bool(pty.get("ok")),
+            "observed": pty.get("observed"),
+            "ignored": pty.get("ignored"),
+            "sequences": pty.get("sequences", []),
+            "fragments_absent": pty.get("fragments_absent"),
+        },
         "matrix_findings_kitty_inactive": findings,
         "binding_self_check_failures": self_check,
         "release_guard": release_guard,
-        "public_replay": public,
-        "pty_decode": pty,
+        "review": {
+            "reviewed_cases": len(cases),
+            "reviewed_assertions": assertion_count,
+            "corrections": [
+                "matchesKey assertions now require the exact public helper boolean on "
+                "both hosts in addition to the native binding result.",
+                "parseKey assertions were previously credited when a binding with the "
+                "expected name fired.  They now assert the exact public parseKey return "
+                "on both hosts; the binding is retained only as integration evidence.",
+                "The parseKey-undefined assertion in 'should ignore Kitty CSI-u with "
+                "unsupported modifiers' was previously credited because no matrix name "
+                "fired.  It now asserts the public helper's exact undefined return.",
+                "Both undefined decodePrintableKey assertions remain blocked.  The PTY "
+                "shows no draft text for them, which does not prove the internal helper "
+                "returned undefined rather than another non-printable value.",
+            ],
+            "remaining": remaining,
+        },
+        "argv": [
+            "{python}",
+            "tests/reference/upstream-suites/keys-suite.py",
+            "--upstream",
+            "{upstream}",
+            "--pi",
+            "{pi}",
+            "--rust",
+            "{rust}",
+            "--rust-tests",
+            "{rust_tests}",
+            "--check",
+            "tests/reference/upstream-suites/S01758e1bda.json",
+        ],
+        "command": "python3 tests/reference/upstream-suites/keys-suite.py "
+        "--upstream <built-pinned-checkout> --pi <official-pi> "
+        "--rust <pi-port> --rust-tests <pi-port-test-binary> "
+        "--check tests/reference/upstream-suites/S01758e1bda.json",
         "cases": cases,
     }
 
 
+def expected_text(value, defined: bool):
+    return value if defined else None
+
+
+def fingerprint(report: dict) -> str:
+    """Stable digest of everything a reviewer approved, excluding timings."""
+    stable = {
+        "id": report["id"],
+        "suite": report["suite"],
+        "pin": report["pin"],
+        "suite_sha256": report["suite_sha256"],
+        "keys_source_sha256": report["keys_source_sha256"],
+        "adapter": report["adapter"],
+        "public_adapter": report["public_adapter"],
+        "pty_evidence": report["pty_evidence"],
+        "platform_notes": report["platform_notes"],
+        "argv": report["argv"],
+        "command": report["command"],
+        "oracle": {
+            key: value
+            for key, value in report["oracle"].items()
+            if key != "duration_ms"
+        },
+        "rust_runs": {
+            key: {field: value for field, value in run.items() if field != "duration_ms"}
+            for key, run in report["rust_runs"].items()
+        },
+        "summary": report["summary"],
+        "public_replay": report["public_replay"],
+        "pty_decode": report["pty_decode"],
+        "matrix_findings_kitty_inactive": report["matrix_findings_kitty_inactive"],
+        "release_guard": report["release_guard"],
+        "review": report["review"],
+        "cases": [
+            {
+                "line": case["line"],
+                "describe": case["describe"],
+                "title": case["title"],
+                "status": case["status"],
+                "evidence_paths": case["evidence_paths"],
+                "reason": case["reason"],
+                "assertions": [
+                    {
+                        key: row[key]
+                        for key in (
+                            "assertion",
+                            "expected",
+                            "actual",
+                            "binding",
+                            "env",
+                            "kitty_protocol",
+                            "status",
+                            "check",
+                            "checks",
+                            "expected_name",
+                            "observed_names",
+                            "observed_action",
+                            "reason",
+                        )
+                        if key in row
+                    }
+                    for row in case["assertions"]
+                ],
+            }
+            for case in report["cases"]
+        ],
+    }
+    body = json.dumps(stable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def compare_assertions(previous: list, current: list) -> list[str]:
+    problems = []
+    if len(previous) != len(current):
+        problems.append(f"assertion count changed: {len(previous)} -> {len(current)}")
+    for index, (old, new) in enumerate(zip(previous, current)):
+        for key in sorted(set(old) | set(new)):
+            if old.get(key) != new.get(key):
+                problems.append(
+                    f"assertion {index} {new.get('assertion', '?')}: {key} "
+                    f"{old.get(key)!r} -> {new.get(key)!r}"
+                )
+    return problems
+
+
+def compare_report(previous: dict, current: dict) -> list[str]:
+    problems = []
+    try:
+        previous_fingerprint = fingerprint(previous)
+    except KeyError as exc:
+        problems.append(f"report is missing a field required by the reviewed evidence: {exc}")
+        previous_fingerprint = previous.get("fingerprint")
+    if previous.get("fingerprint") != previous_fingerprint:
+        problems.append(
+            "report fingerprint field does not match its contents: "
+            f"{previous.get('fingerprint')!r} -> {previous_fingerprint!r}"
+        )
+    for key in ("id", "suite", "pin", "suite_sha256", "keys_source_sha256"):
+        if previous.get(key) != current.get(key):
+            problems.append(f"{key}: {previous.get(key)!r} -> {current.get(key)!r}")
+    if previous_fingerprint != current["fingerprint"]:
+        problems.append(
+            f"fingerprint: {previous_fingerprint!r} -> {current['fingerprint']!r}"
+        )
+    old_cases = previous.get("cases", [])
+    new_cases = current["cases"]
+    if len(old_cases) != len(new_cases):
+        problems.append(f"case count: {len(old_cases)} -> {len(new_cases)}")
+    old_by_key = {(case.get("line"), case.get("title")): case for case in old_cases}
+    new_by_key = {(case.get("line"), case.get("title")): case for case in new_cases}
+    for key in sorted(set(old_by_key) - set(new_by_key)):
+        problems.append(f"missing case {key}")
+    for key in sorted(set(new_by_key) - set(old_by_key)):
+        problems.append(f"extra case {key}")
+    for key in sorted(set(old_by_key) & set(new_by_key)):
+        old, new = old_by_key[key], new_by_key[key]
+        for field in ("status", "describe", "evidence_paths", "reason"):
+            if old.get(field) != new.get(field):
+                problems.append(f"{key} {field}: {old.get(field)!r} -> {new.get(field)!r}")
+        problems.extend(
+            f"{key} {problem}"
+            for problem in compare_assertions(
+                old.get("assertions", []), new.get("assertions", [])
+            )
+        )
+    for field in ("summary", "public_replay", "pty_decode", "release_guard", "review"):
+        if previous.get(field) != current.get(field):
+            problems.append(f"{field} changed")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true", help="verify without writing the report")
+    parser.add_argument(
+        "--upstream",
+        type=Path,
+        default=Path(os.environ.get("PI_UPSTREAM", DEFAULT_UPSTREAM)),
+        help="built pinned Pi checkout",
+    )
+    parser.add_argument(
+        "--pi",
+        type=Path,
+        default=Path(os.environ.get("PI_PI_BIN", DEFAULT_PI)),
+        help="official Pi executable",
+    )
+    parser.add_argument(
+        "--rust",
+        type=Path,
+        default=Path(os.environ.get("PI_PORT_BIN", REPO / "target/debug/pi-port")),
+        help="pi-port executable used for public replay and the PTY fixture",
+    )
+    parser.add_argument(
+        "--rust-tests",
+        type=Path,
+        default=Path(os.environ["PI_RUST_TESTS"]) if os.environ.get("PI_RUST_TESTS") else None,
+        help="pinned pi-port test executable (the runner's {rust_tests})",
+    )
+    parser.add_argument(
+        "--check",
+        nargs="?",
+        const=str(REPORT),
+        default=None,
+        type=Path,
+        help="verify against this report instead of writing it",
+    )
+    parser.add_argument("--output", type=Path, help="write the report here")
     parser.add_argument("--keep", action="store_true", help="keep the isolated work dir")
     args = parser.parse_args()
+    if args.check is not None and args.output is not None:
+        parser.error("--check and --output are mutually exclusive")
+    upstream = args.upstream.resolve(strict=True)
+    pi = args.pi.resolve(strict=True)
+    rust_bin = args.rust.resolve(strict=True)
+    rust_tests = args.rust_tests.resolve(strict=True) if args.rust_tests else None
+    if rust_tests is not None and not os.access(rust_tests, os.X_OK):
+        parser.error(f"--rust-tests is not executable: {rust_tests}")
+
+    revision = subprocess.check_output(
+        ["git", "-C", upstream, "rev-parse", "HEAD"], text=True
+    ).strip()
+    if revision != PIN:
+        raise SystemExit(f"unexpected upstream revision {revision}, expected {PIN}")
+    subprocess.run(
+        ["git", "-C", upstream, "diff", "--quiet", PIN, "--", SUITE, KEYS_SRC],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", upstream, "ls-files", "--error-unmatch", "--", SUITE, KEYS_SRC],
+        stdout=subprocess.DEVNULL,
+        check=True,
+    )
+    suite_sha256 = sha256(upstream / SUITE)
+    keys_sha256 = sha256(upstream / KEYS_SRC)
 
     work = Path(tempfile.mkdtemp(prefix="pi-keys-suite-"))
     try:
-        prepare(work)
+        prepare(upstream, work)
         oracle_result = oracle(work)
-        recorded = record(work)
-        fixture = build_cases(oracle_result["cases"], recorded["trace"], source_lines())
+        recorded = record(upstream, work)
+        fixture = build_cases(
+            upstream, oracle_result["cases"], recorded["trace"], source_lines(upstream)
+        )
         fixture["matrix"] = recorded["matrix"]
         print(
             f"oracle: {oracle_result['summary']['tests']} tests, "
@@ -905,24 +1331,40 @@ def main() -> int:
         timings = {"oracle": oracle_result["duration_ms"], "export": recorded["duration_ms"]}
         public = {}
         public_started = time.monotonic()
-        for label, binary in (("Pi", Path(os.environ.get("PI_PI_BIN", "/tmp/pi-v100-darwin-reference/pi/pi"))),
-                              ("Rust", Path(os.environ.get("PI_PORT_BIN", REPO / "target/debug/pi-port")))):
+        for label, binary in (("Pi", pi), ("Rust", rust_bin)):
             public[label] = {
-                package: public_replay(binary, package)["cases"]
+                package: public_replay(upstream, binary, package)["cases"]
                 for package in PUBLIC_PACKAGES
             }
         timings["public"] = (time.monotonic() - public_started) * 1000
-        rust = {key: rust_matrix(work, fixture, key) for key in ENVS}
+        rust = {
+            key: rust_matrix(work, fixture, key, rust_tests) for key in ENVS
+        }
         timings["rust"] = sum(run["duration_ms"] for run in rust.values())
-        pty = pty_decode(Path(os.environ.get("PI_PORT_BIN", REPO / "target/debug/pi-port")))
+        pty = pty_decode(rust_bin)
         timings["pty"] = pty.get("duration_ms", 0)
-        print(f"public replay: {sum(len(rows) for packages in public.values() for rows in packages.values())} case runs; "
-              f"pty decode: {'ok' if pty.get('ok') else 'failed'}", flush=True)
-        report = evaluate(fixture, rust, oracle_result["summary"], timings, work, public, pty)
+        print(
+            f"public replay: {sum(len(rows) for packages in public.values() for rows in packages.values())} case runs; "
+            f"pty decode: {'ok' if pty.get('ok') else 'failed'}",
+            flush=True,
+        )
+        report = evaluate(
+            fixture,
+            rust,
+            oracle_result["summary"],
+            timings,
+            public,
+            pty,
+            suite_sha256,
+            keys_sha256,
+        )
+        report["fingerprint"] = fingerprint(report)
         summary = report["summary"]
         print(
             "cases: {cases} (verified {verified}, divergent {divergent}, "
             "ts-only {ts_only}, blocked {blocked}); assertions {assertions}; "
+            "public {public_helper_passed}/{public_helper_assertions}; "
+            "binding {binding_passed}/{binding_assertions}; "
             "matrix disagreements (kitty inactive) {matrix_disagreements_kitty_inactive}".format(
                 ts_only=summary["ts-only"], **summary
             )
@@ -933,29 +1375,26 @@ def main() -> int:
             "{release_guard_failures} failures".format(**summary)
         )
         if summary["binding_self_check_failures"]:
-            print("binding self-check failures:", json.dumps(report["binding_self_check_failures"][:5]))
-        digest = [
-            [case["upstream"], case["status"], [row["status"] for row in case["assertions"]]]
-            for case in report["cases"]
-        ]
-        if not args.check:
-            (work / "keys-cases.json").write_text(json.dumps(fixture, indent=1) + "\n")
-            REPORT.write_text(json.dumps(report, indent=1) + "\n")
-            print(f"wrote {REPORT.relative_to(REPO)}; fixture kept in the work dir")
-        elif REPORT.exists():
-            previous = json.loads(REPORT.read_text())
-            before = [
-                [case["upstream"], case["status"], [row["status"] for row in case["assertions"]]]
-                for case in previous.get("cases", [])
-            ]
-            for label, recorded, current in (
-                ("summary", previous.get("summary"), summary),
-                ("cases", before, digest),
-            ):
-                if recorded != current:
-                    print(f"report {label} changed:")
-                    print(json.dumps({"was": recorded, "now": current}, indent=1))
-                    return 1
+            print(
+                "binding self-check failures:",
+                json.dumps(report["binding_self_check_failures"][:5]),
+            )
+        if args.check is not None:
+            previous = json.loads(args.check.read_text())
+            problems = compare_report(previous, report)
+            if problems:
+                print(f"report {args.check} does not match the reviewed evidence:", file=sys.stderr)
+                for problem in problems[:80]:
+                    print(f"  - {problem}", file=sys.stderr)
+                if len(problems) > 80:
+                    print(f"  ... {len(problems) - 80} more", file=sys.stderr)
+                return 1
+            print(f"verified {args.check} exactly ({len(problems)} differences)")
+        else:
+            destination = args.output or REPORT
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(json.dumps(report, indent=1) + "\n")
+            print(f"wrote {destination}")
         return 0
     finally:
         if args.keep:

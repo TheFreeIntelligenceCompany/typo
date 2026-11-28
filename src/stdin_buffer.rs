@@ -81,8 +81,8 @@ fn sgr_mouse_complete(payload: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-/// Counts `scan_escape` calls in tests so an accidental return to rescanning
-/// every prefix of an unbounded OSC/paste does not go unnoticed.
+// Counts `scan_escape` calls in tests so an accidental return to rescanning
+// every prefix of an unbounded OSC/paste does not go unnoticed.
 thread_local! { static SCAN_CALLS: Cell<usize> = const { Cell::new(0) }; }
 
 /// Port of `isCompleteSequence`, returning the prefix length instead of a

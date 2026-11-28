@@ -24,6 +24,7 @@ mod edit;
 mod events;
 mod export;
 mod extensions;
+mod faux;
 mod file_mutation;
 mod footer;
 mod fuzzy;

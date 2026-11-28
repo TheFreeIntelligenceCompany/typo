@@ -15,7 +15,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, RecvTimeoutError, SyncSender},
+        mpsc::{self, RecvTimeoutError, Sender, SyncSender},
     },
     time::{Duration, Instant},
 };
@@ -477,9 +477,17 @@ impl ModelHooks {
     }
 }
 
+fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Result<(), Error> {
+    let mut writer = writer.lock().unwrap();
+    message.write(&mut *writer)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    Ok(())
+}
+
 pub(crate) struct Host {
     child: Mutex<Child>,
-    input: Mutex<BufWriter<ChildStdin>>,
+    input: Arc<Mutex<BufWriter<ChildStdin>>>,
     routes: Routes,
     sequence: AtomicU64,
     input_listeners: Arc<std::sync::atomic::AtomicBool>,
@@ -602,7 +610,7 @@ eval(source.toString('utf8'));"#,
             let _ = child.wait();
             return Err(error.into());
         }
-        let input = Mutex::new(input);
+        let input = Arc::new(Mutex::new(input));
         let stdout = child.stdout.take().unwrap();
         let routes: Routes = Arc::new(Mutex::new(Some(HashMap::new())));
         let reader = routes.clone();
@@ -623,7 +631,11 @@ eval(source.toString('utf8'));"#,
         let display_updates = Arc::clone(&transcript_display);
         let input_listeners = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let input_updates = Arc::clone(&input_listeners);
+        let faux = Arc::new(crate::faux::HostBridge::default());
+        let faux_reader = Arc::clone(&faux);
+        let faux_writer = Arc::clone(&input);
         std::thread::spawn(move || {
+            let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(mut frame) = json::parse(&line) else {
                     break;
@@ -687,6 +699,57 @@ eval(source.toString('utf8'));"#,
                 }
                 if frame["activeToolsSelection"].is_array() {
                     *tool_updates.lock().unwrap() = Some(frame["activeToolsSelection"].clone());
+                    continue;
+                }
+                if frame["fauxOperation"].is_object() {
+                    let operation = frame["fauxOperation"].clone();
+                    let op = operation["op"].as_str().unwrap_or_default();
+                    if op == "next" {
+                        let seq = operation["seq"].as_u64().unwrap_or(0);
+                        if let Some(worker) = faux_workers.get(&seq) {
+                            // Paced streams get one worker per stream; every
+                            // token reuses it instead of creating a thread.
+                            let _ = worker.send(operation);
+                            continue;
+                        }
+                        // Unpaced chunks never sleep, so stay on the reader.
+                        let mut reply = faux_reader.dispatch(&operation);
+                        reply["op"] = "faux_result".into();
+                        reply["id"] = operation["id"].clone();
+                        if write_message(&faux_writer, &reply).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let mut reply = faux_reader.dispatch(&operation);
+                    reply["op"] = "faux_result".into();
+                    reply["id"] = operation["id"].clone();
+                    if op == "start"
+                        && reply["paced"].as_bool().unwrap_or(false)
+                        && let Some(seq) = reply["seq"].as_u64()
+                    {
+                        let (sender, receiver) = mpsc::channel::<Value>();
+                        let faux = Arc::clone(&faux_reader);
+                        let writer = Arc::clone(&faux_writer);
+                        std::thread::spawn(move || {
+                            while let Ok(operation) = receiver.recv() {
+                                let mut reply = faux.dispatch(&operation);
+                                reply["op"] = "faux_result".into();
+                                reply["id"] = operation["id"].clone();
+                                if write_message(&writer, &reply).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                        faux_workers.insert(seq, sender);
+                    } else if op == "release"
+                        && let Some(seq) = operation["seq"].as_u64()
+                    {
+                        faux_workers.remove(&seq);
+                    }
+                    if write_message(&faux_writer, &reply).is_err() {
+                        break;
+                    }
                     continue;
                 }
                 if frame["op"] == "model_operation_hook_result" {
@@ -1069,11 +1132,7 @@ eval(source.toString('utf8'));"#,
     }
 
     fn send(&self, message: &Value) -> Result<(), Error> {
-        let mut writer = self.input.lock().unwrap();
-        message.write(&mut *writer)?;
-        writer.write_all(b"\n")?;
-        writer.flush()?;
-        Ok(())
+        write_message(&self.input, message)
     }
     #[cfg(any(unix, windows))]
     fn text_dialog(

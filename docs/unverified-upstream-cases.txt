@@ -1904,11 +1904,6 @@ packages/ai/test/anthropic-federation.test.ts:148 :: hands the SDK a federation 
 packages/ai/test/anthropic-federation.test.ts:159 :: threads authContext federation variables through Models
 packages/ai/test/anthropic-federation.test.ts:174 :: lets an explicit API key win over federation env
 packages/ai/test/anthropic-federation.test.ts:181 :: does not federate other anthropic-messages providers
-packages/ai/test/anthropic-force-adaptive-thinking.test.ts:71 :: sends legacy thinking payload for custom model ids by default
-packages/ai/test/anthropic-force-adaptive-thinking.test.ts:78 :: sends adaptive thinking payload when compat.forceAdaptiveThinking is true
-packages/ai/test/anthropic-force-adaptive-thinking.test.ts:85 :: uses adaptive thinking with native xhigh effort for Claude Fable 5
-packages/ai/test/anthropic-force-adaptive-thinking.test.ts:106 :: allows built-in adaptive models to opt out with compat.forceAdaptiveThinking false
-packages/ai/test/anthropic-force-adaptive-thinking.test.ts:117 :: preserves thinking.type=disabled when reasoning is off regardless of override
 packages/ai/test/anthropic-long-cache-retention-e2e.test.ts:111 :: covers every generated anthropic-messages model
 packages/ai/test/anthropic-mid-conversation-effort.test.ts:92 :: reconstructs an exact historical marker prefix and appends the current marker
 packages/ai/test/anthropic-mid-conversation-effort.test.ts:128 :: defaults omitted effort to high and still enables drop_block
@@ -1940,13 +1935,6 @@ packages/ai/test/anthropic-sse-parsing.test.ts:680 :: ignores unknown SSE events
 packages/ai/test/anthropic-strict-tool-schema.test.ts:71 :: only sends the full input schema for strict JSON-schema tools
 packages/ai/test/anthropic-strict-tool-schema.test.ts:102 :: sends prefer tools non-strict when they use keywords Anthropic strict mode rejects
 packages/ai/test/anthropic-thinking-binding-e2e.test.ts:35 :: replays managed effort markers required by signed Fable thinking
-packages/ai/test/anthropic-thinking-disable.test.ts:113 :: sends thinking.type=disabled for budget-based reasoning models when thinking is off
-packages/ai/test/anthropic-thinking-disable.test.ts:120 :: sends thinking.type=disabled for adaptive reasoning models when thinking is off
-packages/ai/test/anthropic-thinking-disable.test.ts:127 :: sends thinking.type=disabled for Claude Opus 4.8 when thinking is off
-packages/ai/test/anthropic-thinking-disable.test.ts:134 :: omits thinking.type=disabled for Claude Fable 5 when thinking is off
-packages/ai/test/anthropic-thinking-disable.test.ts:141 :: uses adaptive thinking for Claude Opus 4.8 when reasoning is enabled
-packages/ai/test/anthropic-thinking-disable.test.ts:148 :: uses adaptive thinking for Claude Sonnet 5 when reasoning is enabled
-packages/ai/test/anthropic-thinking-disable.test.ts:155 :: maps xhigh reasoning to effort=xhigh for Claude Opus 4.8
 packages/ai/test/anthropic-thinking-disable.test.ts:164 :: disables thinking for Claude reasoning models
 packages/ai/test/anthropic-tool-name-normalization.test.ts:28 :: should normalize user-defined tool matching CC name (todowrite -> TodoWrite -> todowrite)
 packages/ai/test/anthropic-tool-name-normalization.test.ts:70 :: should handle pi's built-in tools (read, write, edit, bash)
@@ -2281,19 +2269,6 @@ packages/ai/test/image-tool-result.test.ts:448 :: should handle tool result with
 packages/ai/test/image-tool-result.test.ts:452 :: should handle tool result with text and image
 packages/ai/test/image-tool-result.test.ts:460 :: should handle tool result with only image
 packages/ai/test/image-tool-result.test.ts:464 :: should handle tool result with text and image
-packages/ai/test/images-models.test.ts:125 :: treats models without a type as chat models
-packages/ai/test/images-models.test.ts:144 :: lists models without a type as chat models at createProvider boundaries
-packages/ai/test/images-models.test.ts:165 :: lists chat, image, and all models through typed accessors
-packages/ai/test/images-models.test.ts:189 :: splits available models by type
-packages/ai/test/images-models.test.ts:202 :: resolves auth through the provider and merges it into image requests; explicit options win
-packages/ai/test/images-models.test.ts:220 :: merges provider-resolved env and applies header transforms
-packages/ai/test/images-models.test.ts:263 :: returns error results instead of rejecting
-packages/ai/test/images-models.test.ts:311 :: rejects chat models at the image entry point at runtime
-packages/ai/test/images-models.test.ts:321 :: rejects image models at the stream entry points at runtime
-packages/ai/test/images-models.test.ts:331 :: requires at least one concrete operation implementation
-packages/ai/test/images-models.test.ts:347 :: supports dynamic providers listing image models via refresh
-packages/ai/test/images-models.test.ts:374 :: keeps existing built-in and compat model reads chat-only
-packages/ai/test/images-models.test.ts:389 :: builtinModels exposes OpenRouter image models under the openrouter provider
 packages/ai/test/images.test.ts:57 :: should generate a basic image
 packages/ai/test/images.test.ts:61 :: should handle image input
 packages/ai/test/interleaved-thinking.test.ts:123 :: should do interleaved thinking on Claude Opus 4.5
@@ -2650,17 +2625,6 @@ packages/ai/test/tokens.test.ts:260 :: should include token stats when aborted m
 packages/ai/test/tokens.test.ts:270 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:280 :: should include token stats when aborted mid-stream
 packages/ai/test/tokens.test.ts:290 :: should include token stats when aborted mid-stream
-packages/ai/test/transcript-tool-changes.test.ts:82 :: sends Anthropic updates and tool changes in native system messages
-packages/ai/test/transcript-tool-changes.test.ts:119 :: sends the current Anthropic tool list when native tool changes cannot express the history
-packages/ai/test/transcript-tool-changes.test.ts:154 :: folds Anthropic updates into the system prompt without native support
-packages/ai/test/transcript-tool-changes.test.ts:177 :: requires both Anthropic capabilities for native tool changes
-packages/ai/test/transcript-tool-changes.test.ts:197 :: anchors OpenAI additions at their developer message
-packages/ai/test/transcript-tool-changes.test.ts:222 :: maps system-message additions into synthetic tool search
-packages/ai/test/transcript-tool-changes.test.ts:243 :: folds OpenAI updates into the leading developer message without native support
-packages/ai/test/transcript-tool-changes.test.ts:262 :: falls back to the complete current tool state when removals are unsupported
-packages/ai/test/transcript-tool-changes.test.ts:281 :: anchors Kimi additions in tool-bearing system messages
-packages/ai/test/transcript-tool-changes.test.ts:304 :: keeps Kimi K2 system text inline without dynamic tool messages
-packages/ai/test/transcript-tool-changes.test.ts:325 :: folds OpenAI-compatible updates into the system prompt without native support
 packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:50 :: converts thinking blocks to plain text when source model differs
 packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:90 :: removes thoughtSignature from tool calls when migrating between models
 packages/ai/test/transform-messages-copilot-openai-to-anthropic.test.ts:136 :: adds synthetic tool results for trailing orphaned tool calls

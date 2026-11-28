@@ -151,8 +151,9 @@ def main():
     oracle_titles = [row["title"] for row in oracle]
     if (not titles or [title for title in oracle_titles if title in titles] != titles
             or oracle_pending != expected_pending or len(set(oracle_titles)) != len(oracle_titles)
-            or any(row["status"] != "pending" for row in oracle if row["title"] in expected_pending)):
-        raise SystemExit("Unmodified Vitest results differ from the literal source inventory")
+            or any(row["status"] not in {"pending", "skipped"} for row in oracle if row["title"] in expected_pending)):
+        statuses = [(row["title"], row["status"]) for row in oracle if row["status"] != "passed"]
+        raise SystemExit(f"Unexpected Vitest inventory in {suite}: titles={oracle_titles}, statuses={statuses}")
 
     # Strip types before remapping the suite's implementation imports to the public SDK.
     original = sdk["strip_types"](source.read_text())

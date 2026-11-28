@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1237 normalized keys
+- Rust tests indexed: 1239 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -3364,15 +3364,15 @@ Cases in `packages/ai/test/anthropic-federation.test.ts`:
 - L174 `lets an explicit API key win over federation env` → **UNVERIFIED** —
 - L181 `does not federate other anthropic-messages providers` → **UNVERIFIED** —
 
-| `anthropic-force-adaptive-thinking.test.ts` | 5 | RUST | 0/0/0/0/5 |
+| `anthropic-force-adaptive-thinking.test.ts` | 5 | RUST | 5/0/0/0/0 |
 
 Cases in `packages/ai/test/anthropic-force-adaptive-thinking.test.ts`:
 
-- L71 `sends legacy thinking payload for custom model ids by default` → **UNVERIFIED** —
-- L78 `sends adaptive thinking payload when compat.forceAdaptiveThinking is true` → **UNVERIFIED** —
-- L85 `uses adaptive thinking with native xhigh effort for Claude Fable 5` → **UNVERIFIED** —
-- L106 `allows built-in adaptive models to opt out with compat.forceAdaptiveThinking false` → **UNVERIFIED** —
-- L117 `preserves thinking.type=disabled when reasoning is off regardless of override` → **UNVERIFIED** —
+- L71 `sends legacy thinking payload for custom model ids by default` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L78 `sends adaptive thinking payload when compat.forceAdaptiveThinking is true` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L85 `uses adaptive thinking with native xhigh effort for Claude Fable 5` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L106 `allows built-in adaptive models to opt out with compat.forceAdaptiveThinking false` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L117 `preserves thinking.type=disabled when reasoning is off regardless of override` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `anthropic-long-cache-retention-e2e.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -3433,17 +3433,17 @@ Cases in `packages/ai/test/anthropic-thinking-binding-e2e.test.ts`:
 
 - L35 `replays managed effort markers required by signed Fable thinking` → **UNVERIFIED** —
 
-| `anthropic-thinking-disable.test.ts` | 8 | RUST | 0/0/0/0/8 |
+| `anthropic-thinking-disable.test.ts` | 8 | RUST | 7/0/0/0/1 |
 
 Cases in `packages/ai/test/anthropic-thinking-disable.test.ts`:
 
-- L113 `sends thinking.type=disabled for budget-based reasoning models when thinking is off` → **UNVERIFIED** —
-- L120 `sends thinking.type=disabled for adaptive reasoning models when thinking is off` → **UNVERIFIED** —
-- L127 `sends thinking.type=disabled for Claude Opus 4.8 when thinking is off` → **UNVERIFIED** —
-- L134 `omits thinking.type=disabled for Claude Fable 5 when thinking is off` → **UNVERIFIED** —
-- L141 `uses adaptive thinking for Claude Opus 4.8 when reasoning is enabled` → **UNVERIFIED** —
-- L148 `uses adaptive thinking for Claude Sonnet 5 when reasoning is enabled` → **UNVERIFIED** —
-- L155 `maps xhigh reasoning to effort=xhigh for Claude Opus 4.8` → **UNVERIFIED** —
+- L113 `sends thinking.type=disabled for budget-based reasoning models when thinking is off` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L120 `sends thinking.type=disabled for adaptive reasoning models when thinking is off` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L127 `sends thinking.type=disabled for Claude Opus 4.8 when thinking is off` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L134 `omits thinking.type=disabled for Claude Fable 5 when thinking is off` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L141 `uses adaptive thinking for Claude Opus 4.8 when reasoning is enabled` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L148 `uses adaptive thinking for Claude Sonnet 5 when reasoning is enabled` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L155 `maps xhigh reasoning to effort=xhigh for Claude Opus 4.8` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 - L164 `disables thinking for Claude reasoning models` → **UNVERIFIED** —
 
 | `anthropic-tool-name-normalization.test.ts` | 4 | RUST | 0/0/0/0/4 |
@@ -3994,7 +3994,24 @@ Cases in `packages/ai/test/image-model-data.test.ts`:
 - L82 `emits decision models as System One classifier models` → **UNVERIFIED** —
 
 | `image-tool-result.test.ts` | 38 | PARTIAL | 0/0/0/0/38 |
-| `images-models.test.ts` | 13 | PARTIAL | 0/0/0/0/13 |
+| `images-models.test.ts` | 13 | PARTIAL | 13/0/0/0/0 |
+
+Cases in `packages/ai/test/images-models.test.ts`:
+
+- L125 `treats models without a type as chat models` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L144 `lists models without a type as chat models at createProvider boundaries` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L165 `lists chat, image, and all models through typed accessors` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L189 `splits available models by type` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L202 `resolves auth through the provider and merges it into image requests; explicit options win` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L220 `merges provider-resolved env and applies header transforms` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L263 `returns error results instead of rejecting` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L311 `rejects chat models at the image entry point at runtime` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L321 `rejects image models at the stream entry points at runtime` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L331 `requires at least one concrete operation implementation` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L347 `supports dynamic providers listing image models via refresh` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L374 `keeps existing built-in and compat model reads chat-only` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L389 `builtinModels exposes OpenRouter image models under the openrouter provider` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+
 | `images.test.ts` | 2 | PARTIAL | 0/0/0/0/2 |
 
 Cases in `packages/ai/test/images.test.ts`:
@@ -5084,21 +5101,21 @@ Cases in `packages/ai/test/total-tokens.test.ts`:
 - L777 `deepseek/deepseek-chat - should return totalTokens equal to sum of components` → **REVIEWED** src/session_message.rs::normalized_usage
 - L842 `claude-sonnet-4-5 - should return totalTokens equal to sum of components` → **REVIEWED** src/bedrock/stream.rs::event
 
-| `transcript-tool-changes.test.ts` | 11 | RUST | 0/0/0/0/11 |
+| `transcript-tool-changes.test.ts` | 11 | RUST | 11/0/0/0/0 |
 
 Cases in `packages/ai/test/transcript-tool-changes.test.ts`:
 
-- L82 `sends Anthropic updates and tool changes in native system messages` → **UNVERIFIED** —
-- L119 `sends the current Anthropic tool list when native tool changes cannot express the history` → **UNVERIFIED** —
-- L154 `folds Anthropic updates into the system prompt without native support` → **UNVERIFIED** —
-- L177 `requires both Anthropic capabilities for native tool changes` → **UNVERIFIED** —
-- L197 `anchors OpenAI additions at their developer message` → **UNVERIFIED** —
-- L222 `maps system-message additions into synthetic tool search` → **UNVERIFIED** —
-- L243 `folds OpenAI updates into the leading developer message without native support` → **UNVERIFIED** —
-- L262 `falls back to the complete current tool state when removals are unsupported` → **UNVERIFIED** —
-- L281 `anchors Kimi additions in tool-bearing system messages` → **UNVERIFIED** —
-- L304 `keeps Kimi K2 system text inline without dynamic tool messages` → **UNVERIFIED** —
-- L325 `folds OpenAI-compatible updates into the system prompt without native support` → **UNVERIFIED** —
+- L82 `sends Anthropic updates and tool changes in native system messages` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L119 `sends the current Anthropic tool list when native tool changes cannot express the history` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L154 `folds Anthropic updates into the system prompt without native support` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L177 `requires both Anthropic capabilities for native tool changes` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L197 `anchors OpenAI additions at their developer message` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L222 `maps system-message additions into synthetic tool search` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L243 `folds OpenAI updates into the leading developer message without native support` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L262 `falls back to the complete current tool state when removals are unsupported` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L281 `anchors Kimi additions in tool-bearing system messages` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L304 `keeps Kimi K2 system text inline without dynamic tool messages` → **REVIEWED** tests/reference/models-runtime-parity.py::main
+- L325 `folds OpenAI-compatible updates into the system prompt without native support` → **REVIEWED** tests/reference/models-runtime-parity.py::main
 
 | `transform-messages-copilot-openai-to-anthropic.test.ts` | 4 | RUST | 0/0/0/0/4 |
 
@@ -5975,10 +5992,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1813
+- REVIEWED: 1849
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 2989
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3231 entries)
+- UNVERIFIED: 2953
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3195 entries)
 

@@ -87,14 +87,14 @@ The per-model thinking change at `72e5237` passed the full macOS arm64 Cargo sui
 
 ### Model streams and Anthropic SDK requests
 
-The [extension SDK comparison](../tests/reference/models-runtime-parity.py) executes the pinned source assertions under Vitest and in both shipped extension hosts. It covers model factories, event delivery, transcript replay, text extraction, catalog metadata, validation, and Anthropic temperature options. All six Anthropic temperature cases pass with synthetic credentials. Omitting reasoning from an Anthropic `streamSimple` call disables thinking and preserves an explicit zero temperature on Opus 4.6 and Sonnet 4.6. A further 20-call comparison on Opus 4.6 matched Pi on all ten simple SDK and registry calls. All ten raw calls differed. The raw API defaults to omitting thinking in Pi and sends medium effort in Rust. It also needs the explicit provider options for display, budget and effort. Direct credentialed Anthropic inference remains open.
+The [extension SDK comparison](../tests/reference/models-runtime-parity.py) executes the pinned source assertions under Vitest and in both shipped extension hosts. It covers model factories, event delivery, transcript replay, text extraction, catalog metadata, validation, and Anthropic temperature options. All six Anthropic temperature cases pass with synthetic credentials. Omitting reasoning from an Anthropic `streamSimple` call disables thinking and preserves an explicit zero temperature on Opus 4.6 and Sonnet 4.6. The raw SDK now preserves Anthropic thinking, temperature and header options. The pinned adaptive-thinking cases and seven offline thinking-disable cases pass under both hosts. The eighth thinking-disable case requires a direct Anthropic credential. Direct credentialed Anthropic inference remains open.
 
 One validation case remains open. With JavaScript's global `Function` constructor replaced, the pinned Vitest suite and the Rust extension validate and coerce the argument. The official standalone macOS executable throws while constructing the TypeBox validator. The other eight validation cases pass in both executables.
 
 
 The live Morph dogfood suite passed 24/24 on macOS arm64 at `e6b340f` with a dedicated tmux socket. A simultaneous run on the shared socket missed five terminal cases. All 1,058 Rust tests passed on this revision, with seven ignored.
 
-OpenAI-compatible chat still bypasses an extension's custom `fetch` and `onResponse` callbacks. In a loopback comparison the official extension received the text from its custom fetch and saw the response callback. Rust contacted the local HTTP server and returned its different text. Image and classifier callback comparisons exercise separate code paths.
+OpenAI-compatible chat now honors extension-supplied fetch and response callbacks. Loopback regressions exercise custom responses, body backpressure, stream locking, and errors on both raw and registry SDK calls.
 
 On macOS arm64, both live OpenRouter regressions passed on published revision `dc14edb` with `openai/gpt-4o-mini`. They cover a text response, streamed read-tool execution, and a resumed session returning the saved marker. The isolated 24-case live Morph suite passed on the same revision. Direct OpenAI, Anthropic, and Gemini credentials remain outstanding.
 
@@ -305,7 +305,7 @@ At `d2606a6`, all 59 reviewed suites ran together on macOS and passed 1,424 lite
 
 At `7bfe479`, the official Pi 1.0.0 and Rust executables passed all 87 model-registry cases through the public extension SDK. The comparison exercises provider authentication, runtime registration, caller-supplied model headers, environment changes after startup and request routing to a loopback server. A separate check passed on both hosts for caller-supplied headers with a registered provider and with an unknown provider. [Model-registry evidence](../tests/reference/upstream-suites/S8d8833bcc0.json)
 
-Both executables ran the 33 pinned plan-mode utility cases through the bundled TypeScript example. The RPC checks also toggled read-only tools, showed the todo list, executed a two-step plan and checked the persisted completion state. The package check verified the shipped example files against the pinned source. The ledger covers **1,813 of 5,044 cases**, with **3,231 open**. [Plan-mode evidence](../tests/reference/upstream-suites/S8c2d7d4caf.json)
+Both executables ran the 33 pinned plan-mode utility cases through the bundled TypeScript example. The RPC checks also toggled read-only tools, showed the todo list, executed a two-step plan and checked the persisted completion state. The package check verified the shipped example files against the pinned source. At that revision the ledger covered **1,813 of 5,044 cases**. [Plan-mode evidence](../tests/reference/upstream-suites/S8c2d7d4caf.json)
 
 The terminal comparison now checks the exact Alt+Up status for zero, one and two queued messages in regular and fullscreen modes, including an empty queue while idle. Both executables passed those checks. Two Rust runs missed the visible draft on the first screen sample after Escape in regular mode. The draft and cursor survived and the next request contained the expected text. Six follow-up runs per executable observed the draft at first sample. [Active editor comparison](../tests/reference/interactive-turn-input.py)
 
@@ -322,3 +322,7 @@ At `2ec1970`, all 1,157 default Rust tests passed on an Ubuntu 24.04.5 x86-64 VM
 
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.
+
+Four additional upstream suites cover image-capable model catalogs, transcript tool changes, forced adaptive thinking and disabling thinking. Together they add 36 verified literal cases. Three generated adaptive-thinking rows also passed. Both hosts skipped the credentialed Anthropic case. The ledger now covers **1,849 of 5,044 literal cases**, with **3,195 open**.
+
+Alt+Up during a streaming turn now preserves fullscreen scrollback. After restoring a queued draft, the official and Rust CLIs both let the user page back to the first message. [Terminal history comparison](../tests/reference/interactive-turn-history.py)

@@ -297,7 +297,8 @@ At `ce937f9`, **58 reviewed suites passed together on macOS, covering 1,345 lite
 
 ### Work awaiting integration
 
-- The [compaction dispatch branch](https://github.com/dennisonbertram/pi-port/tree/review/compaction-dispatch-current) fixes a synchronous dispatch race. On macOS, 12 of 18 differential scenarios matched. The six open comparisons are multiple synchronous follow-ups in JSON, delayed originals and delayed follow-ups in both RPC and JSON, and transformed RPC input. Run `tests/reference/agent-loop-followups.py` for all scenarios. The separate compaction retry cancellation difference above also remains open.
+- The [print arbitration review](https://github.com/dennisonbertram/pi-port/tree/review/print-arbitration-current) dispatches synchronous compaction follow-ups in host order. The synchronous JSON case now invokes both follow-up hooks and settles both collisions before exiting. RPC plain, transformed and handled input match their reference request and acknowledgment order. All ten single-follow-up and disposal comparisons passed on macOS.
+- A delayed original can finish either during or after a competing turn. The unheld JSON fixture produced both outcomes on official Pi. In the controlled `multi-settled-delay-original` JSON case, both CLIs send two provider turns. In `multi-held-delay-original`, official Pi rejects the original while the first provider request is held. Rust waits for the request to finish, so that comparison remains open. The `multi-delay-original` and `multi-delay-followup` RPC races also remain open. Run [the prompt-order comparisons](../tests/reference/agent-loop-followups.py).
 
 The [case ledger](upstream-case-reconciliation.md) and
 [remaining cases](unverified-upstream-cases.txt) identify the individual assertions.

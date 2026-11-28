@@ -125,9 +125,10 @@ def run(binary, scenario, mode="rpc"):
         required_settlements = 3 if multi else 1 if input_mode == "handled" else 2
         hold_for_abort = scenario == "abort-inference"
         hold_for_multi = scenario in ("multi-held-delay-followup", "multi-original-held") and mode == "rpc"
-        if not (hold_for_abort or hold_for_multi):
+        hold_json = mode == "json" and scenario == "multi-held-delay-original"
+        if not (hold_for_abort or hold_for_multi or hold_json):
             release_turn.set()
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort)) as server:
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve(requests, turn_received, release_turn, hold_for_abort or hold_json)) as server:
             t = threading.Thread(target=server.serve_forever); t.start()
             try:
                 env, st, sp = setup(root, server, multi, delayed, input_mode, throw_for)
@@ -145,10 +146,17 @@ def run(binary, scenario, mode="rpc"):
                             try:
                                 while (f := receive()) is not None:
                                     if f["type"] in BOUND: events.append(f["type"])
-                                    if f["type"] == "agent_settled" and not (root / "release-hook").exists():
-                                        (root / "release-hook").touch()
+                                    if f["type"] == "agent_settled":
+                                        if hold_json and events.count("agent_settled") == 1:
+                                            assert turn_received.wait(10), (scenario, requests, events)
+                                            (root / "release-hook").touch()
+                                        elif hold_json:
+                                            release_turn.set()
+                                        elif not release_after_winner or "agent_end" in events:
+                                            (root / "release-hook").touch()
                                 rc = proc.wait(timeout=10); err = proc.stderr.read()
                             finally:
+                                release_turn.set()
                                 (root / "release-hook").touch()
                                 if proc.poll() is None: proc.kill()
                                 reader.join(timeout=5)
@@ -257,7 +265,7 @@ def run(binary, scenario, mode="rpc"):
 
 SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"), ("multi-sync", "json"), ("multi-delay-original", "rpc"),
              ("multi-original-held", "rpc"), ("multi-original-wins", "rpc"), ("multi-settled-delay-original", "rpc"), ("multi-settled-delay-followup", "rpc"),
-             ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-delay-followup", "json"),
+             ("multi-delay-followup", "rpc"), ("multi-held-delay-followup", "rpc"), ("multi-delay-original", "json"), ("multi-settled-delay-original", "json"), ("multi-held-delay-original", "json"), ("multi-delay-followup", "json"),
              ("input-transform", "rpc"), ("input-transform", "json"), ("input-handled", "rpc"),
              ("hook-error", "rpc"), ("hook-error", "json"), ("abort-hook", "rpc"), ("abort-inference", "rpc")]
 

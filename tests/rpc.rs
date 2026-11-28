@@ -3935,6 +3935,97 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"summary text"},"finish_r
 }
 
 #[test]
+fn rpc_prompt_runs_while_extension_navigation_holds_branch_summary() {
+    let mut c = Client::configured(
+        "navigation-prompt",
+        r#"
+if grep -q 'context summarization assistant' request; then
+    cp request summary-request
+    while [ ! -f finish-summary ]; do sleep 0.01; done
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"FIXTURE-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}'
+else
+    cp request prompt-request
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}'
+fi"#,
+        |dir| {
+            command_test_node(dir);
+            fs::write(
+                dir.join("extensions/jump.ts"),
+                r#"export default pi => {
+ pi.registerCommand("jump", {handler: async (args, ctx) => {
+   try {
+     const result = await ctx.navigateTree(args, {summarize: true});
+     ctx.ui.notify("JUMP " + JSON.stringify(result), "info");
+   } catch (error) {
+     ctx.ui.notify("JUMP-ERROR " + error.message, "error");
+   }
+ }});
+};"#,
+            )
+            .unwrap();
+            fs::write(
+                dir.join("history.jsonl"),
+                r#"{"type":"session","version":3,"id":"history"}
+{"type":"message","id":"u1","message":{"role":"user","content":"first branch"}}
+{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","content":"first reply"}}
+{"type":"message","id":"u2","parentId":"a1","message":{"role":"user","content":"abandoned branch work"}}
+{"type":"message","id":"a2","parentId":"u2","message":{"role":"assistant","content":"abandoned reply"}}
+"#,
+            )
+            .unwrap();
+        },
+    );
+    c.send(object! {"type":"switch_session","sessionPath":"history.jsonl","id":"switch"});
+    assert_eq!(c.until("id", "switch")["success"], true);
+    c.send(object! {"type":"prompt","message":"/jump u1","id":"jump"});
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while !c.dir.join("summary-request").exists() {
+        assert!(Instant::now() < deadline, "summary request did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    c.send(object! {"type":"prompt","message":"while-summarising","id":"prompt"});
+    let response = c.until_before("id", "prompt", Instant::now() + RESPONSIVE_WAIT);
+    assert_eq!(response["success"], true, "{response}");
+    let summary = fs::read_to_string(c.dir.join("summary-request")).unwrap();
+    assert!(!summary.contains("while-summarising"), "{summary}");
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while !c.dir.join("prompt-request").exists() {
+        assert!(Instant::now() < deadline, "prompt request did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let prompt = fs::read_to_string(c.dir.join("prompt-request")).unwrap();
+    assert!(prompt.contains("while-summarising"), "{prompt}");
+    fs::write(c.dir.join("finish-summary"), "").unwrap();
+    let note = c.until("method", "notify");
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("JUMP {\"cancelled\":false}"),
+        "{note}"
+    );
+    let state = c.cmd("get_state");
+    assert_eq!(state["data"]["isCompacting"], false);
+    assert_eq!(state["data"]["isStreaming"], false);
+    assert_eq!(state["data"]["messageCount"], 1);
+    let entries: Vec<_> = c.cmd("get_entries")["data"]["entries"]
+        .members()
+        .cloned()
+        .collect();
+    let at = entries
+        .iter()
+        .position(|entry| entry["type"] == "branch_summary")
+        .expect("saved branch summary");
+    assert_eq!(entries[at]["fromId"], entries[at - 1]["id"]);
+    assert_eq!(entries[at - 1]["message"]["role"], "assistant");
+    assert!(entries[..at].iter().any(|entry| {
+        entry["message"]["role"] == "user" && entry.dump().contains("while-summarising")
+    }));
+    let messages = c.cmd("get_messages")["data"]["messages"].dump();
+    assert!(messages.contains("FIXTURE-SUMMARY"), "{messages}");
+}
+
+#[test]
 fn manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint() {
     let mut c = Client::configured("compact-hook-prompt", ANSWER, |dir| {
         command_test_node(dir);

@@ -54,6 +54,7 @@ pub enum Input {
     Settling,
     LaunchAfterSettled(PreflightInput),
     Finished(Box<Agent>, Option<String>),
+    NavigationPromptFinished(Option<String>),
     Compacted(
         Box<Agent>,
         Value,
@@ -1445,6 +1446,10 @@ impl Server {
         self.check_tree_navigation()?;
         let mut agent = self.agent.take().ok_or("Agent is busy")?;
         self.active = Some(crate::agent::ActiveRun::begin(&mut agent));
+        let turns: PreflightTurns = Arc::new(Mutex::new(Some(VecDeque::new())));
+        if let Some(active) = &mut self.active {
+            active.preflight_turns = Some(turns.clone());
+        }
         self.state["isCompacting"] = true.into();
         self.navigating = true;
         self.cancel = Default::default();
@@ -1452,11 +1457,15 @@ impl Server {
         sink.channel = Some(self.sender.clone());
         sink.cancel = self.cancel.clone();
         sink.queue = Some(self.queue.clone());
+        sink.preflight_turns = Some(turns);
+        sink.concurrent_navigation = true;
         let tx = self.sender.clone();
         thread::spawn(move || {
             let result = agent
                 .extension_navigate_tree(&target, &options, &sink)
                 .map_err(|error| error.to_string());
+            // A prompt accepted just as navigation finished must still run.
+            agent.release_preflight_turns(&sink);
             let _ = tx.send(Input::TreeNavigated(agent, result, reply));
         });
         Ok(())
@@ -1729,8 +1738,17 @@ impl Server {
         Ok(true)
     }
     fn dispatch_prompt(&mut self, cmd: Value) -> Result<(), Error> {
+        let navigation_prompt = cmd["type"] == "prompt"
+            && self.agent.is_none()
+            && self.navigating
+            && self.state["isStreaming"] != true
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|run| run.preflight_turns.is_some());
         if cmd["type"] == "prompt"
             && (self.agent.is_some()
+                || navigation_prompt
                 || (self.state["isStreaming"] != true
                     && self.state["isCompacting"] != true
                     && self
@@ -1738,12 +1756,21 @@ impl Server {
                         .as_ref()
                         .is_some_and(|run| run.preflight_turns.is_some())))
         {
+            if navigation_prompt && self.pending_prompt.is_none() {
+                // Inference acknowledges this when PromptStarted arrives;
+                // NavigationPromptFinished delivers failures raised before that.
+                // A later queued prompt is acknowledged by its preflight turn.
+                self.pending_prompt = Some(cmd.clone());
+            }
             if let Err(e) = input_prompt(&cmd).and_then(|prompt| {
                 self.start_or_queue_input(PreflightInput {
                     request: Some(cmd.clone()),
                     input: StartedInput::User(prompt, true),
                 })
             }) {
+                if navigation_prompt {
+                    self.pending_prompt = None;
+                }
                 write(response(&cmd, Err(e)))?
             }
             return Ok(());
@@ -2025,6 +2052,7 @@ impl Server {
             && self.state["isCompacting"] == true
             && self.state["isStreaming"] != true
             && self.pending_prompt.is_none()
+            && !self.navigating
         {
             return write(response(
                 &cmd,
@@ -2630,6 +2658,30 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     && !eof
                 {
                     s.start_compaction(cmd)?;
+                }
+            }
+            Input::NavigationPromptFinished(error) => {
+                s.sync_entries();
+                s.preflight_inference = false;
+                s.preflight_streamed = false;
+                s.preflight_ended = false;
+                s.armed_discards.clear();
+                let started = s.state["isStreaming"] == true || s.settling;
+                s.settling = false;
+                s.state["isStreaming"] = false.into();
+                if let Some(error) = error {
+                    if let Some(cmd) = s.pending_prompt.take() {
+                        write(response(&cmd, Err(error.into())))?;
+                    } else if error != "Request aborted" {
+                        eprintln!("{error}");
+                    }
+                } else if let Some(cmd) = s.pending_prompt.take() {
+                    // A transformed prompt can finish without inference.
+                    write(response(&cmd, Ok(Some(object! {disposition:"started"}))))?;
+                }
+                s.flush_pending_bash();
+                if started {
+                    write(object! {"type":"agent_settled"})?;
                 }
             }
             Input::WaitForIdle(seq, id) => {

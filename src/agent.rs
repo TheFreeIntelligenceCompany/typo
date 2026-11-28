@@ -749,6 +749,40 @@ fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
 const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str =
     "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
 
+/// A branch summary running on its own thread while the navigation worker
+/// keeps the agent available for accepted prompts.
+#[cfg(any(unix, windows))]
+pub(crate) struct BranchSummaryTask {
+    receiver: std::sync::mpsc::Receiver<Result<Value, String>>,
+}
+#[cfg(any(unix, windows))]
+impl BranchSummaryTask {
+    fn poll(&self) -> Option<Result<Value, String>> {
+        match self.receiver.try_recv() {
+            Ok(value) => Some(value),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Branch summarization stopped unexpectedly".into()))
+            }
+        }
+    }
+    fn wait(&self, timeout: std::time::Duration) -> Option<Result<Value, String>> {
+        match self.receiver.recv_timeout(timeout) {
+            Ok(value) => Some(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Some(Err("Branch summarization stopped unexpectedly".into()))
+            }
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn take_preflight_input(sink: &Events) -> Option<crate::rpc::PreflightInput> {
+    let turns = sink.preflight_turns.as_ref()?;
+    turns.lock().unwrap().as_mut()?.pop_front()
+}
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1541,10 +1575,18 @@ impl Agent {
             (target["id"].as_str(), String::new())
         };
         let from_hook = hook_summary.is_some();
+        // RPC navigation accepts ordinary prompts while the summary request is
+        // held. Those turns run on this agent and extend the branch the summary
+        // is attached to, so the task is started before the wait loop begins.
+        let concurrent = sink.concurrent_navigation;
         let value = match hook_summary {
             Some(value) => value,
             None if summarize && !abandoned.is_empty() => {
-                let generated = self.extension_branch_summary(&abandoned, &preparation, sink);
+                let generated = if concurrent {
+                    self.run_concurrent_branch_summary(&abandoned, &preparation, sink)
+                } else {
+                    self.extension_branch_summary(&abandoned, &preparation, sink)
+                };
                 if sink.cancel.aborted() {
                     return Ok(object! {"cancelled":true,"aborted":true});
                 }
@@ -1552,7 +1594,14 @@ impl Agent {
             }
             None => Value::Null,
         };
-        let summary = crate::compaction::branch_summary_entry(&value, &old_leaf, from_hook);
+        // Pi attaches the summary to the session's leaf when it is written, so
+        // prompts that finished during the summary are the abandoned branch's tip.
+        let from = self
+            .session
+            .as_ref()
+            .map(|session| session.leaf_id().clone())
+            .unwrap_or_else(|| old_leaf.clone());
+        let summary = crate::compaction::branch_summary_entry(&value, &from, from_hook);
         let session = self.session.as_mut().ok_or("Missing session")?;
         let summarized = summary.is_some();
         session.navigate(leaf, summary)?;
@@ -1579,6 +1628,110 @@ impl Agent {
             result["editorText"] = draft.into();
         }
         Ok(result)
+    }
+    /// Wait for a branch summary while running any prompts the RPC server
+    /// accepted during navigation.
+    #[cfg(any(unix, windows))]
+    fn run_concurrent_branch_summary(
+        &mut self,
+        abandoned: &[Value],
+        preparation: &Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let task = self.start_extension_branch_summary(abandoned, preparation, sink)?;
+        loop {
+            if let Some(result) = task.poll() {
+                return result.map_err(Into::into);
+            }
+            if let Some(input) = take_preflight_input(sink) {
+                self.run_navigation_prompt(input, sink)?;
+                continue;
+            }
+            if let Some(result) = task.wait(std::time::Duration::from_millis(5)) {
+                return result.map_err(Into::into);
+            }
+        }
+    }
+    #[cfg(any(unix, windows))]
+    fn start_extension_branch_summary(
+        &self,
+        abandoned: &[Value],
+        preparation: &Value,
+        sink: &Events,
+    ) -> Result<BranchSummaryTask, Error> {
+        let resources = crate::resources::Resources::load(
+            &self.settings.shell.cwd,
+            Some(self.prompt_resources.trusted),
+        )?;
+        let reserve = resources.setting("branchSummary")["reserveTokens"]
+            .as_u64()
+            .unwrap_or(16384);
+        let entries = abandoned.to_vec();
+        let instructions = preparation["customInstructions"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let replace = preparation["replaceInstructions"] == true;
+        let cancel = sink.cancel.clone();
+        let connection = self.selected()?.clone();
+        let router = self.branch_summary_router(sink, cancel.clone())?;
+        let policy = self.settings.retry.clone();
+        let channel = sink.channel.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut events = Events::new(true);
+            events.channel = channel;
+            events.cancel = cancel.clone();
+            let mut notify = |event| {
+                let _ = events.emit(event);
+            };
+            let entries: Vec<&Value> = entries.iter().collect();
+            let result = crate::compaction::branch_summary(
+                &entries,
+                &connection,
+                &instructions,
+                replace,
+                reserve,
+                &cancel,
+                router,
+                crate::compaction::SummaryRetry {
+                    policy: &policy,
+                    source: object! {source:"branchSummary"},
+                    notify: &mut notify,
+                },
+            )
+            .map_err(|error| error.to_string());
+            let _ = sender.send(result);
+        });
+        Ok(BranchSummaryTask { receiver })
+    }
+    /// Run one RPC prompt that arrived while navigation held the summary open.
+    /// The server acknowledges it when inference starts; this reports the turn's
+    /// settlement without releasing the navigation's agent.
+    #[cfg(any(unix, windows))]
+    fn run_navigation_prompt(
+        &mut self,
+        input: crate::rpc::PreflightInput,
+        sink: &Events,
+    ) -> Result<(), Error> {
+        let mut prompt_sink = Events::new(true);
+        prompt_sink.channel = sink.channel.clone();
+        prompt_sink.cancel = sink.cancel.clone();
+        prompt_sink.queue = sink.queue.clone();
+        prompt_sink.preflight_turns = sink.preflight_turns.clone();
+        let result = self
+            .run_started_input(input.input, &mut prompt_sink)
+            .and_then(|_| self.run_triggered_messages(&mut prompt_sink));
+        let error = result
+            .err()
+            .filter(|error| !error.is::<AssistantFailure>())
+            .map(|error| error.to_string());
+        if let Some(channel) = &sink.channel {
+            channel
+                .send(crate::rpc::Input::NavigationPromptFinished(error))
+                .map_err(|_| "RPC output closed")?;
+        }
+        Ok(())
     }
     /// The default summarizer for `ctx.navigateTree` with `summarize: true`.
     #[cfg(any(unix, windows))]

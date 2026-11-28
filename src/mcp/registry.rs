@@ -15,6 +15,39 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) type CatalogPublisher = std::sync::Arc<dyn Fn(&str, u64, Value) + Send + Sync>;
+
+/// Connection generations order live catalog patches against the full catalog.
+/// Both the counter and the last installed generation of each server are
+/// process-wide: a registry is rebuilt for every prompt while the host keeps the
+/// catalog it was last sent, so a fresh registry still has to out-rank the
+/// connections whose patches may still be in flight.
+///
+/// A generation is recorded only once its catalog is installed, never when the
+/// connection is spawned: several registries may spawn the same server, and a
+/// registry that advertises a generation it has not installed would make the
+/// host reject the patch of the connection that actually completes.
+fn catalog_generations() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, u64>> {
+    static GENERATIONS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::BTreeMap<String, u64>>,
+    > = std::sync::OnceLock::new();
+    GENERATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
+fn new_catalog_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// Record that `server`'s catalog now comes from `generation`. A withdrawn
+/// server keeps the high-water mark, so a late patch cannot resurrect it.
+fn record_catalog_generation(server: &str, generation: u64) {
+    if let Ok(mut generations) = catalog_generations().lock() {
+        let entry = generations.entry(server.to_owned()).or_insert(generation);
+        *entry = (*entry).max(generation);
+    }
+}
+
 struct Tool {
     validator: std::sync::OnceLock<Result<super::arguments::Schema, String>>,
     info: Option<Value>,
@@ -90,6 +123,7 @@ struct PendingConnection {
 
 struct CompletedConnection {
     id: u64,
+    generation: u64,
     config_order: usize,
     server: list::Server,
     oauth: Option<super::oauth_store::Store>,
@@ -103,7 +137,7 @@ enum PendingWait<'a> {
     Script(&'a str),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Selection {
     explicit: Vec<String>,
     excluded: Vec<String>,
@@ -152,6 +186,7 @@ fn script_needs_server(source: &str, server: &str) -> bool {
 #[derive(Default)]
 pub struct Registry {
     tool_info: Option<Value>,
+    catalog_publisher: std::sync::Arc<std::sync::Mutex<Option<CatalogPublisher>>>,
     catalog_changed: bool,
     extension_servers: Option<ExtensionServers>,
     searchable: Vec<String>,
@@ -184,6 +219,110 @@ pub struct Registry {
     /// MCP tool names in the order the servers declared them. `tools` is a map,
     /// but Pi keeps the catalog order for script discovery and `describeNamespace`.
     order: Vec<String>,
+}
+
+fn server_entries(
+    server: &list::Server,
+    instructions: &str,
+    tools: Vec<Value>,
+    selection: &Selection,
+    catalog: bool,
+) -> Result<Vec<(String, Tool)>, Error> {
+    let cfg = &server.config;
+    let mut counts = HashMap::new();
+    for tool in &tools {
+        let original = tool["name"].as_str().ok_or("Missing MCP tool name")?;
+        *counts
+            .entry(sanitized(&server.name, original))
+            .or_insert(0usize) += 1;
+    }
+    let mut entries = Vec::new();
+    for tool in tools {
+        let original = tool["name"].as_str().ok_or("Missing MCP tool name")?;
+        let exposure = list::exposure(cfg, original);
+        let mut name = sanitized(&server.name, original);
+        if name.len() > 64 || counts[&name] > 1 {
+            name = suffixed(&name, &server.name, original);
+        }
+        if selection.excluded.contains(&name) {
+            continue;
+        }
+        let catalog_only = exposure == "hidden"
+            || exposure == "direct"
+                && selection.allowlist
+                && !selection.explicit.contains(&name);
+        if catalog_only && !catalog {
+            continue;
+        }
+        let mut schema = tool["inputSchema"].clone();
+        if schema.is_null() {
+            schema = Value::new_object();
+        }
+        if !schema.is_object() {
+            return Err(format!("Invalid input schema for {original}").into());
+        }
+        if !schema.has_key("type") {
+            schema["type"] = "object".into();
+        }
+        if !schema.has_key("properties") {
+            schema["properties"] = Value::new_object();
+        }
+        let desc = tool["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(tool["title"].as_str())
+            .or(tool["annotations"]["title"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("MCP tool {original} from server {}", server.name));
+        let definition = object! {"type":"function",function:{name:name.as_str(),description:desc,parameters:schema.clone()}};
+        let document = search::Document::new(
+            &definition["function"],
+            &format!("mcp__{}", server.name.replace('-', "_")),
+            cfg["description"].as_str().unwrap_or(""),
+            instructions,
+        );
+        let mut output = object! {"type":"object",properties:{content:{"type":"array",items:{"type":"object"}},isError:{"type":"boolean"},_meta:{"type":"object"}},required:["content"]};
+        if tool["outputSchema"].is_object() {
+            output["properties"]["structuredContent"] = tool["outputSchema"].clone();
+        }
+        entries.push((
+            name.clone(),
+            Tool {
+                output_schema: output,
+                validator: Default::default(),
+                catalog_only,
+                info: catalog
+                    .then(|| mcp_tool_info(&definition, server, &tool, exposure, instructions)),
+                target: Target::Server {
+                    server: server.name.clone(),
+                    original: original.into(),
+                },
+                direct: exposure == "direct",
+                active: exposure == "direct" || selection.explicit.contains(&name),
+                document,
+                definition,
+            },
+        ));
+    }
+    Ok(entries)
+}
+
+impl Registry {
+    fn entries(
+        &self,
+        server: &list::Server,
+        instructions: &str,
+        tools: Vec<Value>,
+    ) -> Result<Vec<(String, Tool)>, Error> {
+        server_entries(
+            server,
+            instructions,
+            tools,
+            &self.selection,
+            self.tool_info.is_some(),
+        )
+    }
 }
 
 impl Drop for Registry {
@@ -788,6 +927,14 @@ impl Registry {
         Some(lines.join("\n"))
     }
 
+    /// Publish catalog entries for a server whose handshake finished while the
+    /// agent was blocked in an extension hook. Workers only publish after the
+    /// initial full catalog has been installed, so this patch can only add to a
+    /// catalog the host already knows about.
+    pub(crate) fn set_catalog_publisher(&mut self, publisher: Option<CatalogPublisher>) {
+        *self.catalog_publisher.lock().unwrap() = publisher;
+    }
+
     pub fn load(
         args: &Args,
         resources: &Resources,
@@ -962,7 +1109,9 @@ impl Registry {
             (config_order, server, oauth, before, connected)
         });
         for (config_order, server, oauth, before, connected) in connections {
+            let generation = new_catalog_generation();
             self.complete_connection(
+                generation,
                 config_order,
                 server,
                 oauth,
@@ -1001,6 +1150,11 @@ impl Registry {
         let cwd = self.cwd.clone();
         let pending_server = server.clone();
         let worker_server = server;
+        let publisher = std::sync::Arc::clone(&self.catalog_publisher);
+        let selection = self.selection.clone();
+        let catalog = self.tool_info.is_some();
+        let generation = new_catalog_generation();
+        let publish_name = worker_server.name.clone();
         let spawned = thread::Builder::new()
             .name(format!("mcp-connect-{}", pending_server.name))
             .spawn(move || {
@@ -1016,14 +1170,69 @@ impl Registry {
                     )
                     .map_err(|error| (error.is::<super::http::AuthRequired>(), error.to_string()))
                 };
+                // Build the same entries `complete_connection` will build, but
+                // hold them until after the completion is queued. If a refresh
+                // drains that completion first, the later patch is idempotent;
+                // if a hook is waiting, the patch is what makes the tool visible.
+                let info = if catalog {
+                    result
+                        .as_ref()
+                        .ok()
+                        .map(|(client, caps, tools)| {
+                            let mut info = Value::new_object();
+                            if let Ok(entries) = server_entries(
+                                &worker_server,
+                                &client.instructions,
+                                tools.clone(),
+                                &selection,
+                                true,
+                            ) {
+                                for (name, mut tool) in entries {
+                                    if let Some(value) = tool.info.take() {
+                                        info[&name] = value;
+                                    }
+                                }
+                            }
+                            // Resource helpers are registered by the completed
+                            // connection, even when this server contributes no
+                            // server tool entries. Publish the same catalog
+                            // shapes `register_resources` will install.
+                            if caps.has_key("resources")
+                                && worker_server.config["exposure"] != "hidden"
+                            {
+                                let direct = worker_server.config["exposure"] == "direct";
+                                for kind in ResourceTool::ALL {
+                                    let name = kind.name();
+                                    if selection.excluded.iter().any(|n| n == name)
+                                        || selection.allowlist
+                                            && !selection.explicit.iter().any(|n| n == name)
+                                    {
+                                        continue;
+                                    }
+                                    info[name] = Self::resource_info(kind, direct);
+                                }
+                            }
+                            info
+                        })
+                        .filter(|info| !info.is_empty())
+                } else {
+                    None
+                };
                 let _ = sender.send(CompletedConnection {
                     id,
+                    generation,
                     config_order,
                     server: worker_server,
                     oauth,
                     before,
                     result,
                 });
+                let publish = publisher.lock().unwrap().clone();
+                if let Some(info) = info
+                    && let Some(publish) = publish
+                {
+                    publish(&publish_name, generation, info);
+                }
             });
         match spawned {
             Ok(handle) => {
@@ -1050,6 +1259,7 @@ impl Registry {
 
     fn complete_connection(
         &mut self,
+        generation: u64,
         config_order: usize,
         server: list::Server,
         oauth: Option<super::oauth_store::Store>,
@@ -1075,6 +1285,7 @@ impl Registry {
         self.update_server_listing(&server, instructions);
         match connected {
             Ok((client, resources)) => {
+                record_catalog_generation(&server.name, generation);
                 self.insert_connection(Connection {
                     config_order,
                     client,
@@ -1128,6 +1339,7 @@ impl Registry {
         let mut working = next.take().unwrap_or_else(|| definitions.clone());
         let mut errors = Vec::new();
         self.complete_connection(
+            completed.generation,
             completed.config_order,
             completed.server,
             completed.oauth,
@@ -1221,6 +1433,16 @@ impl Registry {
     /// `tool_search` and the resource tools reach every server.
     pub fn wait_for_all(&mut self, definitions: &Value, cancel: &Cancellation) -> Option<Value> {
         self.waited_definitions(definitions, PendingWait::All, None, cancel)
+    }
+
+    /// Apply every handshake that already completed. A nested tool call may be
+    /// the first point after an early catalog patch where the registry itself
+    /// is asked about the new tool, so it cannot wait for a prompt refresh.
+    pub(crate) fn drain_ready(&mut self, definitions: &Value) -> Option<Value> {
+        let mut next = None;
+        self.drain_completed(definitions, &mut next);
+        self.catalog_changed |= self.tool_info.is_some() && next.is_some();
+        next.filter(|next| next != definitions)
     }
 
     fn update_server_listing(&mut self, server: &list::Server, instructions: Option<&str>) {
@@ -1359,6 +1581,11 @@ impl Registry {
     }
 
     fn withdraw_servers(&mut self, removed: &HashSet<String>, definitions: &mut Value) {
+        // Out-rank every connection of a withdrawn server, including the ones
+        // still handshaking, so their catalog patch cannot bring it back.
+        for server in removed {
+            record_catalog_generation(server, new_catalog_generation());
+        }
         for entry in self.pending.extract_if(.., |entry| removed.contains(&entry.server.name)) {
             entry.cancel.abort();
             let _ = entry.worker.join();
@@ -1396,6 +1623,17 @@ impl Registry {
         }
         self.section_changed = true;
         self.catalog_changed = true;
+    }
+
+    fn resource_info(kind: ResourceTool, direct: bool) -> Value {
+        let definition = kind.definition();
+        let mut info = crate::extensions::Extensions::builtin_info(
+            &definition["function"],
+            "mcp",
+            if direct { "direct" } else { "deferred" },
+        );
+        info["annotations"] = object! {readOnlyHint:true};
+        info
     }
 
     fn register_resources(&mut self, definitions: &mut Value) {
@@ -1448,15 +1686,10 @@ impl Registry {
                     output_schema: kind.output_schema(),
                     validator: Default::default(),
                     catalog_only: false,
-                    info: self.tool_info.as_ref().map(|_| {
-                        let mut info = crate::extensions::Extensions::builtin_info(
-                            &definition["function"],
-                            "mcp",
-                            if direct { "direct" } else { "deferred" },
-                        );
-                        info["annotations"] = object! {readOnlyHint:true};
-                        info
-                    }),
+                    info: self
+                        .tool_info
+                        .as_ref()
+                        .map(|_| Self::resource_info(kind, direct)),
                     target: Target::Resource(kind),
                     direct,
                     definition,
@@ -1468,93 +1701,8 @@ impl Registry {
         self.insert(entries, definitions);
     }
 
-    fn entries(
-        &self,
-        server: &list::Server,
-        instructions: &str,
-        tools: Vec<Value>,
-    ) -> Result<Vec<(String, Tool)>, Error> {
-        let cfg = &server.config;
-        let mut counts = HashMap::new();
-        for tool in &tools {
-            let original = tool["name"].as_str().ok_or("Missing MCP tool name")?;
-            *counts
-                .entry(sanitized(&server.name, original))
-                .or_insert(0usize) += 1;
-        }
-        let mut entries = Vec::new();
-        for tool in tools {
-            let original = tool["name"].as_str().ok_or("Missing MCP tool name")?;
-            let exposure = list::exposure(cfg, original);
-            let mut name = sanitized(&server.name, original);
-            if name.len() > 64 || counts[&name] > 1 {
-                name = suffixed(&name, &server.name, original);
-            }
-            if self.selection.excluded.contains(&name) {
-                continue;
-            }
-            let catalog_only = exposure == "hidden"
-                || exposure == "direct"
-                    && self.selection.allowlist
-                    && !self.selection.explicit.contains(&name);
-            if catalog_only && self.tool_info.is_none() {
-                continue;
-            }
-            let mut schema = tool["inputSchema"].clone();
-            if schema.is_null() {
-                schema = Value::new_object();
-            }
-            if !schema.is_object() {
-                return Err(format!("Invalid input schema for {original}").into());
-            }
-            if !schema.has_key("type") {
-                schema["type"] = "object".into();
-            }
-            if !schema.has_key("properties") {
-                schema["properties"] = Value::new_object();
-            }
-            let desc = tool["description"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .or(tool["title"].as_str())
-                .or(tool["annotations"]["title"].as_str())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("MCP tool {original} from server {}", server.name));
-            let definition = object! {"type":"function",function:{name:name.as_str(),description:desc,parameters:schema.clone()}};
-            let document = search::Document::new(
-                &definition["function"],
-                &format!("mcp__{}", server.name.replace('-', "_")),
-                cfg["description"].as_str().unwrap_or(""),
-                instructions,
-            );
-            let mut output = object! {"type":"object",properties:{content:{"type":"array",items:{"type":"object"}},isError:{"type":"boolean"},_meta:{"type":"object"}},required:["content"]};
-            if tool["outputSchema"].is_object() {
-                output["properties"]["structuredContent"] = tool["outputSchema"].clone();
-            }
-            entries.push((
-                name.clone(),
-                Tool {
-                    output_schema: output,
-                    validator: Default::default(),
-                    catalog_only,
-                    info: self
-                        .tool_info
-                        .as_ref()
-                        .map(|_| mcp_tool_info(&definition, server, &tool, exposure, instructions)),
-                    target: Target::Server {
-                        server: server.name.clone(),
-                        original: original.into(),
-                    },
-                    direct: exposure == "direct",
-                    active: exposure == "direct" || self.selection.explicit.contains(&name),
-                    document,
-                    definition,
-                },
-            ));
-        }
-        Ok(entries)
-    }
+    // entry construction lives in `server_entries` so a connection worker can
+    // publish the same catalog shape before the agent drains its completion.
 
     fn insert(&mut self, entries: Vec<(String, Tool)>, definitions: &mut Value) {
         self.order.retain(|name| self.tools.contains_key(name));
@@ -1803,6 +1951,15 @@ impl Registry {
     pub fn tool_info(&self) -> Value {
         self.tool_info.clone().unwrap_or_else(Value::new_object)
     }
+    pub(crate) fn catalog_generations(&self) -> Value {
+        let mut generations = Value::new_object();
+        if let Ok(known) = catalog_generations().lock() {
+            for (name, generation) in known.iter() {
+                generations[name.as_str()] = (*generation).into();
+            }
+        }
+        generations
+    }
     pub fn can_search(&self, name: &str) -> bool {
         self.search_enabled && name == search::NAME
     }
@@ -1928,6 +2085,17 @@ impl Registry {
     }
     pub fn contains(&self, name: &str) -> bool {
         self.tools.get(name).is_some_and(|tool| tool.active)
+    }
+
+    /// Whether a nested call may resolve to this MCP tool. A deferred or
+    /// codemode tool is callable through `ctx.executeTool()` without being
+    /// declared to the model; hidden tools stay unreachable.
+    pub(crate) fn nested_callable(&self, name: &str) -> bool {
+        self.tools.get(name).is_some_and(|tool| {
+            tool.active
+                || (!tool.direct && !tool.catalog_only)
+                || (self.scripts_only && tool.direct)
+        })
     }
 
     pub fn is_server_tool(&self, name: &str) -> bool {

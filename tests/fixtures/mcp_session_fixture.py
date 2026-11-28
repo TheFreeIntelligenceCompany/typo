@@ -26,6 +26,8 @@ TOOLS = [
      "annotations": {"title": "Fail", "destructiveHint": True, "readOnlyHint": False, "idempotentHint": "yes"}},
     {"name": "shot", "description": "Returns an image.", "inputSchema": {"type": "object", "properties": {}}},
 ]
+ONLY = os.environ.get("FIXTURE_ONLY")
+
 if DASH:
     extra_tools = [
         {"name": "read-file", "description": "dashed", "inputSchema": {"type": "object", "properties": {}}},
@@ -34,6 +36,12 @@ if DASH:
     if os.environ.get("FIXTURE_REVERSE") == "1":
         extra_tools.reverse()
     TOOLS = extra_tools + TOOLS
+
+
+if ONLY:
+    FEED = {"name": "feed", "description": "A feed only the replacement offers.",
+            "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}}
+    TOOLS = [tool for tool in TOOLS + [FEED] if tool["name"] in ONLY.split(",")]
 
 
 def send(message):
@@ -116,6 +124,9 @@ for line in sys.stdin:
             hits = [query + " guide", query + " faq"]
             send({"id": request["id"], "result": {"content": [{"type": "text", "text": "\n".join(hits)}],
                                                    "structuredContent": {"hits": hits}}})
+        elif name == "feed":
+            send({"id": request["id"], "result": {"content": [
+                {"type": "text", "text": "feed:" + str(arguments.get("topic"))}]}})
         elif name == "shot":
             send({"id": request["id"], "result": {"content": [
                 {"type": "image", "data": TINY_PNG, "mimeType": "image/png"}]}})

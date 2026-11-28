@@ -23,6 +23,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -1318,9 +1319,12 @@ def main():
     hosts = parser.add_mutually_exclusive_group()
     hosts.add_argument("--official-only", action="store_true")
     hosts.add_argument("--rust-only", action="store_true")
+    parser.add_argument("--jobs", type=int, default=3, help="concurrent isolated case pairs")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
 
     tracked_report = HERE.parent / "upstream-suites/S8d8833bcc0.json"
     if args.report_json and args.report_json.resolve() == tracked_report.resolve():
@@ -1348,8 +1352,7 @@ def main():
         return 2
 
     started = time.time()
-    results = []
-    for case in selected:
+    def compare(case):
         official = None if args.rust_only else run_case(args.pi, case, args.timeout, args.keep)
         rust = None if args.official_only else run_case(args.rust, case, args.timeout, args.keep)
         status = "verified"
@@ -1387,15 +1390,22 @@ def main():
             reason = f"{reason} -- {case['gap']}"
         if status == "verified" and (args.rust_only or args.official_only):
             status = "passed-rust-only" if args.rust_only else "passed-official-only"
-        results.append({
+        return {
             "line": case["line"],
             "title": case["title"],
             "status": status,
             "evidence": "tests/reference/model-registry-public-suite.py::run_case",
             **({"reason": reason} if reason else {}),
             **({"details": details} if details else {}),
-        })
-        print(f"{status.upper():18} {case['line']:>4} {case['title']}" + (f" -- {reason}" if reason else ""))
+        }
+
+    results = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for row in pool.map(compare, selected):
+            results.append(row)
+            reason = row.get("reason")
+            print(f"{row['status'].upper():18} {row['line']:>4} {row['title']}" +
+                  (f" -- {reason}" if reason else ""), flush=True)
 
     seconds = round(time.time() - started, 3)
     summary = {}

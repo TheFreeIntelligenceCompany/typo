@@ -599,6 +599,11 @@ impl Session {
             self.sync_run_entries(journal.start, &journal.writer.lock().unwrap());
         }
     }
+    /// Shared append position and file writer for threads that finish work while
+    /// the owning agent is busy with another turn.
+    pub(crate) fn run_journal(&self) -> Option<RunJournal> {
+        self.journal.clone()
+    }
     fn with_writer(
         &mut self,
         append: impl FnOnce(&mut Session) -> Result<(), Error>,

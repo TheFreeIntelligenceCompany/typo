@@ -55,6 +55,9 @@ pub enum Input {
     LaunchAfterSettled(PreflightInput),
     Finished(Box<Agent>, Option<String>),
     NavigationPromptFinished(Option<String>),
+    /// A branch summary committed its navigation while the prompt turn it
+    /// accepted is still in flight. The agent stays with that worker.
+    NavigationCommitted(Value),
     Compacted(
         Box<Agent>,
         Value,
@@ -375,6 +378,10 @@ struct Server {
     /// A tree navigation owns the session. It reports `isCompacting` like a
     /// compaction, but Pi cancels it when the session is switched.
     navigating: bool,
+    /// Resolves the extension action waiting on `ctx.navigateTree` if the
+    /// summary commits before the worker's prompt turn ends.
+    navigation_reply: Option<mpsc::Sender<Result<Value, String>>>,
+    navigation_replied: bool,
 }
 impl Server {
     fn is_settling(&self) -> bool {
@@ -1452,6 +1459,8 @@ impl Server {
         }
         self.state["isCompacting"] = true.into();
         self.navigating = true;
+        self.navigation_reply = Some(reply.clone());
+        self.navigation_replied = false;
         self.cancel = Default::default();
         let mut sink = Events::new(true);
         sink.channel = Some(self.sender.clone());
@@ -2154,6 +2163,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         before_fork_hook: false,
         pending_switches: VecDeque::new(),
         navigating: false,
+        navigation_reply: None,
+        navigation_replied: false,
     };
     s.bind(Box::new(agent))?;
     s.relative_session_file = s.args.relative_session_dir.is_some()
@@ -2406,6 +2417,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.agent = Some(agent);
                 s.state["isCompacting"] = false.into();
                 s.navigating = false;
+                s.navigation_reply = None;
+                let replied = std::mem::take(&mut s.navigation_replied);
                 let result = (|| -> Result<Value, Error> {
                     let agent = s.agent.as_mut().unwrap();
                     if std::mem::take(&mut s.idle_history_recorded) {
@@ -2419,12 +2432,30 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     result["__piSessionContext"] = s.command_context();
                     Ok(result)
                 })();
-                let _ = reply.send(result.map_err(|error| error.to_string()));
+                if !replied {
+                    let _ = reply.send(result.map_err(|error| error.to_string()));
+                }
                 s.flush_pending_bash();
                 if let Some(pending) = s.pending_compact.take()
                     && !eof
                 {
                     s.start_compaction(pending)?;
+                }
+            }
+            Input::NavigationCommitted(result) => {
+                // The summary is durable now even though the prompt the
+                // navigation accepted still owns the agent. Publish the new
+                // branch and settle the extension action like Pi does when its
+                // summary promise resolves, leaving `isStreaming` to the turn.
+                s.sync_entries();
+                s.reproject_messages()?;
+                s.state["isCompacting"] = false.into();
+                s.navigating = false;
+                if let Some(reply) = s.navigation_reply.take() {
+                    s.navigation_replied = true;
+                    let mut result = result;
+                    result["__piSessionContext"] = s.command_context();
+                    let _ = reply.send(Ok(result));
                 }
             }
             Input::Compacted(mut agent, cmd, result, operation_id) => {

@@ -749,15 +749,36 @@ fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
 const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str =
     "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
 
+/// Where a navigation will land and what the extension receives once it does.
+#[cfg(any(unix, windows))]
+#[derive(Clone)]
+struct NavigationPlan {
+    target_id: String,
+    leaf: Option<String>,
+    draft: String,
+    label: Option<String>,
+    from_hook: bool,
+}
+
+/// A navigation already committed to the session journal while the agent was
+/// still busy with a prompt that navigation accepted.
+#[cfg(any(unix, windows))]
+pub(crate) struct NavigationCommit {
+    result: Value,
+    summary_entry: Option<Value>,
+    from_hook: bool,
+    new_leaf: Value,
+}
+
 /// A branch summary running on its own thread while the navigation worker
 /// keeps the agent available for accepted prompts.
 #[cfg(any(unix, windows))]
 pub(crate) struct BranchSummaryTask {
-    receiver: std::sync::mpsc::Receiver<Result<Value, String>>,
+    receiver: std::sync::mpsc::Receiver<Result<(Value, Option<NavigationCommit>), String>>,
 }
 #[cfg(any(unix, windows))]
 impl BranchSummaryTask {
-    fn poll(&self) -> Option<Result<Value, String>> {
+    fn poll(&self) -> Option<Result<(Value, Option<NavigationCommit>), String>> {
         match self.receiver.try_recv() {
             Ok(value) => Some(value),
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
@@ -766,7 +787,10 @@ impl BranchSummaryTask {
             }
         }
     }
-    fn wait(&self, timeout: std::time::Duration) -> Option<Result<Value, String>> {
+    fn wait(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Option<Result<(Value, Option<NavigationCommit>), String>> {
         match self.receiver.recv_timeout(timeout) {
             Ok(value) => Some(value),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
@@ -775,6 +799,43 @@ impl BranchSummaryTask {
             }
         }
     }
+}
+
+/// Apply a finished branch summary to the session while another thread runs a
+/// prompt the navigation accepted. The journal owns the append position, so the
+/// prompt's later messages attach to whatever this leaves as the leaf.
+#[cfg(any(unix, windows))]
+fn commit_navigation(
+    journal: &session::RunJournal,
+    plan: &NavigationPlan,
+    value: &Value,
+) -> Result<NavigationCommit, Error> {
+    let mut writer = journal.writer.lock().unwrap();
+    let from = writer.leaf_id().clone();
+    let summary = crate::compaction::branch_summary_entry(value, &from, plan.from_hook);
+    let summarized = summary.is_some();
+    writer.navigate(plan.leaf.as_deref(), summary)?;
+    let summary_entry = summarized.then(|| writer.transcript.last().cloned()).flatten();
+    if let Some(label) = plan.label.as_deref().filter(|label| !label.is_empty()) {
+        let target = if summarized {
+            writer.leaf_id().clone()
+        } else {
+            plan.target_id.clone().into()
+        };
+        writer.append_entry(object! {"type":"label",targetId:target,label:label})?;
+    }
+    let new_leaf = writer.leaf_id().clone();
+    drop(writer);
+    let mut result = object! {"cancelled":false};
+    if !plan.draft.trim().is_empty() {
+        result["editorText"] = plan.draft.clone().into();
+    }
+    Ok(NavigationCommit {
+        result,
+        summary_entry,
+        from_hook: plan.from_hook,
+        new_leaf,
+    })
 }
 
 #[cfg(any(unix, windows))]
@@ -1575,37 +1636,71 @@ impl Agent {
             (target["id"].as_str(), String::new())
         };
         let from_hook = hook_summary.is_some();
+        let plan = sink.concurrent_navigation.then(|| NavigationPlan {
+            target_id: target_id.to_owned(),
+            leaf: leaf.map(str::to_owned),
+            draft: draft.clone(),
+            label: preparation["label"]
+                .as_str()
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned),
+            from_hook,
+        });
         // RPC navigation accepts ordinary prompts while the summary request is
         // held. Those turns run on this agent and extend the branch the summary
         // is attached to, so the task is started before the wait loop begins.
         let concurrent = sink.concurrent_navigation;
+        let mut committed = None;
         let value = match hook_summary {
             Some(value) => value,
             None if summarize && !abandoned.is_empty() => {
-                let generated = if concurrent {
-                    self.run_concurrent_branch_summary(&abandoned, &preparation, sink)
+                let generated: Result<Value, Error> = if concurrent {
+                    match self.run_concurrent_branch_summary(
+                        &abandoned,
+                        &preparation,
+                        sink,
+                        plan.as_ref(),
+                    ) {
+                        Ok((value, commit)) => {
+                            committed = commit;
+                            Ok(value)
+                        }
+                        Err(error) => Err(error),
+                    }
                 } else {
                     self.extension_branch_summary(&abandoned, &preparation, sink)
                 };
-                if sink.cancel.aborted() {
+                if sink.cancel.aborted() && committed.is_none() {
                     return Ok(object! {"cancelled":true,"aborted":true});
                 }
                 generated?
             }
             None => Value::Null,
         };
+        let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
+        if let Some(commit) = &committed {
+            // The summary thread already applied the navigation as soon as the
+            // summary value existed. Only the prompt turn it accepted kept this
+            // worker busy, so finish the agent-side bookkeeping now.
+            let session = self.session.as_mut().ok_or("Missing session")?;
+            session.sync_run_journal();
+            if let Some(entry) = &commit.summary_entry {
+                event["summaryEntry"] = entry.clone();
+                event["fromExtension"] = commit.from_hook.into();
+            }
+            event["newLeafId"] = commit.new_leaf.clone();
+            self.restore_tree_loadout()?;
+            self.rebuild_session_history()?;
+            self.session_event(event, sink)?;
+            return Ok(commit.result.clone());
+        }
         // Pi attaches the summary to the session's leaf when it is written, so
         // prompts that finished during the summary are the abandoned branch's tip.
-        let from = self
-            .session
-            .as_ref()
-            .map(|session| session.leaf_id().clone())
-            .unwrap_or_else(|| old_leaf.clone());
-        let summary = crate::compaction::branch_summary_entry(&value, &from, from_hook);
         let session = self.session.as_mut().ok_or("Missing session")?;
+        let from = session.leaf_id().clone();
+        let summary = crate::compaction::branch_summary_entry(&value, &from, from_hook);
         let summarized = summary.is_some();
         session.navigate(leaf, summary)?;
-        let mut event = object! {"type":"session_tree",oldLeafId:old_leaf};
         if summarized {
             event["summaryEntry"] = session.transcript.last().unwrap().clone();
             event["fromExtension"] = from_hook.into();
@@ -1637,8 +1732,9 @@ impl Agent {
         abandoned: &[Value],
         preparation: &Value,
         sink: &Events,
-    ) -> Result<Value, Error> {
-        let task = self.start_extension_branch_summary(abandoned, preparation, sink)?;
+        plan: Option<&NavigationPlan>,
+    ) -> Result<(Value, Option<NavigationCommit>), Error> {
+        let task = self.start_extension_branch_summary(abandoned, preparation, sink, plan)?;
         loop {
             if let Some(result) = task.poll() {
                 return result.map_err(Into::into);
@@ -1658,6 +1754,7 @@ impl Agent {
         abandoned: &[Value],
         preparation: &Value,
         sink: &Events,
+        plan: Option<&NavigationPlan>,
     ) -> Result<BranchSummaryTask, Error> {
         let resources = crate::resources::Resources::load(
             &self.settings.shell.cwd,
@@ -1677,6 +1774,13 @@ impl Agent {
         let router = self.branch_summary_router(sink, cancel.clone())?;
         let policy = self.settings.retry.clone();
         let channel = sink.channel.clone();
+        let notify_channel = channel.clone();
+        let commit = plan.and_then(|plan| {
+            self.session
+                .as_ref()
+                .and_then(|session| session.run_journal())
+                .map(|journal| (journal, plan.clone()))
+        });
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut events = Events::new(true);
@@ -1700,7 +1804,22 @@ impl Agent {
                     notify: &mut notify,
                 },
             )
-            .map_err(|error| error.to_string());
+            .map_err(|error| error.to_string())
+            .and_then(|value| match &commit {
+                Some((journal, plan)) => commit_navigation(journal, plan, &value)
+                    .map(|commit| (value, Some(commit)))
+                    .map_err(|error| error.to_string()),
+                None => Ok((value, None)),
+            });
+            // Apply the navigation as soon as the summary exists instead of
+            // waiting for the prompt turn this worker may still be running.
+            if let Ok((_, Some(commit))) = &result
+                && let Some(channel) = &notify_channel
+            {
+                let _ = channel.send(crate::rpc::Input::NavigationCommitted(
+                    commit.result.clone(),
+                ));
+            }
             let _ = sender.send(result);
         });
         Ok(BranchSummaryTask { receiver })

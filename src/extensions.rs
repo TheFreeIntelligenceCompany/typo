@@ -9,7 +9,7 @@ use pi_port::Args;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Stdio},
     sync::{
@@ -300,6 +300,128 @@ pub(crate) struct HookResponse {
     pub body: String,
 }
 
+pub(crate) struct FetchStream {
+    pub status: u16,
+    pub reason: String,
+    pub headers: Value,
+    pub body: FetchBody,
+}
+
+/// Streams a custom `fetch` response body from the extension host. Reads wait
+/// briefly so an abort can cancel the host-side reader without buffering the
+/// response.
+pub(crate) struct FetchBody {
+    host: Arc<Host>,
+    hook_id: u64,
+    receiver: mpsc::Receiver<Value>,
+    cancel: Cancellation,
+    done: bool,
+    pending: Vec<u8>,
+}
+
+impl FetchBody {
+    fn stop(&mut self) {
+        if !self.done {
+            self.done = true;
+            let _ = self.host.send(&object! {
+                op:"model_operation_hook_cancel",
+                hookId:self.hook_id,
+            });
+        }
+        self.host.hook_streams.lock().unwrap().remove(&self.hook_id);
+    }
+}
+
+impl Read for FetchBody {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        if !self.pending.is_empty() {
+            let count = buffer.len().min(self.pending.len());
+            buffer[..count].copy_from_slice(&self.pending[..count]);
+            self.pending.drain(..count);
+            return Ok(count);
+        }
+        if self.done {
+            return Ok(0);
+        }
+        loop {
+            if self.cancel.aborted() {
+                self.stop();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "Request was aborted",
+                ));
+            }
+            match self.receiver.recv_timeout(Duration::from_millis(25)) {
+                Ok(frame) => match frame["op"].as_str() {
+                    Some("model_operation_hook_chunk") => {
+                        use base64::{Engine, engine::general_purpose::STANDARD};
+                        let data = frame["data"]
+                            .as_str()
+                            .and_then(|data| STANDARD.decode(data).ok())
+                            .ok_or_else(|| {
+                                std::io::Error::new(
+                                    std::io::ErrorKind::InvalidData,
+                                    "Custom fetch returned an invalid body chunk",
+                                )
+                            })?;
+                        if data.is_empty() {
+                            continue;
+                        }
+                        let count = buffer.len().min(data.len());
+                        buffer[..count].copy_from_slice(&data[..count]);
+                        self.pending.extend_from_slice(&data[count..]);
+                        return Ok(count);
+                    }
+                    Some("model_operation_hook_stream_end") => {
+                        self.done = true;
+                        self.host.hook_streams.lock().unwrap().remove(&self.hook_id);
+                        return Ok(0);
+                    }
+                    Some("model_operation_hook_stream_error") => {
+                        self.done = true;
+                        self.host.hook_streams.lock().unwrap().remove(&self.hook_id);
+                        if frame["timedOut"] == true && !self.cancel.aborted() {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "Request timed out.",
+                            ));
+                        }
+                        let message = frame["error"]["message"]
+                            .as_str()
+                            .filter(|message| !message.is_empty())
+                            .unwrap_or("Connection error.");
+                        let kind = if frame["error"]["name"] == "AbortError" {
+                            std::io::ErrorKind::Interrupted
+                        } else {
+                            std::io::ErrorKind::Other
+                        };
+                        return Err(std::io::Error::new(kind, message.to_owned()));
+                    }
+                    _ => continue,
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.done = true;
+                    self.host.hook_streams.lock().unwrap().remove(&self.hook_id);
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "Extension host exited",
+                    ));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FetchBody {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// Executes JavaScript `fetch`, `onPayload`, and `onResponse` callbacks for a
 /// model operation running on a worker thread. Hook requests use their own
 /// reply channel because `Host::request` is routed by the main request-ID loop.
@@ -310,6 +432,7 @@ pub(crate) struct ModelHooks {
     fetch: bool,
     payload: bool,
     response: bool,
+    stream_event: bool,
     signal: bool,
 }
 
@@ -321,12 +444,13 @@ impl ModelHooks {
             fetch: flags["fetch"] == true,
             payload: flags["onPayload"] == true,
             response: flags["onResponse"] == true,
+            stream_event: flags["onProviderStreamEvent"] == true,
             signal: flags["signal"] == true,
         }
     }
 
     pub(crate) fn has_any(&self) -> bool {
-        self.fetch || self.payload || self.response
+        self.fetch || self.payload || self.response || self.stream_event
     }
 
     pub(crate) fn has_payload(&self) -> bool {
@@ -335,6 +459,14 @@ impl ModelHooks {
 
     pub(crate) fn has_response(&self) -> bool {
         self.response
+    }
+
+    pub(crate) fn has_fetch(&self) -> bool {
+        self.fetch
+    }
+
+    pub(crate) fn has_stream_event(&self) -> bool {
+        self.stream_event
     }
 
     pub(crate) fn has_signal(&self) -> bool {
@@ -409,6 +541,85 @@ impl ModelHooks {
         }
     }
 
+    fn invoke_stream(
+        &self,
+        hook: &str,
+        args: Value,
+        cancel: &Cancellation,
+        timeout: Option<Duration>,
+    ) -> Result<(Value, u64, mpsc::Receiver<Value>), HookError> {
+        let hook_id = self.host.hook_sequence.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let (stream, chunks) = mpsc::channel();
+        self.host
+            .hook_replies
+            .lock()
+            .unwrap()
+            .insert(hook_id, sender);
+        self.host
+            .hook_streams
+            .lock()
+            .unwrap()
+            .insert(hook_id, stream);
+        let mut message = object! {
+            op:"model_operation_hook",
+            operationId:self.operation_id,
+            hookId:hook_id,
+            hook:hook,
+            stream:true,
+        };
+        for (key, value) in args.entries() {
+            message[key] = value.clone();
+        }
+        if let Some(timeout) = timeout {
+            message["timeoutMs"] = (timeout.as_millis() as u64).into();
+        }
+        if let Err(error) = self.host.send(&message) {
+            self.host.hook_replies.lock().unwrap().remove(&hook_id);
+            self.host.hook_streams.lock().unwrap().remove(&hook_id);
+            return Err(HookError::Host(error.to_string()));
+        }
+        loop {
+            if cancel.aborted() {
+                let _ = self.host.send(&object! {
+                    op:"model_operation_hook_cancel",
+                    operationId:self.operation_id,
+                    hookId:hook_id,
+                });
+                self.host.hook_replies.lock().unwrap().remove(&hook_id);
+                self.host.hook_streams.lock().unwrap().remove(&hook_id);
+                return Err(HookError::Aborted);
+            }
+            match receiver.recv_timeout(Duration::from_millis(25)) {
+                Ok(reply) => {
+                    if reply["timedOut"] == true && !cancel.aborted() {
+                        self.host.hook_streams.lock().unwrap().remove(&hook_id);
+                        return Err(HookError::Timeout);
+                    }
+                    let error = &reply["error"];
+                    if error.is_object() {
+                        self.host.hook_streams.lock().unwrap().remove(&hook_id);
+                        let name = error["name"].as_str().unwrap_or_default();
+                        let message = error["message"]
+                            .as_str()
+                            .unwrap_or("Model operation hook failed");
+                        if name == "AbortError" && cancel.aborted() {
+                            return Err(HookError::Aborted);
+                        }
+                        return Err(HookError::Callback(message.to_owned()));
+                    }
+                    return Ok((reply["result"].clone(), hook_id, chunks));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.host.hook_replies.lock().unwrap().remove(&hook_id);
+                    self.host.hook_streams.lock().unwrap().remove(&hook_id);
+                    return Err(HookError::Host("Extension host exited".into()));
+                }
+            }
+        }
+    }
+
     pub(crate) fn on_payload(
         &self,
         payload: &Value,
@@ -475,6 +686,59 @@ impl ModelHooks {
             body: body.to_owned(),
         })
     }
+
+    pub(crate) fn fetch_stream(
+        &self,
+        url: &str,
+        headers: Value,
+        body: &str,
+        cancel: &Cancellation,
+        timeout: Option<Duration>,
+    ) -> Result<FetchStream, HookError> {
+        let (reply, hook_id, chunks) = self.invoke_stream(
+            "fetch",
+            object! {
+                url:url,
+                init:{method:"POST",headers:headers,body:body},
+                signal:true,
+            },
+            cancel,
+            timeout,
+        )?;
+        let status = reply["status"]
+            .as_u64()
+            .and_then(|status| u16::try_from(status).ok())
+            .ok_or_else(|| HookError::Host("Custom fetch returned an invalid status".into()))?;
+        Ok(FetchStream {
+            status,
+            reason: reply["statusText"].as_str().unwrap_or_default().to_owned(),
+            headers: reply["headers"].clone(),
+            body: FetchBody {
+                host: Arc::clone(&self.host),
+                hook_id,
+                receiver: chunks,
+                cancel: cancel.clone(),
+                done: false,
+                pending: Vec::new(),
+            },
+        })
+    }
+
+    pub(crate) fn on_stream_event(
+        &self,
+        data: &Value,
+        model: &Value,
+        cancel: &Cancellation,
+    ) -> Result<(), HookError> {
+        self.invoke(
+            "onProviderStreamEvent",
+            object! {data:data.clone(),model:model.clone()},
+            cancel,
+            None,
+            false,
+        )?;
+        Ok(())
+    }
 }
 
 fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Result<(), Error> {
@@ -501,6 +765,7 @@ pub(crate) struct Host {
     registry_snapshot: Mutex<Option<RegistrySnapshot>>,
     hook_sequence: AtomicU64,
     hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>>,
+    hook_streams: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
 }
 impl Drop for Host {
     fn drop(&mut self) {
@@ -620,6 +885,9 @@ eval(source.toString('utf8'));"#,
         let hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let hook_reader = Arc::clone(&hook_replies);
+        let hook_streams: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let hook_stream_reader = Arc::clone(&hook_streams);
         let mcp_servers = Arc::new(Mutex::new(None));
         let active_tools = Arc::new(Mutex::new(None));
         let tool_updates = Arc::clone(&active_tools);
@@ -764,6 +1032,28 @@ eval(source.toString('utf8'));"#,
                     }
                     continue;
                 }
+                if matches!(
+                    frame["op"].as_str(),
+                    Some(
+                        "model_operation_hook_chunk"
+                            | "model_operation_hook_stream_end"
+                            | "model_operation_hook_stream_error"
+                    )
+                ) {
+                    let hook_id = frame["hookId"].as_u64();
+                    let target = hook_id.and_then(|id| {
+                        let streams = hook_stream_reader.lock().unwrap();
+                        streams.get(&id).cloned()
+                    });
+                    if let Some(stream) = target {
+                        let terminal = frame["op"] != "model_operation_hook_chunk";
+                        let _ = stream.send(frame);
+                        if terminal && let Some(id) = hook_id {
+                            hook_stream_reader.lock().unwrap().remove(&id);
+                        }
+                    }
+                    continue;
+                }
                 let Some(id) = frame["requestId"].as_u64() else {
                     break;
                 };
@@ -827,6 +1117,7 @@ eval(source.toString('utf8'));"#,
             registry_snapshot: Mutex::new(None),
             hook_sequence: AtomicU64::new(1),
             hook_replies,
+            hook_streams,
         })
     }
     pub fn stream_provider(

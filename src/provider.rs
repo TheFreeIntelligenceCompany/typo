@@ -5,8 +5,9 @@ use json::{JsonValue as Value, object};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::{
-    io::{Read, Write},
+    io::{BufRead, Write},
     process::Stdio,
+    time::Duration,
 };
 
 pub(crate) fn truncate_error_body(body: &str) -> std::borrow::Cow<'_, str> {
@@ -63,6 +64,21 @@ fn sdk_http_message(status: u16, body: &str, payload: Option<&Value>) -> String 
     } else {
         format!("{status} {text}")
     }
+}
+
+fn headers_value(headers: &[String]) -> Value {
+    let mut object = Value::new_object();
+    for header in headers {
+        if let Some((name, value)) = header.split_once(':') {
+            if value.trim().is_empty() {
+                continue;
+            }
+            object[name.to_ascii_lowercase()] = value.trim().into();
+        } else if let Some((name, _)) = header.split_once(';') {
+            object[name.to_ascii_lowercase()] = "".into();
+        }
+    }
+    object
 }
 
 fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Error {
@@ -482,8 +498,8 @@ pub struct RequestOptions<'a> {
     pub cache_retention: Option<&'a str>,
     /// Session id used for prompt-cache keys and provider affinity headers.
     pub cache_session: Option<&'a str>,
-    /// JavaScript `onPayload` callback, when one was supplied by the caller.
-    pub payload_hook: Option<&'a crate::extensions::ModelHooks>,
+    /// JavaScript provider transport callbacks, when the caller supplied them.
+    pub sdk_hooks: Option<&'a crate::extensions::ModelHooks>,
     /// Provider-specific request metadata forwarded to the wire payload.
     pub request_metadata: Option<&'a json::JsonValue>,
 }
@@ -938,6 +954,14 @@ fn complete_inner(
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
     let model = &connection.descriptor;
+    if crate::google::uses_api(model) && options.sdk_hooks.is_some_and(|hooks| hooks.has_fetch()) {
+        let adapter = if model["api"] == "google-vertex" {
+            "Google Vertex"
+        } else {
+            "Google Generative AI"
+        };
+        return Err(format!("Custom fetch is not supported by the {adapter} adapter").into());
+    }
     let observer = options.observer;
     let (key, mut header_options) =
         connection.prepare_headers(options.cache_session(), &sink.cancel)?;
@@ -1096,7 +1120,7 @@ fn complete_inner(
     if model["api"] == "mistral-conversations" {
         crate::mistral::wire(&mut request);
     }
-    if let Some(hooks) = options.payload_hook.filter(|hooks| hooks.has_payload()) {
+    if let Some(hooks) = options.sdk_hooks.filter(|hooks| hooks.has_payload()) {
         request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
     }
     if crate::google::uses_api(model)
@@ -1120,8 +1144,13 @@ fn complete_inner(
     let pi_messages = model["api"] == "pi-messages";
     let openai_nonstream =
         crate::stream::uses_openai_sdk(model) && !error_value_present(&request["stream"]);
-    let include_headers =
-        pi_messages || bedrock || mistral || codex || openai_nonstream || response_hook.is_some();
+    let include_headers = pi_messages
+        || bedrock
+        || mistral
+        || codex
+        || openai_nonstream
+        || response_hook.is_some()
+        || options.sdk_hooks.is_some_and(|hooks| hooks.has_response());
     let url = if bedrock {
         let id = request.remove("modelId");
         crate::bedrock::auth::endpoint(
@@ -1144,6 +1173,7 @@ fn complete_inner(
             model,
             sink,
             stream_hook,
+            options.sdk_hooks,
             options.message_start,
         )? {
             return Ok(result);
@@ -1162,25 +1192,39 @@ fn complete_inner(
     } else {
         0
     };
+    // Bedrock and Codex WebSocket transports own request signing or framing.
+    let fetch_hooks = options
+        .sdk_hooks
+        .filter(|hooks| hooks.has_fetch() && !bedrock && (!codex || connection.transport == "sse"));
+    let fetch_timeout = Duration::from_millis(connection.http_timeouts.request_ms());
     for attempt in 0..=max_retries {
         let mut retry = false;
         let mut server_delay = None;
-        let response = post_with_headers(
-            connection,
-            &url,
-            &request,
-            headers.clone(),
-            include_headers,
-            &cancel,
-            |mut reader, head| {
+        let response;
+        {
+            let mut read_response = |reader: &mut dyn BufRead,
+                                     head: Option<(u16, String, Value)>,
+                                     headerless: bool|
+             -> Result<(Value, String), Error> {
                 let accepted = head
                     .as_ref()
                     .is_some_and(|(status, _, _)| (200..300).contains(status));
-                let headerless = head.is_none();
                 if let Some((status, reason, headers)) = head {
+                    let response_on_error = mistral
+                        || pi_messages
+                        || bedrock
+                        || (codex && connection.transport == "sse");
+                    if (accepted || response_on_error)
+                        && !crate::google::uses_api(model)
+                        && let Some(hooks) = options.sdk_hooks.filter(|hooks| hooks.has_response())
+                    {
+                        hooks
+                            .on_response(status, &headers, model, &cancel)
+                            .map_err(crate::model_call::hook_error)?;
+                    }
                     if accepted && openai_nonstream {
                         let body = crate::stream::read_openai_nonstream_response(
-                            &mut reader,
+                            reader,
                             model,
                             status,
                             &headers,
@@ -1253,11 +1297,60 @@ fn complete_inner(
                     stream_hook,
                     options.message_start,
                     headerless,
+                    options.sdk_hooks,
                 )
-            },
-        );
-        if response.is_ok() || !retry || cancel.aborted() {
-            return response;
+            };
+            response = if let Some(hooks) = fetch_hooks {
+                match hooks.fetch_stream(
+                    &url,
+                    headers_value(&headers),
+                    &request.dump(),
+                    &cancel,
+                    Some(fetch_timeout),
+                ) {
+                    Ok(response) => {
+                        let head = Some((response.status, response.reason, response.headers));
+                        let mut reader = std::io::BufReader::new(response.body);
+                        read_response(&mut reader, head, false)
+                    }
+                    Err(error) => {
+                        let timed_out = matches!(error, crate::extensions::HookError::Timeout);
+                        let aborted = matches!(error, crate::extensions::HookError::Aborted);
+                        if aborted {
+                            Err("Request aborted".into())
+                        } else if !cancel.aborted() && attempt < max_retries {
+                            retry = true;
+                            Err(if timed_out {
+                                "Request timed out.".into()
+                            } else {
+                                "Connection error.".into()
+                            })
+                        } else {
+                            Err(if timed_out {
+                                "Request timed out.".into()
+                            } else {
+                                "Connection error.".into()
+                            })
+                        }
+                    }
+                }
+            } else {
+                post_with_headers(
+                    connection,
+                    &url,
+                    &request,
+                    headers.clone(),
+                    include_headers,
+                    &cancel,
+                    |mut reader, head| {
+                        let headerless = head.is_none();
+                        read_response(&mut reader, head, headerless)
+                    },
+                )
+            };
+            if response.is_ok() || !retry || cancel.aborted() {
+                return response;
+            }
         }
         let max_delay = connection.provider_retries.max_delay_ms;
         if let Some(delay) = server_delay

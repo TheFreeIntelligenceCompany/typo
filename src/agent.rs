@@ -4807,7 +4807,7 @@ impl Agent {
             block_images: self.settings.block_images,
             cache_session: self.session.as_ref().and_then(|s| s.header["id"].as_str()),
             cache_retention: None,
-            payload_hook: None,
+            sdk_hooks: None,
             request_metadata: None,
         }
     }

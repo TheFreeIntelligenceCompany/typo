@@ -134,7 +134,36 @@ Built-in catalog callbacks are checked separately by
 (C13). It compares ordinary, stored, explicit and multi-key auth, provider-
 specific Anthropic/Bedrock/Vertex/Cloudflare resolvers, OAuth `toAuth` and
 Copilot filtering, login prompts and cancellation, Radius refresh, and
-image and classifier requests on both executables. Loopback comparisons cover OpenRouter images, TypeSafe classification and Cloudflare Workers AI classification. Catalog OAuth login is covered separately by [package-sdk-oauth-login.py](../tests/reference/package-sdk-oauth-login.py), which drives the bundled browser, manual-code and device flows through synthetic interaction callbacks and stubbed fetch. JavaScript transport callbacks remain open. Named-provider authentication through the context model registry has its own comparison above.
+image and classifier requests on both executables. Loopback comparisons cover OpenRouter images, TypeSafe classification and Cloudflare Workers AI classification. Catalog OAuth login is covered separately by [package-sdk-oauth-login.py](../tests/reference/package-sdk-oauth-login.py), which drives the bundled browser, manual-code and device flows through synthetic interaction callbacks and stubbed fetch. Named-provider authentication through the context model registry has its own comparison above.
+
+Chat transport callbacks are compared by
+[package-sdk-chat-hooks.py](../tests/reference/package-sdk-chat-hooks.py) through
+both the package SDK and the context model registry. The fixture supplies a
+custom `fetch`, `onPayload`, `onResponse` and `onProviderStreamEvent` to a
+synthetic loopback server, then checks success and HTTP errors, retry counts,
+timeout, cancellation before headers/after headers/after the first chunk,
+incremental slow streams, callback failures, repeated handles and concurrent
+streams. It also checks custom-fetch response headers and status, native SSE
+event names, and HTTP-error callbacks for Anthropic Messages, Codex SSE,
+Google Generative AI, Mistral Conversations, pi-messages and OpenAI Responses.
+Custom fetch reaches Anthropic, Codex SSE, Mistral, pi-messages and OpenAI
+Responses. Upstream SDK-backed Anthropic/OpenAI requests do not call
+`onResponse` for rejected HTTP statuses, while direct-fetch Mistral,
+pi-messages and Codex SSE do; the fixture checks those distinctions. Google
+Generative AI and Google Vertex reject custom fetch with the upstream messages
+before `onPayload`; Google's native request still invokes
+`onProviderStreamEvent` and, like upstream, does not invoke `onResponse`.
+
+Bedrock and Codex WebSocket keep their own transports. Upstream Bedrock ignores
+custom `fetch` (AWS SDK signing/client construction), and Codex custom `fetch`
+and `onResponse` apply only to its SSE transport. Bedrock `onResponse` and
+`onProviderStreamEvent` are wired through the native EventStream path, including
+the source-aligned error-response status/header callback, but this fixture does
+not claim an end-to-end loopback comparison for signed Bedrock EventStream
+framing. Codex WebSocket receives `onProviderStreamEvent` per native message but
+has no custom fetch or `onResponse`; its WebSocket framing/error sequence is
+also not exercised here. Those two wire-level callback comparisons remain
+pending transport-specific loopback coverage.
 
 ### Native provider objects
 

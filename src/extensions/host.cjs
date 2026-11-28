@@ -1695,6 +1695,7 @@ function fauxRequest(request) {
     });
 }
 const modelHookControllers = new Map();
+const modelHookStreams = new Map();
 let nextModelOperation = 0;
 // `ctx.executeTool()` calls awaiting their outcome from the agent, by call id.
 const nestedToolCalls = new Map();
@@ -1739,11 +1740,13 @@ function registryOperation(name, model, context, options = {}, onEvent, sdkProvi
         fetch:typeof options.fetch === "function" ? options.fetch : undefined,
         onPayload:typeof options.onPayload === "function" ? options.onPayload : undefined,
         onResponse:typeof options.onResponse === "function" ? options.onResponse : undefined,
+        onProviderStreamEvent:typeof options.onProviderStreamEvent === "function" ? options.onProviderStreamEvent : undefined,
     } : {};
     const hooks = supportsHooks ? {
         fetch:callbacks.fetch !== undefined,
         onPayload:callbacks.onPayload !== undefined,
         onResponse:callbacks.onResponse !== undefined,
+        onProviderStreamEvent:callbacks.onProviderStreamEvent !== undefined,
         signal:signal !== undefined,
     } : undefined;
     const id = ++nextModelOperation;
@@ -1769,17 +1772,60 @@ async function runModelHook(request) {
     }
     const controller = new AbortController();
     modelHookControllers.set(request.hookId,{controller,operationId:request.operationId});
-    let timeoutSignal;
+    let timeoutController;
+    let timeoutTimer;
+    let timedOut = false;
     try {
         const result = await extensionContext.run({requestId:operation.requestId}, async () => {
             if (request.hook === "fetch") {
                 const fetchImpl = operation.callbacks.fetch ?? globalThis.fetch;
-                timeoutSignal = request.timeoutMs === undefined ? undefined : AbortSignal.timeout(request.timeoutMs);
-                const signal = timeoutSignal ? AbortSignal.any([controller.signal, timeoutSignal])
+                if (request.timeoutMs !== undefined) {
+                    timeoutController = new AbortController();
+                    timeoutTimer = setTimeout(() => {
+                        timedOut = true;
+                        timeoutController.abort(new DOMException("The operation was aborted due to timeout","AbortError"));
+                    }, request.timeoutMs);
+                }
+                const signal = timeoutController ? AbortSignal.any([controller.signal, timeoutController.signal])
                     : request.signal === true ? controller.signal : undefined;
                 const response = await fetchImpl(request.url,{...request.init,signal});
+                if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
                 const headers = {};
                 response.headers.forEach((value,name) => {headers[name] = value;});
+                if (request.stream === true) {
+                    if (!response.body) {
+                        write(JSON.stringify({op:"model_operation_hook_stream_end",operationId:request.operationId,hookId:request.hookId})+"\n");
+                    } else {
+                        modelHookStreams.set(request.hookId,{controller,operationId:request.operationId});
+                        const reader = response.body.getReader();
+                        void (async () => {
+                            try {
+                                for (;;) {
+                                    const {done,value} = await reader.read();
+                                    if (done) break;
+                                    write(JSON.stringify({
+                                        op:"model_operation_hook_chunk",
+                                        operationId:request.operationId,
+                                        hookId:request.hookId,
+                                        data:Buffer.from(value).toString("base64"),
+                                    })+"\n");
+                                }
+                                write(JSON.stringify({op:"model_operation_hook_stream_end",operationId:request.operationId,hookId:request.hookId})+"\n");
+                            } catch (error) {
+                                write(JSON.stringify({
+                                    op:"model_operation_hook_stream_error",
+                                    operationId:request.operationId,
+                                    hookId:request.hookId,
+                                    timedOut:timedOut && !controller.signal.aborted,
+                                    error:{name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code},
+                                })+"\n");
+                            } finally {
+                                modelHookStreams.delete(request.hookId);
+                            }
+                        })();
+                    }
+                    return {status:response.status,statusText:response.statusText,headers,stream:true};
+                }
                 return {status:response.status,statusText:response.statusText,headers,body:await response.text()};
             }
             if (request.hook === "onPayload") {
@@ -1790,13 +1836,18 @@ async function runModelHook(request) {
                 await operation.callbacks.onResponse?.({status:request.status,headers:request.headers},request.model);
                 return {defined:true,value:null};
             }
+            if (request.hook === "onProviderStreamEvent") {
+                await operation.callbacks.onProviderStreamEvent?.(request.data,request.model);
+                return {defined:true,value:null};
+            }
             throw Error(`Unknown model operation hook ${request.hook}`);
         });
         reply.result = result;
     } catch (error) {
-        reply.timedOut = timeoutSignal?.aborted === true && !controller.signal.aborted;
+        reply.timedOut = timedOut && !controller.signal.aborted;
         reply.error = {name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code};
     } finally {
+        if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
         modelHookControllers.delete(request.hookId);
     }
     write(JSON.stringify(reply)+"\n");
@@ -3713,6 +3764,7 @@ async function handle(request) {
     if (request.op === "model_operation_hook") { await runModelHook(request); return; }
     if (request.op === "model_operation_hook_cancel") {
         modelHookControllers.get(request.hookId)?.controller.abort();
+        modelHookStreams.get(request.hookId)?.controller.abort();
         return;
     }
     if (request.op === "model_registry") { updateModelRegistry(request.snapshot); return; }
@@ -4389,6 +4441,12 @@ async function handle(request) {
             modelOperations.delete(id);
             operation.cleanup();
             operation.reject(Error("Extension context is no longer active"));
+        }
+        for (const [id,hook] of modelHookControllers) {
+            if (hook.operationId !== undefined && !modelOperations.has(hook.operationId)) hook.controller.abort();
+        }
+        for (const [id,stream] of modelHookStreams) {
+            if (stream.operationId !== undefined && !modelOperations.has(stream.operationId)) stream.controller.abort();
         }
     }
 }

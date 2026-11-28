@@ -916,7 +916,7 @@ pub fn complete(
     stream: &mut crate::stream::Stream,
     sink: &crate::events::Events,
 ) -> Result<(json::JsonValue, String), Error> {
-    complete_inner(
+    let result = complete_inner(
         connection,
         messages,
         definitions,
@@ -924,7 +924,9 @@ pub fn complete(
         stream,
         sink,
         false,
-    )
+    );
+    sink.print_run.end_request();
+    result
 }
 pub(crate) fn complete_warm(
     connection: &crate::connection::Connection,
@@ -954,6 +956,9 @@ fn complete_inner(
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
     let model = &connection.descriptor;
+    if !warming && !sink.print_run.begin_request() {
+        return Err("Request aborted".into());
+    }
     if crate::google::uses_api(model) && options.sdk_hooks.is_some_and(|hooks| hooks.has_custom_fetch()) {
         let adapter = if model["api"] == "google-vertex" {
             "Google Vertex"
@@ -1021,6 +1026,9 @@ fn complete_inner(
             );
             &filtered
         };
+        if !warming && !sink.print_run.request_ready() {
+            return Err("Request aborted".into());
+        }
         return host.stream_provider(
             connection.description(),
             messages,
@@ -1118,6 +1126,9 @@ fn complete_inner(
         )?
     };
     if let Some(hook) = observer.filter(|h| h.listens("before_provider_request")) {
+        if !warming && !sink.print_run.enter_request_hook() {
+            return Err("Request aborted".into());
+        }
         request = hook.dispatch(
             &object! {"type":"before_provider_request",payload:request},
             sink,
@@ -1125,6 +1136,9 @@ fn complete_inner(
     }
     if let Some(hooks) = options.sdk_hooks.filter(|hooks| hooks.has_payload()) {
         request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
+    }
+    if !warming && !sink.print_run.request_ready() {
+        return Err("Request aborted".into());
     }
     if model["api"] == "mistral-conversations" {
         crate::mistral::wire(&mut request);

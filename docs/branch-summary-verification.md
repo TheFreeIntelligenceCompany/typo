@@ -115,3 +115,18 @@ At `91e42b1`, 20 of 21 scenarios matched. The previous published runtime (`fb803
 python3 tests/reference/rpc-summary-commands.py "$PI" "$RUST"
 python3 tests/reference/rpc-summary-commands.py "$PI" "$RUST" plain_prompt
 ```
+
+## Ordinary prompts overlapping a branch summary
+
+Main at `50758b8` still rejects the ordinary prompt during navigation. Candidate `9d62ab9` accepts it. Its original 21 stress scenarios and all 165 native RPC integration tests pass. The independent completion-order comparison below found a remaining difference, so the candidate is still under review.
+
+| First request to finish | Official Pi 1.0.0 | Rust candidate |
+|---|---|---|
+| Ordinary prompt | The assistant finishes on the old branch. The later summary becomes the selected branch. | Matches, including the saved entry parents. |
+| Branch summary | While the prompt is held, the summary is saved and selected, the navigation notification arrives, and `get_state` reports streaming with compaction finished. The later assistant reply is a child of that summary. | Waits for the prompt. It appends the assistant to the old branch and then selects the summary. The final visible conversation omits the assistant reply. |
+
+Run the comparison from the repository root. It releases the two provider requests independently, reads the session before releasing the second request, and compares final message roles and persisted parent IDs. The ordinary prompt used here only requests text.
+
+```sh
+python3 tests/reference/rpc-summary-prompt-overlap.py "$PI" "$RUST"
+```

@@ -794,6 +794,27 @@ pub(crate) fn lock_auth_json(
     Ok((path, lock))
 }
 
+// Pi executes synchronous updates serially in its event loop. Rust callers
+// on separate threads must queue before starting the filesystem lock deadline.
+fn local_writer(dir: &Path, name: &str) -> Result<Arc<Mutex<()>>, Error> {
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Weak},
+    };
+    static WRITERS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    fs::create_dir_all(dir)?;
+    let key = dir.canonicalize()?.join(name);
+    let mut writers = WRITERS.lock().unwrap();
+    writers.retain(|_, writer| writer.strong_count() != 0);
+    if let Some(writer) = writers.get(&key).and_then(Weak::upgrade) {
+        return Ok(writer);
+    }
+    let writer = Arc::new(Mutex::new(()));
+    writers.insert(key, Arc::downgrade(&writer));
+    Ok(writer)
+}
+
 /// The reader supplies the document's indentation while the writer lock is held.
 pub fn update_json_with_indent(
     dir: &Path,
@@ -801,6 +822,8 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
+    let writer = local_writer(dir, name)?;
+    let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
     let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
     let path = json_write_path(dir, name)?;
     update_json_with_indent_locked(&lock, &path, name, read, update)

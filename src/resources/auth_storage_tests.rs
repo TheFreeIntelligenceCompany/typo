@@ -557,6 +557,36 @@ fn synchronous_writer_times_out_like_pi_and_leaves_the_holder_alone() {
 }
 
 #[test]
+fn local_writers_do_not_exhaust_the_cross_process_retry_window() {
+    let dir = temp_dir("local-writer");
+    let (entered, holding) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let (done, finished) = mpsc::channel();
+    thread::scope(|scope| {
+        let directory = &dir;
+        scope.spawn(move || update_json(directory, "auth.json", |doc| {
+            entered.send(()).unwrap();
+            released.recv().unwrap();
+            doc["first"] = true.into();
+            Ok(())
+        }).unwrap());
+        holding.recv().unwrap();
+        scope.spawn(move || {
+            let result = update_json(directory, "auth.json", |doc| {
+                doc["second"] = true.into();
+                Ok(())
+            });
+            done.send(result.map_err(|error| error.to_string())).unwrap();
+        });
+        let early = finished.recv_timeout(Duration::from_millis(400));
+        release.send(()).unwrap();
+        assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+        assert_eq!(finished.recv().unwrap().unwrap(), object!{first:true, second:true});
+    });
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn synchronous_lock_does_not_spawn_a_heartbeat() {
     let dir = temp_dir("sync-lock");
     let guard = lock_json_with_timing(&dir, "auth.json", "cancelled", SYNC_LOCK, || false).unwrap();

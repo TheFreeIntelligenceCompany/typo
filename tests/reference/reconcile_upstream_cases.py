@@ -13,11 +13,13 @@ Usage:
 
 """
 import argparse
+import io
 import json
 import pathlib
 import re
 import subprocess
 import sys
+import tarfile
 
 PI_REVISION = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
 TREES = ["coding-agent/test", "agent/test", "ai/test", "tui/test"]
@@ -279,7 +281,10 @@ def norm_title(title: str) -> str:
 
 
 def extract_cases(path: pathlib.Path):
-    text = path.read_text(errors="ignore")
+    return extract_titles(path.read_text(errors="ignore"))
+
+
+def extract_titles(text: str):
     cases = []
     for m in CASE_RE.finditer(text):
         title = m.group(2).replace("\\n", " ").replace("\\'", "'")
@@ -288,7 +293,15 @@ def extract_cases(path: pathlib.Path):
     return cases
 
 
-def reviewed_suite_cases(repo: pathlib.Path, upstream: pathlib.Path):
+def pinned_suites(upstream: pathlib.Path):
+    patterns = [f":(glob)packages/{tree}/**/*.test.ts" for tree in TREES]
+    data = subprocess.check_output(["git", "-C", upstream, "archive", PI_REVISION, "--", *patterns])
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        return {member.name: extract_titles(archive.extractfile(member).read().decode("utf-8"))
+                for member in archive if member.isfile() and member.name.endswith(".test.ts")}
+
+
+def reviewed_suite_cases(repo: pathlib.Path, suites):
     reports = repo / "tests/reference/upstream-suites"
     reviewed = {}
     for label in (reports / "reviewed.txt").read_text().splitlines():
@@ -300,7 +313,7 @@ def reviewed_suite_cases(repo: pathlib.Path, upstream: pathlib.Path):
                 or not suite.endswith(".test.ts") or ".." in pathlib.Path(suite).parts
                 or not any(suite.startswith(f"packages/{tree}/") for tree in TREES)):
             raise ValueError(f"{label}: unexpected suite or upstream revision")
-        literals = set(extract_cases(upstream / suite))
+        literals = set(suites[suite])
         seen = set()
         for case in report["cases"]:
             key = case["title"], case["line"]
@@ -376,7 +389,8 @@ def main() -> int:
     repo = pathlib.Path(args.repo)
     inv = parse_inventory(repo / args.inventory)
     rust = parse_rust_tests(repo)
-    suite_reviews = reviewed_suite_cases(repo, upstream)
+    suites = pinned_suites(upstream)
+    suite_reviews = reviewed_suite_cases(repo, suites)
 
     out_lines = []
     unverified = []
@@ -399,19 +413,20 @@ def main() -> int:
     out_lines.append(f"- Rust tests indexed: {len(rust)} normalized keys")
     out_lines.append("")
 
+    actual = set()
     for tree in TREES:
-        base = upstream / "packages" / tree
         pkg_label = PKG_OF[tree]
         pkg_dir = tree.split("/")[0]
-        files = sorted(base.rglob("*.test.ts")) if base.exists() else []
+        files = sorted(pathlib.PurePosixPath(name) for name in suites if name.startswith(pkg_label + "/"))
         out_lines.append(f"## {pkg_label} ({len(files)} files)")
         out_lines.append("")
         out_lines.append("| Upstream file | Cases | File verdict | Reviewed / Rust name / differential lead / TS-only lead / no lead |")
         out_lines.append("| --- | ---: | --- | --- |")
         for f in files:
-            rel = str(f.relative_to(base))
-            full = f"{pkg_label}/{rel}"
-            cases = extract_cases(f)
+            rel = str(f.relative_to(pkg_label))
+            full = str(f)
+            actual.add((pkg_dir, rel))
+            cases = suites[full]
             total_files += 1
             total_cases += len(cases)
             inv_entry = inv.get((pkg_dir, rel))
@@ -455,12 +470,6 @@ def main() -> int:
         out_lines.append("")
 
     # Inventory files missing from the tree (stale index entries).
-    actual = set()
-    for tree in TREES:
-        base = upstream / "packages" / tree
-        pkg_dir = tree.split("/")[0]
-        for f in base.rglob("*.test.ts"):
-            actual.add((pkg_dir, str(f.relative_to(base))))
     missing = sorted(set(inv.keys()) - actual)
     out_lines.append("## Inventory entries with no file in this tree")
     out_lines.append("")

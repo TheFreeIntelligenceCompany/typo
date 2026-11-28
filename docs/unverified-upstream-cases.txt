@@ -1063,57 +1063,6 @@ packages/coding-agent/test/settings-manager-compaction.test.ts:45 :: matches exa
 packages/coding-agent/test/settings-manager-compaction.test.ts:65 :: merges project model overrides per field before resolving fallbacks
 packages/coding-agent/test/settings-manager-compaction.test.ts:100 :: keeps enabled global and preserves overrides when saving the toggle
 packages/coding-agent/test/settings-manager-compaction.test.ts:178 :: accepts zero in ordinary settings and model overrides
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:37 :: should preserve enabledModels when changing thinking level
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:68 :: should preserve custom settings when changing theme
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:96 :: should let in-memory changes override file changes for same key
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:123 :: creates one global device ID and reuses it in later processes
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:140 :: should keep local-only extensions in extensions array
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:155 :: should handle packages with filtering objects
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:185 :: should reload global settings from disk
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:213 :: should keep previous settings and report the file path when the file is invalid
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:228 :: stores slash-separated automatic theme settings separately from fixed theme names
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:246 :: should collect and clear load errors via drainErrors
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:265 :: should skip project settings when project is not trusted
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:276 :: should reload project settings after trust changes to true
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:287 :: should fail project settings writes when project is not trusted
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:301 :: should read default project trust from global settings only
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:310 :: should default invalid project trust settings to ask
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:320 :: should not create .pi folder when only reading project settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:338 :: should create .pi folder when writing project settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:364 :: maps explicit values and omits auto values
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:383 :: defaults and overrides agent retry delay cap
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:399 :: should default to 5 minutes
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:404 :: should use merged global and project settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:413 :: should reject invalid timeout values
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:422 :: defaults to streaming and ignores project settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:435 :: persists the mode globally
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:464 :: should resolve editor commands by precedence
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:475 :: should fall back to platform defaults
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:489 :: defaults to fullscreen and persists regular mode
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:502 :: falls back to fullscreen for unsupported values
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:510 :: does not recognize the old uiMode setting
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:519 :: validates and persists fullscreen settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:545 :: persists fullscreen wheel scroll lines
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:566 :: should default to 1 and persist binary values
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:579 :: should treat unsupported outputPad values as default padding
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:589 :: defaults to streaming and persists rendering modes
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:602 :: falls back to streaming for unsupported values
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:610 :: should load shellCommandPrefix from settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:619 :: should return undefined when shellCommandPrefix is not set
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:628 :: should preserve shellCommandPrefix when saving unrelated settings
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:643 :: loads global defaults and lets project settings replace them
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:653 :: preserves an empty tool list
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:658 :: applies +name and -name to the default selection
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:671 :: layers project modifiers on top of the global selection
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:688 :: applies project modifiers to the built-in defaults without a global setting
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:702 :: should return undefined when not set
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:708 :: should return global sessionDir
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:714 :: should return project sessionDir, overriding global
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:721 :: should expand ~ in sessionDir
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:729 :: should return undefined when not set
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:735 :: should return an absolute shellPath unchanged
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:741 :: should expand ~ in shellPath
-packages/coding-agent/test/settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts:750 :: should expand a bare ~ in shellPath
 packages/coding-agent/test/settings-manager.test.ts:29 :: should preserve enabledModels when changing thinking level
 packages/coding-agent/test/settings-manager.test.ts:60 :: should preserve custom settings when changing theme
 packages/coding-agent/test/settings-manager.test.ts:88 :: should let in-memory changes override file changes for same key

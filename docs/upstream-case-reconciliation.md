@@ -6,7 +6,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 - Inventory: `docs/upstream-compatibility-inventory.md`
 - Rust tests indexed: 1273 normalized keys
 
-## packages/coding-agent/test (310 files)
+## packages/coding-agent/test (309 files)
 
 | Upstream file | Cases | File verdict | Reviewed / Rust name / differential lead / TS-only lead / no lead |
 | --- | ---: | --- | --- |
@@ -2212,7 +2212,6 @@ Cases in `packages/coding-agent/test/settings-manager-compaction.test.ts`:
 - L100 `keeps enabled global and preserves overrides when saving the toggle` → **DIFF** [tests/terminal.rs::mcp_manager_enables_servers_and_saves_tool_exposure](../tests/terminal.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
 - L178 `accepts zero in ordinary settings and model overrides` → **DIFF** [tests/terminal.rs::mcp_manager_enables_servers_and_saves_tool_exposure](../tests/terminal.rs) + DIFF: [between-turn-compaction.py](../tests/reference/between-turn-compaction.py), [post-error-compaction.py](../tests/reference/post-error-compaction.py), [preprompt-compaction-followup.py](../tests/reference/preprompt-compaction-followup.py) (HANDOFF-recorded; preprompt known-fail, see Unresolved)
 
-| `settings-manager.e61f7eff-260d-4c54-b12b-8e391d6d8fd1.test.ts` | 51 | NOT-IN-INVENTORY | 0/0/0/0/51 |
 | `settings-manager.test.ts` | 51 | PARTIAL | 0/0/0/0/51 |
 | `settings-selector.test.ts` | 4 | PARTIAL | 0/0/0/0/4 |
 
@@ -6175,12 +6174,12 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 ## Summary
 
-- Upstream test files walked: 520
-- Upstream cases extracted: 5095
+- Upstream test files walked: 519
+- Upstream cases extracted: 5044
 - REVIEWED: 2071
 - RUST: 2
 - DIFF: 204
 - TS-ONLY: 29
-- UNVERIFIED: 2789
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3024 entries)
+- UNVERIFIED: 2738
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (2973 entries)
 

@@ -295,6 +295,10 @@ At `c912a07`, the full Rust suite passed on macOS arm64 (1,146 tests) and Linux 
 
 At `ce937f9`, **58 reviewed suites passed together on macOS, covering 1,345 literal cases**. The six pinned wheel-scroll cases called the Rust accelerator 47 times. They covered fixed line counts, acceleration, event bursts, gesture resets and fractional carry. The full reconciliation ledger records **1,614 of 5,044 cases reviewed**, with **3,430 open**. [Wheel suite](../tests/reference/upstream-suites/Seae092c96a.json)
 
+### Built-in tools and extension tool factories
+
+At `675ca2d`, all 85 upstream Vitest assertions in `tools.test.ts` passed in both runs. The native tools and the port's public extension factories verified **79 literal cases and two generated cases**. Four cases use upstream shell-resolution internals and remain open in the ledger. The public factory comparison exposed a race on timeout and cancellation. The port now finishes writing truncated output before returning its file path. The ledger covers **1,693 of 5,044 cases**, with **3,351 open**. [Tools suite evidence](../tests/reference/upstream-suites/S13eeb01daf.json)
+
 ### Work awaiting integration
 
 - The [compaction dispatch branch](https://github.com/dennisonbertram/pi-port/tree/review/compaction-dispatch-current) fixes a synchronous dispatch race. On macOS, 12 of 18 differential scenarios matched. The six open comparisons are multiple synchronous follow-ups in JSON, delayed originals and delayed follow-ups in both RPC and JSON, and transformed RPC input. Run `tests/reference/agent-loop-followups.py` for all scenarios. The separate compaction retry cancellation difference above also remains open.

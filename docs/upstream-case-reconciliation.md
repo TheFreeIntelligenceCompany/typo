@@ -4,7 +4,7 @@ The extractor indexes literal test titles. Parameterized and generated cases nee
 
 - Upstream tree: `/tmp/pi-v100-tag-current` (`packages/*/test`)
 - Inventory: `docs/upstream-compatibility-inventory.md`
-- Rust tests indexed: 1231 normalized keys
+- Rust tests indexed: 1233 normalized keys
 
 ## packages/coding-agent/test (309 files)
 
@@ -2909,7 +2909,94 @@ Cases in `packages/coding-agent/test/tools-manager.test.ts`:
 - L102 `reports status through a callback without writing to the console` → **UNVERIFIED** —
 - L120 `surfaces the error cause chain when a download fails` → **UNVERIFIED** —
 
-| `tools.test.ts` | 83 | PARTIAL | 0/0/0/0/83 |
+| `tools.test.ts` | 83 | PARTIAL | 79/0/0/0/4 |
+
+Cases in `packages/coding-agent/test/tools.test.ts`:
+
+- L81 `should read file contents that fit within limits` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L94 `should handle non-existent files` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L100 `should truncate files exceeding line limit` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L114 `should truncate when byte limit exceeded` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L128 `should handle offset parameter` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L143 `should handle limit parameter` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L157 `should handle offset + limit together` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L176 `should show error when offset is beyond file length` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L185 `should include truncation details when truncated` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L200 `should detect image MIME type from file magic (not extension)` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L222 `should read BMP files from disk as PNG image attachments` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L240 `should treat files with image extension but non-image content as text` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L253 `should write file contents` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L263 `should create parent directories` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L274 `should replace text in file` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L297 `should fail if text not found` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L310 `should include ENOENT when the edit target does not exist` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L321 `should fail if text appears multiple times` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L334 `should replace multiple disjoint regions in one call` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L352 `should collapse large unchanged gaps in multi-edit diffs` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L375 `should match edits against the original file, not incrementally` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L390 `should fail when edits is empty` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L402 `should fail when multi-edit regions overlap` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L417 `should not partially apply edits when one edit fails` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L435 `should include EACCES for read-only files` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L448 `should include the original error message for unknown edit access errors` → **REVIEWED** src/extensions/core-api.mjs
+- L467 `should include ENOENT in diff preview for missing files` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L474 `should include EACCES in diff preview for unreadable files` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L486 `should execute simple commands` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L493 `should report non-zero exit codes as error results with structured content` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L513 `should return up to 1 MiB of output in structured content` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L571 `should reject a null exit code from custom operations` → **REVIEWED** src/extensions/core-api.mjs
+- L585 `should respect timeout` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L590 `should include full output path for truncated timeout and abort errors` → **REVIEWED** src/extensions/core-api.mjs
+- L626 `should throw error when cwd does not exist` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L636 `should handle process spawn errors` → **UNVERIFIED** —
+- L647 `should pass shellPath through to shell resolution` → **UNVERIFIED** —
+- L669 `should send commands over stdin when shell resolution requires it` → **UNVERIFIED** —
+- L693 `should resolve legacy WSL bash.exe to stdin command transport` → **UNVERIFIED** —
+- L719 `should prepend command prefix when configured` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L728 `should include output from both prefix and command` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L737 `should work without command prefix` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L744 `should coalesce streaming updates for chatty output` → **REVIEWED** src/extensions/core-api.mjs
+- L764 `should not count a trailing newline as an extra truncated bash output line` → **REVIEWED** src/extensions/core-api.mjs
+- L786 `should decode UTF-8 characters split across output chunks` → **REVIEWED** src/extensions/core-api.mjs
+- L802 `should expose local bash operations for extension reuse` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L815 `should preserve executeBash sanitization when using local bash operations` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L826 `should persist full output when truncation happens by line count only` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L849 `executeBash should persist full output when truncation happens by line count only` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L869 `should include filename when searching a single file` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L882 `should respect global limit and include context lines` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L903 `should treat flag-like patterns as search text` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L922 `should include hidden files that are not gitignored` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L942 `should respect .gitignore` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L957 `should surface fd glob parse errors` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L966 `should treat flag-like patterns as search text` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L977 `should list dotfiles and directories` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1006 `read uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1021 `write uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1034 `edit uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1049 `grep uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1064 `find uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1078 `ls uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1086 `bash uses ctx.cwd when provided` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1112 `should match text with trailing whitespace stripped` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1128 `should match fullwidth punctuation in Chinese text` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1142 `should match compatibility-equivalent Unicode forms` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1156 `should match smart single quotes to ASCII quotes` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1172 `should match smart double quotes to ASCII quotes` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1188 `should match Unicode dashes to ASCII hyphen` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1204 `should match non-breaking space to regular space` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1220 `should prefer exact match over fuzzy match` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1235 `should still fail when text is not found even with fuzzy matching` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1247 `should detect duplicates after fuzzy normalization` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1260 `should support fuzzy matching in multi-edit mode` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1275 `should preserve the correct occurrence when fuzzy replacement equals a nearby line` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1290 `should preserve untouched lines and produce an applicable patch for fuzzy multi-edits` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1339 `should match LF oldText against CRLF file content` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1352 `should preserve CRLF line endings after edit` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1365 `should preserve LF line endings for LF files` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1378 `should detect duplicates across CRLF/LF variants` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1391 `should preserve UTF-8 BOM after edit` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+- L1404 `should preserve CRLF line endings and BOM in multi-edit mode` → **REVIEWED** src/tools.rs::upstream_suite_adapter
+
 | `tree-selector.test.ts` | 18 | UNRESOLVED | 0/0/0/0/18 |
 | `trigger-compact-extension.test.ts` | 1 | RUST | 0/0/0/0/1 |
 
@@ -5760,10 +5847,10 @@ Cases in `packages/tui/test/wrap-ansi.test.ts`:
 
 - Upstream test files walked: 519
 - Upstream cases extracted: 5044
-- REVIEWED: 1614
+- REVIEWED: 1693
 - RUST: 1
 - DIFF: 204
 - TS-ONLY: 37
-- UNVERIFIED: 3188
-- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3430 entries)
+- UNVERIFIED: 3109
+- Auditable unverified list: `docs/unverified-upstream-cases.txt` (3351 entries)
 

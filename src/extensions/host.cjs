@@ -812,6 +812,201 @@ export default exports_value;
             apiProviderRegistry.clear();
             registerBuiltInApiProviders();
         }
+        // Faux provider, adapted from Pi 1.0.0 packages/ai/src/providers/faux.ts (MIT).
+        // Public registration, model catalog and JavaScript response factories
+        // live here; streaming, usage estimates and the prompt cache run in the
+        // Rust production bridge through pi-port.faux-rpc.
+        const fauxRequest = globalThis[Symbol.for("pi-port.faux-rpc")];
+        function requireFauxBridge() {
+            if (typeof fauxRequest !== "function")
+                throw new Error("pi-port faux provider bridge is unavailable");
+            return fauxRequest;
+        }
+        function fauxRandomId(prefix) {
+            return prefix + ":" + Date.now() + ":" + Math.random().toString(36).slice(2);
+        }
+        const FAUX_DEFAULT_USAGE = {
+            input:0, output:0, cacheRead:0, cacheWrite:0, totalTokens:0,
+            cost:{input:0, output:0, cacheRead:0, cacheWrite:0, total:0}
+        };
+        export function fauxText(text) { return {type:"text", text}; }
+        export function fauxThinking(thinking) { return {type:"thinking", thinking}; }
+        export function fauxToolCall(name, arguments_, options = {}) {
+            return {type:"toolCall", id:options.id ?? fauxRandomId("tool"),
+                name, arguments:arguments_};
+        }
+        export function fauxAssistantMessage(content, options = {}) {
+            const blocks = typeof content === "string" ? [fauxText(content)]
+                : Array.isArray(content) ? content : [content];
+            const message = {
+                role:"assistant", content:blocks,
+                api:"faux", provider:"faux", model:"faux-1",
+                usage:FAUX_DEFAULT_USAGE,
+                stopReason:options.stopReason ?? "stop",
+                timestamp:options.timestamp ?? Date.now()
+            };
+            if (options.deferred !== undefined) message.deferred = options.deferred;
+            if (options.errorMessage !== undefined) message.errorMessage = options.errorMessage;
+            if (options.responseId !== undefined) message.responseId = options.responseId;
+            return message;
+        }
+        function fauxJsonClone(value) {
+            return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+        }
+        function fauxJsonOptions(options) {
+            const out = {};
+            if (!options) return out;
+            for (const [key, value] of Object.entries(options)) {
+                if (key === "signal" || key === "onResponse" || typeof value === "function")
+                    continue;
+                const text = JSON.stringify(value);
+                if (text !== undefined) out[key] = JSON.parse(text);
+            }
+            return out;
+        }
+        function fauxModels(options, api, provider) {
+            const definitions = Array.isArray(options.models) && options.models.length > 0
+                ? options.models
+                : [{id:"faux-1", name:"Faux Model", reasoning:false,
+                    input:["text","image"],
+                    cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
+                    contextWindow:128000, maxTokens:16384}];
+            return definitions.map(definition => ({
+                id:definition.id,
+                name:definition.name ?? definition.id,
+                api, provider, baseUrl:"http://localhost:0",
+                reasoning:definition.reasoning ?? false,
+                input:definition.input ?? ["text","image"],
+                ...(definition.inputLimits === undefined ? {} : {inputLimits:definition.inputLimits}),
+                cost:definition.cost ?? {input:0,output:0,cacheRead:0,cacheWrite:0},
+                contextWindow:definition.contextWindow ?? 128000,
+                maxTokens:definition.maxTokens ?? 16384
+            }));
+        }
+        function fauxErrorMessage(error, api, provider, modelId) {
+            return {
+                role:"assistant", content:[], api, provider, model:modelId,
+                usage:FAUX_DEFAULT_USAGE, stopReason:"error",
+                errorMessage:error instanceof Error ? error.message : String(error),
+                timestamp:Date.now()
+            };
+        }
+        export function registerFauxProvider(options = {}) {
+            const bridge = requireFauxBridge();
+            const api = options.api ?? fauxRandomId("faux");
+            const provider = options.provider ?? "faux";
+            const models = fauxModels(options, api, provider);
+            const state = {callCount:0, deferredFetchCount:0, cancelledDeferred:[]};
+            const factories = new Map();
+            let factoryId = 0;
+            let pending = 0;
+
+            const registration = {
+                api, provider, models, state,
+                getModel(requestedModelId) {
+                    if (!requestedModelId) return models[0];
+                    return models.find(candidate => candidate.id === requestedModelId);
+                },
+                setResponses(responses) { applyResponses(responses, false); },
+                appendResponses(responses) { applyResponses(responses, true); },
+                getPendingResponseCount() { return pending; },
+                unregister() {
+                    unregisterApiProviders(sourceId);
+                    bridge({op:"unregister", api}).catch(() => {});
+                }
+            };
+            const sourceId = "faux-provider-" + Math.random().toString(36).slice(2, 10);
+            function applyResponses(responses, append) {
+                const descriptors = [];
+                for (const step of responses) {
+                    if (typeof step === "function") {
+                        const id = "factory-" + factoryId++;
+                        factories.set(id, step);
+                        descriptors.push({type:"factory", id});
+                    } else {
+                        descriptors.push({type:"message", message:fauxJsonClone(step)});
+                    }
+                }
+                pending = append ? pending + descriptors.length : descriptors.length;
+                bridge({op:append ? "append_responses" : "set_responses", api, steps:descriptors})
+                    .then(reply => {
+                        if (typeof reply.count === "number") pending = reply.count;
+                    }, () => {});
+            }
+            const stream = (requestModel, context, streamOptions) => {
+                const outer = createAssistantMessageEventStream();
+                queueMicrotask(async () => {
+                    try {
+                        await streamOptions?.onResponse?.({status:200, headers:{}}, requestModel);
+                        const reply = await bridge({
+                            op:"begin", api:requestModel?.api ?? api,
+                            model:fauxJsonClone(requestModel),
+                            context:fauxJsonClone(context),
+                            options:fauxJsonOptions(streamOptions)
+                        });
+                        if (reply.error) throw Error(reply.error);
+                        if (typeof reply.callCount === "number") state.callCount = reply.callCount;
+                        if (typeof reply.pending === "number") pending = reply.pending;
+                        let seq = reply.seq;
+                        if (reply.kind === "factory") {
+                            const factory = factories.get(reply.factoryId);
+                            if (!factory) throw Error("Missing faux response factory " + reply.factoryId);
+                            let resolved;
+                            try {
+                                const message = await factory(context, streamOptions, state, requestModel);
+                                resolved = {kind:"message", message:fauxJsonClone(message)};
+                            } catch (error) {
+                                resolved = {kind:"error",
+                                    messageText:error instanceof Error ? error.message : String(error)};
+                            }
+                            const resolution = await bridge({
+                                op:"resolve", seq, modelId:requestModel?.id, ...resolved
+                            });
+                            if (resolution.error) throw Error(resolution.error);
+                            seq = resolution.seq;
+                        }
+                        let terminal;
+                        const signal = streamOptions?.signal;
+                        // Abort must reach Rust while the next paced chunk is in
+                        // flight. Checking only between RPC replies would let one
+                        // extra chunk escape before the error event.
+                        const onAbort = () => { bridge({op:"abort", seq}).catch(() => {}); };
+                        signal?.addEventListener("abort", onAbort, {once:true});
+                        try {
+                            for (;;) {
+                                if (signal?.aborted) {
+                                    await bridge({op:"abort", seq}).catch(() => {});
+                                }
+                                const next = await bridge({op:"next", seq});
+                                if (next.error) throw Error(next.error);
+                                if (next.done) break;
+                                const event = next.event;
+                                outer.push(event);
+                                if (event.type === "done" || event.type === "error") {
+                                    terminal = event;
+                                    break;
+                                }
+                            }
+                        } finally {
+                            signal?.removeEventListener("abort", onAbort);
+                            bridge({op:"release", seq}).catch(() => {});
+                        }
+                        if (terminal) outer.end(terminal.type === "done" ? terminal.message : terminal.error);
+                        else outer.end();
+                    } catch (error) {
+                        const message = fauxErrorMessage(error, api, provider, requestModel?.id);
+                        outer.push({type:"error", reason:"error", error:message});
+                        outer.end(message);
+                    }
+                });
+                return outer;
+            };
+            const streamSimple = (requestModel, context, streamOptions) =>
+                stream(requestModel, context, streamOptions);
+            registerApiProvider({api, stream, streamSimple}, sourceId);
+            bridge({op:"register", api, options:fauxJsonClone(options)}).catch(() => {});
+            return registration;
+        }
         function resolveApiProvider(api) {
             const provider = getApiProvider(api);
             if (!provider) throw new Error("No API provider registered for api: " + api);
@@ -1199,6 +1394,19 @@ function updateModelRegistry(snapshot) {
     baseRegistryTypes ??= copyRegistryTypes(registryTypes);
 }
 const modelOperations = new Map();
+const fauxOperations = new Map();
+let nextFauxOperation = 0;
+function fauxRequest(request) {
+    const id = ++nextFauxOperation;
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            fauxOperations.delete(id);
+            reject(Error(`faux provider operation timed out: ${request.op}`));
+        }, 120_000);
+        fauxOperations.set(id, {resolve, reject, timer});
+        write(JSON.stringify({fauxOperation:{id,...request}})+"\n");
+    });
+}
 const modelHookControllers = new Map();
 let nextModelOperation = 0;
 // `ctx.executeTool()` calls awaiting their outcome from the agent, by call id.
@@ -2183,6 +2391,7 @@ async function initialize(request) {
         builtinCatalogApi=await import("data:text/javascript;base64,"+Buffer.from(request.builtinCatalog).toString("base64"));
         globalThis[Symbol.for("pi-port.builtin-catalog")]=builtinCatalogApi;
         globalThis[Symbol.for("pi-port.registry-chat")]=registryChat;
+        globalThis[Symbol.for("pi-port.faux-rpc")]=fauxRequest;
         globalThis[Symbol.for("pi-port.registry-operation")] = (name, model, context, options) =>
             registryOperation(name, model, context, options, undefined, true);
         installModuleHooks(request, transcriptUrl);
@@ -3179,6 +3388,16 @@ function installNestedTools(ctx, request, defaultSignal, send) {
 
 async function handle(request) {
     const {requestId} = request;
+    if (request.op === "faux_result") {
+        const pending = fauxOperations.get(request.id);
+        if (pending) {
+            fauxOperations.delete(request.id);
+            clearTimeout(pending.timer);
+            if (request.error !== undefined) pending.reject(Error(request.error));
+            else pending.resolve(request);
+        }
+        return;
+    }
     if (request.op === "model_operation_hook") { await runModelHook(request); return; }
     if (request.op === "model_operation_hook_cancel") {
         modelHookControllers.get(request.hookId)?.controller.abort();

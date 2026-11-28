@@ -481,6 +481,7 @@ pub struct Connection {
     registration: Value,
     extension: bool,
     supplied_key: bool,
+    sdk_call: bool,
     pub(crate) fallback_template: Option<String>,
     copilot_oauth: bool,
     copilot_enterprise: Option<String>,
@@ -762,6 +763,7 @@ impl Connection {
             registration: registrations[provider].clone(),
             extension,
             supplied_key: key.is_some(),
+            sdk_call: sdk_options.is_some(),
             fallback_template: fallback_template.map(str::to_owned),
             copilot_oauth: provider == "github-copilot"
                 && key.is_none()
@@ -1071,7 +1073,7 @@ impl Connection {
             || self.descriptor["api"] == "llama-cpp-classify" && key.is_empty()
         {
             Vec::new()
-        } else if self.provider == "cloudflare-ai-gateway" {
+        } else if self.provider == "cloudflare-ai-gateway" && !self.sdk_call {
             vec![format!("cf-aig-authorization: Bearer {key}")]
         } else if self.descriptor["api"] == "azure-openai-responses" {
             vec![format!("api-key: {key}")]
@@ -1207,6 +1209,7 @@ impl Connection {
             registration: Value::Null,
             extension: false,
             supplied_key: true,
+            sdk_call: false,
             fallback_template: None,
             copilot_oauth: false,
             copilot_enterprise: None,

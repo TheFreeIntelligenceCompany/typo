@@ -51,6 +51,12 @@ try {
         const result = await sdk.streamSimple(custom, context, {headers}).result();
         if (result.stopReason !== "error") throw Error("expected the fixture's HTTP error");
     }
+    for (const provider of ["opencode", "cloudflare-ai-gateway"]) {
+        const model = {...sdk.getModel(provider,"claude-fable-5"),
+            baseUrl:"http://127.0.0.1:" + server.address().port + "/headers/" + provider};
+        const result = await sdk.streamSimple(model, context, {apiKey:"route-test"}).result();
+        if (result.stopReason !== "error") throw Error("expected the fixture's HTTP error");
+    }
 } finally { server.close(); }
 
 const capture = (_model, _context, options) => {
@@ -88,6 +94,8 @@ def main():
     expected += [["header-only", "/headers/v1/messages?beta=true", None, "header-test"],
                  ["header-only", "/headers/responses", "Bearer header-test", None],
                  ["header-only", "/headers/chat/completions", "Bearer header-test", None]]
+    expected += [["header-only", "/headers/opencode/v1/messages?beta=true", None, "route-test"],
+                 ["header-only", "/headers/cloudflare-ai-gateway/v1/messages?beta=true", None, "route-test"]]
     expected += ["ambient-test", "scoped-test", "explicit-test", None] * 2 + [None]
     for binary in (args.pi, args.rust):
         rows, _ = execute(binary, EXTENSION, 45)

@@ -356,6 +356,8 @@ mod tool_history;
 mod tools;
 mod tools_manager;
 mod upload;
+#[cfg(all(test, any(unix, windows)))]
+mod upstream_keys_cases;
 mod usage;
 mod user_bash;
 mod vertex_auth;

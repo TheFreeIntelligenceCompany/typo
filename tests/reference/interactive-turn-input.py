@@ -58,7 +58,7 @@ def wait(term, predicate, timeout=8):
 
 
 @contextmanager
-def held_turn(exe, mode, flood=False):
+def held_turn(exe, mode, flood=False, extension_code=None):
     with tempfile.TemporaryDirectory(prefix="pi-active-input-") as directory, \
             ThreadingHTTPServer(("127.0.0.1", 0), HeldResponse) as server:
         root = Path(directory)
@@ -79,8 +79,13 @@ export default pi => pi.on("agent_end", event => {
                     "api": "openai-completions", "apiKey": "fixture",
                     "models": [{"id": "local", "name": "Local"}]}
         (root / "models.json").write_text(json.dumps({"providers": {"fixture": provider}}))
+        extensions = ["-e", str(extension)]
+        if extension_code is not None:
+            extra = root / "edit-at-settlement.mjs"
+            extra.write_text(extension_code)
+            extensions.extend(["-e", str(extra)])
         term = Pty(exe, ["--offline", "--no-session", "--provider", "fixture", "--model",
-                         "local", "-e", str(extension), "--tui-mode", mode],
+                         "local", *extensions, "--tui-mode", mode],
                    base_env(root, {"PI_TEST_STOPS": str(stops)}), directory)
         try:
             def editor_ready():

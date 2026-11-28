@@ -111,7 +111,12 @@ entered during a held provider response. When the response finishes, official
 Pi keeps the paste marker and its ID. Rust expands that draft into literal
 text and reuses the ID on the next paste. Both executables still sent the
 original two payloads after delete and undo in this scenario. The same marker
-difference affects regular and fullscreen modes. The paired executable check
+difference affected regular and fullscreen modes. The editor now carries its
+paste registry, cursor and undo history across normal settlement. When Escape
+restores a queued message, Pi puts the visible paste label into the restored
+draft. The paired test checks that exact provider text, undo of a paste made
+during the preceding turn, and a paste requested by an extension end hook.
+The paired executable check
 is [turn-paste-handoff.py](../tests/reference/turn-paste-handoff.py).
 
 The native Linux arm64 suite at `177c8d9` passed both search cases with fd
@@ -121,3 +126,11 @@ was placed on PATH. GitHub Actions declined to start the
 [platform matrix](https://github.com/dennisonbertram/pi-port/actions/runs/46113439599)
 and [Windows console checks](https://github.com/dennisonbertram/pi-port/actions/runs/46113442301)
 at `c31a129` because the repository Actions budget prevented runner allocation.
+
+The full Rust suites at `c31a129` passed on macOS arm64 and native Linux
+arm64 with 1,078 passes and seven ignored tests on each. The Linux run used
+fd 10.4.2, Node 24.11.1 and npm with an unprivileged account. The earlier
+synchronous compaction failure remains open because it has reproduced on two
+Linux runs. The macOS archive from `8c6e39a` passed the clean install and all
+24 live Morph dogfood cases. Both opt-in OpenRouter tests passed on the same
+production code.

@@ -205,13 +205,17 @@ impl Hooks {
         if restored.is_empty() {
             return None;
         }
-        let mut parts = restored;
-        if !current.trim().is_empty() {
-            parts.push(current.to_owned());
-        }
-        let text = parts.join("\n\n");
+        let text = restored_editor_text(restored.join("\n\n"), current);
         let cursor = text.len();
         Some((text, cursor))
+    }
+}
+
+pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
+    if current.trim_matches(pi_port::ecmascript_whitespace).is_empty() {
+        queued
+    } else {
+        format!("{queued}\n\n{current}")
     }
 }
 
@@ -323,25 +327,7 @@ pub(crate) fn run(
             commands.extend(remaining);
             String::new()
         };
-        let mut draft = hooks.draft.lock().unwrap();
-        let mut before = std::mem::take(&mut draft.before);
-        let after = std::mem::take(&mut draft.after);
-        draft.changes.clear();
-        if !queued.is_empty() {
-            if before.is_empty() && after.is_empty() {
-                before = queued;
-            } else {
-                before = format!("{queued}\n\n{before}");
-            }
-        }
-        if !before.is_empty() || !after.is_empty() {
-            let cursor = before.len();
-            before.push_str(&after);
-            draft.changes.push(EditorChange::Restore {
-                text: before,
-                cursor,
-            });
-        }
+        editor.finish_turn_input(&mut hooks.draft.lock().unwrap(), queued);
     }
     if installing {
         sink.queue = None;

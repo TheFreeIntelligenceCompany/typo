@@ -323,11 +323,43 @@ fn apply_changes(
     }
 }
 
+// The same editing session spans a provider turn and the idle prompt that follows.
+struct EditingState {
+    before: String,
+    after: String,
+    pastes: Pastes,
+    undo: Vec<(String, String, PasteUndo)>,
+    action: Action,
+    preferred: Option<crate::editor_layout::VerticalPosition>,
+    jump_forward: Option<bool>,
+    history_draft: (String, String),
+    history_index: usize,
+    menu: crate::editor_completion::Menu,
+}
+
+impl EditingState {
+    fn new(history_index: usize) -> Self {
+        Self {
+            before: String::new(),
+            after: String::new(),
+            pastes: Pastes::default(),
+            undo: Vec::new(),
+            action: Action::Other,
+            preferred: None,
+            jump_forward: None,
+            history_draft: Default::default(),
+            history_index,
+            menu: Default::default(),
+        }
+    }
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
     /// and hands streamed output to the turn for placement above the frame.
     turn: Option<crate::turn_input::Hooks>,
+    continued_input: Option<EditingState>,
     /// Set when the submission came from Alt+Enter (a follow-up, not a steer).
     pub(crate) submitted_follow_up: bool,
     term: Terminal,
@@ -382,6 +414,7 @@ impl Editor {
             commands: Default::default(),
             markdown: None,
             turn: None,
+            continued_input: None,
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
@@ -416,6 +449,25 @@ impl Editor {
         self.term.live_reader = turn.is_some();
         self.turn = turn;
         self.submitted_follow_up = false;
+    }
+
+    pub(crate) fn finish_turn_input(&mut self, draft: &mut crate::events::Draft, queued: String) {
+        let state = self.continued_input
+            .get_or_insert_with(|| EditingState::new(self.history.len()));
+        apply_changes(
+            std::mem::take(&mut draft.changes),
+            &mut state.before, &mut state.after, &mut state.pastes, &mut state.undo,
+        );
+        if !queued.is_empty() {
+            let current = format!("{}{}", state.before, state.after);
+            let combined = crate::turn_input::restored_editor_text(queued, &current);
+            apply_changes(vec![EditorChange::Set(combined)],
+                          &mut state.before, &mut state.after, &mut state.pastes, &mut state.undo);
+            state.menu.dismiss();
+            state.action = Action::Other;
+        }
+        draft.before = state.pastes.expand(&state.before);
+        draft.after = state.pastes.expand(&state.after);
     }
 
     pub(crate) fn turn_key_label<'a>(&'a self, key: Key, fallback: &'a str) -> &'a str {
@@ -929,19 +981,13 @@ impl Editor {
         ) -> Result<Vec<EditorChange>, Error>,
         mut next_key: impl FnMut(&mut Self) -> Result<Key, Error>,
     ) -> Result<Option<String>, Error> {
-        let mut before = String::new();
-        let mut after = String::new();
-        let mut draft = (String::new(), String::new());
-        let mut preferred = None;
-        let mut jump_forward = None;
+        let EditingState {
+            mut before, mut after, mut pastes, mut undo, mut action, mut preferred,
+            mut jump_forward, history_draft: mut draft, history_index: mut index, mut menu,
+        } = self.continued_input.take().unwrap_or_else(|| EditingState::new(self.history.len()));
         let mut frame = crate::editor_layout::Frame::default();
-        let mut index = self.history.len();
-        let mut action = Action::Other;
         let mut synced_editor_text: Option<String> = None;
-        let mut undo = Vec::new();
-        let mut pastes = Pastes::default();
-        let mut menu = crate::editor_completion::Menu::default();
-        self.widgets.suggestions.clear();
+        self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
         apply_changes(changes, &mut before, &mut after, &mut pastes, &mut undo);
         self.refresh_widgets();
         let text = format!("{before}{after}");
@@ -980,6 +1026,14 @@ impl Editor {
             self.term.output.flush()?;
             let mut key = next_key(self)?;
             let raw = self.term.editor_input.take();
+            if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
+                frame.clear(&mut self.term.output)?;
+                self.continued_input = Some(EditingState {
+                    before, after, pastes, undo, action, preferred, jump_forward,
+                    history_draft: draft, history_index: index, menu,
+                });
+                return Ok(None);
+            }
             if let Some(host) = self.widget_host.clone()
                 && self.widgets.editor.is_some()
             {
@@ -1143,8 +1197,13 @@ impl Editor {
                     }
                     frame.clear(&mut self.term.output)?;
                     let history_len = self.history.len();
-                    let changes =
-                        on_event(self, event, pastes.expand(&before), pastes.expand(&after))?;
+                    // Queue restoration uses the visible editor text, including paste labels.
+                    let (left, right) = if matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue) {
+                        (before.clone(), after.clone())
+                    } else {
+                        (pastes.expand(&before), pastes.expand(&after))
+                    };
+                    let changes = on_event(self, event, left, right)?;
                     if history_len != self.history.len() {
                         index = self.history.len();
                     }

@@ -1793,37 +1793,43 @@ async function runModelHook(request) {
                 const headers = {};
                 response.headers.forEach((value,name) => {headers[name] = value;});
                 if (request.stream === true) {
-                    if (!response.body) {
-                        write(JSON.stringify({op:"model_operation_hook_stream_end",operationId:request.operationId,hookId:request.hookId})+"\n");
-                    } else {
-                        modelHookStreams.set(request.hookId,{controller,operationId:request.operationId});
-                        const reader = response.body.getReader();
-                        void (async () => {
+                    let reader;
+                    const header = {operationId:request.operationId, hookId:request.hookId};
+                    const close = () => {
+                        modelHookStreams.delete(request.hookId);
+                        controller.signal.removeEventListener("abort", abort);
+                        reader?.releaseLock();
+                    };
+                    const abort = () => {
+                        const pending = reader ? reader.cancel(controller.signal.reason)
+                            : response.body?.cancel(controller.signal.reason);
+                        Promise.resolve(pending).catch(() => {}).finally(close);
+                    };
+                    controller.signal.addEventListener("abort", abort, {once:true});
+                    modelHookStreams.set(request.hookId, {
+                        controller, operationId:request.operationId,
+                        read:() => extensionContext.run({requestId:operation.requestId}, async () => {
                             try {
-                                for (;;) {
-                                    const {done,value} = await reader.read();
-                                    if (done) break;
-                                    write(JSON.stringify({
-                                        op:"model_operation_hook_chunk",
-                                        operationId:request.operationId,
-                                        hookId:request.hookId,
-                                        data:Buffer.from(value).toString("base64"),
-                                    })+"\n");
+                                reader ??= response.body?.getReader();
+                                if (reader) {
+                                    for (;;) {
+                                        const {done,value} = await reader.read();
+                                        if (done) break;
+                                        if (!value.byteLength) continue;
+                                        write(JSON.stringify({...header, op:"model_operation_hook_chunk",
+                                            data:Buffer.from(value).toString("base64")})+"\n");
+                                        return;
+                                    }
                                 }
-                                write(JSON.stringify({op:"model_operation_hook_stream_end",operationId:request.operationId,hookId:request.hookId})+"\n");
+                                write(JSON.stringify({...header, op:"model_operation_hook_stream_end"})+"\n");
                             } catch (error) {
-                                write(JSON.stringify({
-                                    op:"model_operation_hook_stream_error",
-                                    operationId:request.operationId,
-                                    hookId:request.hookId,
-                                    timedOut:timedOut && !controller.signal.aborted,
-                                    error:{name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code},
+                                write(JSON.stringify({...header, op:"model_operation_hook_stream_error",
+                                    error:{name:error?.name ?? "Error",message:error?.message ?? String(error),code:error?.code}
                                 })+"\n");
-                            } finally {
-                                modelHookStreams.delete(request.hookId);
                             }
-                        })();
-                    }
+                            close();
+                        }),
+                    });
                     return {status:response.status,statusText:response.statusText,headers,stream:true};
                 }
                 return {status:response.status,statusText:response.statusText,headers,body:await response.text()};
@@ -3762,6 +3768,10 @@ async function handle(request) {
         return;
     }
     if (request.op === "model_operation_hook") { await runModelHook(request); return; }
+    if (request.op === "model_operation_hook_read") {
+        await modelHookStreams.get(request.hookId)?.read();
+        return;
+    }
     if (request.op === "model_operation_hook_cancel") {
         modelHookControllers.get(request.hookId)?.controller.abort();
         modelHookStreams.get(request.hookId)?.controller.abort();

@@ -178,6 +178,26 @@ export default pi => {
             ["registry.stream", options => ctx.modelRegistry.stream(registryModel, {messages:[{role:"user",content:"x",timestamp:1}]}, options)],
         ];
         const output = {cases:[]};
+        // A custom body can observe precisely when the SDK starts consuming it.
+        const pullOrder = [];
+        let chunks = 0;
+        let responseBody;
+        const observed = await entries[0][1]({
+            apiKey:"fixture", maxRetries:0,
+            fetch:async () => new Response(responseBody = new ReadableStream({
+                pull(source) {
+                    pullOrder.push("pull");
+                    if (chunks++ === 0) source.enqueue(ENC.encode(CHUNK("body", "stop")));
+                    else source.close();
+                },
+            }, {highWaterMark:0}), {headers:{"content-type":"text/event-stream"}}),
+            onResponse:async () => {
+                pullOrder.push({headers:true, locked:responseBody.locked});
+                await sleep(30);
+                pullOrder.push("ready");
+            },
+        }).result();
+        output.pullOrder = {order:pullOrder, reason:observed.stopReason, locked:responseBody.locked};
         for (const [label, call] of entries) {
             output.cases.push(await runCase(label + ".success", call, "success"));
             output.cases.push(await runCase(label + ".http-error", call, "http-error"));
@@ -367,8 +387,6 @@ const transportBodies = {
 def normalize(value):
     if isinstance(value, str):
         value = re.sub(r"https?://127\.0\.0\.1:\d+", "<loopback>", value)
-        value = value.replace("This operation was aborted", "Operation was aborted")
-        value = value.replace("The operation was aborted.", "Operation was aborted")
         return value
     if isinstance(value, list):
         return [normalize(item) for item in value]

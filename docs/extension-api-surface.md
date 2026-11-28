@@ -143,7 +143,9 @@ custom `fetch`, `onPayload`, `onResponse` and `onProviderStreamEvent` to a
 synthetic loopback server, then checks success and HTTP errors, retry counts,
 timeout, cancellation before headers/after headers/after the first chunk,
 incremental slow streams, callback failures, repeated handles and concurrent
-streams. It also checks custom-fetch response headers and status, native SSE
+streams. The custom response body stays unlocked during the response hook and
+after consumption. The Rust reader requests the next JavaScript chunk on demand.
+The fixture also checks custom-fetch response headers and status, native SSE
 event names, and HTTP-error callbacks for Anthropic Messages, Codex SSE,
 Google Generative AI, Mistral Conversations, pi-messages and OpenAI Responses.
 Custom fetch reaches Anthropic, Codex SSE, Mistral, pi-messages and OpenAI

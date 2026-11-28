@@ -316,7 +316,7 @@ pub(crate) struct FetchBody {
     receiver: mpsc::Receiver<Value>,
     cancel: Cancellation,
     done: bool,
-    pending: Vec<u8>,
+    pending: std::io::Cursor<Vec<u8>>,
 }
 
 impl FetchBody {
@@ -337,14 +337,16 @@ impl Read for FetchBody {
         if buffer.is_empty() {
             return Ok(0);
         }
-        if !self.pending.is_empty() {
-            let count = buffer.len().min(self.pending.len());
-            buffer[..count].copy_from_slice(&self.pending[..count]);
-            self.pending.drain(..count);
-            return Ok(count);
-        }
         if self.done {
             return Ok(0);
+        }
+        if !self.cancel.aborted() {
+            let count = self.pending.read(buffer)?;
+            if count > 0 {
+                return Ok(count);
+            }
+            self.host.send(&object! {op:"model_operation_hook_read",hookId:self.hook_id})
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
         }
         loop {
             if self.cancel.aborted() {
@@ -367,13 +369,8 @@ impl Read for FetchBody {
                                     "Custom fetch returned an invalid body chunk",
                                 )
                             })?;
-                        if data.is_empty() {
-                            continue;
-                        }
-                        let count = buffer.len().min(data.len());
-                        buffer[..count].copy_from_slice(&data[..count]);
-                        self.pending.extend_from_slice(&data[count..]);
-                        return Ok(count);
+                        self.pending = std::io::Cursor::new(data);
+                        return self.pending.read(buffer);
                     }
                     Some("model_operation_hook_stream_end") => {
                         self.done = true;
@@ -719,7 +716,7 @@ impl ModelHooks {
                 receiver: chunks,
                 cancel: cancel.clone(),
                 done: false,
-                pending: Vec::new(),
+                pending: Default::default(),
             },
         })
     }

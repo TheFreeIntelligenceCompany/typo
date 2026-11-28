@@ -180,6 +180,10 @@ def run_gate(binary, mode, scenario):
                 env, st, sp = setup(root, server, True, ORIGINAL, "none", "", hold_request=before_send)
                 cmd = [str(Path(binary).resolve()), "--mode", mode, "--provider", "local", "--model", "small",
                        "--session", str(root / "session.jsonl"), "--extension", str(root / "followup.mjs")]
+                custom = scenario == "gate-custom-after-receipt"
+                if custom:
+                    env["FOLLOWUP_PROVIDER_URL"] = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+                    cmd += ["-e", str(Path(__file__).resolve().parents[1] / "fixtures" / "followup-provider.mjs")]
                 if mode == "json":
                     seed = subprocess.run([*cmd, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL,
                                           capture_output=True, text=True, timeout=20)
@@ -233,6 +237,8 @@ def run_gate(binary, mode, scenario):
                     assert events == ["compaction_start", "compaction_end", "agent_start", "agent_settled", "agent_settled"], events
                     assert hooks(root) == [SEED, F1, F2, ORIGINAL], hooks(root)
                     assert rc == 1 and ERR in err, (rc, err)
+                    if custom:
+                        assert (root / "custom-stream-started").read_text().splitlines() == ["started"] * 3
                     return requests, events, hooks(root), rc, ERR in err, transcript(root)
 
                 with subprocess.Popen(cmd, env=env, cwd=root, text=True, stdin=subprocess.PIPE,
@@ -469,7 +475,7 @@ SCENARIOS = [("single-sync", "rpc"), ("input-pass", "rpc"), ("multi-sync", "rpc"
              ("multi-original-error", "json"), ("multi-held-delay-original-error", "json"),
              ("multi-settled-delay-original-error", "json"),
              ("gate-before-send", "rpc"), ("gate-after-receipt", "rpc"),
-             ("gate-before-send", "json"), ("gate-after-receipt", "json")]
+             ("gate-before-send", "json"), ("gate-after-receipt", "json"), ("gate-custom-after-receipt", "json")]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

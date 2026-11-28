@@ -133,7 +133,7 @@ def run(binary, scenario, mode="rpc"):
                 cmd = [str(Path(binary).resolve()), "--mode", mode, "--provider", "local", "--model", "small",
                        "--session", str(root / "session.jsonl"), "--extension", str(root / "followup.mjs")]
                 if mode == "json":
-                    seed = subprocess.run([*cmd, SEED], env=env, cwd=root, capture_output=True, text=True, timeout=20)
+                    seed = subprocess.run([*cmd, SEED], env=env, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
                     assert seed.returncode == 0, seed.stderr
                     st["compaction"]["enabled"] = True; sp.write_text(json.dumps(st))
                     if delayed != "none":
@@ -152,7 +152,7 @@ def run(binary, scenario, mode="rpc"):
                                 if proc.poll() is None: proc.kill()
                                 reader.join(timeout=5)
                         return requests, events, hooks(root), rc, ERR in err
-                    r = subprocess.run([*cmd, ORIGINAL], env=env, cwd=root, capture_output=True, text=True, timeout=20)
+                    r = subprocess.run([*cmd, ORIGINAL], env=env, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
                     ev = [json.loads(l)["type"] for l in r.stdout.splitlines() if json.loads(l)["type"] in BOUND]
                     return requests, ev, hooks(root), r.returncode, ERR in r.stderr
                 with subprocess.Popen(cmd, env=env, cwd=root, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as rpc:
@@ -271,7 +271,15 @@ if __name__ == "__main__":
                 if args.scenario in (None, s) and args.mode in (None, m)]
     if not selected:
         parser.error("The selected scenario does not exercise this mode")
+    failures = 0
     for scenario, mode in selected:
-        results = [run(b, scenario, mode) for b in (args.pi, args.rust)]
-        assert results[0] == results[1], (scenario, mode, results)
-        print(f"passed {scenario} ({mode}): {results[0]}", flush=True)
+        try:
+            results = [run(b, scenario, mode) for b in (args.pi, args.rust)]
+            assert results[0] == results[1], results
+        except Exception as error:
+            failures += 1
+            print(f"FAILED {scenario} ({mode}): {error!r}", flush=True)
+        else:
+            print(f"passed {scenario} ({mode}): {results[0]}", flush=True)
+    print(f"{len(selected) - failures}/{len(selected)} scenarios matched.", flush=True)
+    raise SystemExit(bool(failures))

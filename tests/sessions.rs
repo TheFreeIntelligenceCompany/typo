@@ -506,7 +506,7 @@ fn compaction_uses_summary_kept_messages_and_latest_context_edits() {
             .starts_with("new system\n\n")
     );
     assert!(
-        messages[1]["content"]
+        messages[1]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("<summary>\ncheckpoint\n</summary>")
@@ -541,7 +541,7 @@ fn migrates_legacy_session_and_preserves_compaction_boundary() {
     assert_eq!(entries[2]["message"]["role"], "custom");
     assert_eq!(entries[3]["firstKeptEntryId"], entries[2]["id"]);
     assert_eq!(entries[4]["parentId"], entries[3]["id"]);
-    assert_eq!(p.request()["messages"][2]["content"], "hook context");
+    assert_eq!(p.request()["messages"][2]["content"], json::array![json::object! {type:"text",text:"hook context"}]);
     p.ok(&["--session", "old.jsonl", "another"]);
     assert_eq!(transcript(&file)[2]["id"], entries[2]["id"]);
 }

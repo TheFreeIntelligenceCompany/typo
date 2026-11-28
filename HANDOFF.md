@@ -2,6 +2,28 @@
 
 The goal is an independent Rust CLI owned by dennisonbertram, with credit to Mario Zechner and the Pi contributors. The reference is the upstream [Pi 1.0.0 tag](https://github.com/earendil-works/pi/tree/v1.0.0). Match observable behavior across the CLI, protocols, provider adapters, and JavaScript/TypeScript compatibility surface. Measure performance using the same inputs in release builds. Use upstream tests to guide the port and verify the Rust executable against the reference.
 
+## November 28 provider and dogfood checks
+
+The ledger through `2e56285` covers 2,572 of 5,044 pinned literal cases, with 2,472 still open. The Codex WebSocket comparison runs the original Vitest suite, mapped native tests and the public extension-host counters. The upstream connection-age case and the native regression advance the clock by 56 minutes. The ordinary extension-host checks use a real clock. [Case ledger](docs/upstream-case-reconciliation.md) · [Codex comparison](tests/reference/codex-websocket-debug-loopback.py)
+
+The full macOS arm64 suite at `dcb03b8` passed 1,371 tests and ignored 16. An earlier run timed out when the rxvt test sent Ctrl+D after seeing a reply but before the editor returned to idle. The fixture now waits for the completed-request footer. The focused fixture passed five consecutive runs before the full rerun.
+
+The live OpenRouter model `z-ai/glm-4.5v` passed the two pinned tool-result image cases. Official Pi and the Rust host passed eight assertions for image-only output and nine for text plus image. The reviewed-suite runner executes these with `--live` and `OPENROUTER_API_KEY`. Its offline summary reports the two live cases as skipped. Other providers’ model-vision assertions remain open. [Live result](tests/reference/openrouter-tool-images-live.json)
+
+An independent dogfood comparison at `062fcf3` reported 273 identical outcomes in 319 probes. Its 46 differences include several manifestations of the same behavior. Recheck these findings on the revision being released.
+
+| Area | Reported behavior to reproduce and resolve |
+| --- | --- |
+| Explicit extension paths | Rust can proceed with a provider request when an explicitly named extension is missing. Pi exits with a startup error. Check settings paths separately and compare each CLI mode. |
+| UTF-16 | Split surrogate pairs in streamed text, reasoning or tool arguments can fail the Rust turn. A history row with a lone surrogate can disappear on resume. Check both exported events and provider input. |
+| Tool arguments in history | Compare the assistant call replayed after a successful edit whose arguments needed normalization. |
+| Provider input | Fixed at `2cfaf52`. Ten comparisons with the official CLI agree on injected user content for compaction, branch summaries, custom messages, shell results and migrated history. |
+| CLI and session diagnostics | Compare unknown-model errors, restored-model warnings, invalid authentication and MCP configuration, and persisted thinking-level changes on resume. |
+
+At `eca172d` the full macOS arm64 suite passed 1,372 tests with 16 ignored. Six live MCP catalog checks and ten replacement checks passed. Waiting for the handshake showed that official Pi registers hidden tools. The withdrawal fix preserves the same tool names, descriptions and exposure as Pi. [MCP comparison](docs/mcp-catalog-visibility.md)
+
+The ordinary RPC prompt overlapping an extension-started branch summary also needs both settlement orders checked against official Pi, including the visible history after reopening the session. [Two-order comparison](tests/reference/rpc-summary-prompt-overlap.py)
+
 ## Verified so far
 
 - The credential lifecycle comparison matches official Pi 1.0.0 across 133 cases in `tests/reference/credential-lifecycle.py`: legacy migration shapes, stored/environment/config precedence, JavaScript truthiness and number coercion, OAuth expiry and `--min-expiry`, loopback refresh success and failure modes, `--no-refresh`, and concurrent refresh serialization. Rust regressions are in `tests/credential_lifecycle.rs` and `tests/auth_command.rs`. See [credential lifecycle](docs/credential-lifecycle.md) for the precedence matrix, refresh contract, and remaining gaps. Known differences are the adjacent `models-store.json` write, the missing trailing newline, persistent refresh lock files, Pi's `refresh_token=undefined` request for a malformed stored OAuth record, and `auth check --model` with a `null` record. Interactive logout remains covered by the existing PTY regression; the shared `/quit` hang in the terminal fixtures reproduces on the base revision and is not a credential regression.

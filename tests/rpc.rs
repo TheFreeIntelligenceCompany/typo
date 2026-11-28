@@ -1831,7 +1831,7 @@ fn rpc_bash_combines_streams_and_records_the_exit_code() {
     .unwrap();
     let req = json::parse(payload.as_str().unwrap()).unwrap();
     assert!(
-        req["messages"][1]["content"]
+        req["messages"][1]["content"][0]["text"]
             .as_str()
             .unwrap()
             .ends_with("Command exited with code 7")
@@ -5038,14 +5038,14 @@ fn restored_v2_messages_keep_summary_and_custom_metadata_in_rpc() {
     let wire = &payload["messages"];
     assert_eq!(wire[1]["role"], "user");
     assert!(
-        wire[1]["content"]
+        wire[1]["content"][0]["text"]
             .as_str()
             .unwrap()
             .ends_with("<summary>\nearlier turns\n</summary>")
     );
     assert_eq!(wire[3]["role"], "user");
     assert!(
-        wire[3]["content"]
+        wire[3]["content"][0]["text"]
             .as_str()
             .unwrap()
             .ends_with("<summary>\nother path</summary>")
@@ -7912,9 +7912,9 @@ export default pi => {
     assert_eq!(
         context,
         [
-            json::JsonValue::from("immediate message"),
+            json::array![object! {type: "text", text: "immediate message"}],
             json::array![object! {type: "text", text: "real prompt"}],
-            json::JsonValue::from("next turn message"),
+            json::array![object! {type: "text", text: "next turn message"}],
         ]
     );
     let transcript = fs::read_to_string(c.dir.join("notes.jsonl")).unwrap();
@@ -7994,7 +7994,7 @@ export default pi => {
         let texts: Vec<_> = payload["messages"]
             .members()
             .filter(|msg| msg["role"] == "user")
-            .map(|msg| msg["content"].as_str().unwrap())
+            .map(|msg| msg["content"][0]["text"].as_str().unwrap())
             .collect();
         assert_eq!(texts, expected);
     }

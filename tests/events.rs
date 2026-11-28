@@ -8697,7 +8697,7 @@ export default function(pi) {
         "temporary instructions|second hook"
     );
     assert_eq!(first["messages"][1]["content"][0]["text"], "hello");
-    assert_eq!(first["messages"][2]["content"], "added context");
+    assert_eq!(first["messages"][2]["content"], json::array![json::object! {type:"text",text:"added context"}]);
     let second = request("second-request");
     assert_ne!(
         second["messages"][0]["content"],
@@ -8709,7 +8709,7 @@ export default function(pi) {
             .unwrap()
             .contains("<plan_mode>\nOnly plan.\n</plan_mode>")
     );
-    assert_eq!(second["messages"][2]["content"], "added context");
+    assert_eq!(second["messages"][2]["content"], json::array![json::object! {type:"text",text:"added context"}]);
     assert_eq!(second["messages"][4]["content"][0]["text"], "next prompt");
     let third = request("third-request");
     assert!(

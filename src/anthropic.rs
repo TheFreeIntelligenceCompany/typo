@@ -130,6 +130,13 @@ pub(super) fn effort(conn: &Connection) -> &str {
         })
 }
 
+pub(super) fn managed_effort(conn: &Connection) -> Value {
+    match &conn.sdk_thinking {
+        Some(SdkThinking::Managed { effort, .. }) => effort.clone(),
+        _ => effort(conn).into(),
+    }
+}
+
 /// Pi's `mapThinkingLevelToEffort`: native level mappings win, otherwise the
 /// five generic levels collapse onto `low`/`medium`/`high`.
 pub(super) fn map_thinking_level_to_effort(model: &Value, level: &str) -> Value {
@@ -551,10 +558,7 @@ pub fn request(
         }
     }
     if managed {
-        let level = match &conn.sdk_thinking {
-            Some(SdkThinking::Managed { effort, .. }) => effort.clone(),
-            _ => effort(conn).into(),
-        };
+        let level = managed_effort(conn);
         messages.push(object! {role:"system",content:[],output_config:{effort:level}});
     }
     let limit = options.output_limit;

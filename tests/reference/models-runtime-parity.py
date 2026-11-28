@@ -14,6 +14,7 @@ from reconcile_upstream_cases import extract_cases, PI_REVISION
 HERE = Path(__file__).resolve().parent
 SUITES = {
     "models-runtime": "S0083a13919",
+    "anthropic-mid-conversation-effort": "S2985454158",
     "images-models": "S32214ed5e3",
     "transcript-tool-changes": "S766ef22065",
     "anthropic-adaptive-thinking-models": "S2dbf17b8c5",
@@ -172,6 +173,11 @@ def main():
     def public_module(match):
         return "from " + json.dumps(MODULES[match[1]])
 
+    # The standalone distribution exports this provider through its lazy factory.
+    # Both streams forward to the same pinned implementation used by the suite.
+    original = original.replace('import { stream } from "../src/api/anthropic-messages.ts";',
+                                'import { anthropicMessagesApi } from "@earendil-works/pi-ai/compat";\n'
+                                'const { stream } = anthropicMessagesApi();')
     original = re.sub(r'from "\.\./src/([\w/-]+)\.ts"', public_module, original)
     identity = STREAM_IDENTITY if args.suite == "models-runtime" else ""
     extension = REGISTER + identity + original + sdk["EXECUTE"]

@@ -1,0 +1,82 @@
+{
+  "suite": "packages/ai/test/anthropic-mid-conversation-effort.test.ts",
+  "pin": "a13d35a742c6ef8462812a28fbe1d8c8b7431c32",
+  "argv": [
+    "{python}",
+    "tests/reference/models-runtime-parity.py",
+    "--upstream",
+    "{upstream}",
+    "--pi",
+    "{pi}",
+    "--rust",
+    "{rust}",
+    "--suite",
+    "anthropic-mid-conversation-effort"
+  ],
+  "command": "{python} tests/reference/models-runtime-parity.py --upstream {upstream} --pi {pi} --rust {rust} --suite anthropic-mid-conversation-effort",
+  "cases": [
+    {
+      "line": 92,
+      "title": "reconstructs an exact historical marker prefix and appends the current marker",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 128,
+      "title": "defaults omitted effort to high and still enables drop_block",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 139,
+      "title": "does not invent markers for legacy or other-provider assistants",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 151,
+      "title": "leaves unsupported models on top-level effort",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 161,
+      "title": "sends the effort and binding beta headers",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "line": 196,
+      "title": "generates exact model and transport gates",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ],
+  "generated_cases": [
+    {
+      "fullName": "Anthropic mid-conversation effort preserves native effort low",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Anthropic mid-conversation effort preserves native effort medium",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Anthropic mid-conversation effort preserves native effort high",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Anthropic mid-conversation effort preserves native effort xhigh",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    },
+    {
+      "fullName": "Anthropic mid-conversation effort preserves native effort max",
+      "status": "verified",
+      "evidence": "tests/reference/models-runtime-parity.py::main"
+    }
+  ]
+}

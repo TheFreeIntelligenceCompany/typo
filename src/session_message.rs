@@ -60,7 +60,7 @@ pub fn encode(
             if connection.descriptor["api"] == "anthropic-messages"
                 && connection.descriptor["compat"]["supportsMidConvoEffort"] == true
             {
-                assistant["providerThinkingLevel"] = crate::anthropic::effort(connection).into();
+                assistant["providerThinkingLevel"] = crate::anthropic::managed_effort(connection);
             }
             assistant
         }

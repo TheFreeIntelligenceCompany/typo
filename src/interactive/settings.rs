@@ -463,6 +463,7 @@ fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
+        push_row(&mut screen, &crate::canvas::bold_accent("Warnings"));
         push_row(&mut screen, &crate::canvas::border_accent(&rule));
         push_row(
             &mut screen,

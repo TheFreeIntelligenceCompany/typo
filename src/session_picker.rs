@@ -32,6 +32,81 @@ pub(crate) fn clipped(text: &str, width: usize) -> String {
         .collect()
 }
 
+/// Clip single-line text to `width` display columns, appending `…` when truncated.
+pub(crate) fn clipped_ellipsis(text: &str, width: usize) -> String {
+    let cleaned = clean(text);
+    if cleaned.width() <= width {
+        return cleaned;
+    }
+    if width == 0 {
+        return String::new();
+    }
+    if width == 1 {
+        return "…".to_owned();
+    }
+    let mut out = clipped(&cleaned, width - 1);
+    out.push('…');
+    out
+}
+
+/// Word-wrap plain text so row 0 starts with `first_prefix` and every wrapped
+/// continuation row hangs at `hang_prefix` (never dropping back to column 0).
+pub(crate) fn wrap_with_hang(
+    text: &str,
+    first_prefix: &str,
+    hang_prefix: &str,
+    width: usize,
+) -> Vec<String> {
+    let first_w = width.saturating_sub(first_prefix.width()).max(8);
+    let hang_w = width.saturating_sub(hang_prefix.width()).max(8);
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut current_w = 0usize;
+    let mut is_first = true;
+
+    let flush = |out: &mut Vec<String>, current: &mut String, current_w: &mut usize, is_first: &mut bool| {
+        let prefix = if *is_first { first_prefix } else { hang_prefix };
+        out.push(format!("{prefix}{current}"));
+        current.clear();
+        *current_w = 0;
+        *is_first = false;
+    };
+
+    for word in text.split_whitespace() {
+        let word_w = word.width();
+        let budget = if is_first { first_w } else { hang_w };
+        if current_w > 0 && current_w + 1 + word_w > budget {
+            flush(&mut out, &mut current, &mut current_w, &mut is_first);
+        }
+        let budget = if is_first { first_w } else { hang_w };
+        if word_w > budget {
+            if current_w > 0 {
+                flush(&mut out, &mut current, &mut current_w, &mut is_first);
+            }
+            for g in word.graphemes(true) {
+                let gw = g.width();
+                let b = if is_first { first_w } else { hang_w };
+                if current_w > 0 && current_w + gw > b {
+                    flush(&mut out, &mut current, &mut current_w, &mut is_first);
+                }
+                current.push_str(g);
+                current_w += gw;
+            }
+        } else {
+            if current_w > 0 {
+                current.push(' ');
+                current_w += 1;
+            }
+            current.push_str(word);
+            current_w += word_w;
+        }
+    }
+    if !current.is_empty() || out.is_empty() {
+        flush(&mut out, &mut current, &mut current_w, &mut is_first);
+    }
+    out
+}
+
 /// Middle-truncate a long path so both the leading directory prefix and trailing
 /// filename/ID remain visible without clipping off `.jsonl`.
 pub(crate) fn clipped_middle(text: &str, width: usize) -> String {
@@ -1049,11 +1124,25 @@ pub fn select(
         let scope = if all { "All folders" } else { "Current folder" };
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
         let named = if filter.named { "Named" } else { "All names" };
+        let w = term.width.max(20);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let counter = if list.is_empty() {
+            String::new()
+        } else {
+            format!("  ({}/{})", selected + 1, list.len())
+        };
         let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&format!(
-            "Select session   {scope}   {order}   {named}\r\nSearch: {}\r\n",
-            clipped(&filter.query, term.width.saturating_sub(9))
-        ));
+        let header = format!("Select session   {scope}   {order}   {named}{counter}");
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
+            &clipped_ellipsis(&header, w),
+        )));
+        screen.push_str("\r\n");
+        let search_line = format!("Search: {}", clipped(&filter.query, w.saturating_sub(9)));
+        screen.push_str(&crate::canvas::paint_line(&search_line));
+        screen.push_str("\r\n");
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
             let item = &items[i];
             let title = if filter.paths {
@@ -1066,53 +1155,96 @@ pub fn select(
                 "(no messages)".into()
             };
             let indent = "  ".repeat(depth.min(8));
-            let max_title = term.width.saturating_sub(3 + indent.len());
+            let age = if !filter.paths && w >= 56 && item.modified > 0 && now_ms >= item.modified {
+                let secs = (now_ms - item.modified) / 1000;
+                let tag = if secs < 60 {
+                    "just now".to_owned()
+                } else if secs < 3600 {
+                    format!("{}m ago", secs / 60)
+                } else if secs < 86_400 {
+                    format!("{}h ago", secs / 3600)
+                } else {
+                    format!("{}d ago", secs / 86_400)
+                };
+                format!("  {tag}")
+            } else {
+                String::new()
+            };
+            let age_w = age.width();
+            let max_title = w.saturating_sub(3 + indent.len() + age_w).max(8);
             let display_title = if filter.paths {
                 clipped_middle(&title, max_title)
             } else {
-                clipped(&title, max_title)
+                clipped_ellipsis(&title, max_title)
             };
-            screen.push_str(&format!(
-                "{} {indent}{display_title}\r\n",
-                if n == selected { ">" } else { " " },
-            ));
+            let prefix = format!("{} {indent}{display_title}", if n == selected { ">" } else { " " });
+            let styled = if n == selected {
+                let plain_sel = if age.is_empty() {
+                    prefix
+                } else {
+                    let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
+                    clipped(&format!("{prefix}{pad}{}", age.trim_start()), w)
+                };
+                crate::canvas::selected_row(&plain_sel)
+            } else if age.is_empty() {
+                prefix
+            } else {
+                let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
+                format!("{prefix}{pad}{}", crate::canvas::dim(age.trim_start()))
+            };
+            screen.push_str(&crate::canvas::paint_line(&styled));
+            screen.push_str("\r\n");
         }
         if list.is_empty() {
-            screen.push_str("No matching sessions\r\n");
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
+                "No matching sessions",
+            )));
+            screen.push_str("\r\n");
         }
-        let sort_key = term.key_label(Key::Sort, "^S");
-        let named_key = term.key_label(Key::Named, "^N");
-        let path_key = term.key_label(Key::Path, "^P");
-        if term.width >= 76 {
-            screen.push_str(&clipped(
+        let sort_key = term.key_label(Key::Sort, "Ctrl+S");
+        let named_key = term.key_label(Key::Named, "Ctrl+N");
+        let path_key = term.key_label(Key::Path, "Ctrl+P");
+        if w >= 76 {
+            let line1 = clipped_ellipsis(
                 &format!(
                     "{}   Tab folders   {sort_key} sort   {named_key} named   {path_key} path",
                     term.selection_hint("open", true),
                 ),
-                term.width,
-            ));
-            screen.push_str("\r\n^D delete");
+                w,
+            );
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
+            screen.push_str("\r\n");
+            let mut line2 = "^D delete".to_owned();
             if active.is_some() {
-                screen.push_str("   ^R rename");
+                line2.push_str("   ^R rename");
             }
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+                &clipped_ellipsis(&line2, w),
+            )));
         } else {
-            screen.push_str(&clipped(
+            let line1 = clipped_ellipsis(
                 &format!("Enter open  Esc cancel  Tab dir  {sort_key} sort"),
-                term.width,
-            ));
+                w,
+            );
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
             let line2 = if active.is_some() {
                 format!("{named_key} named  {path_key} path  ^D del  ^R rename")
             } else {
                 format!("{named_key} named  {path_key} path  ^D del")
             };
             screen.push_str("\r\n");
-            screen.push_str(&clipped(&line2, term.width));
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+                &clipped_ellipsis(&line2, w),
+            )));
         }
         if !status.is_empty() {
             screen.push_str("\r\n");
-            screen.push_str(&clipped(&status, term.width));
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::warning(
+                &clipped_ellipsis(&status, w),
+            )));
         }
         term.output.write_all(screen.as_bytes())?;
+        term.output.flush()?;
         let key = term.key()?;
         if matches!(key, Key::Resize) {
             continue;

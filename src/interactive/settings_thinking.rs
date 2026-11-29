@@ -4,7 +4,7 @@
 //! level applies it to the current session immediately when the edited model is
 //! active; clearing it restores the global default the same way.
 use super::{Agent, Error, Events};
-use crate::session_picker::{clipped, filter_score};
+use crate::session_picker::filter_score;
 use crate::terminal::{Key, Terminal};
 use json::{JsonValue as Value, object};
 use std::io::Write;
@@ -135,12 +135,25 @@ fn draw_models(
     cursor: usize,
     empty_catalog: bool,
 ) -> Result<(), Error> {
-    write!(
-        term.output,
-        "{}Per-Model Thinking Level\r\nStep 1/2 · Select a model to configure\r\n> {}\r\n",
-        crate::canvas::clear_screen_seq(),
-        clipped(query, term.width.saturating_sub(3))
-    )?;
+    let w = term.width.max(20);
+    let mut screen = crate::canvas::clear_screen_seq();
+    let mut push_line = |styled: String| {
+        screen.push_str(&crate::canvas::paint_line(&styled));
+        screen.push_str("\r\n");
+    };
+    push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
+        "Per-Model Thinking Level",
+        w,
+    )));
+    push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+        "Step 1/2 · Select a model to configure",
+        w,
+    )));
+    push_line(format!(
+        "{} {}",
+        crate::canvas::muted("Search:"),
+        crate::session_picker::clipped_ellipsis(query, w.saturating_sub(8))
+    ));
     let height = term.height.saturating_sub(7).max(1);
     let start = cursor.saturating_sub(height - 1);
     for (row, (_, choice)) in visible.iter().enumerate().skip(start).take(height) {
@@ -150,23 +163,37 @@ fn draw_models(
             Some(level) => format!("{marker} {}  {level}", choice.label),
             None => format!("{marker} {}", choice.label),
         };
-        writeln!(term.output, "{}\r", clipped(&line, term.width))?;
+        let clipped_line = crate::session_picker::clipped_ellipsis(&line, w);
+        if row == cursor {
+            push_line(crate::canvas::selected_row(&clipped_line));
+        } else {
+            push_line(clipped_line);
+        }
     }
     if empty_catalog {
-        writeln!(term.output, "  No models available\r")?;
-        writeln!(
-            term.output,
-            "  Log in to a provider or configure an API key first\r"
-        )?;
+        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+            "  No models available",
+            w,
+        )));
+        push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
+            "  Log in to a provider or configure an API key first",
+            w,
+        )));
     } else if visible.is_empty() {
-        writeln!(term.output, "  No matching models\r")?;
+        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+            "  No matching models",
+            w,
+        )));
     }
     let enter = term.key_label(Key::Enter, "Enter").to_owned();
     let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    write!(
-        term.output,
-        "Type to filter · {enter} to select · {cancel} to go back"
-    )?;
+    screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+        &crate::session_picker::clipped_ellipsis(
+            &format!("Type to filter · {enter} to select · {cancel} to go back"),
+            w,
+        ),
+    )));
+    term.output.write_all(screen.as_bytes())?;
     term.output.flush()?;
     Ok(())
 }
@@ -180,34 +207,60 @@ fn draw_levels(
 ) -> Result<(), Error> {
     let active = overrides[&choice.key].as_str();
     let levels = crate::thinking::available(&choice.model);
-    write!(
-        term.output,
-        "{}Thinking Level for {}\r\nStep 2/2 · Select default thinking level for this model\r\n",
-        crate::canvas::clear_screen_seq(),
-        choice.label
-    )?;
+    let w = term.width.max(20);
+    let mut screen = crate::canvas::clear_screen_seq();
+    let mut push_line = |styled: String| {
+        screen.push_str(&crate::canvas::paint_line(&styled));
+        screen.push_str("\r\n");
+    };
+    push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
+        &format!("Thinking Level for {}", choice.label),
+        w,
+    )));
+    push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+        "Step 2/2 · Select default thinking level for this model",
+        w,
+    )));
     for (row, level) in levels.iter().enumerate() {
         let marker = if row == cursor { ">" } else { " " };
         let check = if active == Some(*level) { "✓" } else { " " };
-        writeln!(
-            term.output,
-            "{marker} {check} {:<10} {}\r",
-            level,
-            crate::thinking::description(level)
-        )?;
+        let raw = crate::session_picker::clipped_ellipsis(
+            &format!(
+                "{marker} {check} {:<10} {}",
+                level,
+                crate::thinking::description(level)
+            ),
+            w,
+        );
+        if row == cursor {
+            push_line(crate::canvas::selected_row(&raw));
+        } else {
+            push_line(raw);
+        }
     }
     let has_override = overrides.has_key(&choice.key);
     if has_override {
         let row = levels.len();
         let marker = if row == cursor { ">" } else { " " };
-        writeln!(
-            term.output,
-            "{marker}   (clear override)  Revert to global default ({global_default})\r"
-        )?;
+        let raw = crate::session_picker::clipped_ellipsis(
+            &format!("{marker}   (clear override)  Revert to global default ({global_default})"),
+            w,
+        );
+        if row == cursor {
+            push_line(crate::canvas::selected_row(&raw));
+        } else {
+            push_line(raw);
+        }
     }
     let enter = term.key_label(Key::Enter, "Enter").to_owned();
     let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    write!(term.output, "{enter} to select · {cancel} to go back")?;
+    screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+        &crate::session_picker::clipped_ellipsis(
+            &format!("{enter} to select · {cancel} to go back"),
+            w,
+        ),
+    )));
+    term.output.write_all(screen.as_bytes())?;
     term.output.flush()?;
     Ok(())
 }

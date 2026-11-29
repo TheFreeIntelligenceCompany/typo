@@ -392,12 +392,13 @@ impl Footer {
         theme: &Markdown,
         status: Option<&str>,
     ) -> Vec<String> {
-        let mut pwd = format_cwd(&self.cwd, self.home.as_deref());
+        let pwd_path = format_cwd(&self.cwd, self.home.as_deref());
+        let mut pwd_styled = theme.paint("muted", &pwd_path);
         if let Some(branch) = &self.git.branch {
-            pwd = format!("{pwd} ({branch})");
+            pwd_styled.push_str(&theme.paint("accent", &format!(" ({branch})")));
         }
         if let Some(name) = &self.session_name {
-            pwd = format!("{pwd} • {name}");
+            pwd_styled.push_str(&theme.paint("dim", &format!(" • {name}")));
         }
 
         let mut stats = Vec::new();
@@ -456,19 +457,24 @@ impl Footer {
                 crate::usage::format_tokens(self.context_window)
             )
         };
-        let context = if percent_value > 90. {
+        let context_styled = if percent_value > 90. {
             theme.paint("error", &context)
         } else if percent_value > 70. {
             theme.paint("warning", &context)
         } else {
-            context
+            String::new()
         };
-        stats.push(context);
-
-        let mut left = stats.join(" ");
+        let mut left = if context_styled.is_empty() {
+            stats.push(context);
+            theme.paint("dim", &stats.join(" "))
+        } else if stats.is_empty() {
+            context_styled
+        } else {
+            format!("{} {context_styled}", theme.paint("dim", &stats.join(" ")))
+        };
         let mut left_width = crate::width::visible_width(&left);
         if left_width > width {
-            left = crate::footer::truncate(&left, width, "...");
+            left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
             left_width = crate::width::visible_width(&left);
         }
 
@@ -535,18 +541,9 @@ impl Footer {
         } else {
             theme.paint("warning", &stats_line[left.len()..])
         };
-        let stats_line = format!("{}{}", theme.paint("dim", &left), right_styled);
+        let stats_line = format!("{left}{right_styled}");
 
-        let pwd = if let Some((path, rest)) = pwd.split_once(" (") {
-            format!(
-                "{}{}",
-                theme.paint("muted", path),
-                theme.paint("accent", &format!(" ({rest}"))
-            )
-        } else {
-            theme.paint("muted", &pwd)
-        };
-        let pwd = truncate(&pwd, width, &theme.paint("dim", "..."));
+        let pwd = truncate(&pwd_styled, width, &theme.paint("dim", "..."));
         let mut lines = vec![pwd, stats_line];
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);

@@ -33,7 +33,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("session", "Show session info and stats"),
     ("status", "Alias for /session (info, tokens, and cost)"),
     ("usage", "Alias for /session (token usage and cost)"),
-    ("tasks", "Open Kimi-style 3-pane subagent & task browser"),
+    ("tasks", "Open 3-pane subagent & peer task browser"),
     ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
     (
@@ -193,10 +193,11 @@ impl Catalog {
     /// whether the session is streaming, so they never join the steering
     /// queue. Prompt and skill templates do, so they are not listed here.
     pub(crate) fn immediate_command(&self, text: &str) -> bool {
-        if text.trim() == "/debug" {
-            return true; // Pi keeps this local command out of completion suggestions.
+        let trimmed = text.trim();
+        if matches!(trimmed, "/debug" | "/q" | "/?") {
+            return true;
         }
-        let Some(rest) = text.trim().strip_prefix('/') else {
+        let Some(rest) = trimmed.strip_prefix('/') else {
             return false;
         };
         let name = rest.split_whitespace().next().unwrap_or("");
@@ -209,6 +210,40 @@ impl Catalog {
         };
         if let Some((name, prefix)) = command.split_once(' ') {
             let items = match name {
+                "fast" if !prefix.is_empty() => ranked(
+                    [
+                        ("off", "Standard speed tier"),
+                        ("fast", "Fast mode (Codex priority / Anthropic fast)"),
+                        ("ultrafast", "Ultrafast mode (Codex Spark / priority)"),
+                        ("priority", "Explicit priority service tier"),
+                        ("flex", "Lower-cost flex tier"),
+                        ("spark", "Codex Spark ultrafast alias"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                "peers" if !prefix.is_empty() => ranked(
+                    [
+                        ("on", "Enable same-folder workspace peer bus"),
+                        ("off", "Disable workspace peer bus"),
+                        ("ui", "Open 3-pane task browser on Peers tab"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                "tasks" | "subagents" if !prefix.is_empty() => ranked(
+                    [
+                        ("all", "Show all subagents and peers"),
+                        ("running", "Show only active/running subagents"),
+                        ("done", "Show completed/failed/aborted subagents"),
+                        ("peers", "Show workspace peers"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
                 "theme" if !prefix.contains('/') => ranked(
                     crate::canvas::CURATED_THEMES
                         .iter()

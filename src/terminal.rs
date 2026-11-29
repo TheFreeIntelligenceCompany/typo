@@ -987,7 +987,7 @@ impl Terminal {
         if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
             hint.push_str(&format!(
                 "   {} set default",
-                self.bindings.label(Key::Sort, "^S")
+                self.bindings.label(Key::Sort, "Ctrl+S")
             ));
         }
         hint

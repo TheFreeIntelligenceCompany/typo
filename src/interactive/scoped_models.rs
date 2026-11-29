@@ -106,10 +106,24 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             .saturating_sub(height / 2)
             .min(rows.len().saturating_sub(height));
         let save = t.key_label(Key::Sort, "Ctrl+S");
+        let w = t.width.max(20);
         let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&format!(
-            "Model Configuration\r\nSession-only. {save} to save to settings.\r\nSearch: {}\r\n",
-            super::printable(&query)
+        let mut push_line = |styled: String| {
+            screen.push_str(&crate::canvas::paint_line(&styled));
+            screen.push_str("\r\n");
+        };
+        push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
+            "Model Configuration",
+            w,
+        )));
+        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+            &format!("Session-only. {save} to save to settings."),
+            w,
+        )));
+        push_line(format!(
+            "{} {}",
+            crate::canvas::muted("Search:"),
+            crate::session_picker::clipped_ellipsis(&super::printable(&query), w.saturating_sub(8))
         ));
         for (n, &(_, i)) in rows.iter().enumerate().skip(start).take(height) {
             let mark = if n == cursor { "→ " } else { "  " };
@@ -122,45 +136,73 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 || format!("{} [unavailable]", ids[i]),
                 |m| format!("{} [{}]", m["id"], m["provider"]),
             );
-            screen.push_str(&format!("{mark}{check}{}\r\n", super::printable(&label)));
+            let raw = crate::session_picker::clipped_ellipsis(
+                &format!("{mark}{check}{}", super::printable(&label)),
+                w,
+            );
+            if n == cursor {
+                push_line(crate::canvas::selected_row(&raw));
+            } else {
+                push_line(raw);
+            }
         }
         if rows.is_empty() {
-            screen.push_str("No matching models\r\n");
+            push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+                "No matching models",
+                w,
+            )));
         }
         if let Some(&(_, i)) = rows.get(cursor) {
             if let Some(m) = models.get(i) {
-                screen.push_str(&format!(
-                    "Model Name: {}\r\n",
-                    super::printable(m["name"].as_str().unwrap_or(""))
-                ));
+                push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
+                    &format!("Model Name: {}", super::printable(m["name"].as_str().unwrap_or(""))),
+                    w,
+                )));
             } else {
-                screen.push_str("Model unavailable\r\n");
+                push_line(crate::canvas::warning(&crate::session_picker::clipped_ellipsis(
+                    "Model unavailable",
+                    w,
+                )));
             }
         }
         if dirty {
-            screen.push_str("Unsaved changes\r\n");
+            push_line(crate::canvas::warning(&crate::session_picker::clipped_ellipsis(
+                "Unsaved changes",
+                w,
+            )));
         } else if saved {
-            screen.push_str("Model selection saved to settings\r\n");
+            push_line(crate::canvas::success(&crate::session_picker::clipped_ellipsis(
+                "Model selection saved to settings",
+                w,
+            )));
         }
         let enable_all = t.key_label(Key::ModelsEnable(true), "Ctrl+A");
         let clear_all = t.key_label(Key::ModelsEnable(false), "Ctrl+X");
         let provider_key = t.key_label(Key::ModelProvider, "Ctrl+P");
         let up_key = t.key_label(Key::ModelReorder(true), "Alt+↑");
         let down_key = t.key_label(Key::ModelReorder(false), "Alt+↓");
-        if t.width >= 68 {
-            screen.push_str(&format!(
-                "Enter toggle   {enable_all} enable all   {clear_all} clear all   {provider_key} provider\r\n{up_key}/{down_key} reorder   Esc close"
-            ));
+        if w >= 76 {
+            push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
+                &format!("Enter toggle   {enable_all} enable all   {clear_all} clear all   {provider_key} provider"),
+                w,
+            )));
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+                &crate::session_picker::clipped_ellipsis(
+                    &format!("{up_key}/{down_key} reorder   Esc close"),
+                    w,
+                ),
+            )));
         } else {
-            screen.push_str(&crate::session_picker::clipped(
+            push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
                 &format!("Enter toggle  {enable_all} all  {clear_all} clear  {provider_key} prov"),
-                t.width,
-            ));
-            screen.push_str("\r\n");
-            screen.push_str(&crate::session_picker::clipped(
-                &format!("{up_key}/{down_key} move  {save} save  Esc close"),
-                t.width,
-            ));
+                w,
+            )));
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+                &crate::session_picker::clipped_ellipsis(
+                    &format!("{up_key}/{down_key} move  {save} save  Esc close"),
+                    w,
+                ),
+            )));
         }
         t.output.write_all(screen.as_bytes())?;
         t.output.flush()?;

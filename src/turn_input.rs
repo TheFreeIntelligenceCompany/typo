@@ -86,8 +86,15 @@ impl Hooks {
         }
     }
     /// Rows the frame owner draws above the prompt.
-    pub(crate) fn rows(&self, width: usize, height: usize) -> Vec<String> {
-        let mut rows = self.tail_rows(width, height);
+    /// In fullscreen viewport mode, pass `include_tail = false` because the
+    /// live streaming response is rendered directly inside the transcript
+    /// viewport under the last message (avoiding any bottom-to-top jump).
+    pub(crate) fn rows_for(&self, width: usize, height: usize, include_tail: bool) -> Vec<String> {
+        let mut rows = if include_tail {
+            self.tail_rows(width, height)
+        } else {
+            Vec::new()
+        };
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
         }
@@ -107,7 +114,7 @@ impl Hooks {
             .lock()
             .map(|queue| queue.previews())
             .unwrap_or_default();
-        let dim = |text: String| format!("\x1b[90m{text}\x1b[39m");
+        let dim = |text: String| format!(" {}", crate::canvas::dim(&text));
         let mut queued = 0;
         for message in &steering {
             rows.push(crate::editor_layout::status_line(
@@ -156,6 +163,14 @@ impl Hooks {
     fn tail(&self) -> String {
         let stream = self.stream();
         String::from_utf8_lossy(&stream).into_owned()
+    }
+    /// Styled unterminated streaming text for in-place fullscreen viewport display.
+    pub(crate) fn live_tail_text(&self) -> String {
+        let tail = self.tail();
+        if tail.is_empty() {
+            return String::new();
+        }
+        crate::interactive::transcript::renderer_text(&tail)
     }
     /// Streamed bytes that can be written above the frame without splitting a
     /// line, merged from the indicator's queue.

@@ -1775,6 +1775,9 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
 
 fn slash_help_text() -> String {
     use std::fmt::Write as _;
+    let max_w = terminal_width().saturating_sub(2).max(40);
+    let col_w = 24usize;
+    let desc_w = max_w.saturating_sub(col_w + 4).max(16);
     let mut out = String::new();
     let section = |out: &mut String, title: &str| {
         if !out.is_empty() {
@@ -1783,31 +1786,41 @@ fn slash_help_text() -> String {
         let _ = writeln!(out, "{}", crate::canvas::bold_accent(title));
     };
     let row = |out: &mut String, cmd: &str, desc: &str| {
-        let _ = writeln!(
-            out,
-            "  {}  {}",
-            crate::canvas::accent(&format!("{cmd:<20}")),
-            crate::canvas::muted(desc)
-        );
+        let wrapped = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
+        let pad = " ".repeat(col_w.saturating_sub(crate::width::visible_width(cmd)));
+        if let Some(first) = wrapped.first() {
+            let _ = writeln!(
+                out,
+                "  {}{pad}  {}",
+                crate::canvas::accent(cmd),
+                crate::canvas::muted(first)
+            );
+        }
+        let hang = " ".repeat(col_w + 4);
+        for cont in wrapped.iter().skip(1) {
+            let _ = writeln!(out, "{hang}{}", crate::canvas::muted(cont));
+        }
     };
     section(&mut out, "Quick Start & Appearance");
     row(&mut out, "/provider, /setup", "Guided setup: API key, OAuth, custom provider, or model");
     row(&mut out, "/login, /logout", "Sign in with OAuth/API key or remove credentials");
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
-    row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, automatic)");
-    row(&mut out, "/settings", "Open full settings menu");
+    row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
+    row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
     section(&mut out, "Sessions, Subagents & Peers");
     row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
     row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
-    row(&mut out, "/name, /compact", "Rename session or compact context (/export, /import)");
-    row(&mut out, "/tasks, /subagents", "Open Kimi-style 3-pane subagent & peer browser");
-    row(&mut out, "/peers [on|off], /fast", "Same-folder peer bus or Codex/Anthropic fast mode");
-    section(&mut out, "Shortcuts & Utilities");
+    row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
+    row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
+    row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
+    row(&mut out, "/fast [off|fast|ultrafast]", "Toggle Codex/Anthropic fast or priority speed tier");
+    section(&mut out, "Tools, Shortcuts & Utilities");
     row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
-    row(&mut out, "/hotkeys, /reload", "Show shortcuts or reload config/skills/extensions");
-    row(&mut out, "/exit, /quit, /q", "Exit typo (or press Ctrl+D on empty prompt)");
+    row(&mut out, "/mcp, /reload", "Manage MCP servers or reload skills/extensions/settings");
+    row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
+    row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     out.trim_end().to_owned()
 }
 
@@ -1816,7 +1829,7 @@ fn builtin_header(agent: &Agent) -> String {
     let cols = terminal_width();
     if cols < 52 {
         return format!(
-            "{}   {}",
+            " {}   {}",
             crate::canvas::bold_accent(&format!("typo {}", env!("CARGO_PKG_VERSION"))),
             agent.connection.as_ref().map_or_else(
                 || crate::canvas::warning("No model selected"),
@@ -1824,10 +1837,19 @@ fn builtin_header(agent: &Agent) -> String {
             )
         );
     }
-    let width = cols;
+    // Inset 1 cell on both sides so the welcome card aligns with the transcript
+    // gutter and the scrollbar at col W-1 never overwrites the right border.
+    let width = cols.saturating_sub(2);
     let inner = width.saturating_sub(4);
-    let top = crate::canvas::border_accent(&format!("╭{}╮", "─".repeat(width - 2)));
-    let bottom = crate::canvas::border_accent(&format!("╰{}╯", "─".repeat(width - 2)));
+    let top = format!(
+        " {}",
+        crate::canvas::border_accent(&format!("╭{}╮", "─".repeat(width - 2)))
+    );
+    let bottom = format!(
+        " {}",
+        crate::canvas::border_accent(&format!("╰{}╯", "─".repeat(width - 2)))
+    );
+    let padded_card_row = |content: &str| format!(" {}", card_row(inner, content));
 
     let home = crate::path_input::home_dir();
     let cwd = crate::footer::format_cwd(&agent.settings.shell.cwd, home.as_deref());
@@ -1868,15 +1890,7 @@ fn builtin_header(agent: &Agent) -> String {
     );
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
-    let rows = [
-        top,
-        card_row(inner, &format!(" {badge_top}   {welcome}")),
-        card_row(inner, &format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
-        card_row(inner, ""),
-        card_row(inner, &format!(" {} {}", key("Directory:"), printable(&cwd))),
-        card_row(inner, &format!(" {} {model_value}", key("Model:"))),
-        card_row(inner, &format!(" {} {theme_value}", key("Theme:"))),
-        bottom,
+    let hint_bar = if width >= 82 {
         format!(
             " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
             crate::canvas::accent("/provider"),
@@ -1891,7 +1905,31 @@ fn builtin_header(agent: &Agent) -> String {
             md.paint("dim", "files"),
             crate::canvas::accent("!"),
             md.paint("dim", "shell"),
-        ),
+        )
+    } else {
+        format!(
+            " {} {}  {} {}  {} {}  {} {}",
+            crate::canvas::accent("/provider"),
+            md.paint("dim", "setup"),
+            crate::canvas::accent("/model"),
+            md.paint("dim", "models"),
+            crate::canvas::accent("/help"),
+            md.paint("dim", "cmds"),
+            crate::canvas::accent("@/!"),
+            md.paint("dim", "files/sh"),
+        )
+    };
+
+    let rows = [
+        top,
+        padded_card_row(&format!(" {badge_top}   {welcome}")),
+        padded_card_row(&format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
+        padded_card_row(""),
+        padded_card_row(&format!(" {} {}", key("Directory:"), printable(&cwd))),
+        padded_card_row(&format!(" {} {model_value}", key("Model:"))),
+        padded_card_row(&format!(" {} {theme_value}", key("Theme:"))),
+        bottom,
+        hint_bar,
         String::new(),
     ];
     rows.join("\n")
@@ -2959,16 +2997,36 @@ pub fn run(
         && let Some(session) = &agent.session
         && session.path.is_file()
     {
-        let path = session.path.to_string_lossy();
-        let quoted = path.replace('\'', "'\\''");
+        let short_id = session.header["id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && args.session_dir.is_none())
+            .and_then(|id| {
+                let default_dir = crate::session::Session::directory(
+                    args,
+                    &agent.settings.shell.cwd.to_string_lossy(),
+                )
+                .ok()?;
+                let in_default = session.path.parent().is_some_and(|p| p == default_dir);
+                in_default.then(|| id.chars().take(8).collect::<String>())
+            });
         // stdin can reach EOF (or the terminal can disappear) before this
         // final line; a dead stdout must not turn an ordinary quit into a
         // panic. The editor's own output already reports live write errors.
-        let _ = writeln!(
-            io::stdout(),
-            "To resume this session: typo --session '{}'",
-            printable(&quoted)
-        );
+        if let Some(id) = short_id {
+            let _ = writeln!(
+                io::stdout(),
+                "To resume this session: typo --session {}",
+                printable(&id)
+            );
+        } else {
+            let path = session.path.to_string_lossy();
+            let quoted = path.replace('\'', "'\\''");
+            let _ = writeln!(
+                io::stdout(),
+                "To resume this session: typo --session '{}'",
+                printable(&quoted)
+            );
+        }
     }
     Ok(())
 }

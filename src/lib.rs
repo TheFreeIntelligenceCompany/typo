@@ -780,7 +780,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--no-subagents" => out.no_subagents = true,
             "--peer-bus" => out.peer_bus = true,
             "--fast" => out.service_tier = Some("fast".into()),
-            "--service-tier" if next.is_some() => {
+            "--service-tier" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
                 let norm = raw.trim().to_ascii_lowercase();
                 match norm.as_str() {
@@ -796,9 +796,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                 }
             }
             "--service-tier" => {
-                out.error("Missing value for --service-tier (expected off, fast, ultrafast, priority, or flex)".to_owned());
+                out.error("--service-tier requires off, fast, ultrafast, priority, or flex".to_owned());
             }
-            "--max-subagent-depth" if next.is_some() => {
+            "--max-subagent-depth" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
                 match raw.parse::<u32>() {
                     Ok(depth) => out.max_subagent_depth = Some(depth),
@@ -806,6 +806,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                         "Invalid --max-subagent-depth \"{raw}\" (expected non-negative integer)"
                     )),
                 }
+            }
+            "--max-subagent-depth" => {
+                out.error("--max-subagent-depth requires a non-negative integer".to_owned());
             }
             "--verbose" => out.verbose = true,
             "--offline" => out.offline = true,
@@ -1079,7 +1082,7 @@ pub fn describe_cli() -> JsonValue {
         "options": options,
         "builtinTools": {
             "default": ["read", "bash", "edit", "write"],
-            "all": ["read", "bash", "edit", "write", "grep", "find", "ls"]
+            "all": ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"]
         },
         "subagentTools": subagent_tools,
         "rpc": {

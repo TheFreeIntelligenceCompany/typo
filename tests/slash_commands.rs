@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
         buf.clear()
         os.write(m, b"\x1b[13;1:1u")            # Enter -> save Obsidian
         wait_for(b"Welcome to Typo!")
-        wait_for(("╭" + "─" * 118 + "╮").encode())
+        wait_for(("╭" + "─" * 116 + "╮").encode())
 
         # /help
         buf.clear()

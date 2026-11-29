@@ -369,6 +369,7 @@ pub struct Viewport {
     last_click: Option<(Instant, usize, usize, u8)>,
     click_selection_count: u8,
     flashes: Vec<Flash>,
+    has_live_tail: bool,
     dirty: bool,
     fullscreen: bool,
     kitty: KittyCache,
@@ -405,6 +406,7 @@ impl Viewport {
             last_click: None,
             click_selection_count: 0,
             flashes: Vec::new(),
+            has_live_tail: false,
             dirty: true,
             fullscreen,
             kitty: KittyCache::default(),
@@ -436,6 +438,7 @@ impl Viewport {
     }
 
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
+        self.has_live_tail = false;
         self.messages = messages;
         self.reflow(self.layout_width.max(1));
         let bottom = self.rows.len().saturating_sub(self.height);
@@ -467,6 +470,7 @@ impl Viewport {
     /// `marker`, otherwise append `text`. Prevents repeated shortcuts like
     /// `Shift+Tab` from stacking duplicate status lines in the transcript.
     pub fn replace_or_append_status(&mut self, marker: &str, text: &str) {
+        self.clear_live_tail();
         if let Some((false, last)) = self.messages.last_mut()
             && last.contains(marker)
         {
@@ -484,6 +488,7 @@ impl Viewport {
 
     /// Remove earlier rows belonging to a multiline partial tool result.
     pub fn rewind_output(&mut self, mut count: usize) {
+        self.clear_live_tail();
         let mut changed = self.messages.len();
         while count > 0 {
             let index = self.messages.len().saturating_sub(1);
@@ -514,11 +519,72 @@ impl Viewport {
     }
 
     /// Like `append`, for a prompt that prompt-to-prompt scrolling stops at.
+    /// Submitting a new prompt always re-pins the viewport to the bottom so the
+    /// new turn is immediately visible even if the user had scrolled up.
     pub fn append_prompt(&mut self, text: &str) {
+        self.follow = true;
+        self.follow_suppressed_at_end = false;
         self.push(true, text);
+        self.top = self.rows.len().saturating_sub(self.height);
+        self.dirty = true;
+    }
+
+    /// Clear the live unterminated streaming tail row(s), if present.
+    pub fn clear_live_tail(&mut self) -> bool {
+        if !self.has_live_tail {
+            return false;
+        }
+        self.has_live_tail = false;
+        if let Some(idx) = self.messages.len().checked_sub(1) {
+            self.messages.pop();
+            self.rows
+                .truncate(self.rows.partition_point(|row| row.message < idx));
+            if self.follow {
+                self.top = self.rows.len().saturating_sub(self.height);
+            }
+            self.dirty = true;
+        }
+        true
+    }
+
+    /// Update the live unterminated streaming response directly below the last
+    /// transcript message so streamed tokens stay in place instead of appearing
+    /// at the bottom prompt frame and jumping up when the turn completes.
+    pub fn set_live_tail(&mut self, text: &str) -> bool {
+        let text = text.replace('\r', "");
+        let text = text.strip_suffix('\n').unwrap_or(&text);
+        if text.is_empty() {
+            return self.clear_live_tail();
+        }
+        if self.has_live_tail {
+            if self.messages.last().is_some_and(|(_, last)| last == text) {
+                return false;
+            }
+            let idx = self.messages.len() - 1;
+            self.messages[idx].1 = text.to_owned();
+            self.rows
+                .truncate(self.rows.partition_point(|row| row.message < idx));
+            if self.layout_width > 0 {
+                let rows = display_rows(&self.messages[idx].1, self.layout_width);
+                self.rows.extend(rows.into_iter().map(|content| Row {
+                    message: idx,
+                    content,
+                }));
+            }
+            if self.follow {
+                self.top = self.rows.len().saturating_sub(self.height);
+            }
+            self.dirty = true;
+            true
+        } else {
+            self.push(false, text);
+            self.has_live_tail = true;
+            true
+        }
     }
 
     fn push(&mut self, prompt: bool, text: &str) {
+        self.clear_live_tail();
         let text = text.replace('\r', "");
         let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
         let index = self.messages.len();
@@ -1388,9 +1454,16 @@ impl Viewport {
         }
         self.layout_search_overlay(width, height);
 
+        let show_jump_pill = !self.follow && self.rows.len() > height;
+        let reserve_jump_row = show_jump_pill && height >= 10;
+        let visible_height = if reserve_jump_row {
+            height - 1
+        } else {
+            height
+        };
         let selection = self.selection.and_then(Selection::bounds);
-        let search = self.search_ranges(height, layout_width);
-        let mut screen = self.visible_screen(height, selection, layout_width, &search);
+        let search = self.search_ranges(visible_height, layout_width);
+        let mut screen = self.visible_screen(visible_height, selection, layout_width, &search);
 
         let kitty = self.fullscreen
             && crate::terminal_image::get_capabilities().images
@@ -1419,7 +1492,15 @@ impl Viewport {
         } else {
             write!(out, "{clear_screen}")?;
         }
+        // Paint all text & blank spacer rows first, then emit Kitty/iTerm2
+        // image placements last so subsequent canvas `paint_line` (`\x1b[K`)
+        // calls on spacer rows never erase or cover an inline image.
+        let mut deferred_images = Vec::new();
         for (index, text) in screen.into_iter().enumerate() {
+            if is_image_line(&text) {
+                deferred_images.push((index, text));
+                continue;
+            }
             let normalized = crate::width::normalize_terminal_text(&text);
             let painted = if self.fullscreen {
                 crate::canvas::paint_line(&normalized)
@@ -1428,7 +1509,21 @@ impl Viewport {
             };
             write!(out, "\x1b[{};1H{painted}", index + 1)?;
         }
-        if !self.follow && self.rows.len() > height {
+        for (index, text) in deferred_images {
+            let normalized = crate::width::normalize_terminal_text(&text);
+            write!(out, "\x1b[{};1H{normalized}", index + 1)?;
+        }
+        if show_jump_pill {
+            if reserve_jump_row {
+                // Clear the dedicated bottom row first so the jump pill never covers
+                // transcript content and preserves the active canvas background.
+                let empty = if self.fullscreen {
+                    crate::canvas::paint_line("")
+                } else {
+                    "\x1b[2K".to_owned()
+                };
+                write!(out, "\x1b[{height};1H{empty}")?;
+            }
             self.paint_indicator(width, height, out)?;
         }
         if self.scrollbar_visible() {
@@ -1574,9 +1669,14 @@ impl Viewport {
         if text.is_empty() {
             return Ok(());
         }
+        let reset = if self.fullscreen && crate::canvas::current().has_canvas() {
+            crate::canvas::current().reset_to_base()
+        } else {
+            "\x1b[39m\x1b[49m".to_owned()
+        };
         write!(
             out,
-            "\x1b[{};{}H{}{}\x1b[39m\x1b[49m",
+            "\x1b[{};{}H{}{}{reset}",
             height,
             column + 1,
             self.styles.indicator,
@@ -1619,17 +1719,27 @@ impl Viewport {
             // Auto/hidden scrollbars preserve the background of the transcript
             // cell they replace. Always scrollbars own the reserved column, so
             // upstream lets that cell fall back to the default background.
-            let background = if self.scrollbar == Scrollbar::Always {
-                "\x1b[49m".to_owned()
-            } else if let Some(row) = self.rows.get(self.top + row) {
-                background_at(row.content.text(&self.messages[row.message].1), column)
-                    .unwrap_or_else(|| "\x1b[49m".to_owned())
+            let default_bg = if self.fullscreen && crate::canvas::current().has_canvas() {
+                crate::canvas::current().bg.clone()
             } else {
                 "\x1b[49m".to_owned()
             };
+            let reset = if self.fullscreen && crate::canvas::current().has_canvas() {
+                crate::canvas::current().reset_to_base()
+            } else {
+                "\x1b[39m\x1b[49m".to_owned()
+            };
+            let background = if self.scrollbar == Scrollbar::Always {
+                default_bg
+            } else if let Some(row) = self.rows.get(self.top + row) {
+                background_at(row.content.text(&self.messages[row.message].1), column)
+                    .unwrap_or(default_bg)
+            } else {
+                default_bg
+            };
             write!(
                 out,
-                "\x1b[{};{}H{background}{style}{}\x1b[39m\x1b[49m",
+                "\x1b[{};{}H{background}{style}{}{reset}",
                 row + 1,
                 column + 1,
                 if is_thumb { "┃" } else { "│" }
@@ -2018,6 +2128,32 @@ mod tests {
 
     fn viewport(messages: Vec<(bool, String)>, scrollbar: Scrollbar) -> Viewport {
         Viewport::new(messages, scrollbar, styles(), true)
+    }
+
+    #[test]
+    fn live_tail_streams_in_place_under_last_message_without_jumping() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(vec![(true, " ❯ hello".into())], Scrollbar::Auto)
+            .show_initial(60, 20, &mut output)
+            .unwrap();
+        assert!(viewport.set_live_tail(" Hi! What can"));
+        output.clear();
+        assert!(viewport.draw(60, 20, None, &mut output).unwrap());
+        let mid_frame = String::from_utf8(output.clone()).unwrap();
+        // Row 1 is the user prompt, row 2 is the streaming reply (NOT row 20 at bottom!).
+        assert!(mid_frame.contains("\x1b[2;1H"), "{mid_frame:?}");
+        assert!(mid_frame.contains("Hi! What can"), "{mid_frame:?}");
+
+        // More tokens update row 2 in place.
+        assert!(viewport.set_live_tail(" Hi! What can I help you with?"));
+        // Finalizing replaces the live tail with the committed line on the exact same row 2.
+        viewport.append(" Hi! What can I help you with?\n");
+        output.clear();
+        assert!(viewport.draw(60, 20, None, &mut output).unwrap());
+        let final_frame = String::from_utf8(output).unwrap();
+        assert!(final_frame.contains("\x1b[2;1H"), "{final_frame:?}");
+        assert!(final_frame.contains("Hi! What can I help you with?"), "{final_frame:?}");
+        assert!(!final_frame.contains("\x1b[3;1H Hi!"), "must not duplicate on row 3: {final_frame:?}");
     }
 
     #[test]

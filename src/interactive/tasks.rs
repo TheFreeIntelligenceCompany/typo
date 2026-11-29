@@ -1116,14 +1116,14 @@ fn build_preview_lines(
 }
 
 fn box_top(title: &str, box_w: usize) -> String {
-    let prefix = format!("┌─ {title} ");
+    let prefix = format!("╭─ {title} ");
     let prefix_w = UnicodeWidthStr::width(prefix.as_str());
     let fill = box_w.saturating_sub(prefix_w + 1);
-    crate::canvas::border_accent(&format!("{prefix}{}┐", "─".repeat(fill)))
+    crate::canvas::border_accent(&format!("{prefix}{}╮", "─".repeat(fill)))
 }
 
 fn box_bottom(box_w: usize) -> String {
-    crate::canvas::border_accent(&format!("└{}┘", "─".repeat(box_w.saturating_sub(2))))
+    crate::canvas::border_accent(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2))))
 }
 
 fn box_row(inner: &str) -> String {
@@ -1132,7 +1132,7 @@ fn box_row(inner: &str) -> String {
 }
 
 fn pad_or_clip(text: &str, width: usize) -> String {
-    let clipped = crate::session_picker::clipped(text, width);
+    let clipped = crate::session_picker::clipped_ellipsis(text, width);
     let vis = UnicodeWidthStr::width(clipped.as_str());
     if vis < width {
         format!("{clipped}{}", " ".repeat(width - vis))
@@ -1142,13 +1142,7 @@ fn pad_or_clip(text: &str, width: usize) -> String {
 }
 
 pub(crate) fn format_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}k", n as f64 / 1_000.0)
-    } else {
-        n.to_string()
-    }
+    crate::usage::format_tokens(n)
 }
 
 /// Kimi-style graphical rounded Subagent Updates Panel Box drawn above the prompt
@@ -1163,7 +1157,7 @@ pub(crate) fn render_live_panel(
     if records.is_empty() || width < 28 {
         return Vec::new();
     }
-    let box_w = width;
+    let box_w = width.saturating_sub(2);
     let inner_w = box_w.saturating_sub(2);
     let tick = (crate::bus::now_ms() / 100) as usize;
     let running_count = records
@@ -1213,10 +1207,13 @@ pub(crate) fn render_live_panel(
     let clipped_prefix = crate::session_picker::clipped(&prefix, box_w.saturating_sub(2));
     let used_w = UnicodeWidthStr::width(clipped_prefix.as_str());
     let fill = box_w.saturating_sub(used_w + 1);
-    let top = crate::canvas::border_accent(&format!("{clipped_prefix}{}╮", "─".repeat(fill)));
+    let top = format!(
+        " {} ",
+        crate::canvas::border_accent(&format!("{clipped_prefix}{}╮", "─".repeat(fill)))
+    );
 
     let bar = crate::canvas::border_accent("│");
-    let wrap_row = |styled_inner: String| format!("{bar}{styled_inner}{bar}");
+    let wrap_row = |styled_inner: String| format!(" {bar}{styled_inner}{bar} ");
 
     let mut rows = Vec::new();
     rows.push(top);
@@ -1384,10 +1381,10 @@ pub(crate) fn render_live_panel(
     let clipped_footer = crate::session_picker::clipped(footer_hint, box_w.saturating_sub(2));
     let f_w = UnicodeWidthStr::width(clipped_footer.as_str());
     let f_fill = box_w.saturating_sub(f_w + 1);
-    rows.push(crate::canvas::border_accent(&format!(
-        "{clipped_footer}{}╯",
-        "─".repeat(f_fill)
-    )));
+    rows.push(format!(
+        " {} ",
+        crate::canvas::border_accent(&format!("{clipped_footer}{}╯", "─".repeat(f_fill)))
+    ));
     rows
 }
 
@@ -1528,7 +1525,7 @@ mod tests {
         let screen_40 = render_browser_screen(&snap, &running_state, 40, 12, 0);
         assert!(screen_40.contains("No running (Tab · 2 total)"), "missing empty-filter hint");
         assert!(screen_40.contains("Esc close"), "40-col footer must keep Esc close");
-        assert!(screen_40.matches('└').count() >= 3, "40x12 must keep bottom borders on all 3 stacked boxes");
+        assert!(screen_40.matches('╰').count() >= 3, "40x12 must keep bottom borders on all 3 stacked boxes");
 
         // Tick frame wraps in synchronized output without full-screen ESC[2J clear.
         let tick_frame = render_browser_screen_ex(&snap, &running_state, 80, 24, 1, false);

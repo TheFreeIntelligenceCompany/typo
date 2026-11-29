@@ -281,7 +281,15 @@ impl Markdown {
             _ => self,
         };
         if kind == "user" {
-            let inner_w = width.saturating_sub(2).max(1);
+            let bg = self.token_bg("userMessageBg");
+            let use_band = self.styled && !bg.is_empty() && bg != "\x1b[49m";
+            let inner_w = if use_band {
+                let margin_w = self.output_pad.max(1);
+                let band_w = full_width.saturating_sub(margin_w * 2).max(1);
+                band_w.saturating_sub(4).max(1)
+            } else {
+                width.saturating_sub(2).max(1)
+            };
             let rendered = theme.render_untransformed(src, inner_w);
             return self.format_user_block(&rendered, full_width);
         }
@@ -300,36 +308,49 @@ impl Markdown {
         let accent = self.token_fg("accent");
         let user_fg = self.token_fg("userMessageText");
         let use_band = self.styled && !bg.is_empty() && bg != "\x1b[49m";
-        // Leave 1 column on the right for the optional fullscreen scrollbar so
-        // full-width background padding never wraps onto an extra blank row.
-        let target_w = full_width.saturating_sub(1).max(1);
+        // Leave 1 column of margin on both the left and right edges so the user
+        // pill never touches the terminal bezel or triggers scrollbar wrapping.
+        let margin_w = self.output_pad.max(1);
+        let side_margin = " ".repeat(margin_w);
+        let band_w = full_width.saturating_sub(margin_w * 2).max(1);
 
         rendered
             .split('\n')
             .enumerate()
             .map(|(idx, line)| {
-                let prefix = if idx == 0 {
+                let inner_prefix = if idx == 0 {
                     if self.styled && !accent.is_empty() {
-                        format!("{margin}{accent}\x1b[1m❯\x1b[22m\x1b[39m {user_fg}")
+                        format!(" {accent}\x1b[1m❯\x1b[22m\x1b[39m {user_fg}")
                     } else {
-                        format!("{margin}❯ ")
+                        " ❯ ".to_owned()
                     }
                 } else if self.styled && !user_fg.is_empty() {
-                    format!("{margin}  {user_fg}")
+                    format!("   {user_fg}")
                 } else {
-                    format!("{margin}  ")
+                    "   ".to_owned()
                 };
                 if use_band {
                     let preserved = line
                         .replace("\x1b[0m", &format!("\x1b[0m{bg}{user_fg}"))
                         .replace("\x1b[m", &format!("\x1b[0m{bg}{user_fg}"))
                         .replace("\x1b[49m", &bg);
-                    let body = format!("{prefix}{preserved}");
+                    let body = format!("{inner_prefix}{preserved}");
                     let vis = crate::width::visible_width(&body);
-                    let pad = " ".repeat(target_w.saturating_sub(vis));
-                    format!("{bg}{body}{pad}\x1b[39m\x1b[49m")
+                    let pad = " ".repeat(band_w.saturating_sub(vis));
+                    format!("{side_margin}{bg}{body}{pad}\x1b[39m\x1b[49m")
                 } else {
-                    format!("{prefix}{line}")
+                    let prefix = if idx == 0 {
+                        if self.styled && !accent.is_empty() {
+                            format!("{accent}\x1b[1m❯\x1b[22m\x1b[39m {user_fg}")
+                        } else {
+                            "❯ ".to_owned()
+                        }
+                    } else if self.styled && !user_fg.is_empty() {
+                        format!("  {user_fg}")
+                    } else {
+                        "  ".to_owned()
+                    };
+                    format!("{margin}{prefix}{line}")
                 }
             })
             .collect::<Vec<_>>()
@@ -944,7 +965,12 @@ impl<'a> Document<'a> {
             .width
             .saturating_sub(2 * self.quotes + indent.len() + width)
             .max(1);
-        let mut line = std::mem::take(&mut self.line);
+        let next_seed = if self.quotes == 0 {
+            self.base_style.clone()
+        } else {
+            String::new()
+        };
+        let mut line = std::mem::replace(&mut self.line, next_seed);
         if self.quotes > 0 && self.theme.styled {
             let quote_style = self.theme.style("Quote", "\x1b[3m");
             line = format!(
@@ -1155,7 +1181,9 @@ impl<'a> Document<'a> {
                     self.space = true;
                 }
                 TagEnd::Item => {
-                    if self.items.last().is_some_and(|i| !i.2) && self.line.is_empty() {
+                    if self.items.last().is_some_and(|i| !i.2)
+                        && (self.line.is_empty() || self.line == self.base_style)
+                    {
                         self.line.push(' ');
                     }
                     self.flush();
@@ -1373,6 +1401,31 @@ mod tests {
         assert_eq!(system.paint("warning", "x"), "\x1b[38;5;3mx\x1b[39m");
         assert_eq!(system.paint("error", "x"), "\x1b[38;5;1mx\x1b[39m");
         assert_eq!(system.paint("accent", "x"), format!("{}x\x1b[39m", system.style("accent", "")));
+    }
+
+    #[test]
+    fn thinking_keeps_italic_style_on_every_paragraph_first_row() {
+        let md = Markdown {
+            styled: true,
+            output_pad: 1,
+            ..Default::default()
+        };
+        let rendered = md.render(
+            "### Heading\n\nFirst paragraph line.\n\nSecond paragraph line.",
+            80,
+            "assistant-thinking",
+            false,
+        );
+        let first_p = rendered
+            .lines()
+            .find(|l| l.contains("First paragraph"))
+            .expect("first paragraph");
+        let second_p = rendered
+            .lines()
+            .find(|l| l.contains("Second paragraph"))
+            .expect("second paragraph");
+        assert!(first_p.contains("\x1b[3m"), "first paragraph row 0 lost italic: {first_p:?}");
+        assert!(second_p.contains("\x1b[3m"), "second paragraph row 0 lost italic: {second_p:?}");
     }
 }
 

@@ -123,35 +123,44 @@ fn turn_line(s: &State) -> Option<String> {
     }
     .map(String::as_str)
     .unwrap_or("");
-    // Upstream `RetryStatusIndicator` uses the warning color for the spinner
-    // and muted text for the countdown.
-    let (mut start, mut end, mut message_start, mut message_end) = if retry {
-        ("\x1b[33m", "\x1b[39m", "\x1b[2m", "\x1b[22m")
-    } else {
-        (
-            s.style.0.as_str(),
-            s.style.1.as_str(),
-            s.style.0.as_str(),
-            s.style.1.as_str(),
-        )
-    };
-    if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
-        start = "";
-        end = "";
-        message_start = "";
-        message_end = "";
-    }
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    let default_style = !retry && s.style.0 == "\x1b[90m" && s.style.1 == "\x1b[39m";
     let message_text = s
         .retry
         .as_ref()
         .map_or_else(|| s.message.clone(), Retry::message);
-    let message = format!("{message_start}{message_text}{message_end}");
-    let text = if frame.is_empty() {
-        message
-    } else if s.verbatim && !retry {
-        format!("{frame} {message}")
+    let text = if no_color {
+        if frame.is_empty() {
+            format!(" {message_text}")
+        } else {
+            format!(" {frame} {message_text}")
+        }
+    } else if retry {
+        let styled_msg = crate::canvas::muted(&message_text);
+        if frame.is_empty() {
+            format!(" {styled_msg}")
+        } else {
+            format!(" {} {styled_msg}", crate::canvas::warning(frame))
+        }
+    } else if default_style {
+        let styled_msg = crate::canvas::muted(&message_text);
+        if frame.is_empty() {
+            format!(" {styled_msg}")
+        } else if s.verbatim {
+            format!(" {frame} {styled_msg}")
+        } else {
+            format!(" {} {styled_msg}", crate::canvas::accent(frame))
+        }
     } else {
-        format!("{start}{frame}{end} {message}")
+        let (start, end) = (s.style.0.as_str(), s.style.1.as_str());
+        let message = format!("{start}{message_text}{end}");
+        if frame.is_empty() {
+            format!(" {message}")
+        } else if s.verbatim {
+            format!(" {frame} {message}")
+        } else {
+            format!(" {start}{frame}{end} {message}")
+        }
     };
     let width = crate::interactive::terminal_width().saturating_sub(1);
     let line = crate::editor_layout::status_line(&text, width);
@@ -390,6 +399,15 @@ pub(crate) fn open_dialogs() -> usize {
     let (lock, _) = &*INDICATOR;
     lock.lock().unwrap().dialogs
 }
+pub(crate) fn clear_partial_if_framed() {
+    let (lock, wake) = &*INDICATOR;
+    let mut s = lock.lock().unwrap();
+    if s.framed && s.partial_line {
+        s.partial_line = false;
+        wake.notify_all();
+    }
+}
+
 pub(crate) fn output(bytes: &[u8]) -> io::Result<()> {
     if bytes.is_empty() {
         return Ok(());

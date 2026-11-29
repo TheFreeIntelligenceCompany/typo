@@ -46,7 +46,7 @@ Sessions
       --no-session            Keep the conversation in memory (no JSONL file written)
       --export FILE           Export a saved session to self-contained HTML
       --use-theme NAME        Initial terminal theme (obsidian, dark, light, ember, nord,
-                              paper, system, automatic) or HTML export theme
+                              paper, system, or <light>/<dark>) or HTML export theme
 
 Subagents & peer messaging
       --subagents             Enable native streaming subagent & bus tools:

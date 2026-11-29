@@ -220,12 +220,26 @@ fn select(
             let start = index
                 .saturating_sub(count / 2)
                 .min(visible.len().saturating_sub(count));
+            let w = term.width.max(20);
             let mut screen = crate::canvas::clear_screen_seq();
-            screen.push_str(&format!(
-                "Session Tree   {}\r\nSearch: {}\r\n",
-                modes[mode],
-                crate::session_picker::clipped(&query, term.width.saturating_sub(8))
-            ));
+            let counter = if visible.is_empty() {
+                String::new()
+            } else {
+                format!("  ({}/{})", index + 1, visible.len())
+            };
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
+                &crate::session_picker::clipped_ellipsis(
+                    &format!("Session Tree   {}{counter}", modes[mode]),
+                    w,
+                ),
+            )));
+            screen.push_str("\r\n");
+            let search_line = format!(
+                "Search: {}",
+                crate::session_picker::clipped(&query, w.saturating_sub(8))
+            );
+            screen.push_str(&crate::canvas::paint_line(&search_line));
+            screen.push_str("\r\n");
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
                 let active = if entries[row.entry]["id"] == *session.leaf_id() {
                     " *"
@@ -258,23 +272,41 @@ fn select(
                 let suffix = format!("{label}{active}");
                 let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
                 let suffix_w = unicode_width::UnicodeWidthStr::width(suffix.as_str());
-                let body_budget = term.width.saturating_sub(prefix_w + suffix_w);
+                let body_budget = w.saturating_sub(prefix_w + suffix_w);
                 let text = if body_budget > 0 {
                     format!(
                         "{prefix}{}{suffix}",
-                        crate::session_picker::clipped(&row.text, body_budget)
+                        crate::session_picker::clipped_ellipsis(&row.text, body_budget)
                     )
                 } else {
                     format!("{prefix}{}{suffix}", row.text)
                 };
-                screen.push_str(&crate::session_picker::clipped(&text, term.width));
+                let clipped_row = crate::session_picker::clipped_ellipsis(&text, w);
+                let styled = if j == index {
+                    crate::canvas::selected_row(&clipped_row)
+                } else {
+                    clipped_row
+                };
+                screen.push_str(&crate::canvas::paint_line(&styled));
                 screen.push_str("\r\n");
             }
             if visible.is_empty() {
-                screen.push_str("No matching entries\r\n");
+                screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
+                    "No matching entries",
+                )));
+                screen.push_str("\r\n");
             }
-            screen.push_str(&term.selection_hint("navigate", true));
+            let hint = term.selection_hint("navigate", true);
+            for (hi, hline) in hint.lines().enumerate() {
+                if hi > 0 {
+                    screen.push_str("\r\n");
+                }
+                screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+                    &crate::session_picker::clipped_ellipsis(hline, w),
+                )));
+            }
             term.output.write_all(screen.as_bytes())?;
+            term.output.flush()?;
             selected_id = visible
                 .get(index)
                 .and_then(|r| entries[r.entry]["id"].as_str());

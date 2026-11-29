@@ -29,7 +29,7 @@ fn listed_section<'a>(
     if items.is_empty() {
         return None;
     }
-    let mut lines = vec![crate::canvas::muted(&format!("[{title}]"))];
+    let mut lines = vec![crate::canvas::muted(&format!(" [{title}]"))];
     let mut groups = BTreeMap::new();
     let mut labels = Vec::new();
     for (name, info) in &items {
@@ -112,21 +112,29 @@ fn listed_section<'a>(
     }
     if expanded {
         for ((_, scope), sources) in groups {
-            lines.push(format!("  {scope}"));
+            lines.push(crate::canvas::muted(&format!("   {scope}")));
             for (package, mut paths) in sources {
                 paths.sort();
                 let indent = if package.is_empty() {
-                    "    "
+                    "     "
                 } else {
-                    lines.push(format!("    {}", printable(package)));
-                    "      "
+                    lines.push(crate::canvas::dim(&format!("     {}", printable(package))));
+                    "       "
                 };
-                lines.extend(paths.into_iter().map(|s| format!("{indent}{s}")));
+                lines.extend(
+                    paths
+                        .into_iter()
+                        .map(|s| crate::canvas::dim(&format!("{indent}{s}"))),
+                );
             }
         }
     } else {
         labels.sort();
-        lines.push(crate::canvas::dim(&format!("  {}", labels.join(", "))));
+        let wrap_w = super::terminal_width().saturating_sub(2).max(32);
+        let wrapped = crate::session_picker::wrap_with_hang(&labels.join(", "), "   ", "   ", wrap_w);
+        for row in wrapped {
+            lines.push(crate::canvas::dim(&row));
+        }
     }
     Some(lines.join("\n"))
 }
@@ -230,16 +238,23 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
                     display_path(path)
                 })
                 .collect::<Vec<_>>();
+            let wrap_w = super::terminal_width().saturating_sub(2).max(32);
+            let body = if expanded {
+                paths
+                    .iter()
+                    .map(|p| crate::canvas::dim(&format!("   {p}")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                crate::session_picker::wrap_with_hang(&paths.join(", "), "   ", "   ", wrap_w)
+                    .into_iter()
+                    .map(|r| crate::canvas::dim(&r))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             rows.push((
                 false,
-                format!(
-                    "{}\n{}",
-                    crate::canvas::muted("[Context]"),
-                    crate::canvas::dim(&format!(
-                        "  {}",
-                        paths.join(if expanded { "\n  " } else { ", " })
-                    ))
-                ),
+                format!("{}\n{body}", crate::canvas::muted(" [Context]")),
             ));
         }
         for (name, commands) in [

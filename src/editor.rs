@@ -1041,7 +1041,20 @@ impl Editor {
         {
             viewport.rewind_output(rewind);
         }
-        self.write_turn_output(&output)
+        self.write_turn_output(&output)?;
+        if let Some(viewport) = &mut self.viewport {
+            if finish {
+                if viewport.clear_live_tail() {
+                    self.viewport_pending = true;
+                }
+            } else {
+                let tail = turn.live_tail_text();
+                if viewport.set_live_tail(&tail) {
+                    self.viewport_pending = true;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The echo printed on submit lies outside the transcript view, so give the
@@ -1059,6 +1072,7 @@ impl Editor {
             )),
             None => viewport.append_prompt(source),
         }
+        self.viewport_pending = true;
     }
 
     /// Report a failure that happened outside the turn's own output.
@@ -1088,14 +1102,25 @@ impl Editor {
             println!("{text}");
             return;
         };
-        let line = if text.contains('\x1b') {
+        let styled = if text.contains('\x1b') {
             text.to_owned()
         } else {
             self.markdown
                 .as_ref()
                 .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
         };
-        viewport.append(&format!("\n {line}\n"));
+        let indented = styled
+            .split('\n')
+            .map(|line| {
+                if line.is_empty() || line.starts_with(' ') {
+                    line.to_owned()
+                } else {
+                    format!(" {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        viewport.append(&format!("\n{indented}\n"));
         self.viewport_pending = true;
     }
 
@@ -1143,7 +1168,7 @@ impl Editor {
     /// running or have recently completed.
     fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
         if let Some(turn) = &self.turn {
-            return turn.rows(width, height);
+            return turn.rows_for(width, height, self.viewport.is_none());
         }
         if let Some(subagents) = &self.subagents {
             let (records, msgs) = subagents.live_panel_records(true);

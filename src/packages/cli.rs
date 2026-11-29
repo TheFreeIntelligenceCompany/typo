@@ -101,7 +101,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
     if matches!(command, "install" | "remove") && source.is_none() {
         return Err(usage_error(&format!("Missing {command} source.")).into());
     }
-    let self_source = matches!(source, Some("self" | "pi"));
+    let self_source = matches!(source, Some("self" | "pi" | "typo"));
     let conflict = match () {
         _ if duplicate_extension => Some("--extension can only be provided once"),
         _ if all && (this || extensions || models || extension.is_some()) => {

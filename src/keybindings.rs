@@ -605,9 +605,10 @@ impl Bindings {
                 .flat_map(|key| encodings(&key))
                 .any(|encoding| encoding == raw)
     }
-    pub fn print_hotkeys(&self) {
+    pub fn format_hotkeys(&self, width: usize) -> String {
         use crate::model_scope::Direction;
-        println!("Keyboard Shortcuts");
+        use std::fmt::Write as _;
+        let mut out = String::new();
         type Shortcut = (Key, &'static str, &'static str);
         let sections: &[(&str, &[Shortcut])] = &[
             (
@@ -740,28 +741,53 @@ impl Bindings {
                 ],
             ),
         ];
+        let max_w = width.saturating_sub(2).max(32);
+        let key_w = if max_w >= 76 {
+            28
+        } else if max_w >= 56 {
+            22
+        } else {
+            16
+        };
+        let desc_w = max_w.saturating_sub(key_w + 3).max(12);
+        let write_row = |out: &mut String, key_str: &str, desc: &str| {
+            let k = crate::session_picker::clipped_ellipsis(key_str, key_w);
+            let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(&k)));
+            let d = crate::session_picker::clipped_ellipsis(desc, desc_w);
+            let _ = writeln!(
+                out,
+                "  {}{k_pad} {}",
+                crate::canvas::accent(&k),
+                crate::canvas::muted(&d)
+            );
+        };
+        let _ = writeln!(out, "{}", crate::canvas::bold_accent("Keyboard Shortcuts"));
         for (title, rows) in sections {
-            println!("\n{title}");
+            let _ = writeln!(out, "\n{}", crate::canvas::bold_accent(title));
             for &(key, default, description) in *rows {
-                println!(
-                    "{:<34} {description}",
-                    format_keys(self.label(key, default), true)
-                );
+                let k = format_keys(self.label(key, default), true);
+                write_row(&mut out, &k, description);
             }
         }
+        let _ = writeln!(out, "\n{}", crate::canvas::bold_accent("Prefixes"));
         for (key, description) in [
             ("/", "Slash commands"),
             ("!", "Run bash command"),
             ("!!", "Run bash command (excluded from context)"),
         ] {
-            println!("{key:<34} {description}");
+            write_row(&mut out, key, description);
         }
         if !self.shortcut_labels.is_empty() {
-            println!("\nExtensions");
+            let _ = writeln!(out, "\n{}", crate::canvas::bold_accent("Extensions"));
             for (key, description) in &self.shortcut_labels {
-                println!("{key:<34} {description}");
+                write_row(&mut out, key, description);
             }
         }
+        out.trim_end().to_owned()
+    }
+
+    pub fn print_hotkeys(&self) {
+        println!("{}", self.format_hotkeys(crate::interactive::terminal_width()));
     }
     pub fn menu_action(&self, bytes: &[u8]) -> Option<Key> {
         let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {

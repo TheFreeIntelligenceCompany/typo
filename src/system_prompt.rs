@@ -13,8 +13,9 @@ pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "Try slow transformations on a small copy before applying them at full scale. ",
     "Verify the deliverable against each requirement with the smallest conclusive check. ",
     "Use examples and a representative edge case; run stress tests only when the task calls for them. ",
-    "When the target toolchain differs from this environment, exercise the tools already available ",
-    "and report which checks require the target environment. Stop when the checks pass.",
+    "For multiple required execution paths, run the same small example through each and compare to the expected result. ",
+    "If a required runtime is missing, use a temporary standalone runtime when practical. ",
+    "Report any path you could not exercise. Stop once the requested checks pass.",
 );
 
 fn js_trim(text: &str) -> &str {

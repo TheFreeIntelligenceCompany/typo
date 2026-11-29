@@ -55,8 +55,11 @@ mod file_mutation;
 mod footer;
 mod fuzzy;
 mod google;
+pub mod decision;
 pub mod harness;
 pub mod hot_reload;
+pub mod permissions;
+pub mod tasks_loop;
 mod ignore;
 mod image;
 mod image_generation;
@@ -596,6 +599,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "harnesses") {
         args.next();
         harness::run_cli(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "classify") {
+        args.next();
+        decision::run_cli(&args.collect::<Vec<_>>())
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -1115,6 +1121,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
+            { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },
             { "name": "remove", "aliases": ["uninstall"], "usage": "typo remove <source> [-l]", "help": "typo remove --help" },
             { "name": "list", "usage": "typo list", "help": "typo list --help" },

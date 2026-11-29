@@ -28,6 +28,7 @@ const SCROLLBARS: &[&str] = &["auto", "always", "hidden"];
 const SERVICE_TIERS: &[&str] = &["off", "fast", "ultrafast", "priority", "flex"];
 const SUBAGENT_DEPTHS: &[&str] = &["1", "2", "3", "4", "5"];
 const HOT_RELOAD_POLICIES: &[&str] = &["ask", "auto", "deny"];
+const PERMISSION_MODES: &[&str] = &["unrestricted", "ask", "auto", "read-only"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -362,6 +363,22 @@ const SETTINGS: &[Setting] = &[
         choices: Choices::Static(BOTTOM_MARGIN),
         kind: Kind::Int,
     },
+    Setting {
+        id: "show-response-stats",
+        path: &["showResponseStats"],
+        label: "Show response stats",
+        description: "Show tokens/sec, elapsed duration, and finish date/time after assistant responses",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "permission-mode",
+        path: &["permissionMode"],
+        label: "Permission mode",
+        description: "Tool safety layer: unrestricted, ask (prompt writes/bash), auto (rules + System-1 classifier), or read-only",
+        choices: Choices::Static(PERMISSION_MODES),
+        kind: Kind::Text,
+    },
 ];
 
 fn value(agent: &Agent, setting: &Setting) -> String {
@@ -420,6 +437,8 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "fullscreen-copy-on-select" => settings.fullscreen_copy_on_select.to_string(),
         "fullscreen-wheel-scroll-lines" => settings.fullscreen_wheel_scroll_lines.label(),
         "fullscreen-bottom-margin" => settings.fullscreen_bottom_margin.to_string(),
+        "show-response-stats" => settings.show_response_stats.to_string(),
+        "permission-mode" => agent.permissions.mode.as_str().into(),
         "theme" => agent
             .extension_commands()
             .active_theme()
@@ -598,6 +617,15 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
         }
         "fullscreen-bottom-margin" => {
             agent.settings.fullscreen_bottom_margin = next.parse::<usize>().unwrap_or(1).min(2);
+        }
+        "show-response-stats" => {
+            agent.settings.show_response_stats = next == "true";
+            sink.set_transcript_renderers(agent);
+        }
+        "permission-mode" => {
+            if let Some(mode) = crate::permissions::PermissionMode::parse(next) {
+                agent.permissions.mode = mode;
+            }
         }
         "output-padding" => {
             agent.settings.output_pad = usize::from(next == "1");

@@ -440,6 +440,7 @@ impl Events {
             live.commands = agent.extension_commands().clone();
             live.output_pad = agent.settings.output_pad;
             live.images = crate::interactive::transcript::Images::for_agent(agent);
+            live.show_response_stats = agent.settings.show_response_stats;
         }
     }
     pub fn set_cache_miss_notices(&self, shown: bool) {

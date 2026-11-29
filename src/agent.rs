@@ -254,6 +254,16 @@ pub struct Agent {
     pub(crate) interactive_prompt_available: bool,
     /// Set by `Agent::reload` so the next turn refreshes `system` sections in the active session.
     sections_reloaded: bool,
+    /// Session-scoped checklist managed by the `todo` tool and `/todo`.
+    pub(crate) todos: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>,
+    /// Active `/goal` verified completion state, if any.
+    pub(crate) goal: std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>,
+    /// In-session `/loop` and `cron_*` scheduler.
+    pub(crate) crons: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>,
+    /// Queued initial prompt set by `/goal <objective>` for the interactive loop.
+    pub(crate) pending_goal_prompt: Option<String>,
+    /// 3-layer tool permissions policy (deterministic rules + System-1 classifier auto-approve).
+    pub(crate) permissions: crate::permissions::PermissionPolicy,
 }
 
 pub(crate) fn normalize_service_tier(raw: Option<&str>) -> Option<String> {
@@ -286,6 +296,8 @@ pub struct AgentSettings {
     pub fullscreen_bottom_margin: usize,
     pub hide_thinking: bool,
     pub show_cache_miss_notices: bool,
+    pub show_response_stats: bool,
+    pub default_classifier_model: Option<String>,
     cache_miss_notices_project: Option<bool>,
     pub warn_anthropic_extra_usage: bool,
     warn_anthropic_extra_usage_project: Option<bool>,
@@ -475,6 +487,16 @@ impl AgentSettings {
                 .unwrap_or_else(|| env_flag("PI_CLEAR_ON_SHRINK")),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
             show_cache_miss_notices: cache_miss_notices_project.unwrap_or(cache_miss_notices_global),
+            show_response_stats: resources
+                .setting("showResponseStats")
+                .as_bool()
+                .unwrap_or(true),
+            default_classifier_model: resources
+                .setting("defaultClassifierModel")
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
             cache_miss_notices_project,
             warn_anthropic_extra_usage: warn_anthropic_extra_usage_project
                 .unwrap_or(warn_anthropic_extra_usage_global),
@@ -1255,7 +1277,8 @@ impl Agent {
                 }
             }
         }
-        Ok(Self {
+        let project_trusted = prompt_resources.trusted;
+        let agent = Self {
             args: args.clone(),
             session,
             connection,
@@ -1294,7 +1317,34 @@ impl Agent {
             session_hot_reload_approved: false,
             interactive_prompt_available: false,
             sections_reloaded: false,
-        })
+            todos: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::tasks_loop::TodoList::default(),
+            )),
+            goal: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            crons: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::tasks_loop::CronScheduler::default(),
+            )),
+            pending_goal_prompt: None,
+            permissions: {
+                let agent_dir = resources::agent_dir().unwrap_or_default();
+                crate::permissions::PermissionPolicy::load(
+                    &agent_dir,
+                    cwd,
+                    project_trusted,
+                    resources.setting("permissionMode").as_str(),
+                    resources.setting("permissionClassifierModel").as_str(),
+                    resources.setting("permissionClassifierThreshold").as_f64(),
+                )
+            },
+        };
+        if let Some(session) = &agent.session {
+            agent
+                .todos
+                .lock()
+                .unwrap()
+                .restore_from_entries(session.branch_entries());
+        }
+        Ok(agent)
     }
 
     fn attach_runtime_tools(
@@ -1339,7 +1389,11 @@ impl Agent {
             && !args.no_subagents
             && !args.no_tools;
         if include_harness {
-            for def in crate::hot_reload::harness_tool_definitions() {
+            for def in crate::hot_reload::harness_tool_definitions()
+                .into_iter()
+                .chain(crate::tasks_loop::tool_definitions())
+                .chain(std::iter::once(crate::decision::tool_definition()))
+            {
                 let Some(tname) = def["function"]["name"].as_str() else {
                     continue;
                 };
@@ -1352,6 +1406,24 @@ impl Agent {
                 if !definitions
                     .members()
                     .any(|existing| existing["function"]["name"] == tname)
+                {
+                    definitions.push(def)?;
+                }
+            }
+        } else if args.tool_allowlist && !args.no_tools {
+            // Allow explicitly requesting `todo`, `cron_*`, or `classify` via `--tools` even in headless/print mode.
+            for def in crate::tasks_loop::tool_definitions()
+                .into_iter()
+                .chain(std::iter::once(crate::decision::tool_definition()))
+            {
+                let Some(tname) = def["function"]["name"].as_str() else {
+                    continue;
+                };
+                if args.tools.iter().any(|t| t == tname)
+                    && !args.exclude_tools.iter().any(|x| x == tname)
+                    && !definitions
+                        .members()
+                        .any(|existing| existing["function"]["name"] == tname)
                 {
                     definitions.push(def)?;
                 }
@@ -3434,6 +3506,10 @@ impl Agent {
                     &sink.cancel,
                     sink,
                 )
+            } else if *kind != ParallelToolKind::Unavailable
+                && let Some(reason) = self.check_tool_permission(name, args, &sink.cancel)?
+            {
+                Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
             } else {
                 match kind {
                     ParallelToolKind::Unavailable => Err(format!("Tool {name} not found").into()),
@@ -4750,6 +4826,9 @@ impl Agent {
                 sink,
             );
         }
+        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel)? {
+            return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+        }
         let input = if is_extension {
             self.extensions
                 .validate_tool(name, request.args.clone(), &request.cancel)
@@ -4929,6 +5008,17 @@ impl Agent {
                 _ => Err(format!("Unknown harness tool {name}").into()),
             };
         }
+        if crate::tasks_loop::is_tasks_loop_tool(name) {
+            return self.execute_tasks_loop_tool(name, arguments);
+        }
+        if crate::decision::is_decision_tool(name) {
+            return crate::decision::execute_tool(
+                &arguments,
+                self.settings.default_classifier_model.as_deref(),
+                &self.prompt_resources.providers,
+                &sink.cancel,
+            );
+        }
         if crate::subagent::is_subagent_tool(name) {
             let mut call = call.clone();
             call["function"]["arguments"] = arguments.dump().into();
@@ -5059,6 +5149,79 @@ impl Agent {
                 }
             }
         }
+    }
+
+    fn execute_tasks_loop_tool(&mut self, name: &str, arguments: Value) -> Result<Value, Error> {
+        let now_ms = crate::session::millis();
+        let text = match name {
+            "todo" => {
+                let (summary, mutated, snapshot) = {
+                    let mut list = self.todos.lock().unwrap();
+                    let (summary, mutated) = list.execute(&arguments)?;
+                    (summary, mutated, list.to_json())
+                };
+                if mutated && let Some(session) = self.session.as_mut() {
+                    let _ = session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot);
+                }
+                summary
+            }
+            "cron_create" => {
+                let schedule = arguments["schedule"]
+                    .as_str()
+                    .ok_or("cron_create requires `schedule`")?;
+                let prompt = arguments["prompt"]
+                    .as_str()
+                    .ok_or("cron_create requires `prompt`")?;
+                let label = arguments["name"].as_str().map(str::to_owned);
+                let max_runs = arguments["max_runs"].as_usize();
+                let job = self
+                    .crons
+                    .lock()
+                    .unwrap()
+                    .create(schedule, prompt, label, max_runs, now_ms)?;
+                format!(
+                    "Scheduled {} [{}] (next in {}s): {}",
+                    job.id,
+                    job.schedule_raw,
+                    job.next_fire_ms.saturating_sub(now_ms) / 1000,
+                    job.prompt
+                )
+            }
+            "cron_list" => self.crons.lock().unwrap().format_list(now_ms),
+            "cron_update" => {
+                let id = arguments["id"]
+                    .as_str()
+                    .ok_or("cron_update requires `id`")?;
+                let job = self.crons.lock().unwrap().update(
+                    id,
+                    arguments["schedule"].as_str(),
+                    arguments["prompt"].as_str(),
+                    arguments["enabled"].as_bool(),
+                    arguments["max_runs"].as_usize(),
+                    now_ms,
+                )?;
+                format!(
+                    "Updated {} [{} · {}]: {}",
+                    job.id,
+                    job.schedule_raw,
+                    if job.enabled { "active" } else { "paused" },
+                    job.prompt
+                )
+            }
+            "cron_delete" => {
+                let id = arguments["id"]
+                    .as_str()
+                    .ok_or("cron_delete requires `id`")?;
+                let removed = self.crons.lock().unwrap().delete(id)?;
+                format!("Deleted {removed} scheduled job(s) (`{id}`).")
+            }
+            other => return Err(format!("Unknown tasks/loop tool {other}").into()),
+        };
+        Ok(object! {
+            isError: false,
+            content: [{ "type": "text", text: text.as_str() }],
+            details: {}
+        })
     }
 
     fn execute_save_capability(&mut self, arguments: Value) -> Result<Value, Error> {
@@ -5440,6 +5603,65 @@ impl Agent {
         }
     }
 
+    fn check_tool_permission(
+        &mut self,
+        tool_name: &str,
+        arguments: &Value,
+        cancel: &provider::Cancellation,
+    ) -> Result<Option<String>, Error> {
+        use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
+        let escalation_reason = match self.permissions.evaluate_static(tool_name, arguments) {
+            PolicyVerdict::Allow { .. } => return Ok(None),
+            PolicyVerdict::Deny { reason } => return Ok(Some(reason)),
+            PolicyVerdict::Ask { reason } => reason,
+            PolicyVerdict::NeedsClassifier => {
+                let recent_intent = self
+                    .messages
+                    .members()
+                    .rev()
+                    .find(|m| m["role"] == "user")
+                    .and_then(|m| {
+                        m["content"].as_str().or_else(|| {
+                            m["content"]
+                                .members()
+                                .find(|b| b["type"] == "text")
+                                .and_then(|b| b["text"].as_str())
+                        })
+                    });
+                match crate::permissions::classify_tool_call(
+                    &self.permissions,
+                    self.settings.default_classifier_model.as_deref(),
+                    tool_name,
+                    arguments,
+                    &self.settings.shell.cwd,
+                    recent_intent,
+                    &self.prompt_resources.providers,
+                    cancel,
+                ) {
+                    ClassifierVerdict::AutoApprove { .. } => return Ok(None),
+                    ClassifierVerdict::EscalateToAsk { reason } => reason,
+                }
+            }
+        };
+        if !self.interactive_prompt_available {
+            return Ok(Some(format!(
+                "Tool `{tool_name}` blocked in non-interactive mode: {escalation_reason}. Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it."
+            )));
+        }
+        match crate::permissions::prompt_user_approval(tool_name, arguments, &escalation_reason)? {
+            PromptChoice::AllowOnce => Ok(None),
+            PromptChoice::AllowSession => {
+                self.permissions
+                    .session_allowed_tools
+                    .insert(tool_name.to_owned());
+                Ok(None)
+            }
+            PromptChoice::Deny => Ok(Some(format!(
+                "Tool `{tool_name}` denied by user ({escalation_reason})."
+            ))),
+        }
+    }
+
     fn prepare_tool_call(
         &mut self,
         call: ToolInvocation,
@@ -5447,6 +5669,9 @@ impl Agent {
         cancel: &provider::Cancellation,
         sink: &Events,
     ) -> Result<PreparedToolCall, Error> {
+        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel)? {
+            return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+        }
         let before = self.extensions.listens("tool_call");
         let after = self.extensions.listens("tool_result");
         if !before && !after {
@@ -8349,7 +8574,7 @@ impl Agent {
             let start = provider::MessageStart::new(&initial, &publish_start);
             let mut stream = crate::stream::Stream::default();
             let response = if let Some(error) = route_error {
-                Err(error)
+                (Err(error), 0)
             } else {
                 let observer = self.extensions.observe_provider(
                     || self.extension_context(sink),
@@ -8412,7 +8637,8 @@ impl Agent {
                         .and_then(|hook| hook.message_update_context()),
                     &initial,
                 );
-                sink.run_with_message_updates(|| {
+                let response_started = std::time::Instant::now();
+                let res = sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,
                         &messages,
@@ -8421,8 +8647,10 @@ impl Agent {
                         &mut stream,
                         sink,
                     )
-                })
+                });
+                (res, response_started.elapsed().as_millis() as u64)
             };
+            let (response, response_duration_ms) = response;
             if sink.print_run.rejected() {
                 // Print mode disposes the run when its awaited prompt rejects;
                 // the aborted assistant attempt is not persisted or announced.
@@ -8433,6 +8661,8 @@ impl Agent {
             let mut assistant = initial;
             let transport_failed = response.is_err();
             stream.finish_message(&mut assistant, &conn.descriptor);
+            assistant["durationMs"] = response_duration_ms.into();
+            assistant["finishedAt"] = crate::session::millis().into();
             let mut reply = match response {
                 Ok((reply, reason)) => {
                     assistant["stopReason"] = match reason.as_str() {
@@ -8657,6 +8887,30 @@ impl Agent {
                         display: false,
                         content: "The previous response reached its token limit during reasoning. Continue the original request from the current workspace. Use a tool for the next concrete step or give your answer now."
                     })));
+                }
+                if sink.cancel.aborted() {
+                    *self.goal.lock().unwrap() = None;
+                } else if pending.is_empty() && !requested && inbox_arrived == 0 {
+                    let decision = {
+                        let mut goal_guard = self.goal.lock().unwrap();
+                        if let Some(goal) = goal_guard.as_mut() {
+                            let todos = self.todos.lock().unwrap();
+                            let d = goal.evaluate_before_settle(&todos);
+                            if d == crate::tasks_loop::GoalDecision::Complete {
+                                *goal_guard = None;
+                            }
+                            Some(d)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(crate::tasks_loop::GoalDecision::Continue(nudge)) = decision {
+                        pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
+                            customType: "goal-continuation",
+                            display: false,
+                            content: nudge.as_str()
+                        })));
+                    }
                 }
                 if pending.is_empty() && !requested && inbox_arrived == 0 {
                     self.end_agent_run(new_messages, false, sink)?;

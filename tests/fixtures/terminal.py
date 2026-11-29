@@ -251,7 +251,20 @@ module.exports = pi => {
         assert "reloaded project instructions" in body["messages"][0]["content"]
         assert body["messages"][-1]["content"][0]["text"] == "Review the new template for example"
         assert any(m["content"] == [{"type": "text", "text": "third question"}] for m in body["messages"])
-        typo_runtime_tools = {"subagent", "send_message", "list_peers", "wait_subagent", "save_capability", "reload_harness"}
+        typo_runtime_tools = {
+            "subagent",
+            "send_message",
+            "list_peers",
+            "wait_subagent",
+            "save_capability",
+            "reload_harness",
+            "todo",
+            "cron_create",
+            "cron_list",
+            "cron_update",
+            "cron_delete",
+            "classify",
+        }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
         assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1
         assert tools_after_reload_1 - typo_runtime_tools == {"read","edit","write","bash","grep","codemode"}

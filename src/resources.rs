@@ -1264,6 +1264,7 @@ impl Resources {
             "settings.json",
             "mcp.json",
             "harnesses.json",
+            "permissions.json",
             "extensions",
             "skills",
             "agents",

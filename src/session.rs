@@ -35,6 +35,70 @@ pub fn timestamp(ms: u64) -> String {
         ms % 1000
     )
 }
+
+fn local_utc_offset_ms() -> Option<i64> {
+    static OFFSET_MS: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+    *OFFSET_MS.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            return Some(i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000);
+        }
+        #[cfg(not(windows))]
+        {
+            let output = std::process::Command::new("date")
+                .arg("+%z")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&output.stdout);
+            parse_tz_offset_ms(text.trim())
+        }
+    })
+}
+
+fn parse_tz_offset_ms(raw: &str) -> Option<i64> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 5 || !matches!(bytes[0], b'+' | b'-') {
+        return None;
+    }
+    let sign = if bytes[0] == b'-' { -1i64 } else { 1i64 };
+    let hours: i64 = raw[1..3].parse().ok()?;
+    let mins: i64 = raw[3..5].parse().ok()?;
+    if hours > 23 || mins > 59 {
+        return None;
+    }
+    Some(sign * (hours * 3600 + mins * 60) * 1000)
+}
+
+/// Format an epoch-millisecond timestamp in local wall-clock time (`YYYY-MM-DD HH:MM:SS`),
+/// falling back to UTC (`YYYY-MM-DD HH:MM:SS UTC`) if the local offset cannot be queried.
+pub fn local_datetime(ms: u64) -> String {
+    let offset = local_utc_offset_ms();
+    let shifted = match offset {
+        Some(delta) => (ms as i128 + i128::from(delta)).max(0) as u64,
+        None => ms,
+    };
+    let days = shifted / 86_400_000 + 719468;
+    let era = days / 146097;
+    let doe = days % 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    let suffix = if offset.is_some() { "" } else { " UTC" };
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}{suffix}",
+        shifted / 3600000 % 24,
+        shifted / 60000 % 60,
+        shifted / 1000 % 60,
+    )
+}
 pub fn parse_timestamp(value: &str) -> Option<u64> {
     parse_signed_timestamp(value)?.try_into().ok()
 }
@@ -1349,6 +1413,13 @@ impl Session {
     }
     pub fn append_entry(&mut self, entry: Value) -> Result<(), Error> {
         self.with_writer(|writer| writer.stage_entry(entry, true))
+    }
+    pub(crate) fn append_custom(&mut self, custom_type: &str, data: Value) -> Result<(), Error> {
+        self.append_entry(object! {
+            "type": "custom",
+            customType: custom_type,
+            data: data,
+        })
     }
     pub(crate) fn append_custom_message(&mut self, message: &Value) -> Result<(), Error> {
         let mut entry = message.clone();

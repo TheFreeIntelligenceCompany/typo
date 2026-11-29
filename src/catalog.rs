@@ -1,4 +1,5 @@
 //! Bundled chat-completion model metadata, overlaid with agent-directory configuration.
+mod account_models;
 mod auth_result;
 mod availability;
 mod remote_cache;
@@ -1021,6 +1022,7 @@ fn enumerate_models(
     let mut authenticated = HashSet::new();
     let dir = resources::agent_dir()?;
     let (config, registrations) = extensions.config(&dir)?;
+    let cache = cached_catalogs(&dir);
     let auth = resources::auth_config(&dir)?;
     if authenticated_only && auth.entries().any(|(_, record)| record.is_null()) {
         return Err("Invalid auth.json credential: expected an object".into());
@@ -1049,11 +1051,20 @@ fn enumerate_models(
         } else if authenticated_only {
             continue;
         }
-        let allowed = copilot_models(
+        let mut allowed: Option<HashSet<String>> = copilot_models(
             p,
             &auth[p],
             !authenticated_only || extensions.api_key(p).is_some(),
-        );
+        )
+        .map(|set| set.into_iter().map(str::to_owned).collect());
+        if (authenticated_only || authenticated_provider)
+            && let Some(acct) = account_models::allowed_models(p, &cache, cfg)
+        {
+            allowed = Some(match allowed {
+                Some(existing) => existing.intersection(&acct).cloned().collect(),
+                None => acct,
+            });
+        }
         if !authenticated_only
             && cfg.is_null()
             && let Some(group) = chat_group(p)
@@ -1346,9 +1357,20 @@ pub(crate) fn refresh_providers(
     registry: &ProviderRegistrations,
     cancel: &crate::provider::Cancellation,
 ) -> Result<BTreeMap<String, String>, Error> {
+    let (_, errors) = refresh_providers_with_counts(providers, force, registry, cancel)?;
+    Ok(errors)
+}
+
+pub(crate) fn refresh_providers_with_counts(
+    providers: Option<&[String]>,
+    force: bool,
+    registry: &ProviderRegistrations,
+    cancel: &crate::provider::Cancellation,
+) -> Result<(BTreeMap<String, usize>, BTreeMap<String, String>), Error> {
+    let mut refreshed_counts = BTreeMap::new();
     let mut errors = BTreeMap::new();
     if cancel.aborted() || providers.is_some_and(<[String]>::is_empty) {
-        return Ok(errors);
+        return Ok((refreshed_counts, errors));
     }
     let dir = resources::agent_dir()?;
     let mut cfg = registry.disk_config(&dir);
@@ -1382,15 +1404,37 @@ pub(crate) fn refresh_providers(
                 workers.push((
                     id,
                     scope.spawn(move || {
-                        let refresh = || -> Result<(), Error> {
-                            if refresh_network_credential(id, dir, registry, raw, cancel)?.is_some()
+                        let refresh = || -> Result<Option<usize>, Error> {
+                            if let Some(credential) =
+                                refresh_network_credential(id, dir, registry, raw, cancel)?
                                 && !cancel.aborted()
                             {
-                                remote_http::refresh(dir, id, force, cancel)?;
+                                let public_err = remote_http::refresh(dir, id, force, cancel).err();
+                                if account_models::supports(id) && !cancel.aborted() {
+                                    match account_models::refresh_if_supported(
+                                        dir,
+                                        id,
+                                        provider_config,
+                                        &credential,
+                                        cancel,
+                                    ) {
+                                        Ok(Some(count)) => return Ok(Some(count)),
+                                        Ok(None) => {}
+                                        Err(acct_err) => {
+                                            if public_err.is_some() || force {
+                                                return Err(acct_err);
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(err) = public_err {
+                                    return Err(err);
+                                }
+                                return Ok(Some(0));
                             }
-                            Ok(())
+                            Ok(None)
                         };
-                        refresh().err().map(|error| error.to_string())
+                        refresh().map_err(|e| e.to_string())
                     }),
                 ));
             }
@@ -1402,19 +1446,26 @@ pub(crate) fn refresh_providers(
             errors.insert(crate::llama::ID.to_owned(), error.to_string());
         }
         for (id, worker) in workers {
-            if let Some(message) = worker
-                .join()
-                .unwrap_or_else(|_| Some("Model refresh worker failed".into()))
-                && !cancel.aborted()
-            {
-                errors.insert(id.to_owned(), message);
+            match worker.join() {
+                Ok(Ok(Some(count))) => {
+                    refreshed_counts.insert(id.to_owned(), count);
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(message)) if !cancel.aborted() => {
+                    errors.insert(id.to_owned(), message.to_string());
+                }
+                Ok(Err(_)) => {}
+                Err(_) if !cancel.aborted() => {
+                    errors.insert(id.to_owned(), "Model refresh worker failed".into());
+                }
+                Err(_) => {}
             }
         }
     });
     errors.extend(crate::radius_catalog::refresh_scoped(
         &dir, providers, registry, cancel,
     )?);
-    Ok(errors)
+    Ok((refreshed_counts, errors))
 }
 
 /// Drain curl's stdout while checking for cancellation so a full pipe cannot block it.

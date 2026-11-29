@@ -16,7 +16,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("help", "Show available slash commands and shortcuts"),
     (
         "model",
-        "<provider/model|add> — Select or add a model",
+        "<provider/model|refresh|add> — Select, refresh, or add a model",
     ),
     ("tree", "Navigate session tree (switch branches)"),
     ("thinking", "<level> — Set thinking level"),
@@ -35,6 +35,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ("usage", "Alias for /session (token usage and cost)"),
     ("tasks", "Open 3-pane subagent & peer task browser"),
     ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
+    ("todo", "[add <title>|clear] — View or manage the session task checklist"),
+    ("goal", "[--max N] <objective>|status|stop — Run a verified completion loop"),
+    ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
+    ("permissions", "[status|reload|unrestricted|ask|auto|read-only] — View or switch tool permission mode"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
     (
         "fast",

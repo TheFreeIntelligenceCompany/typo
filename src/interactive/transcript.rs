@@ -83,6 +83,73 @@ fn message_status(message: &Value) -> Option<String> {
     }
 }
 
+/// Minimum terminal width required to show the single-line response stats footer
+/// without wrapping across multiple rows and pushing reply text off tiny splits.
+const MIN_RESPONSE_STATS_WIDTH: usize = 30;
+
+/// Format response throughput (`tok/s`), elapsed duration, and finish timestamp
+/// for a completed assistant reply. Returns `None` on intermediate tool-use
+/// turns, errors, aborts, legacy entries that lack timing metadata, or
+/// ultra-narrow terminals (`< 30` cells).
+pub(crate) fn response_stats_line(
+    message: &Value,
+    theme: &super::markdown::Markdown,
+) -> Option<String> {
+    response_stats_line_for_width(message, theme, super::terminal_width())
+}
+
+fn response_stats_line_for_width(
+    message: &Value,
+    theme: &super::markdown::Markdown,
+    width: usize,
+) -> Option<String> {
+    if width < MIN_RESPONSE_STATS_WIDTH {
+        return None;
+    }
+    if message["role"] != "assistant" {
+        return None;
+    }
+    if !matches!(message["stopReason"].as_str(), Some("stop" | "length")) {
+        return None;
+    }
+    let duration_ms = message["durationMs"].as_u64();
+    let finished_at = message["finishedAt"].as_u64();
+    if duration_ms.is_none() && finished_at.is_none() {
+        return None;
+    }
+    let output_tokens = message["usage"]["output"].as_u64().unwrap_or(0);
+    let mut parts = Vec::new();
+    if let Some(ms) = duration_ms {
+        if output_tokens > 0 && ms > 0 {
+            let tps = (output_tokens as f64) / ((ms as f64) / 1000.0);
+            if tps >= 100.0 {
+                parts.push(format!("{tps:.0} tok/s"));
+            } else {
+                parts.push(format!("{tps:.1} tok/s"));
+            }
+        }
+        parts.push(format_response_duration(ms));
+    }
+    if let Some(ts) = finished_at.or_else(|| message["timestamp"].as_u64()) {
+        parts.push(crate::session::local_datetime(ts));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(theme.add_margin(&theme.paint("dim", &parts.join(" · "))))
+}
+
+fn format_response_duration(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms}ms")
+    } else if ms < 60_000 {
+        format!("{:.1}s", ms as f64 / 1000.0)
+    } else {
+        let secs = ms / 1000;
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}
+
 pub(super) fn bash_status(result: &Value) -> impl Iterator<Item = String> {
     let outcome = if result["cancelled"] == true {
         Some("(cancelled)".into())
@@ -1819,6 +1886,7 @@ pub(crate) struct Live {
     pub(crate) markdown: super::markdown::Markdown,
     pub(crate) images: Images,
     pub(crate) show_cache_miss_notices: bool,
+    pub(crate) show_response_stats: bool,
     stream: StreamText,
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
@@ -2056,6 +2124,11 @@ impl Live {
                         crate::width::normalize_terminal_text(&self.markdown.add_margin(&status))
                     )?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
+                }
+                if self.show_response_stats
+                    && let Some(stats) = response_stats_line(message, &self.markdown)
+                {
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&stats))?;
                 }
             }
             "tool_execution_start" | "tool_execution_update" | "tool_execution_end"
@@ -2754,5 +2827,42 @@ mod renderer_text_tests {
         assert!(rendered_img.starts_with("   "), "{rendered_img:?}");
         assert!(rendered_img.contains("pixel.png · image/png · 1×1"), "{rendered_img:?}");
         assert!(!rendered_img.contains("[Image:"), "{rendered_img:?}");
+    }
+
+    #[test]
+    fn response_stats_line_formats_tps_duration_and_finish_time_only_for_final_replies() {
+        let md = super::super::markdown::Markdown::with_styles(false);
+        let msg = json::object! {
+            role: "assistant",
+            stopReason: "stop",
+            durationMs: 2500,
+            finishedAt: 1_795_986_000_000u64,
+            usage: { output: 125 }
+        };
+        let rendered = super::response_stats_line_for_width(&msg, &md, 80).expect("stats line");
+        assert!(rendered.contains("50.0 tok/s"), "{rendered:?}");
+        assert!(rendered.contains("2.5s"), "{rendered:?}");
+        assert!(rendered.contains("2026-11-29"), "{rendered:?}");
+
+        // Ultra-narrow splits (< 30 cols) omit the stats line so it never wraps over reply text.
+        assert!(super::response_stats_line_for_width(&msg, &md, 13).is_none());
+
+        // Intermediate toolUse turn and legacy messages without timing stay silent.
+        let tool_turn = json::object! {
+            role: "assistant",
+            stopReason: "toolUse",
+            durationMs: 500,
+            finishedAt: 1_795_986_000_000u64,
+            usage: { output: 20 }
+        };
+        assert!(super::response_stats_line(&tool_turn, &md).is_none());
+
+        let legacy = json::object! {
+            role: "assistant",
+            stopReason: "stop",
+            timestamp: 1_795_986_000_000u64,
+            usage: { output: 20 }
+        };
+        assert!(super::response_stats_line(&legacy, &md).is_none());
     }
 }

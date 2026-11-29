@@ -782,6 +782,9 @@ pub struct Editor {
     autocomplete_provider:
         Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
+    todos: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>>,
+    goal: Option<std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>>,
+    crons: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>>,
     last_subagent_fp: (usize, usize, usize, u64),
     next_subagent_frame: std::time::Instant,
     #[cfg(test)]
@@ -871,6 +874,9 @@ impl Editor {
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
+            todos: None,
+            goal: None,
+            crons: None,
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
             #[cfg(test)]
@@ -921,6 +927,9 @@ impl Editor {
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
+            todos: None,
+            goal: None,
+            crons: None,
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
             suite: Some(SuiteState::default()),
@@ -946,6 +955,17 @@ impl Editor {
 
     pub fn set_subagents(&mut self, subagents: std::sync::Arc<crate::subagent::SubagentManager>) {
         self.subagents = Some(subagents);
+    }
+
+    pub fn set_tasks_and_crons(
+        &mut self,
+        todos: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>,
+        goal: std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>,
+        crons: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>,
+    ) {
+        self.todos = Some(todos);
+        self.goal = Some(goal);
+        self.crons = Some(crons);
     }
 
     /// Install the completion source used by the prompt. Passing a new
@@ -1183,19 +1203,30 @@ impl Editor {
     /// displays Kimi's graphical subagent panel if background subagents are
     /// running or have recently completed.
     fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
+        let mut rows = Vec::new();
+        if let Some(todos) = &self.todos {
+            let todo_guard = todos.lock().unwrap();
+            let goal_guard = self.goal.as_ref().map(|g| g.lock().unwrap());
+            let goal_ref = goal_guard.as_ref().and_then(|g| g.as_ref());
+            for line in todo_guard.panel_lines(goal_ref) {
+                rows.push(crate::editor_layout::status_line(&line, width));
+            }
+        }
         if let Some(turn) = &self.turn {
-            return turn.rows_for(width, height, self.viewport.is_none());
+            rows.extend(turn.rows_for(width, height, self.viewport.is_none()));
+            return rows;
         }
         if let Some(subagents) = &self.subagents {
             let (records, msgs) = subagents.live_panel_records(true);
             if !records.is_empty() {
-                return crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
-                    .into_iter()
-                    .map(|row| crate::editor_layout::status_line(&row, width))
-                    .collect();
+                rows.extend(
+                    crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
+                        .into_iter()
+                        .map(|row| crate::editor_layout::status_line(&row, width)),
+                );
             }
         }
-        Vec::new()
+        rows
     }
 
     /// Draw the prompt frame, keeping a live turn's rows and streamed output in
@@ -1837,6 +1868,19 @@ impl Editor {
                 if pending {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::CacheWarmed)));
                 }
+                let has_crons = editor
+                    .crons
+                    .as_ref()
+                    .is_some_and(|c| !c.lock().unwrap().is_empty());
+                if editor.turn.is_none()
+                    && has_crons
+                    && editor
+                        .crons
+                        .as_ref()
+                        .is_some_and(|c| c.lock().unwrap().has_due(crate::session::millis()))
+                {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 let interval = if editor.completion_pending {
                     Duration::from_millis(20)
                 } else if editor.turn.is_some()
@@ -1847,6 +1891,8 @@ impl Editor {
                     || editor.viewport_flash_pending().is_some()
                 {
                     Duration::from_millis(80)
+                } else if has_crons {
+                    Duration::from_millis(500)
                 } else if watch_branch {
                     next_branch_check.saturating_duration_since(Instant::now())
                 } else {
@@ -2387,7 +2433,20 @@ impl Editor {
                     }
                     frame = crate::editor_layout::Frame::default();
                 }
-                Key::Edit(EditKey::RefreshWidgets) => action = previous,
+                Key::Edit(EditKey::RefreshWidgets) => {
+                    if self.turn.is_none()
+                        && before.trim().is_empty()
+                        && after.trim().is_empty()
+                        && let Some((id, prompt)) = self
+                            .crons
+                            .as_ref()
+                            .and_then(|c| c.lock().unwrap().pop_due(crate::session::millis()))
+                    {
+                        frame.clear(&mut self.term.output)?;
+                        return Ok(Some(format!("[loop {id}] {prompt}")));
+                    }
+                    action = previous;
+                }
                 Key::Resize => {
                     if self.viewport.is_some() {
                         on_event(

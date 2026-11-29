@@ -691,6 +691,53 @@ fn select_model(
         }
         return Ok(());
     }
+    if query.eq_ignore_ascii_case("refresh")
+        || query
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("refresh"))
+    {
+        let filter: Option<Vec<String>> = query.split_whitespace().nth(1).map(|p| {
+            if p.eq_ignore_ascii_case("chatgpt") {
+                vec!["openai".to_owned(), "openai-codex".to_owned()]
+            } else {
+                vec![p.to_owned()]
+            }
+        });
+        let cancel = crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(20));
+        let (counts, errors) = crate::catalog::refresh_providers_with_counts(
+            filter.as_deref(),
+            true,
+            &agent.prompt_resources.providers,
+            &cancel,
+        )?;
+        let _ = agent.update_footer_providers();
+        if !counts.is_empty() {
+            let summary = counts
+                .iter()
+                .map(|(p, n)| {
+                    if *n > 0 {
+                        format!("{p} ({n} models)")
+                    } else {
+                        p.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!("Refreshed model catalogs: {summary}");
+        } else if errors.is_empty() {
+            println!("No authenticated providers matched to refresh.");
+        }
+        if !errors.is_empty() {
+            let detail = errors
+                .iter()
+                .map(|(p, e)| format!("{p}: {e}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            println!("Refresh warnings: {detail}");
+        }
+        return Ok(());
+    }
     let mut models = crate::catalog::available(&agent.prompt_resources.providers)?;
     let available: std::collections::HashSet<_> = models.iter().map(key).collect();
     let extra = agent
@@ -1101,6 +1148,163 @@ fn command(
             agent.update_footer_providers()?;
         }
         "/model" => select_model(agent, args, fullscreen, arg, sink)?,
+        "/todo" | "/todos" => {
+            let trimmed = arg.trim();
+            if trimmed.eq_ignore_ascii_case("clear") {
+                let (summary, snapshot) = {
+                    let mut list = agent.todos.lock().unwrap();
+                    let (summary, _) = list.execute(&json::object! { action: "clear" })?;
+                    (summary, list.to_json())
+                };
+                if let Some(session) = agent.session.as_mut() {
+                    let _ = session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot);
+                }
+                emit_notice(fullscreen, summary);
+            } else if let Some(title) = trimmed.strip_prefix("add ").map(str::trim).filter(|s| !s.is_empty()) {
+                let (summary, snapshot) = {
+                    let mut list = agent.todos.lock().unwrap();
+                    let (summary, _) = list.execute(&json::object! { action: "add", title: title })?;
+                    (summary, list.to_json())
+                };
+                if let Some(session) = agent.session.as_mut() {
+                    let _ = session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot);
+                }
+                emit_notice(fullscreen, summary);
+            } else {
+                let summary = agent.todos.lock().unwrap().format_summary();
+                emit_notice(fullscreen, summary);
+            }
+        }
+        "/goal" => {
+            let trimmed = arg.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
+                let g = agent.goal.lock().unwrap();
+                let todos = agent.todos.lock().unwrap();
+                let msg = match g.as_ref() {
+                    Some(state) => format!(
+                        "Active goal: {}\nContinuations used: {}/{}\n{}",
+                        state.objective,
+                        state.continuations_used,
+                        state.max_continuations,
+                        todos.format_summary()
+                    ),
+                    None => format!(
+                        "No active goal. Start one with `/goal <objective>` (optional `--max N`).\n{}",
+                        todos.format_summary()
+                    ),
+                };
+                emit_notice(fullscreen, msg);
+            } else if matches!(trimmed.to_ascii_lowercase().as_str(), "stop" | "off" | "cancel") {
+                *agent.goal.lock().unwrap() = None;
+                emit_notice(fullscreen, "Goal mode stopped.");
+            } else {
+                let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
+                let mut objective = trimmed;
+                if let Some(rest) = trimmed.strip_prefix("--max ") {
+                    let mut parts = rest.splitn(2, char::is_whitespace);
+                    if let (Some(n_str), Some(obj)) = (parts.next(), parts.next())
+                        && let Ok(n) = n_str.parse::<usize>()
+                    {
+                        max_cont = n;
+                        objective = obj.trim();
+                    }
+                }
+                if objective.is_empty() {
+                    return Err("Usage: /goal [--max N] <objective> | /goal status | /goal stop".into());
+                }
+                let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
+                let prompt = state.initial_prompt();
+                *agent.goal.lock().unwrap() = Some(state);
+                agent.pending_goal_prompt = Some(prompt);
+                emit_notice(
+                    fullscreen,
+                    format!("Goal mode started (max {max_cont} verification continuations): {objective}"),
+                );
+            }
+        }
+        "/loop" => {
+            let trimmed = arg.trim();
+            let now_ms = crate::session::millis();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("list") {
+                let text = agent.crons.lock().unwrap().format_list(now_ms);
+                emit_notice(fullscreen, text);
+            } else if let Some(target) = trimmed
+                .strip_prefix("delete ")
+                .or_else(|| trimmed.strip_prefix("stop "))
+                .or_else(|| trimmed.strip_prefix("remove "))
+            {
+                let removed = agent.crons.lock().unwrap().delete(target.trim())?;
+                emit_notice(fullscreen, format!("Deleted {removed} loop job(s)."));
+            } else if let Some(id) = trimmed.strip_prefix("pause ") {
+                let job = agent
+                    .crons
+                    .lock()
+                    .unwrap()
+                    .update(id.trim(), None, None, Some(false), None, now_ms)?;
+                emit_notice(fullscreen, format!("Paused {}.", job.id));
+            } else if let Some(id) = trimmed.strip_prefix("resume ") {
+                let job = agent
+                    .crons
+                    .lock()
+                    .unwrap()
+                    .update(id.trim(), None, None, Some(true), None, now_ms)?;
+                emit_notice(fullscreen, format!("Resumed {} [{}].", job.id, job.schedule_raw));
+            } else {
+                let (schedule, prompt) = crate::tasks_loop::parse_loop_command(trimmed)?;
+                let job = agent
+                    .crons
+                    .lock()
+                    .unwrap()
+                    .create(&schedule, &prompt, None, None, now_ms)?;
+                emit_notice(
+                    fullscreen,
+                    format!(
+                        "Loop {} scheduled [{}] (next in {}s): {}",
+                        job.id,
+                        job.schedule_raw,
+                        job.next_fire_ms.saturating_sub(now_ms) / 1000,
+                        job.prompt
+                    ),
+                );
+            }
+        }
+        "/permissions" => {
+            let trimmed = arg.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
+                emit_notice(fullscreen, agent.permissions.format_summary());
+            } else if trimmed.eq_ignore_ascii_case("reload") {
+                let agent_dir = crate::resources::agent_dir()?;
+                let res = crate::resources::Resources::load(
+                    &agent.settings.shell.cwd,
+                    Some(agent.prompt_resources.trusted),
+                )?;
+                let session_allowed = agent.permissions.session_allowed_tools.clone();
+                agent.permissions = crate::permissions::PermissionPolicy::load(
+                    &agent_dir,
+                    &agent.settings.shell.cwd,
+                    agent.prompt_resources.trusted,
+                    res.setting("permissionMode").as_str(),
+                    res.setting("permissionClassifierModel").as_str(),
+                    res.setting("permissionClassifierThreshold").as_f64(),
+                );
+                agent.permissions.session_allowed_tools = session_allowed;
+                emit_notice(
+                    fullscreen,
+                    format!("Reloaded permissions.\n{}", agent.permissions.format_summary()),
+                );
+            } else if let Some(mode) = crate::permissions::PermissionMode::parse(trimmed) {
+                agent.permissions.mode = mode;
+                emit_notice(
+                    fullscreen,
+                    format!("Permission mode set to `{}` for this session.", mode.as_str()),
+                );
+            } else {
+                return Err(format!(
+                    "Unknown /permissions argument `{trimmed}`. Use `status`, `reload`, `unrestricted`, `ask`, `auto`, or `read-only`."
+                )
+                .into());
+            }
+        }
         "/copy" if arg.trim().is_empty() => {
             copy_message(agent)?;
         }
@@ -1482,6 +1686,11 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             Some(&subagent_snap.records),
         ) {
             output.push(item);
+            if agent.settings.show_response_stats
+                && let Some(stats) = transcript::response_stats_line(message, &markdown)
+            {
+                output.push((false, stats));
+            }
             if message["role"] == "assistant"
                 && !matches!(message["stopReason"].as_str(), Some("aborted" | "error"))
                 && let Some(miss) = misses.get(&std::ptr::from_ref(message))
@@ -2321,6 +2530,7 @@ pub fn run(
         crate::terminal::Mode::InlineEditor
     })?;
     editor.set_subagents(agent.subagents.clone());
+    editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.query_terminal_colors()?;
     editor.wait_for_terminal_colors()?;
     let theme_markdown = markdown::Markdown::for_agent(&agent);
@@ -2540,6 +2750,7 @@ pub fn run(
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());
                     editor.set_subagents(agent.subagents.clone());
+    editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
                 #[cfg(any(unix, windows))]
@@ -2788,6 +2999,7 @@ pub fn run(
                         #[cfg(any(unix, windows))]
                         {
                             editor.set_subagents(agent.subagents.clone());
+    editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
                             editor.set_footer(crate::footer::Footer::from_agent(&agent));
                         }
                         sink.take_editor_changes()
@@ -2876,6 +3088,7 @@ pub fn run(
                                     crate::terminal::Mode::InlineEditor
                                 })?;
                                 editor.set_subagents(agent.subagents.clone());
+                                editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
                                 populate_history(&mut editor, &agent);
                                 if fullscreen {
                                     editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;
@@ -2912,6 +3125,9 @@ pub fn run(
                                 editor.set_padding_x(agent.settings.editor_padding_x);
                                 editor.set_bottom_margin(agent.settings.fullscreen_bottom_margin);
                                 editor.markdown = Some(md);
+                            }
+                            if let Some(goal_prompt) = agent.pending_goal_prompt.take() {
+                                pending_commands.push_front(goal_prompt);
                             }
                             let needs_redraw = sync_theme
                                 || line.trim().starts_with('!')

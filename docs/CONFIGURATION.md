@@ -50,6 +50,9 @@ Common settings:
   "editorPaddingX": 1,
   "outputPad": 1,
   "fullscreenBottomMargin": 1,
+  "showResponseStats": true,
+  "permissionMode": "unrestricted",
+  "defaultClassifierModel": "typesafe/jev-latest",
   "shellPath": "/bin/zsh",
   "shellCommandPrefix": "",
   "httpProxy": "",
@@ -185,6 +188,32 @@ Manage harnesses, launch official CLI login (`claude auth login`, `codex login`,
 ```
 
 See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for the full architecture and adversarial review examples.
+
+## Live Account Model Refresh (`/model refresh`)
+
+Run `/model refresh` (or `/model refresh chatgpt`, or `typo update --models`) to query official authenticated model endpoints (`chatgpt`, `openai`, `anthropic`, `openrouter`, `google`) using your active credentials via `curl --config -` stdin. Discovered account models are merged with rich catalog metadata in `models-store.json`, surfacing newly launched models and filtering out unentitled tiers.
+
+## First-Class Decision Models (`classify` Tool & `typo classify` CLI)
+
+Configure `"defaultClassifierModel": "typesafe/jev-latest"` (or `"openrouter/typesafe/jev-1.13"`, `"cloudflare-workers-ai/typesafe/jev"`, or a local `llama-cpp` classifier) in `settings.json` to make System-1 decision models first-class across the harness:
+- **Native `classify` tool:** Single-item or bounded parallel batch classification (`bool`, `choice`, `score`) without inflating main chat context.
+- **`typo classify` CLI:** Pipe JSONL objects or plain lines from any script (`cat logs.txt | typo classify --questions '{"urgent":{"type":"boolean","instructions":"Actionable?"}}' --concurrency 8`) to run high-throughput System-1 classification from bash, Python, JS, or subagents.
+
+## Tool Permissions & System-1 Auto-Approve (`permissions.json`)
+
+Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [unrestricted|ask|auto|read-only]`:
+- `unrestricted` (default): permits tools unless matched by an explicit `deny` rule.
+- `ask`: allows read-only tools; prompts interactively (or blocks headlessly) for writes/shell/mutating tools unless matched by an `allow` rule.
+- `auto`: runs deterministic rules + a built-in hard safety floor first, then evaluates gray-area calls with a System-1 classifier (`typesafe/jev` or `llama-cpp`). Auto-approves only when `p(safe) >= permissionClassifierThreshold` (default `0.85`) and risk is `read_only` or `local_reversible`; fails closed to `ask` on uncertainty, errors, or timeouts.
+- `read-only`: blocks all mutating and shell tools.
+
+Store global rules in `~/.typo/agent/permissions.json` (`deny` > `allow` > `ask`, with glob matchers on `tool`, `path`, and `command`). Trusted `.pi/permissions.json` may only tighten `mode` and add `deny`/`ask` rules—never weaken mode or inject `allow` rules.
+
+## Todos, `/goal`, and `/loop` (`cron_*`)
+
+- **`todo` tool & `/todo`:** Session-persisted task checklist (`list`, `set`, `add`, `update`, `remove`, `clear`) stored in Pi v3 custom entries (`typo.todos`) and displayed above the editor while active.
+- **`/goal [--max N] <objective>`:** Activates verified completion mode. Before settling, Typo checks the `todo` list and prompts for continuation/verification until every task is marked `done` + `verified: true` (or hit by the bounded continuation cap / `Esc` abort).
+- **`/loop <5m|*/5 * * * *> <prompt>` & `cron_create`/`cron_list`/`cron_update`/`cron_delete`:** In-session interval and 5-field UTC cron schedules that automatically run prompts when the interactive editor is idle (never clobbering an active draft).
 
 ## Keybindings (`keybindings.json`)
 

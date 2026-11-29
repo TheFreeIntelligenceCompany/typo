@@ -161,7 +161,15 @@ Spawn claude and codex read-only subagents in parallel to do an adversarial revi
 
 See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for full setup, examples, and Terms of Service compliance boundaries (including why Google Antigravity `agy acp` is intentionally omitted).
 
-## 7. Try the Offline Examples
+## 7. Refresh Models, Track Goals/Loops, Classify Data & Set Permissions
+
+- **Refresh entitled models live:** `/model refresh` (or `/model refresh chatgpt` / `typo update --models`) syncs your account's actual model list.
+- **Response speed & timestamps:** Completed responses show `tok/s · duration · finish date/time` (toggle via `/settings` → `Show response stats`).
+- **Verified autonomous goals & recurring loops:** Start a checklist-verified run with `/goal <objective>`, inspect tasks with `/todo`, or schedule recurring in-session checks with `/loop 5m check git status and CI`.
+- **Scripted System-1 decision models:** Pipe bulk lines or JSONL through `typo classify --questions '<json>'` or call the `classify` tool directly.
+- **Tool safety layers:** Switch permission modes anytime via `/permissions auto` (rules + System-1 classifier auto-approve), `/permissions ask`, `/permissions read-only`, or `/permissions unrestricted`.
+
+## 8. Try the Offline Examples
 
 You can test every major mode immediately without any API key using the bundled mock provider:
 

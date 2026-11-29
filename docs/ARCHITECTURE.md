@@ -10,6 +10,8 @@ Typo is a standalone Rust coding-agent harness (~117k LOC across ~196 Rust modul
 
 ---
 
+For built-in provider adapters, Typo budgets tool text against the selected model’s context window before a coding turn. When combined tool outputs exceed the available space, the provider sees marked head-and-tail previews. Session history and tool events retain the results returned by the tools, including their normal output limits. The budget estimates message and image costs, so an oversized user prompt or attachment can still require compaction.
+
 ## Module Map (`src/`)
 
 | Layer | Key Modules | Responsibility |

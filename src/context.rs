@@ -65,6 +65,117 @@ pub fn message_tokens(message: &Value) -> u64 {
     length.div_ceil(4)
 }
 
+/// Project large text tool results for a model request without editing the session.
+/// Tool schemas, conversation text and non-text blocks retain their normal token
+/// estimate. For tool text (which may be code, logs or opaque data), budget one
+/// UTF-8 byte per available token instead of assuming four characters per token.
+fn fit_tool_results(messages: &Value, tools: &Value, model: &Value) -> Option<(Value, u64)> {
+    let window = model["contextWindow"].as_u64().filter(|n| *n > 0)?;
+    let mut spans = Vec::new();
+    let mut total = 0usize;
+    let mut add = |message, part, text: &str| {
+        total = total.saturating_add(text.len());
+        spans.push((text.len(), message, part));
+    };
+    for (i, message) in messages
+        .members()
+        .enumerate()
+        .filter(|(_, m)| m["role"] == "tool")
+    {
+        let content = &message["content"];
+        if let Some(text) = content.as_str() {
+            add(i, None, text);
+        } else {
+            for (j, block) in content.members().enumerate() {
+                if block["type"] == "text"
+                    && let Some(text) = block["text"].as_str()
+                {
+                    add(i, Some(j), text);
+                }
+            }
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+
+    let mut fixed = tools_tokens(tools);
+    for message in messages.members() {
+        // Allow for chat markers and tool-call IDs. Wire-format assistant calls
+        // live outside content and are absent from message_tokens().
+        fixed += 8;
+        if message["role"] == "tool" {
+            fixed += 1200
+                * message["content"]
+                    .members()
+                    .filter(|b| matches!(b["type"].as_str(), Some("image_url" | "image")))
+                    .count() as u64;
+        } else {
+            fixed += message_tokens(message);
+            fixed += tools_tokens(&message["tool_calls"]);
+            fixed += chars(message["reasoning"].as_str().unwrap_or("")).div_ceil(4);
+        }
+    }
+    let available = window
+        .saturating_sub(fixed)
+        .saturating_sub((window / 16).min(1024));
+    if available < 2 {
+        // Non-tool input alone exhausts the window. Leave this to compaction.
+        return None;
+    }
+    let output = model["maxTokens"]
+        .as_u64()
+        .unwrap_or(16384)
+        .min(window / 4)
+        .min(available / 2)
+        .max(1);
+    let mut budget = usize::try_from(available.saturating_sub(output)).unwrap_or(usize::MAX);
+    if total <= budget {
+        return None;
+    }
+
+    // Keep short results intact and share the remaining bytes among larger
+    // blocks. Parallel tools keep all of their call IDs and non-text blocks.
+    spans.sort_unstable();
+    let mut projected = messages.clone();
+    let count = spans.len();
+    for (n, (size, i, j)) in spans.into_iter().enumerate() {
+        let share = budget / (count - n);
+        if size <= share {
+            budget -= size;
+            continue;
+        }
+        let content = &mut projected[i]["content"];
+        let field = match j {
+            Some(j) => &mut content[j]["text"],
+            None => content,
+        };
+        let text = field.as_str().unwrap();
+        const NOTICE: &str =
+            "\n[Tool output shortened for context. Request a smaller range for omitted content.]\n";
+        let notice = if share >= NOTICE.len() {
+            NOTICE
+        } else if share >= 5 {
+            "[...]"
+        } else {
+            ""
+        };
+        let keep = (share - notice.len()) / 2;
+        let mut head = keep;
+        let mut tail = size - keep;
+        while !text.is_char_boundary(head) {
+            head -= 1;
+        }
+        while !text.is_char_boundary(tail) {
+            tail += 1;
+        }
+        let preview = format!("{}{}{}", &text[..head], notice, &text[tail..]);
+        budget = budget.saturating_sub(preview.len());
+        *field = preview.into();
+    }
+    Some((projected, output))
+}
+
 fn usage_tokens(message: &Value) -> u64 {
     let usage = &message["usage"];
     usage["totalTokens"]
@@ -283,6 +394,24 @@ impl Estimate {
         }
         self.latest_timestamp = self.latest_timestamp.max(timestamp);
     }
+    /// Calculate the generation cap for the context actually sent. The running
+    /// estimate includes full tool results, even when this request sends previews.
+    pub(crate) fn request<'a>(
+        &self,
+        messages: &'a Value,
+        tools: &Value,
+        model: &Value,
+    ) -> (std::borrow::Cow<'a, Value>, u64) {
+        if let Some((preview, limit)) = fit_tool_results(messages, tools, model) {
+            (std::borrow::Cow::Owned(preview), limit)
+        } else {
+            (
+                std::borrow::Cow::Borrowed(messages),
+                self.output_limit(model),
+            )
+        }
+    }
+
     pub fn output_limit(&self, model: &Value) -> u64 {
         let max = model["maxTokens"].as_u64().unwrap_or(16384).max(1);
         match model["contextWindow"].as_u64() {
@@ -301,6 +430,43 @@ impl Estimate {
 mod tests {
     use super::*;
     use json::{array, object};
+
+    #[test]
+    fn tool_context_budget_preserves_call_ids_images_and_short_results() {
+        let large = "表".repeat(16_000);
+        let messages = array![
+            object! {role:"user",content:"inspect"},
+            object! {role:"tool",tool_call_id:"small",content:"ok"},
+            object! {role:"tool",tool_call_id:"one",content:large.as_str()},
+            object! {role:"tool",tool_call_id:"two",content:[
+                {"type":"text","text":large.as_str()},
+                {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}
+            ]}
+        ];
+        let tools = array![];
+        let model = object! {contextWindow:16384,maxTokens:2048};
+        let (preview, output) = fit_tool_results(&messages, &tools, &model).unwrap();
+        assert_eq!(preview[0], messages[0]);
+        assert_eq!(preview[1], messages[1]);
+        assert_eq!(preview[2]["tool_call_id"], "one");
+        assert_eq!(preview[3]["tool_call_id"], "two");
+        assert_eq!(preview[3]["content"][1], messages[3]["content"][1]);
+        for text in [&preview[2]["content"], &preview[3]["content"][0]["text"]] {
+            let text = text.as_str().unwrap();
+            assert!(text.starts_with('表') && text.ends_with('表'));
+            assert!(text.contains("shortened for context"));
+            assert!(text.len() < 6500);
+        }
+        assert_eq!(output, 2048);
+        let low_output = object! {contextWindow:16384,maxTokens:32};
+        assert_eq!(
+            fit_tool_results(&messages, &tools, &low_output).unwrap().1,
+            32
+        );
+        let big_model = object! {contextWindow:200000,maxTokens:2048};
+        assert!(fit_tool_results(&messages, &tools, &big_model).is_none());
+        assert!(fit_tool_results(&messages, &tools, &Value::Null).is_none());
+    }
 
     #[test]
     fn context_usage_reestimates_edited_history_and_only_counts_the_selected_branch() {

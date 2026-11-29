@@ -6328,14 +6328,14 @@ impl Agent {
 
     fn provider_options<'a>(
         &'a self,
-        model: &Value,
+        output_limit: u64,
         observer: Option<&'a crate::extensions::ProviderObserver<'a>>,
         message_start: Option<&'a provider::MessageStart<'a>>,
     ) -> provider::RequestOptions<'a> {
         provider::RequestOptions {
             observer,
             message_start,
-            output_limit: self.estimate.output_limit(model),
+            output_limit,
             block_images: self.settings.block_images,
             cache_session: self.session.as_ref().and_then(|s| s.header["id"].as_str()),
             cache_retention: None,
@@ -7059,11 +7059,14 @@ impl Agent {
                 .as_ref()
                 .map(|(m, d)| (m, d))
                 .unwrap_or((&self.messages, &self.definitions));
+            let (messages, output_limit) =
+                self.estimate
+                    .request(messages, definitions, &conn.descriptor);
             let response = provider::complete(
                 &conn,
-                messages,
+                &messages,
                 definitions,
-                &self.provider_options(&conn.descriptor, observer.as_ref(), None),
+                &self.provider_options(output_limit, observer.as_ref(), None),
                 &mut crate::stream::Stream::default(),
                 sink,
             );
@@ -8356,6 +8359,9 @@ impl Agent {
                     .as_ref()
                     .map(|(m, d)| (m, d))
                     .unwrap_or((&self.messages, &self.definitions));
+                let (messages, output_limit) =
+                    self.estimate
+                        .request(messages, definitions, &conn.descriptor);
                 if let Some(session) = &self.session
                     && let Some(id) = session.header["id"].as_str()
                 {
@@ -8372,7 +8378,7 @@ impl Agent {
                         || {
                             Ok(crate::cache_warmer::Replay {
                                 connection: conn.clone(),
-                                messages: messages.clone(),
+                                messages: messages.as_ref().clone(),
                                 tools: definitions.clone(),
                                 session_id: id.to_owned(),
                                 block_images: self.settings.block_images,
@@ -8402,9 +8408,9 @@ impl Agent {
                 sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,
-                        messages,
+                        &messages,
                         definitions,
-                        &self.provider_options(&conn.descriptor, observer.as_ref(), Some(&start)),
+                        &self.provider_options(output_limit, observer.as_ref(), Some(&start)),
                         &mut stream,
                         sink,
                     )

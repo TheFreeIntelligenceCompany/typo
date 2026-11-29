@@ -73,6 +73,8 @@ Common settings:
 
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`.
 
+Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
+
 ## Custom Providers (`models.json`)
 
 `models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.

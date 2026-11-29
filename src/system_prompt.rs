@@ -10,7 +10,10 @@ pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "You help users by reading files, executing commands, editing code, and writing new files. ",
     "Read the request and inspect the existing files before implementing. Preserve the interface that callers rely on, ",
     "including data types, units, formatting and error behavior. Check the actual result against the examples. ",
-    "Keep large inputs on disk and finish once the work is verified.",
+    "Keep large inputs on disk and finish once the work is verified. ",
+    "For repetitive work, process the inputs in one pass using a single process. ",
+    "Verify with representative boundary cases and a small independent check. ",
+    "Stop when the requested behavior is confirmed.",
 );
 
 fn js_trim(text: &str) -> &str {
@@ -200,6 +203,12 @@ pub(crate) fn tool_sections(
             } else {
                 "Use bash for file operations like ls, rg, find"
             },
+        );
+    }
+    if has_bash || has_powershell {
+        add_rule(
+            &mut rules,
+            "Allow long-running installs and builds to finish. If a command times out, check for partial changes and restore a consistent state before proceeding.",
         );
     }
     for &tool in tools {

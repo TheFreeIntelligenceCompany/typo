@@ -19,6 +19,8 @@ mod share;
 mod startup;
 pub(crate) mod transcript;
 #[cfg(any(unix, windows))]
+pub(crate) mod tasks;
+#[cfg(any(unix, windows))]
 mod tree;
 use crate::{Error, agent::Agent, events::Events, session::Session};
 use json::JsonValue as Value;
@@ -276,6 +278,16 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
             }
         }
         Some("message_end") if event["message"]["role"] == "assistant" => writeln!(out)?,
+        Some("agent_message") => {
+            let m = &event["message"];
+            let from = m["fromHandle"]
+                .as_str()
+                .or_else(|| m["fromId"].as_str())
+                .unwrap_or("peer");
+            let to = m["to"].as_str().unwrap_or("coordinator");
+            let text = m["text"].as_str().unwrap_or("").replace('\n', " ");
+            writeln!(out, "⇄ {from} → {to}: {}", printable(&text))?;
+        }
         Some("tool_execution_start") if event["toolName"] == "codemode" => {
             writeln!(out, "[codemode]")?;
             if let Some(code) = event["args"]["code"].as_str() {
@@ -708,6 +720,14 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
+        #[cfg(any(unix, windows))]
+        "/tasks" | "/subagents" if arg.trim().is_empty() => {
+            tasks::run(agent, tasks::TaskFilter::All)?;
+        }
+        #[cfg(any(unix, windows))]
+        "/peers" => {
+            let _ = tasks::peers_command(agent, arg, fullscreen)?;
+        }
         "/resume" if arg.is_empty() => {
             if let Some(path) = crate::session_picker::select(args, Some(agent))? {
                 let path = std::path::absolute(path)?;
@@ -1001,7 +1021,7 @@ fn command(
             )?;
             println!("Session name set: {}", printable(&name));
         }
-        "/session" if arg.is_empty() => {
+        "/session" | "/status" | "/usage" if arg.is_empty() => {
             let session = agent.session.as_ref().ok_or("Missing session")?;
             let file = session.path.to_string_lossy();
             let stats = crate::session::stats(
@@ -1259,35 +1279,27 @@ fn slash_help_text() -> String {
         let _ = writeln!(
             out,
             "  {}  {}",
-            crate::canvas::accent(&format!("{cmd:<16}")),
+            crate::canvas::accent(&format!("{cmd:<20}")),
             crate::canvas::muted(desc)
         );
     };
     section(&mut out, "Quick Start & Appearance");
-    row(&mut out, "/provider", "Guided setup: API key, OAuth, custom provider, or model");
-    row(&mut out, "/setup", "Alias for /provider");
-    row(&mut out, "/login [name]", "Sign in with OAuth or API key");
-    row(&mut out, "/logout", "Remove stored provider credentials");
-    row(&mut out, "/model [ref|add]", "Select active model or add a custom model ID");
-    row(&mut out, "/scoped-models", "Choose models cycled by Ctrl+P / Shift+Ctrl+P");
-    row(&mut out, "/theme [name]", "Switch colors (obsidian, ember, nord, paper, system, automatic)");
+    row(&mut out, "/provider, /setup", "Guided setup: API key, OAuth, custom provider, or model");
+    row(&mut out, "/login, /logout", "Sign in with OAuth/API key or remove credentials");
+    row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
+    row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, automatic)");
     row(&mut out, "/settings", "Open full settings menu");
-    section(&mut out, "Session & Navigation");
-    row(&mut out, "/new, /clear", "Start a fresh session");
-    row(&mut out, "/resume", "Resume, search, rename, or delete saved sessions");
-    row(&mut out, "/session", "Show session info, token counts, and cost");
-    row(&mut out, "/name <title>", "Set session display name");
-    row(&mut out, "/tree", "Browse & switch conversation branches (Shift+L label)");
-    row(&mut out, "/fork, /clone", "Fork from a previous message or clone current session");
-    row(&mut out, "/compact [hint]", "Compact conversation context (optional focus hint)");
-    row(&mut out, "/export, /import", "Export HTML/JSONL or import a session");
+    section(&mut out, "Sessions, Subagents & Peers");
+    row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
+    row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
+    row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
+    row(&mut out, "/name, /compact", "Rename session or compact context (/export, /import)");
+    row(&mut out, "/tasks, /subagents", "Open Kimi-style 3-pane subagent & peer browser");
+    row(&mut out, "/peers [on|off]", "Manage authenticated same-folder peer sessions");
     section(&mut out, "Shortcuts & Utilities");
-    row(&mut out, "@<file>", "Attach workspace files with fuzzy search");
-    row(&mut out, "!<cmd>, !!<cmd>", "Run shell command (! adds to context, !! hides it)");
-    row(&mut out, "/thinking [lvl]", "Set reasoning effort level (or press Shift+Tab)");
-    row(&mut out, "/copy", "Copy last assistant message to clipboard (or Ctrl+X)");
-    row(&mut out, "/hotkeys", "Show all keyboard shortcuts");
-    row(&mut out, "/reload", "Reload config, skills, prompts, themes, extensions");
+    row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
+    row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
+    row(&mut out, "/hotkeys, /reload", "Show shortcuts or reload config/skills/extensions");
     row(&mut out, "/exit, /quit, /q", "Exit typo (or press Ctrl+D on empty prompt)");
     out.trim_end().to_owned()
 }
@@ -2147,6 +2159,9 @@ pub fn run(
                                         | "/thinking"
                                         | "/resume"
                                         | "/tree"
+                                        | "/tasks"
+                                        | "/subagents"
+                                        | "/peers"
                                         | "/fork"
                                         | "/clone"
                                         | "/import"
@@ -2196,6 +2211,9 @@ pub fn run(
                                     | "/scoped-models"
                                     | "/resume"
                                     | "/tree"
+                                    | "/tasks"
+                                    | "/subagents"
+                                    | "/peers"
                                     | "/fork"
                                     | "/import"
                                     | "/trust"
@@ -2236,6 +2254,11 @@ pub fn run(
                                 | "clear"
                                 | "resume"
                                 | "session"
+                                | "status"
+                                | "usage"
+                                | "tasks"
+                                | "subagents"
+                                | "peers"
                                 | "name"
                                 | "tree"
                                 | "fork"

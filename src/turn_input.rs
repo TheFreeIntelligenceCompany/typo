@@ -29,6 +29,7 @@ pub(crate) struct Hooks {
     /// Ticks the spinner and stream flushes.
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
+    subagents: Option<Arc<crate::subagent::SubagentManager>>,
 }
 impl Hooks {
     fn new(
@@ -45,6 +46,7 @@ impl Hooks {
             stream: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
+            subagents: None,
         }
     }
     fn stream(&self) -> MutexGuard<'_, Vec<u8>> {
@@ -88,6 +90,60 @@ impl Hooks {
         let mut rows = self.tail_rows(width, height);
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
+        }
+        // Docked live subagent strip (Kimi / agy style) shown only when
+        // subagents are actively running in this turn.
+        if let Some(subagents) = &self.subagents {
+            let active = subagents.active_summaries();
+            if !active.is_empty() {
+                const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+                let tick = (crate::bus::now_ms() / 100) as usize;
+                for sa in active.iter().take(6) {
+                    let glyph = FRAMES[tick % FRAMES.len()];
+                    let secs = sa.elapsed_ms as f64 / 1000.0;
+                    let activity = sa
+                        .active_tool
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| (!sa.snippet.is_empty()).then_some(sa.snippet.as_str()))
+                        .unwrap_or("working");
+                    let tok = if sa.total_tokens > 0 {
+                        format!(
+                            " · {}t",
+                            crate::interactive::tasks::format_tokens(sa.total_tokens)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let msg = if sa.messages_count > 0 {
+                        format!(" · {}m", sa.messages_count)
+                    } else {
+                        String::new()
+                    };
+                    let line = format!(
+                        "  {} {} · d{} · {}  ({:.1}s{tok}{msg})",
+                        crate::canvas::accent(glyph),
+                        crate::canvas::bold_accent(&sa.handle),
+                        sa.depth,
+                        crate::canvas::muted(&one_line(activity)),
+                        secs
+                    );
+                    rows.push(crate::editor_layout::status_line(&line, width));
+                }
+                if active.len() > 6 {
+                    rows.push(crate::editor_layout::status_line(
+                        &crate::canvas::dim(&format!(
+                            "  … +{} more subagents running",
+                            active.len() - 6
+                        )),
+                        width,
+                    ));
+                }
+                rows.push(crate::editor_layout::status_line(
+                    &crate::canvas::dim("  ↳ Ctrl+O expand · /tasks browser · Esc abort"),
+                    width,
+                ));
+            }
         }
         let (steering, follow_up) = self
             .queue
@@ -434,7 +490,7 @@ impl LiveTurn {
     /// `/session` and `/name` only need the live session, not the worker's
     /// `Agent`, so they can answer at the moment they are submitted.
     fn local(&self, text: &str) -> bool {
-        if text == "/session" {
+        if text == "/session" || text == "/status" || text == "/usage" {
             self.write_session_info();
             true
         } else if text == "/name" || text.starts_with("/name ") {
@@ -615,6 +671,7 @@ pub(crate) fn run(
     }
     let queue = sink.queue.clone().unwrap_or_default();
     let mut hooks = Hooks::new(queue.clone(), sink.cancel.clone(), sink.draft_handle());
+    hooks.subagents = Some(agent.subagents.clone());
     hooks.shutdown = sink.shutdown_handle();
     hooks.hint = editor
         .turn_key_label(Key::Edit(EditKey::App(EditorEvent::Dequeue)), "Alt+Up")
@@ -719,6 +776,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
+                    if let Some(subagents) = hooks.subagents.clone() {
+                        let _ = std::thread::Builder::new()
+                            .name("typo-abort-subagents".into())
+                            .spawn(move || subagents.abort_all());
+                    }
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {

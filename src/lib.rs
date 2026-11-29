@@ -15,6 +15,7 @@ mod azure;
 mod bedrock;
 #[cfg(any(unix, windows))]
 mod bug_report;
+pub mod bus;
 mod cache_stats;
 mod cache_warmer;
 mod canvas;
@@ -116,6 +117,7 @@ mod stdin_buffer;
 mod stdin_buffer_cases;
 mod stream;
 mod stream_json;
+pub mod subagent;
 mod system_prompt;
 mod system_theme;
 mod templates;
@@ -621,6 +623,10 @@ pub struct Args {
     pub no_prompt_templates: bool,
     pub no_themes: bool,
     pub no_context_files: bool,
+    pub subagents: bool,
+    pub no_subagents: bool,
+    pub max_subagent_depth: Option<u32>,
+    pub peer_bus: bool,
     pub verbose: bool,
     pub offline: bool,
     pub provider: Option<String>,
@@ -763,6 +769,18 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--no-prompt-templates" | "-np" => out.no_prompt_templates = true,
             "--no-themes" => out.no_themes = true,
             "--no-context-files" | "-nc" => out.no_context_files = true,
+            "--subagents" => out.subagents = true,
+            "--no-subagents" => out.no_subagents = true,
+            "--peer-bus" => out.peer_bus = true,
+            "--max-subagent-depth" if next.is_some() => {
+                let raw = it.next().unwrap();
+                match raw.parse::<u32>() {
+                    Ok(depth) => out.max_subagent_depth = Some(depth),
+                    Err(_) => out.error(format!(
+                        "Invalid --max-subagent-depth \"{raw}\" (expected non-negative integer)"
+                    )),
+                }
+            }
             "--verbose" => out.verbose = true,
             "--offline" => out.offline = true,
             "--provider" if next.is_some() => out.provider = it.next().filter(|s| !s.is_empty()),

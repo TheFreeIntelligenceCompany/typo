@@ -61,6 +61,10 @@ Tools and instructions
       --no-themes             Disable automatic theme discovery
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
+      --subagents             Enable native streaming subagent & messaging tools
+      --no-subagents          Disable native subagent tools
+      --max-subagent-depth N  Maximum subagent recursion depth (default: 3)
+      --peer-bus              Enable authenticated same-folder peer session bus
       --                      Treat the remaining arguments as messages or @files
 
 Examples

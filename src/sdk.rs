@@ -62,12 +62,19 @@ pub enum StreamEvent {
         call_id: String,
         args: Value,
     },
+    ToolUpdate {
+        name: String,
+        call_id: String,
+        partial_result: Value,
+    },
     ToolEnd {
         name: String,
         call_id: String,
         is_error: bool,
         result: Value,
     },
+    SubagentUpdate(Value),
+    AgentMessage(Value),
     TurnEnd,
     Raw(Value),
 }
@@ -92,12 +99,19 @@ impl StreamEvent {
                 call_id: value["toolCallId"].as_str().unwrap_or_default().to_owned(),
                 args: value["args"].clone(),
             },
+            Some("tool_execution_update") => Self::ToolUpdate {
+                name: value["toolName"].as_str().unwrap_or_default().to_owned(),
+                call_id: value["toolCallId"].as_str().unwrap_or_default().to_owned(),
+                partial_result: value["partialResult"].clone(),
+            },
             Some("tool_execution_end") => Self::ToolEnd {
                 name: value["toolName"].as_str().unwrap_or_default().to_owned(),
                 call_id: value["toolCallId"].as_str().unwrap_or_default().to_owned(),
                 is_error: value["isError"] == true,
                 result: value["result"].clone(),
             },
+            Some("subagent_update") => Self::SubagentUpdate(value["subagent"].clone()),
+            Some("agent_message") => Self::AgentMessage(value["message"].clone()),
             Some("turn_end") => Self::TurnEnd,
             _ => Self::Raw(value),
         }
@@ -132,6 +146,7 @@ pub struct AgentBuilder {
     in_memory: bool,
     native_tools: Vec<CustomTool>,
     custom_provider: Option<CustomProviderSpec>,
+    subagent_transport: crate::subagent::SubagentTransportKind,
 }
 
 impl AgentBuilder {
@@ -148,6 +163,7 @@ impl AgentBuilder {
             in_memory: true,
             native_tools: Vec::new(),
             custom_provider: None,
+            subagent_transport: crate::subagent::SubagentTransportKind::LocalRpcProcess,
         }
     }
 
@@ -270,8 +286,53 @@ impl AgentBuilder {
         self
     }
 
+    /// Restrict built-in tools to an explicit allowlist.
+    pub fn tools(mut self, tools: Vec<String>) -> Self {
+        self.args.tool_allowlist = true;
+        self.args.tools = tools;
+        self
+    }
+
+    /// Enable native streaming subagents (`subagent`, `send_message`,
+    /// `list_peers`, `wait_subagent`) using the chosen transport.
+    pub fn with_subagents(
+        mut self,
+        transport: crate::subagent::SubagentTransportKind,
+    ) -> Self {
+        self.args.subagents = true;
+        self.args.no_subagents = false;
+        self.subagent_transport = transport;
+        self
+    }
+
+    /// Set the maximum subagent recursion depth (default 3).
+    pub fn max_subagent_depth(mut self, depth: u32) -> Self {
+        self.args.max_subagent_depth = Some(depth);
+        self
+    }
+
+    /// Enable the authenticated same-folder workspace peer session bus.
+    pub fn with_peer_bus(mut self, enabled: bool) -> Self {
+        self.args.peer_bus = enabled;
+        self
+    }
+
     /// Build and initialize the [`AgentSession`].
-    pub fn build(mut self) -> Result<AgentSession, Error> {
+    pub fn build(self) -> Result<AgentSession, Error> {
+        self.build_inner(None)
+    }
+
+    pub(crate) fn build_with_subagent_manager(
+        self,
+        mgr: Arc<crate::subagent::SubagentManager>,
+    ) -> Result<AgentSession, Error> {
+        self.build_inner(Some(mgr))
+    }
+
+    fn build_inner(
+        mut self,
+        injected_subagents: Option<Arc<crate::subagent::SubagentManager>>,
+    ) -> Result<AgentSession, Error> {
         let cwd = match self.working_dir.take() {
             Some(dir) => dir,
             None => std::env::current_dir()?,
@@ -314,6 +375,16 @@ impl AgentBuilder {
                     agent.session_event(event, &sink)?;
                 }
             }
+            agent.set_inherited_custom_provider(
+                custom.base_url,
+                custom.api,
+                custom.api_key,
+            );
+        }
+        if let Some(mgr) = injected_subagents {
+            agent.replace_subagent_manager(mgr)?;
+        } else if self.args.subagents {
+            agent.set_subagent_transport(self.subagent_transport)?;
         }
         for tool in self.native_tools {
             agent.register_native_tool(tool)?;
@@ -356,6 +427,26 @@ impl AgentSession {
     {
         let mut sink = Events::with_callback(move |raw| on_event(StreamEvent::from_value(raw)));
         self.run_prompt(text.into(), &mut sink)
+    }
+
+    pub(crate) fn prompt_with_raw_events<F>(
+        &mut self,
+        text: impl Into<String>,
+        cancel: crate::provider::Cancellation,
+        mut on_event: F,
+    ) -> Result<PromptResponse, Error>
+    where
+        F: FnMut(Value) + Send + 'static,
+    {
+        let mut sink = Events::with_callback(move |raw| on_event(raw));
+        sink.cancel = cancel;
+        self.run_prompt(text.into(), &mut sink)
+    }
+
+    /// Access the live [`crate::subagent::SubagentManager`] (tree state, bus
+    /// messages, workspace peer bus, and cancellation controls).
+    pub fn subagents(&self) -> &Arc<crate::subagent::SubagentManager> {
+        &self.agent.subagents
     }
 
     fn run_prompt(&mut self, text: String, sink: &mut Events) -> Result<PromptResponse, Error> {

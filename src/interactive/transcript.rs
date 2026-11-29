@@ -561,6 +561,7 @@ pub(crate) struct Live {
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
     partial: Option<(String, usize)>,
+    subagent_last_tool: std::collections::HashMap<String, String>,
     seen_user_prompt: bool,
     pub(crate) shown_error: Option<String>,
 }
@@ -865,6 +866,142 @@ impl Live {
                         }
                         #[cfg(not(any(unix, windows)))]
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
+                    }
+                }
+            }
+            "agent_message" => {
+                let m = &event["message"];
+                let from = m["fromHandle"]
+                    .as_str()
+                    .or_else(|| m["fromId"].as_str())
+                    .unwrap_or("peer");
+                let to = m["to"].as_str().unwrap_or("coordinator");
+                let text = m["text"].as_str().unwrap_or("").replace('\n', " ");
+                let preview: String = text.chars().take(100).collect();
+                let line = format!(
+                    "  {} {} → {}: {}",
+                    crate::canvas::accent("⇄"),
+                    crate::canvas::bold_accent(from),
+                    crate::canvas::accent(to),
+                    crate::canvas::muted(&printable(&preview))
+                );
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+            }
+            "tool_execution_start" if generic_tool && event["toolName"] == "subagent" => {
+                let handle = event["args"]["handle"]
+                    .as_str()
+                    .or_else(|| event["args"]["role"].as_str())
+                    .unwrap_or("subagent");
+                let role = event["args"]["role"].as_str().unwrap_or("");
+                let task = event["args"]["task"]
+                    .as_str()
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("");
+                let task_clip: String = task.chars().take(72).collect();
+                let label = if !role.is_empty() && role != handle {
+                    format!("{handle} · {role}")
+                } else {
+                    handle.to_owned()
+                };
+                let line = format!(
+                    "{} {} {}",
+                    crate::canvas::accent("●"),
+                    crate::canvas::bold_accent(&format!("subagent({label})")),
+                    crate::canvas::muted(&printable(&task_clip))
+                );
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+            }
+            "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {
+                // The docked live strip right above the editor already animates
+                // elapsed timers and token counts; in the transcript only log
+                // distinct nested tool transitions so parallel subagents stay crisp.
+                let d = &event["partialResult"]["details"];
+                let active_tool = d["activeTool"].as_str().unwrap_or("").trim();
+                if !active_tool.is_empty() && active_tool != "thinking" {
+                    let prev = self
+                        .subagent_last_tool
+                        .get(id)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    if prev != active_tool {
+                        self.subagent_last_tool
+                            .insert(id.to_owned(), active_tool.to_owned());
+                        let handle = d["handle"].as_str().unwrap_or("subagent");
+                        let depth = d["depth"].as_u32().unwrap_or(1);
+                        let raw = format!("  ↳ {handle} (d{depth}) · {active_tool}");
+                        writeln!(
+                            out,
+                            "{}",
+                            crate::canvas::muted(&crate::width::normalize_terminal_text(
+                                &printable(&raw)
+                            ))
+                        )?;
+                    }
+                }
+            }
+            "tool_execution_end" if generic_tool && event["toolName"] == "subagent" => {
+                let d = &event["result"]["details"];
+                let handle = d["handle"].as_str().unwrap_or("subagent");
+                let depth = d["depth"].as_u32().unwrap_or(1);
+                let elapsed = d["elapsedMs"].as_u64().unwrap_or(0) as f64 / 1000.0;
+                let tokens = d["usage"]["totalTokens"].as_u64().unwrap_or(0);
+                let status = d["status"].as_str().unwrap_or(if event["isError"] == true {
+                    "failed"
+                } else {
+                    "completed"
+                });
+                let badge = match status {
+                    "completed" => crate::canvas::success("✓"),
+                    "running" | "queued" => crate::canvas::accent("▶"),
+                    "aborted" => crate::canvas::warning("⊘"),
+                    _ => crate::canvas::error("✗"),
+                };
+                let hint = if expanded {
+                    ""
+                } else {
+                    "  (Ctrl+O to expand · /tasks)"
+                };
+                let summary = if matches!(status, "running" | "queued") {
+                    format!(
+                        "  {badge} {} · d{depth} · background ({status}){}",
+                        crate::canvas::bold_accent(handle),
+                        crate::canvas::dim("  (use wait_subagent · /tasks)")
+                    )
+                } else {
+                    format!(
+                        "  {badge} {} · d{depth} · {elapsed:.1}s · {tokens}t{}",
+                        crate::canvas::bold_accent(handle),
+                        crate::canvas::dim(hint)
+                    )
+                };
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&summary))?;
+                if expanded {
+                    for tc in d["toolCalls"].members() {
+                        let tname = tc["name"].as_str().unwrap_or("tool");
+                        let targ = tc["summary"].as_str().unwrap_or("");
+                        let tstatus = tc["status"].as_str().unwrap_or("ok");
+                        writeln!(
+                            out,
+                            "    ↳ [{tstatus}] {tname}{}",
+                            if targ.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" {targ}")
+                            }
+                        )?;
+                    }
+                    let output = tool_result(
+                        &event["result"],
+                        event["isError"] == true,
+                        true,
+                        &self.images,
+                        fullscreen,
+                        super::terminal_width(),
+                    );
+                    if !output.is_empty() {
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                     }
                 }
             }

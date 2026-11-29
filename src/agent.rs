@@ -77,6 +77,7 @@ enum PreparedToolCall {
 enum ParallelToolKind {
     Builtin,
     Native,
+    Subagent,
     Extension,
     Mcp,
     CodeMode,
@@ -222,6 +223,8 @@ pub struct Agent {
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
     native_tools: Vec<crate::sdk::CustomTool>,
+    pub(crate) subagents: std::sync::Arc<crate::subagent::SubagentManager>,
+    inherited_custom_provider: Option<(String, String, String)>,
     configured_tools: Vec<String>,
     definitions: Value,
     prepared_loadout: Value,
@@ -899,6 +902,36 @@ impl Agent {
             session = Some(session::Session::memory(args.session_id.as_deref())?);
         }
         let mut resources = resources::Resources::for_session(cwd, args)?;
+        // If spawned as a local-RPC subagent child with an inherited custom
+        // provider or runtime API key, register them privately via env (never argv).
+        let inherited_custom_provider = if let (Ok(base_url), Ok(provider_id), Ok(model_id)) = (
+            std::env::var(crate::subagent::ENV_SUBAGENT_CUSTOM_BASE_URL),
+            std::env::var(crate::subagent::ENV_SUBAGENT_CUSTOM_PROVIDER),
+            std::env::var(crate::subagent::ENV_SUBAGENT_CUSTOM_MODEL),
+        ) && !base_url.is_empty()
+            && !provider_id.is_empty()
+            && !model_id.is_empty()
+        {
+            let api = std::env::var(crate::subagent::ENV_SUBAGENT_CUSTOM_API)
+                .unwrap_or_else(|_| "openai-completions".to_owned());
+            let key = std::env::var(crate::subagent::ENV_SUBAGENT_API_KEY)
+                .unwrap_or_else(|_| "local".to_owned());
+            let config = object! {
+                baseUrl: base_url.as_str(),
+                api: api.as_str(),
+                apiKey: key.as_str(),
+                models: [{
+                    id: model_id.as_str(),
+                    name: model_id.as_str(),
+                    contextWindow: 128_000u64,
+                    maxTokens: 16_384u64
+                }]
+            };
+            resources.providers().register_provider(&provider_id, config);
+            Some((base_url, api, key))
+        } else {
+            None
+        };
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
         let existing = session.as_ref().is_some_and(|s| !s.history.is_empty());
@@ -937,7 +970,15 @@ impl Agent {
         } else {
             None
         };
-        if let Some(key) = args.api_key.as_deref().filter(|key| !key.is_empty()) {
+        let env_runtime_key = std::env::var(crate::subagent::ENV_SUBAGENT_API_KEY)
+            .ok()
+            .filter(|k| !k.is_empty());
+        if let Some(key) = args
+            .api_key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .or(env_runtime_key.as_deref())
+        {
             let provider = cli.as_ref().map(|model| model.provider.as_str())
                 .or_else(|| initial?.model["provider"].as_str())
                 .ok_or("--api-key requires a model to be specified via --model, --provider/--model, or --models")?;
@@ -1045,6 +1086,94 @@ impl Agent {
                 }
             }
         }
+        // Build SubagentConfig & attach native subagent/messaging tool schemas
+        // without altering Pi 1.0.0 default tool lists in non-interactive parity runs.
+        let subagent_cfg = {
+            use std::io::IsTerminal;
+            if let Some(mut child) = crate::subagent::SubagentConfig::from_env_if_child() {
+                if let Some(d) = args.max_subagent_depth {
+                    child.max_depth = child.max_depth.min(d);
+                }
+                child
+            } else {
+                let setting_sub = resources.setting("subagents").as_bool();
+                let setting_peer = resources.setting("peerBus").as_bool() == Some(true);
+                let explicit_tools = args
+                    .tools
+                    .iter()
+                    .any(|t| crate::subagent::is_subagent_tool(t));
+                let interactive_default = !args.no_subagents
+                    && !args.no_tools
+                    && !args.no_builtin_tools
+                    && !args.tool_allowlist
+                    && resources.setting("defaultTools").is_null()
+                    && setting_sub != Some(false)
+                    && args.is_interactive(std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
+                let enabled = !args.no_subagents
+                    && !args.no_tools
+                    && (args.subagents
+                        || args.max_subagent_depth.is_some()
+                        || explicit_tools
+                        || setting_sub == Some(true)
+                        || interactive_default);
+                let peer_bus_enabled = args.peer_bus || setting_peer;
+                let max_depth = args
+                    .max_subagent_depth
+                    .or_else(|| resources.setting("maxSubagentDepth").as_u32())
+                    .unwrap_or(crate::subagent::DEFAULT_MAX_DEPTH);
+                crate::subagent::SubagentConfig {
+                    enabled,
+                    peer_bus_enabled,
+                    max_depth,
+                    ..crate::subagent::SubagentConfig::default()
+                }
+            }
+        };
+        let session_id = session
+            .as_ref()
+            .and_then(|s| s.header["id"].as_str())
+            .unwrap_or("session")
+            .to_owned();
+        let active_model_label = connection
+            .as_ref()
+            .map(|c| format!("{}/{}", c.provider, c.model));
+        let subagents = crate::subagent::SubagentManager::new(
+            subagent_cfg.clone(),
+            cwd.to_path_buf(),
+            session_id,
+            active_model_label,
+        )?;
+        let include_spawn = subagent_cfg.enabled && !subagent_cfg.is_leaf();
+        let include_messaging = subagent_cfg.enabled || subagent_cfg.peer_bus_enabled;
+        if include_spawn || include_messaging {
+            for def in crate::subagent::tool_definitions(include_spawn, include_messaging) {
+                let Some(tname) = def["function"]["name"].as_str() else {
+                    continue;
+                };
+                if args.exclude_tools.iter().any(|x| x == tname) {
+                    continue;
+                }
+                if args.tool_allowlist
+                    && !args.subagents
+                    && !args.tools.iter().any(|t| t == tname)
+                {
+                    continue;
+                }
+                if args.tool_allowlist
+                    && args.subagents
+                    && args.tools.iter().any(|t| crate::subagent::is_subagent_tool(t))
+                    && !args.tools.iter().any(|t| t == tname)
+                {
+                    continue;
+                }
+                if !definitions
+                    .members()
+                    .any(|existing| existing["function"]["name"] == tname)
+                {
+                    definitions.push(def)?;
+                }
+            }
+        }
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -1089,6 +1218,8 @@ impl Agent {
             mcp,
             extensions,
             native_tools: Vec::new(),
+            subagents,
+            inherited_custom_provider,
             configured_tools: selected,
             definitions,
             missing_extensions: Vec::new(),
@@ -1105,6 +1236,100 @@ impl Agent {
             nested: Default::default(),
             prompt_resources: prompt_resources.into(),
         })
+    }
+
+    pub(crate) fn set_inherited_custom_provider(
+        &mut self,
+        base_url: String,
+        api: String,
+        api_key: String,
+    ) {
+        self.inherited_custom_provider = Some((base_url, api, api_key));
+    }
+
+    pub(crate) fn replace_subagent_manager(
+        &mut self,
+        mgr: std::sync::Arc<crate::subagent::SubagentManager>,
+    ) -> Result<(), Error> {
+        let include_spawn = mgr.config.enabled && !mgr.config.is_leaf();
+        let include_messaging = mgr.config.enabled || mgr.config.peer_bus_enabled;
+        let mut updated = Value::new_array();
+        for existing in self.definitions.members() {
+            let name = existing["function"]["name"].as_str().unwrap_or("");
+            if !crate::subagent::is_subagent_tool(name) {
+                updated.push(existing.clone())?;
+            }
+        }
+        if include_spawn || include_messaging {
+            for def in crate::subagent::tool_definitions(include_spawn, include_messaging) {
+                updated.push(def)?;
+            }
+        }
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+        self.estimate
+            .replace_system(prompt, &self.definitions, prompt, &updated);
+        self.definitions = updated;
+        self.subagents = mgr;
+        Ok(())
+    }
+
+    pub(crate) fn set_subagent_transport(
+        &mut self,
+        transport: crate::subagent::SubagentTransportKind,
+    ) -> Result<(), Error> {
+        let mut cfg = self.subagents.config.clone();
+        cfg.enabled = true;
+        cfg.transport = transport;
+        let session_id = self
+            .session
+            .as_ref()
+            .and_then(|s| s.header["id"].as_str())
+            .unwrap_or("session")
+            .to_owned();
+        let model = self
+            .connection
+            .as_ref()
+            .map(|c| format!("{}/{}", c.provider, c.model));
+        let mgr = crate::subagent::SubagentManager::new(
+            cfg,
+            self.settings.shell.cwd.clone(),
+            session_id,
+            model,
+        )?;
+        self.replace_subagent_manager(mgr)
+    }
+
+    fn inherited_provider(&self) -> Result<crate::subagent::InheritedProvider, Error> {
+        let conn = self.selected()?;
+        let (custom_base_url, custom_api, custom_key) = match &self.inherited_custom_provider {
+            Some((u, a, k)) => (Some(u.clone()), Some(a.clone()), Some(k.clone())),
+            None => (None, None, None),
+        };
+        let api_key = custom_key
+            .or_else(|| self.args.api_key.clone())
+            .or_else(|| {
+                self.prompt_resources
+                    .providers
+                    .runtime_key
+                    .as_ref()
+                    .filter(|pair| pair.0 == conn.provider)
+                    .map(|pair| pair.1.clone())
+            });
+        Ok(crate::subagent::InheritedProvider {
+            provider: conn.provider.clone(),
+            model: conn.model.clone(),
+            thinking: Some(conn.thinking.to_owned()),
+            api_key,
+            custom_base_url,
+            custom_api,
+        })
+    }
+
+    fn active_parent_tool_names(&self) -> Vec<String> {
+        self.definitions
+            .members()
+            .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+            .collect()
     }
     pub(crate) fn register_native_tool(&mut self, tool: crate::sdk::CustomTool) -> Result<(), Error> {
         let def = tool.definition();
@@ -2906,6 +3131,7 @@ impl Agent {
         let scheduled_single = calls.len() == 1 && calls[0]["function"]["name"]
             .as_str()
             .is_some_and(|name| (name == "codemode" && self.mcp.codemode)
+                || crate::subagent::is_subagent_tool(name)
                 || self.extensions.contains(name)
                 || self.mcp.supports_parallel_call(name));
         if stop == "length" || (calls.len() < 2 && !scheduled_single) {
@@ -2926,6 +3152,8 @@ impl Agent {
                 ParallelToolKind::Unavailable
             } else if name == "codemode" && self.mcp.codemode {
                 ParallelToolKind::CodeMode
+            } else if crate::subagent::is_subagent_tool(name) {
+                ParallelToolKind::Subagent
             } else if self.native_tools.iter().any(|t| t.name == name) {
                 ParallelToolKind::Native
             } else if self.extensions.registered.contains(name) {
@@ -2991,6 +3219,15 @@ impl Agent {
                         .ok_or_else(|| format!("Tool {name} not found").into())
                         .and_then(|tool| {
                             crate::tool_arguments::validate(name, args.clone(), &tool.parameters)
+                        }),
+                    ParallelToolKind::Subagent => crate::subagent::definition_for(name)
+                        .ok_or_else(|| format!("Tool {name} not found").into())
+                        .and_then(|def| {
+                            crate::tool_arguments::validate(
+                                name,
+                                args.clone(),
+                                &def["function"]["parameters"],
+                            )
                         }),
                     ParallelToolKind::Extension => {
                         self.extensions
@@ -3140,6 +3377,66 @@ impl Agent {
                 let Some(args) = prepared[index].as_ref() else {
                     continue;
                 };
+                if *kind == ParallelToolKind::Subagent {
+                    let subagents = self.subagents.clone();
+                    let parent_tools = self.active_parent_tool_names();
+                    let inherited = self.inherited_provider()?;
+                    let args = args.clone();
+                    let name = name.clone();
+                    let cancel = sink.cancel.clone();
+                    let sender = sender.clone();
+                    scope.spawn(move || {
+                        if cancel.aborted() {
+                            let _ = sender.send(ParallelExtensionMessage::Done(
+                                index,
+                                Err("Operation aborted".into()),
+                                false,
+                            ));
+                            return;
+                        }
+                        let outcome = match name.as_str() {
+                            "subagent" => {
+                                let update_sender = sender.clone();
+                                subagents.execute_subagent(
+                                    &args,
+                                    &parent_tools,
+                                    &inherited,
+                                    &cancel,
+                                    move |details| {
+                                        let handle = details["handle"].as_str().unwrap_or("subagent");
+                                        let status = details["status"].as_str().unwrap_or("running");
+                                        let tool = details["activeTool"].as_str().unwrap_or("");
+                                        let summary = if tool.is_empty() {
+                                            format!("{handle} ({status})")
+                                        } else {
+                                            format!("{handle} ({status}) · {tool}")
+                                        };
+                                        let partial = object! {
+                                            "content": [{"type": "text", "text": summary.as_str()}],
+                                            "details": details,
+                                        };
+                                        let _ = update_sender.send(
+                                            ParallelExtensionMessage::Update(
+                                                index,
+                                                object! {partialResult: partial},
+                                            ),
+                                        );
+                                    },
+                                )
+                            }
+                            "send_message" => subagents.execute_send_message(&args, &cancel),
+                            "list_peers" => subagents.execute_list_peers(&args),
+                            "wait_subagent" => subagents.execute_wait_subagent(&args, &cancel),
+                            _ => Err(format!("Unknown subagent tool: {name}").into()),
+                        };
+                        let _ = sender.send(ParallelExtensionMessage::Done(
+                            index,
+                            outcome.map_err(|e| e.to_string()),
+                            true,
+                        ));
+                    });
+                    continue;
+                }
                 if *kind == ParallelToolKind::Native {
                     let tool = self.native_tools.iter().find(|t| t.name == *name).cloned();
                     let args = args.clone();
@@ -4335,6 +4632,19 @@ impl Agent {
             .any(|tool| tool["function"]["name"] == name)
         {
             return Err(format!("Tool {name} not found").into());
+        }
+        if crate::subagent::is_subagent_tool(name) {
+            let mut call = call.clone();
+            call["function"]["arguments"] = arguments.dump().into();
+            let calls = json::array![call];
+            let mut outcomes = self
+                .parallel_tool_batch(&calls, "", sink, true)?
+                .ok_or("Subagent tool could not schedule")?;
+            let (mut result, is_error) = outcomes.pop().ok_or("Missing subagent tool result")?;
+            if is_error {
+                result["isError"] = true.into();
+            }
+            return Ok(result);
         }
         if let Some(tool) = self.native_tools.iter().find(|t| t.name == name).cloned() {
             let validated =
@@ -5653,6 +5963,29 @@ impl Agent {
         sink.end(message)?;
         Ok(changed)
     }
+    fn drain_subagent_inbox(
+        &mut self,
+        sink: &mut Events,
+        new_messages: &mut Value,
+    ) -> Result<usize, Error> {
+        let incoming = self.subagents.drain_inbox();
+        let count = incoming.len();
+        for env in incoming {
+            let rec = crate::subagent::BusMessageRecord::from_envelope(&env);
+            sink.emit(object! {
+                "type": "agent_message",
+                "message": rec.to_json(),
+            })?;
+            let formatted = env.format_for_llm();
+            self.append_turn_input(
+                crate::rpc::TurnInput::User((formatted, Vec::new())),
+                sink,
+                new_messages,
+            )?;
+        }
+        Ok(count)
+    }
+
     pub fn prompt(
         &mut self,
         prompt: String,
@@ -7339,6 +7672,7 @@ impl Agent {
         let mut failed_route: Option<(Connection, Value)> = None;
         let mut loadout_prepared = !allow_follow;
         loop {
+            let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
             self.sync_rpc_selection();
             let changed = self.refresh_mcp_tools(sink)?;
             if (!loadout_prepared || changed)
@@ -7683,7 +8017,13 @@ impl Agent {
                     .ok_or("Missing assistant text")?
                     .to_owned();
                 let mut pending = sink.dequeue(true)?;
-                if pending.is_empty() && !requested {
+                let inbox_arrived = if sink.cancel.aborted() {
+                    self.subagents.abort_all();
+                    0
+                } else {
+                    self.drain_subagent_inbox(sink, &mut new_messages)?
+                };
+                if pending.is_empty() && !requested && inbox_arrived == 0 {
                     self.end_agent_run(new_messages, false, sink)?;
                     self.check_threshold(sink, true)?;
                     return Ok(final_text);
@@ -7769,6 +8109,11 @@ impl Agent {
                 self.messages.push(tool)?;
             }
             let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
+            if sink.cancel.aborted() {
+                self.subagents.abort_all();
+            } else {
+                let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
+            }
             let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
                 self.end_agent_run(new_messages, false, sink)?;

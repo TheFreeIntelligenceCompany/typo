@@ -435,6 +435,14 @@ impl Terminal {
         #[cfg(windows)]
         return self.output.dimensions();
     }
+    pub(crate) fn refresh_dimensions(&mut self) {
+        if let Some((w, h)) = self.current_dimensions() {
+            if w > 0 && h > 0 {
+                self.width = w;
+                self.height = h;
+            }
+        }
+    }
     #[cfg(unix)]
     fn wait_input(&mut self, timeout: std::time::Duration) -> io::Result<bool> {
         self.events.clear();

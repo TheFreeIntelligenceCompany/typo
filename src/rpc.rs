@@ -75,6 +75,7 @@ pub enum Input {
     ExtensionDone(u64, Value, Result<(), String>),
     PromptIntercepted(u64, Value, Result<Value, String>),
     ExtensionUserIntercepted(u64, Value, Result<Value, String>),
+    BusEvent(Value),
     Eof,
 }
 pub type Prompt = (String, Vec<Value>);
@@ -320,6 +321,7 @@ struct Server {
     auto_compaction: crate::resources::EnabledSetting,
     retry: crate::retry::Retry,
     args: Args,
+    subagents: Arc<crate::subagent::SubagentManager>,
     agent: Option<Box<Agent>>,
     sender: SyncSender<Input>,
     receiver: mpsc::Receiver<Input>,
@@ -1304,7 +1306,76 @@ impl Server {
                 }
                 return Ok(None);
             }
-            "abort" => return Ok(None),
+            "list_subagents" => {
+                let snap = self.subagents.snapshot();
+                let mut arr = Value::new_array();
+                for r in &snap.records {
+                    let mut item = r.progress_details(None);
+                    if let Some(out) = &r.final_output {
+                        item["output"] = out.as_str().into();
+                    }
+                    let _ = arr.push(item);
+                }
+                let mut msgs = Value::new_array();
+                for m in &snap.messages {
+                    let _ = msgs.push(m.to_json());
+                }
+                object! {
+                    "subagents": arr,
+                    "messages": msgs,
+                    "maxDepth": snap.max_depth,
+                    "peerBusEnabled": snap.peer_bus_enabled,
+                }
+            }
+            "list_peers" => {
+                let peers = self.subagents.list_all_peers();
+                let mut arr = Value::new_array();
+                for p in peers {
+                    let _ = arr.push(p.to_json());
+                }
+                object! {
+                    "peers": arr,
+                    "peerBusEnabled": self.subagents.peer_bus_enabled(),
+                }
+            }
+            "send_bus_message" => {
+                let to = cmd["to"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("send_bus_message requires `to`")?;
+                let message = cmd["message"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("send_bus_message requires `message`")?;
+                let topic = cmd["topic"].as_str().map(str::to_owned);
+                let recipient = crate::bus::Recipient::parse_target(to);
+                let msg_id = self.subagents.send_message_direct(
+                    recipient.clone(),
+                    crate::bus::MessageKind::Direct,
+                    topic,
+                    message,
+                )?;
+                object! {
+                    "delivered": true,
+                    "messageId": msg_id.as_str(),
+                    "to": recipient.display_label(),
+                }
+            }
+            "poll_bus_inbox" => {
+                let incoming = self.subagents.drain_inbox();
+                let mut arr = Value::new_array();
+                for env in incoming {
+                    let rec = crate::subagent::BusMessageRecord::from_envelope(&env);
+                    let mut item = rec.to_json();
+                    item["formatted"] = env.format_for_llm().into();
+                    let _ = arr.push(item);
+                }
+                object! { "messages": arr }
+            }
+            "abort" => {
+                self.subagents.abort_all();
+                return Ok(None);
+            }
             _ => return Err(format!("Unknown command: {}", js_field(cmd, "type")).into()),
         };
         Ok(Some(data))
@@ -2092,6 +2163,7 @@ impl Server {
         }
         if cmd["type"] == "abort" && self.agent.is_none() && !self.is_settling() {
             self.cancel.abort();
+            self.subagents.abort_all();
             self.abort_responses.push(cmd);
             return Ok(());
         }
@@ -2112,6 +2184,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         auto_compaction: agent.settings.auto_compaction.clone(),
         retry: agent.settings.retry.clone(),
         args,
+        subagents: agent.subagents.clone(),
         agent: None,
         sender: tx.clone(),
         receiver: rx,
@@ -2167,6 +2240,12 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         navigation_replied: false,
     };
     s.bind(Box::new(agent))?;
+    {
+        let bus_tx = tx.clone();
+        s.subagents.set_event_hook(Arc::new(move |ev| {
+            let _ = bus_tx.try_send(Input::BusEvent(ev));
+        }));
+    }
     s.relative_session_file = s.args.relative_session_dir.is_some()
         && s.state["sessionFile"].as_str().is_some_and(|path| {
             s.args.fork.is_some()
@@ -2779,6 +2858,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                         .map_err(Into::into),
                 ))?;
             }
+            Input::BusEvent(ev) => {
+                write(ev)?;
+            }
             Input::Eof => {
                 eof = true;
                 s.close_command_input();
@@ -2786,6 +2868,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     cancel.abort()
                 }
                 s.cancel.abort();
+                s.subagents.shutdown();
             }
         }
         if s.agent.is_some() {

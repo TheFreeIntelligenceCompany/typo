@@ -1,0 +1,2685 @@
+//! Native Rust streaming subagent runtime, recursion-depth enforcement,
+//! monotonic permission budgets, and inter-agent messaging tools.
+//!
+//! Supports two interchangeable transports:
+//! - [`SubagentTransportKind::LocalRpcProcess`] (default): spawns an isolated
+//!   `typo --mode rpc --no-extensions` child process connected to the
+//!   coordinator's authenticated Unix Domain Socket Tree Bus (`src/bus.rs`).
+//!   Secrets are passed solely via environment variables (never CLI argv), and
+//!   cancellation/timeout cleanly reaps child processes with zero orphans.
+//! - [`SubagentTransportKind::InProcess`]: runs a child [`crate::agent::Agent`]
+//!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
+//!   embedded Rust SDK usage and deterministic tests.
+
+use crate::Error;
+use crate::bus::{
+    AgentAddress, BusObserver, ENV_BUS_SOCKET, ENV_BUS_TOKEN, InProcessBus, InProcessBusTransport,
+    MessageEnvelope, MessageKind, MessageTransport, PeerInfo, Recipient, TrustTier, now_ms,
+};
+#[cfg(unix)]
+use crate::bus::{LocalUdsBusServer, LocalUdsTransport, WorkspacePeerBus};
+use crate::provider::Cancellation;
+use json::{JsonValue as Value, object};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_MAX_DEPTH: u32 = 3;
+pub const DEFAULT_MAX_CONCURRENT: usize = 6;
+pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
+
+pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
+    "subagent",
+    "send_message",
+    "list_peers",
+    "wait_subagent",
+];
+
+pub const MESSAGING_ONLY_TOOL_NAMES: [&str; 2] = ["send_message", "list_peers"];
+
+pub const READ_ONLY_BUILTINS: [&str; 4] = ["read", "grep", "find", "ls"];
+
+// Private child environment variable names (NEVER passed on CLI argv).
+pub const ENV_SUBAGENT_ID: &str = "TYPO_SUBAGENT_ID";
+pub const ENV_SUBAGENT_HANDLE: &str = "TYPO_SUBAGENT_HANDLE";
+pub const ENV_SUBAGENT_PARENT: &str = "TYPO_SUBAGENT_PARENT";
+pub const ENV_SUBAGENT_ROOT: &str = "TYPO_SUBAGENT_ROOT";
+pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
+pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
+pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
+pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
+pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
+pub const ENV_SUBAGENT_API_KEY: &str = "TYPO_SUBAGENT_API_KEY";
+pub const ENV_SUBAGENT_CUSTOM_BASE_URL: &str = "TYPO_SUBAGENT_CUSTOM_BASE_URL";
+pub const ENV_SUBAGENT_CUSTOM_API: &str = "TYPO_SUBAGENT_CUSTOM_API";
+pub const ENV_SUBAGENT_CUSTOM_PROVIDER: &str = "TYPO_SUBAGENT_CUSTOM_PROVIDER";
+pub const ENV_SUBAGENT_CUSTOM_MODEL: &str = "TYPO_SUBAGENT_CUSTOM_MODEL";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubagentTransportKind {
+    #[default]
+    LocalRpcProcess,
+    InProcess,
+}
+
+impl SubagentTransportKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalRpcProcess => "local-rpc",
+            Self::InProcess => "in-process",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SubagentConfig {
+    pub enabled: bool,
+    pub peer_bus_enabled: bool,
+    pub depth: u32,
+    pub max_depth: u32,
+    pub max_concurrent: usize,
+    pub max_total_in_tree: usize,
+    pub read_only: bool,
+    pub remaining_timeout_secs: Option<u64>,
+    pub transport: SubagentTransportKind,
+    pub self_id: String,
+    pub self_handle: String,
+    pub parent_id: Option<String>,
+    pub root_id: String,
+}
+
+impl Default for SubagentConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            peer_bus_enabled: false,
+            depth: 0,
+            max_depth: DEFAULT_MAX_DEPTH,
+            max_concurrent: DEFAULT_MAX_CONCURRENT,
+            max_total_in_tree: DEFAULT_MAX_TOTAL_IN_TREE,
+            read_only: false,
+            remaining_timeout_secs: None,
+            transport: SubagentTransportKind::LocalRpcProcess,
+            self_id: "coordinator".to_owned(),
+            self_handle: "coordinator".to_owned(),
+            parent_id: None,
+            root_id: "coordinator".to_owned(),
+        }
+    }
+}
+
+impl SubagentConfig {
+    /// Read inherited child subagent configuration from private environment
+    /// variables set by a parent `LocalRpcProcess` launcher.
+    pub fn from_env_if_child() -> Option<Self> {
+        let depth = std::env::var(ENV_SUBAGENT_DEPTH)
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())?;
+        let max_depth = std::env::var(ENV_SUBAGENT_MAX_DEPTH)
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(DEFAULT_MAX_DEPTH);
+        let read_only = std::env::var(ENV_SUBAGENT_READ_ONLY)
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let remaining_timeout_secs = std::env::var(ENV_SUBAGENT_REMAINING_SECS)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok());
+        let max_total_in_tree = std::env::var(ENV_SUBAGENT_TOTAL_REMAINING)
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(DEFAULT_MAX_TOTAL_IN_TREE);
+        let self_id = std::env::var(ENV_SUBAGENT_ID).unwrap_or_else(|_| format!("sa-d{depth}"));
+        let self_handle = std::env::var(ENV_SUBAGENT_HANDLE).unwrap_or_else(|_| self_id.clone());
+        let parent_id = std::env::var(ENV_SUBAGENT_PARENT).ok();
+        let root_id = std::env::var(ENV_SUBAGENT_ROOT).unwrap_or_else(|_| "coordinator".to_owned());
+        Some(Self {
+            enabled: true,
+            peer_bus_enabled: false,
+            depth,
+            max_depth,
+            max_concurrent: DEFAULT_MAX_CONCURRENT,
+            max_total_in_tree,
+            read_only,
+            remaining_timeout_secs,
+            transport: SubagentTransportKind::LocalRpcProcess,
+            self_id,
+            self_handle,
+            parent_id,
+            root_id,
+        })
+    }
+
+    pub fn is_leaf(&self) -> bool {
+        self.depth >= self.max_depth
+    }
+
+    pub fn is_child(&self) -> bool {
+        self.depth > 0
+    }
+}
+
+/// Optional in-memory custom provider parameters inherited by in-process or
+/// local-RPC subagents when running against a local/test endpoint.
+#[derive(Clone, Debug)]
+pub struct InheritedProvider {
+    pub provider: String,
+    pub model: String,
+    pub thinking: Option<String>,
+    pub api_key: Option<String>,
+    pub custom_base_url: Option<String>,
+    pub custom_api: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Tool JSON schemas
+// ---------------------------------------------------------------------------
+
+pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
+    let mut defs = Vec::new();
+    if include_spawn {
+        defs.push(subagent_definition());
+    }
+    if include_messaging {
+        defs.push(send_message_definition());
+        defs.push(list_peers_definition());
+    }
+    if include_spawn {
+        defs.push(wait_subagent_definition());
+    }
+    defs
+}
+
+pub fn definition_for(name: &str) -> Option<Value> {
+    match name {
+        "subagent" => Some(subagent_definition()),
+        "send_message" => Some(send_message_definition()),
+        "list_peers" => Some(list_peers_definition()),
+        "wait_subagent" => Some(wait_subagent_definition()),
+        _ => None,
+    }
+}
+
+pub fn is_subagent_tool(name: &str) -> bool {
+    SUBAGENT_TOOL_NAMES.contains(&name)
+}
+
+fn subagent_definition() -> Value {
+    object! {
+        "type": "function",
+        "function": {
+            "name": "subagent",
+            "description": "Spawn a dedicated child subagent to work on a focused subtask with its own context window and live event streaming. Emit multiple `subagent` calls in the same turn to run them concurrently in parallel. Set `background: true` to return a handle immediately so subagents and the coordinator can exchange messages while working, then await with `wait_subagent`.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task": {
+                        "type": "string",
+                        "description": "Clear, self-contained instructions for the subagent, including what to inspect/build and what to return."
+                    },
+                    "handle": {
+                        "type": "string",
+                        "description": "Short unique address handle (e.g. 'researcher-1', 'reviewer') used by peers for send_message."
+                    },
+                    "role": {
+                        "type": "string",
+                        "description": "Short 2-5 word role title displayed in the live UI and /tasks browser (e.g. 'Codebase Researcher')."
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["read_only", "coding"],
+                        "description": "Tool scope: 'read_only' restricts child to read/grep/find/ls (+ messaging); 'coding' allows the parent's coding tools. Cannot widen a read_only parent."
+                    },
+                    "read_only": {
+                        "type": "boolean",
+                        "description": "Shorthand for mode='read_only'."
+                    },
+                    "tools": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional explicit tool allowlist (must be a subset of parent's allowed tools)."
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "Optional model override (id or provider/id)."
+                    },
+                    "provider": {
+                        "type": "string",
+                        "description": "Optional provider override."
+                    },
+                    "thinking": {
+                        "type": "string",
+                        "description": "Optional reasoning level (off, minimal, low, medium, high, xhigh)."
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": "Optional working directory relative to the current workspace."
+                    },
+                    "background": {
+                        "type": "boolean",
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. Defaults to false."
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Optional maximum execution time in seconds (clamped to parent remaining budget)."
+                    },
+                    "max_turns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Optional maximum LLM turns for the subagent."
+                    }
+                },
+                "required": ["task"]
+            }
+        }
+    }
+}
+
+fn send_message_definition() -> Value {
+    object! {
+        "type": "function",
+        "function": {
+            "name": "send_message",
+            "description": "Send an authenticated native bus message to another subagent (by handle or id), 'coordinator', 'siblings', 'tree', 'session:<id>' (same-folder peer session), or 'workspace'.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "Recipient: subagent handle/id, 'coordinator', 'siblings', 'tree', 'session:<id>', or 'workspace'."
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Message body to send."
+                    },
+                    "topic": {
+                        "type": "string",
+                        "description": "Optional short topic tag (e.g. 'findings', 'question', 'sync')."
+                    },
+                    "expect_reply": {
+                        "type": "boolean",
+                        "description": "If true, wait up to timeout_secs for a reply message from the recipient."
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Reply wait timeout in seconds when expect_reply is true (default 30)."
+                    }
+                },
+                "required": ["to", "message"]
+            }
+        }
+    }
+}
+
+fn list_peers_definition() -> Value {
+    object! {
+        "type": "function",
+        "function": {
+            "name": "list_peers",
+            "description": "List active/completed subagents in this tree (handle, id, parent, depth, status, active tool) and any discovered live Typo peer sessions running in the same workspace folder.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "include_completed": {
+                        "type": "boolean",
+                        "description": "Include completed/failed subagents (default true)."
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn wait_subagent_definition() -> Value {
+    object! {
+        "type": "function",
+        "function": {
+            "name": "wait_subagent",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "subagent_id": {
+                        "type": "string",
+                        "description": "Subagent id or handle. Omit to apply to all running background subagents."
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": ["wait", "status", "abort"],
+                        "description": "Action to perform (default 'wait')."
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Wait timeout in seconds (default 120)."
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Live state records (for TUI docked strip, Kimi /tasks browser & events)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubagentStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Aborted,
+}
+
+impl SubagentStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Aborted => "aborted",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Aborted)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SubagentToolTrace {
+    pub name: String,
+    pub summary: String,
+    pub status: String,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SubagentUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cost: f64,
+}
+
+impl SubagentUsage {
+    pub fn add_from_value(&mut self, usage: &Value) {
+        if !usage.is_object() {
+            return;
+        }
+        self.input_tokens += usage["input"].as_u64().unwrap_or(0);
+        self.output_tokens += usage["output"].as_u64().unwrap_or(0);
+        let total = usage["totalTokens"].as_u64().unwrap_or_else(|| {
+            usage["input"].as_u64().unwrap_or(0) + usage["output"].as_u64().unwrap_or(0)
+        });
+        self.total_tokens += total;
+        self.cost += usage["cost"]["total"]
+            .as_f64()
+            .or_else(|| usage["cost"].as_f64())
+            .unwrap_or(0.0);
+    }
+
+    pub fn to_json(&self) -> Value {
+        object! {
+            "input": self.input_tokens,
+            "output": self.output_tokens,
+            "totalTokens": self.total_tokens,
+            "cost": self.cost,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BusMessageRecord {
+    pub id: String,
+    pub timestamp_ms: u64,
+    pub from_id: String,
+    pub from_handle: String,
+    pub from_depth: u32,
+    pub trust_tier: String,
+    pub to_label: String,
+    pub topic: Option<String>,
+    pub text: String,
+}
+
+impl BusMessageRecord {
+    pub fn from_envelope(env: &MessageEnvelope) -> Self {
+        Self {
+            id: env.id.clone(),
+            timestamp_ms: env.timestamp_ms,
+            from_id: env.from.agent_id.clone(),
+            from_handle: if env.from.handle.is_empty() {
+                env.from.agent_id.clone()
+            } else {
+                env.from.handle.clone()
+            },
+            from_depth: env.from.depth,
+            trust_tier: env.from.trust_tier.as_str().to_owned(),
+            to_label: env.to.display_label(),
+            topic: env.topic.clone(),
+            text: env.payload_text(),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut obj = object! {
+            "id": self.id.as_str(),
+            "timestampMs": self.timestamp_ms,
+            "fromId": self.from_id.as_str(),
+            "fromHandle": self.from_handle.as_str(),
+            "fromDepth": self.from_depth,
+            "trustTier": self.trust_tier.as_str(),
+            "to": self.to_label.as_str(),
+            "text": self.text.as_str(),
+        };
+        if let Some(t) = &self.topic {
+            obj["topic"] = t.as_str().into();
+        }
+        obj
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SubagentRecord {
+    pub id: String,
+    pub handle: String,
+    pub role: String,
+    pub parent_id: String,
+    pub depth: u32,
+    pub max_depth: u32,
+    pub task: String,
+    pub provider: String,
+    pub model: String,
+    pub mode: String,
+    pub allowed_tools: Vec<String>,
+    pub transport: String,
+    pub status: SubagentStatus,
+    pub started_at: Instant,
+    pub started_ms: u64,
+    pub finished_at: Option<Instant>,
+    pub active_tool: Option<String>,
+    pub tool_calls: Vec<SubagentToolTrace>,
+    pub transcript: String,
+    pub messages_count: usize,
+    pub usage: SubagentUsage,
+    pub final_output: Option<String>,
+    pub error: Option<String>,
+    pub pid: Option<u32>,
+}
+
+impl SubagentRecord {
+    pub fn elapsed_ms(&self) -> u64 {
+        let end = self.finished_at.unwrap_or_else(Instant::now);
+        end.saturating_duration_since(self.started_at).as_millis() as u64
+    }
+
+    pub fn latest_snippet(&self) -> String {
+        self.transcript
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .chars()
+            .take(120)
+            .collect()
+    }
+
+    pub fn progress_details(&self, text_delta: Option<&str>) -> Value {
+        let mut tool_calls = Value::new_array();
+        for t in &self.tool_calls {
+            let mut item = object! {
+                "name": t.name.as_str(),
+                "summary": t.summary.as_str(),
+                "status": t.status.as_str(),
+            };
+            if let Some(ms) = t.duration_ms {
+                item["durationMs"] = ms.into();
+            }
+            let _ = tool_calls.push(item);
+        }
+        let mut details = object! {
+            "kind": "subagent",
+            "subagentId": self.id.as_str(),
+            "handle": self.handle.as_str(),
+            "role": self.role.as_str(),
+            "parentId": self.parent_id.as_str(),
+            "depth": self.depth,
+            "maxDepth": self.max_depth,
+            "provider": self.provider.as_str(),
+            "model": self.model.as_str(),
+            "mode": self.mode.as_str(),
+            "transport": self.transport.as_str(),
+            "status": self.status.as_str(),
+            "snippet": self.latest_snippet(),
+            "toolCalls": tool_calls,
+            "messagesCount": self.messages_count,
+            "usage": self.usage.to_json(),
+            "elapsedMs": self.elapsed_ms(),
+        };
+        if let Some(tool) = &self.active_tool {
+            details["activeTool"] = tool.as_str().into();
+        }
+        if let Some(delta) = text_delta
+            && !delta.is_empty()
+        {
+            details["textDelta"] = delta.into();
+        }
+        if let Some(err) = &self.error {
+            details["error"] = err.as_str().into();
+        }
+        details
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveSubagentSummary {
+    pub id: String,
+    pub handle: String,
+    pub role: String,
+    pub depth: u32,
+    pub status: SubagentStatus,
+    pub active_tool: Option<String>,
+    pub snippet: String,
+    pub elapsed_ms: u64,
+    pub total_tokens: u64,
+    pub messages_count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct SubagentSnapshot {
+    pub records: Vec<SubagentRecord>,
+    pub messages: Vec<BusMessageRecord>,
+    pub peers: Vec<PeerInfo>,
+    pub peer_bus_enabled: bool,
+    pub workspace_hash: Option<String>,
+    pub self_address: AgentAddress,
+    pub max_depth: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Running child completion handle (for background subagents & abort reaping)
+// ---------------------------------------------------------------------------
+
+struct RunningChild {
+    cancel: Cancellation,
+    done: Arc<(Mutex<bool>, Condvar)>,
+    pid: Arc<Mutex<Option<u32>>>,
+}
+
+impl RunningChild {
+    fn new(cancel: Cancellation) -> Self {
+        Self {
+            cancel,
+            done: Arc::new((Mutex::new(false), Condvar::new())),
+            pid: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn mark_done(&self) {
+        let (lock, cvar) = &*self.done;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+
+    fn wait_timeout(&self, timeout: Duration) -> bool {
+        let (lock, cvar) = &*self.done;
+        let guard = lock.lock().unwrap();
+        if *guard {
+            return true;
+        }
+        let (guard, _) = cvar.wait_timeout(guard, timeout).unwrap();
+        *guard
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SubagentManager
+// ---------------------------------------------------------------------------
+
+pub type SubagentEventHook = Arc<dyn Fn(Value) + Send + Sync>;
+
+pub struct SubagentManager {
+    pub config: SubagentConfig,
+    cwd: PathBuf,
+    session_id: String,
+    self_address: AgentAddress,
+    #[cfg(unix)]
+    tree_server: Mutex<Option<Arc<LocalUdsBusServer>>>,
+    #[cfg(unix)]
+    tree_client: Mutex<Option<Arc<LocalUdsTransport>>>,
+    in_process_bus: Mutex<Option<Arc<InProcessBus>>>,
+    in_process_transport: Mutex<Option<Arc<InProcessBusTransport>>>,
+    #[cfg(unix)]
+    workspace_bus: Mutex<Option<Arc<WorkspacePeerBus>>>,
+    records: Mutex<Vec<SubagentRecord>>,
+    bus_messages: Mutex<Vec<BusMessageRecord>>,
+    running: Mutex<HashMap<String, Arc<RunningChild>>>,
+    active_count: AtomicUsize,
+    total_spawned: AtomicUsize,
+    next_id: AtomicU64,
+    event_hook: Mutex<Option<SubagentEventHook>>,
+    shutdown_flag: AtomicBool,
+}
+
+impl SubagentManager {
+    pub fn new(
+        config: SubagentConfig,
+        cwd: PathBuf,
+        session_id: String,
+        model: Option<String>,
+    ) -> Result<Arc<Self>, Error> {
+        let self_address = AgentAddress {
+            node_id: "local".to_owned(),
+            session_id: session_id.clone(),
+            agent_id: config.self_id.clone(),
+            handle: config.self_handle.clone(),
+            depth: config.depth,
+            trust_tier: if config.depth == 0 {
+                TrustTier::Coordinator
+            } else {
+                TrustTier::Subagent
+            },
+        };
+
+        let mgr = Arc::new(Self {
+            config: config.clone(),
+            cwd: cwd.clone(),
+            session_id: session_id.clone(),
+            self_address: self_address.clone(),
+            #[cfg(unix)]
+            tree_server: Mutex::new(None),
+            #[cfg(unix)]
+            tree_client: Mutex::new(None),
+            in_process_bus: Mutex::new(None),
+            in_process_transport: Mutex::new(None),
+            #[cfg(unix)]
+            workspace_bus: Mutex::new(None),
+            records: Mutex::new(Vec::new()),
+            bus_messages: Mutex::new(Vec::new()),
+            running: Mutex::new(HashMap::new()),
+            active_count: AtomicUsize::new(0),
+            total_spawned: AtomicUsize::new(0),
+            next_id: AtomicU64::new(1),
+            event_hook: Mutex::new(None),
+            shutdown_flag: AtomicBool::new(false),
+        });
+
+        // If spawned as an RPC child with Tree Bus env vars, attach immediately!
+        #[cfg(unix)]
+        if let (Ok(sock), Ok(token)) = (
+            std::env::var(ENV_BUS_SOCKET),
+            std::env::var(ENV_BUS_TOKEN),
+        ) && !sock.is_empty()
+            && !token.is_empty()
+        {
+            let transport = LocalUdsTransport::connect(
+                Path::new(&sock),
+                &token,
+                self_address.clone(),
+                &config.self_handle,
+                model.as_deref(),
+            )?;
+            *mgr.tree_client.lock().unwrap() = Some(transport);
+        }
+
+        // If workspace peer bus was requested, start it now.
+        if config.peer_bus_enabled {
+            let _ = mgr.set_peer_bus_enabled(true, model);
+        }
+
+        Ok(mgr)
+    }
+
+    /// Create a child manager attached to an existing in-process bus (for
+    /// `SubagentTransportKind::InProcess` recursive subagents).
+    pub fn new_in_process_child(
+        config: SubagentConfig,
+        cwd: PathBuf,
+        session_id: String,
+        bus: Arc<InProcessBus>,
+        role: &str,
+        model: Option<String>,
+    ) -> Arc<Self> {
+        let self_address = AgentAddress {
+            node_id: "local".to_owned(),
+            session_id: session_id.clone(),
+            agent_id: config.self_id.clone(),
+            handle: config.self_handle.clone(),
+            depth: config.depth,
+            trust_tier: TrustTier::Subagent,
+        };
+        let transport = bus.register(self_address.clone(), role, model);
+        Arc::new(Self {
+            config,
+            cwd,
+            session_id,
+            self_address,
+            #[cfg(unix)]
+            tree_server: Mutex::new(None),
+            #[cfg(unix)]
+            tree_client: Mutex::new(None),
+            in_process_bus: Mutex::new(Some(bus)),
+            in_process_transport: Mutex::new(Some(transport)),
+            #[cfg(unix)]
+            workspace_bus: Mutex::new(None),
+            records: Mutex::new(Vec::new()),
+            bus_messages: Mutex::new(Vec::new()),
+            running: Mutex::new(HashMap::new()),
+            active_count: AtomicUsize::new(0),
+            total_spawned: AtomicUsize::new(0),
+            next_id: AtomicU64::new(1),
+            event_hook: Mutex::new(None),
+            shutdown_flag: AtomicBool::new(false),
+        })
+    }
+
+    pub fn set_event_hook(&self, hook: SubagentEventHook) {
+        *self.event_hook.lock().unwrap() = Some(hook);
+    }
+
+    fn emit_hook(&self, event: Value) {
+        if let Some(hook) = self.event_hook.lock().unwrap().clone() {
+            hook(event);
+        }
+    }
+
+    fn record_bus_message(self: &Arc<Self>, env: &MessageEnvelope) {
+        let rec = BusMessageRecord::from_envelope(env);
+        {
+            let mut msgs = self.bus_messages.lock().unwrap();
+            msgs.push(rec.clone());
+            if msgs.len() > 256 {
+                let excess = msgs.len() - 256;
+                msgs.drain(..excess);
+            }
+        }
+        {
+            let mut records = self.records.lock().unwrap();
+            for sub in records.iter_mut() {
+                if sub.id == rec.from_id
+                    || sub.handle.eq_ignore_ascii_case(&rec.from_handle)
+                    || sub.id == rec.to_label
+                    || sub.handle.eq_ignore_ascii_case(&rec.to_label)
+                {
+                    sub.messages_count += 1;
+                }
+            }
+        }
+        self.emit_hook(object! {
+            "type": "agent_message",
+            "message": rec.to_json(),
+        });
+    }
+
+    fn make_observer(self: &Arc<Self>) -> BusObserver {
+        let weak = Arc::downgrade(self);
+        Arc::new(move |env: &MessageEnvelope| {
+            if let Some(mgr) = weak.upgrade() {
+                mgr.record_bus_message(env);
+            }
+        })
+    }
+
+    /// Lazily start the local UDS Tree Bus server (root coordinator or nested
+    /// parent launching RPC children).
+    #[cfg(unix)]
+    fn ensure_tree_server(
+        self: &Arc<Self>,
+        model: Option<String>,
+    ) -> Result<Arc<LocalUdsBusServer>, Error> {
+        let mut guard = self.tree_server.lock().unwrap();
+        if let Some(server) = guard.as_ref() {
+            return Ok(server.clone());
+        }
+        let server = LocalUdsBusServer::start(self.self_address.clone(), model)?;
+        server.set_observer(self.make_observer());
+        if let Some(ws) = self.workspace_bus.lock().unwrap().clone() {
+            server.attach_workspace_bus(Some(ws));
+        }
+        *guard = Some(server.clone());
+        Ok(server)
+    }
+
+    /// Lazily initialize the in-process bus for `SubagentTransportKind::InProcess`.
+    fn ensure_in_process_bus(
+        self: &Arc<Self>,
+        model: Option<String>,
+    ) -> Result<(Arc<InProcessBus>, Arc<InProcessBusTransport>), Error> {
+        let mut bus_guard = self.in_process_bus.lock().unwrap();
+        let mut tr_guard = self.in_process_transport.lock().unwrap();
+        if let (Some(bus), Some(tr)) = (bus_guard.as_ref(), tr_guard.as_ref()) {
+            return Ok((bus.clone(), tr.clone()));
+        }
+        let bus = InProcessBus::new()?;
+        bus.set_observer(self.make_observer());
+        let tr = bus.register(self.self_address.clone(), "Coordinator", model);
+        *bus_guard = Some(bus.clone());
+        *tr_guard = Some(tr.clone());
+        Ok((bus, tr))
+    }
+
+    /// Enable or disable the opt-in same-folder Workspace Peer Bus at runtime
+    /// (called by `--peer-bus` and `/peers on|off`).
+    pub fn set_peer_bus_enabled(
+        self: &Arc<Self>,
+        enabled: bool,
+        model: Option<String>,
+    ) -> Result<bool, Error> {
+        #[cfg(unix)]
+        {
+            let mut ws_guard = self.workspace_bus.lock().unwrap();
+            if enabled {
+                if ws_guard.is_none() {
+                    let ws = WorkspacePeerBus::start(
+                        &self.cwd,
+                        self.session_id.clone(),
+                        self.self_address.handle.clone(),
+                        model,
+                    )?;
+                    ws.set_observer(self.make_observer());
+                    if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
+                        server.attach_workspace_bus(Some(ws.clone()));
+                    }
+                    *ws_guard = Some(ws);
+                }
+                Ok(true)
+            } else {
+                if let Some(ws) = ws_guard.take() {
+                    ws.shutdown();
+                }
+                if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
+                    server.attach_workspace_bus(None);
+                }
+                Ok(false)
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (enabled, model);
+            Ok(false)
+        }
+    }
+
+    pub fn peer_bus_enabled(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.workspace_bus.lock().unwrap().is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    pub fn workspace_hash(&self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            self.workspace_bus
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|w| w.workspace_hash().to_owned())
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    pub fn active_summaries(&self) -> Vec<ActiveSubagentSummary> {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
+            .map(|r| ActiveSubagentSummary {
+                id: r.id.clone(),
+                handle: r.handle.clone(),
+                role: r.role.clone(),
+                depth: r.depth,
+                status: r.status,
+                active_tool: r.active_tool.clone(),
+                snippet: r.latest_snippet(),
+                elapsed_ms: r.elapsed_ms(),
+                total_tokens: r.usage.total_tokens,
+                messages_count: r.messages_count,
+            })
+            .collect()
+    }
+
+    pub fn snapshot(&self) -> SubagentSnapshot {
+        let records = self.records.lock().unwrap().clone();
+        let messages = self.bus_messages.lock().unwrap().clone();
+        let peers = self.list_all_peers();
+        SubagentSnapshot {
+            records,
+            messages,
+            peers,
+            peer_bus_enabled: self.peer_bus_enabled(),
+            workspace_hash: self.workspace_hash(),
+            self_address: self.self_address.clone(),
+            max_depth: self.config.max_depth,
+        }
+    }
+
+    pub fn list_all_peers(&self) -> Vec<PeerInfo> {
+        let mut peers = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        #[cfg(unix)]
+        if let Some(client) = self.tree_client.lock().unwrap().as_ref() {
+            for p in client.list_peers() {
+                if seen.insert(p.address.agent_id.clone()) {
+                    peers.push(p);
+                }
+            }
+        }
+        #[cfg(unix)]
+        if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
+            for p in server.list_peers() {
+                if seen.insert(p.address.agent_id.clone()) {
+                    peers.push(p);
+                }
+            }
+        }
+        if let Some(tr) = self.in_process_transport.lock().unwrap().as_ref() {
+            for p in tr.list_peers() {
+                if seen.insert(p.address.agent_id.clone()) {
+                    peers.push(p);
+                }
+            }
+        }
+        #[cfg(unix)]
+        if let Some(ws) = self.workspace_bus.lock().unwrap().as_ref() {
+            for p in ws.list_peers() {
+                if seen.insert(p.address.agent_id.clone()) {
+                    peers.push(p);
+                }
+            }
+        }
+        // Always include local records so completed subagents remain inspectable.
+        for rec in self.records.lock().unwrap().iter() {
+            if seen.insert(rec.id.clone()) {
+                peers.push(PeerInfo {
+                    address: AgentAddress {
+                        node_id: "local".to_owned(),
+                        session_id: self.session_id.clone(),
+                        agent_id: rec.id.clone(),
+                        handle: rec.handle.clone(),
+                        depth: rec.depth,
+                        trust_tier: TrustTier::Subagent,
+                    },
+                    role: rec.role.clone(),
+                    status: rec.status.as_str().to_owned(),
+                    active_tool: rec.active_tool.clone(),
+                    model: Some(format!("{}/{}", rec.provider, rec.model)),
+                    pid: rec.pid,
+                    transport: rec.transport.clone(),
+                    started_ms: rec.started_ms,
+                });
+            }
+        }
+        peers
+    }
+
+    /// Drain all queued inbound bus messages across every attached transport
+    /// (Tree Bus server, Tree Bus client, InProcess bus, Workspace Peer Bus).
+    pub fn drain_inbox(self: &Arc<Self>) -> Vec<MessageEnvelope> {
+        let mut out = Vec::new();
+        #[cfg(unix)]
+        if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
+            out.extend(server.poll_coordinator_inbox());
+        }
+        #[cfg(unix)]
+        if let Some(client) = self.tree_client.lock().unwrap().as_ref() {
+            out.extend(client.poll_inbox());
+        }
+        if let Some(tr) = self.in_process_transport.lock().unwrap().as_ref() {
+            out.extend(tr.poll_inbox());
+        }
+        #[cfg(unix)]
+        if let Some(ws) = self.workspace_bus.lock().unwrap().as_ref() {
+            out.extend(ws.poll_inbox());
+        }
+        out
+    }
+
+    pub fn has_running(&self) -> bool {
+        self.active_count.load(Ordering::Relaxed) > 0
+    }
+
+    /// Abort a single subagent by id or handle.
+    pub fn abort_one(&self, id_or_handle: &str) -> bool {
+        let target_id = {
+            let records = self.records.lock().unwrap();
+            records
+                .iter()
+                .find(|r| {
+                    r.id == id_or_handle || r.handle.eq_ignore_ascii_case(id_or_handle)
+                })
+                .map(|r| r.id.clone())
+        };
+        let Some(target_id) = target_id else {
+            return false;
+        };
+        let handle = self.running.lock().unwrap().get(&target_id).cloned();
+        if let Some(h) = handle {
+            h.cancel.abort();
+            #[cfg(unix)]
+            if let Some(pid) = *h.pid.lock().unwrap() {
+                terminate_pid_gracefully(pid);
+            }
+            if let Some(rec) = self
+                .records
+                .lock()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r.id == target_id && !r.status.is_terminal())
+            {
+                rec.status = SubagentStatus::Aborted;
+                rec.finished_at = Some(Instant::now());
+                rec.error = Some("Aborted".to_owned());
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Abort and reap ALL currently running subagents (called on `Esc`, RPC
+    /// `abort`, or coordinator drop).
+    pub fn abort_all(&self) {
+        let active: Vec<(String, Arc<RunningChild>)> = self
+            .running
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (_, h) in &active {
+            h.cancel.abort();
+            #[cfg(unix)]
+            if let Some(pid) = *h.pid.lock().unwrap() {
+                terminate_pid_gracefully(pid);
+            }
+        }
+        for (_, h) in &active {
+            let _ = h.wait_timeout(Duration::from_millis(500));
+        }
+        let mut records = self.records.lock().unwrap();
+        for rec in records.iter_mut() {
+            if !rec.status.is_terminal() {
+                rec.status = SubagentStatus::Aborted;
+                rec.finished_at = Some(Instant::now());
+                rec.error = Some("Aborted".to_owned());
+            }
+        }
+    }
+
+    pub fn shutdown(&self) {
+        if self.shutdown_flag.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.abort_all();
+        #[cfg(unix)]
+        if let Some(client) = self.tree_client.lock().unwrap().take() {
+            client.shutdown();
+        }
+        #[cfg(unix)]
+        if let Some(server) = self.tree_server.lock().unwrap().take() {
+            server.shutdown();
+        }
+        if let Some(tr) = self.in_process_transport.lock().unwrap().take() {
+            tr.shutdown();
+        }
+        #[cfg(unix)]
+        if let Some(ws) = self.workspace_bus.lock().unwrap().take() {
+            ws.shutdown();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tool execution entrypoints
+    // -----------------------------------------------------------------------
+
+    /// Execute the `send_message` tool (or `/tasks` `M` user message).
+    pub fn execute_send_message(
+        self: &Arc<Self>,
+        args: &Value,
+        cancel: &Cancellation,
+    ) -> Result<Value, Error> {
+        let to_raw = args["to"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("send_message requires non-empty `to`")?;
+        let message = args["message"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("send_message requires non-empty `message`")?;
+        let topic = args["topic"].as_str().map(str::to_owned);
+        let expect_reply = args["expect_reply"] == true;
+        let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(30).clamp(1, 300);
+        let recipient = Recipient::parse_target(to_raw);
+        let kind = if expect_reply {
+            MessageKind::Request
+        } else if matches!(
+            recipient,
+            Recipient::Siblings | Recipient::TreeBroadcast | Recipient::WorkspaceBroadcast
+        ) {
+            MessageKind::Broadcast
+        } else {
+            MessageKind::Direct
+        };
+
+        let sent_id = self.send_message_direct(recipient.clone(), kind, topic.clone(), message)?;
+
+        if expect_reply {
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+            while Instant::now() < deadline && !cancel.aborted() {
+                let incoming = self.drain_inbox();
+                for env in incoming {
+                    let matches_reply = env.reply_to.as_deref() == Some(sent_id.as_str())
+                        || env.from.agent_id == to_raw
+                        || env.from.handle.eq_ignore_ascii_case(to_raw)
+                        || (recipient == Recipient::Coordinator
+                            && env.from.agent_id == "coordinator");
+                    if matches_reply {
+                        let summary = object! {
+                            "delivered": true,
+                            "messageId": sent_id.as_str(),
+                            "to": recipient.display_label(),
+                            "reply": {
+                                "from": env.from.handle.as_str(),
+                                "fromId": env.from.agent_id.as_str(),
+                                "trustTier": env.from.trust_tier.as_str(),
+                                "text": env.payload_text(),
+                            }
+                        };
+                        return Ok(object! {
+                            "isError": false,
+                            "content": [{"type": "text", "text": summary.dump()}],
+                            "details": summary,
+                        });
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let msg = format!(
+                "Message {sent_id} delivered to {}, but no reply arrived within {timeout_secs}s.",
+                recipient.display_label()
+            );
+            return Ok(object! {
+                "isError": false,
+                "content": [{"type": "text", "text": msg.as_str()}],
+                "details": {"delivered": true, "messageId": sent_id.as_str(), "timedOut": true},
+            });
+        }
+
+        let summary = format!(
+            "Sent authenticated message {} to {}.",
+            sent_id,
+            recipient.display_label()
+        );
+        Ok(object! {
+            "isError": false,
+            "content": [{"type": "text", "text": summary.as_str()}],
+            "details": {
+                "delivered": true,
+                "messageId": sent_id.as_str(),
+                "to": recipient.display_label(),
+            },
+        })
+    }
+
+    pub fn send_message_direct(
+        self: &Arc<Self>,
+        recipient: Recipient,
+        kind: MessageKind,
+        topic: Option<String>,
+        text: &str,
+    ) -> Result<String, Error> {
+        if self.self_address.depth == 0
+            && (matches!(recipient, Recipient::Coordinator)
+                || matches!(&recipient, Recipient::Agent(t) if t == "coordinator" || t == &self.self_address.agent_id))
+        {
+            return Err("You are already the root coordinator (depth 0). Reply directly to the user instead of calling send_message to 'coordinator'.".into());
+        }
+        let payload = object! {"text": text};
+        match &recipient {
+            Recipient::WorkspaceSession(_) | Recipient::WorkspaceBroadcast => {
+                #[cfg(unix)]
+                {
+                    if let Some(ws) = self.workspace_bus.lock().unwrap().clone() {
+                        let count = ws.send_text(recipient.clone(), topic, text)?;
+                        return Ok(format!("ws-sent-{count}"));
+                    }
+                    // Child subagent forwarding workspace peer message through Tree Bus
+                    if let Some(client) = self.tree_client.lock().unwrap().clone() {
+                        let env = client.send_signed(recipient, kind, topic, None, payload)?;
+                        return Ok(env.id);
+                    }
+                }
+                return Err(
+                    "Workspace peer bus is not enabled. Enable with `--peer-bus` or `/peers on`."
+                        .into(),
+                );
+            }
+            _ => {}
+        }
+
+        if let Some(tr) = self.in_process_transport.lock().unwrap().clone() {
+            let env = tr.send_signed(recipient, kind, topic, None, payload)?;
+            return Ok(env.id);
+        }
+        #[cfg(unix)]
+        if let Some(client) = self.tree_client.lock().unwrap().clone() {
+            let env = client.send_signed(recipient, kind, topic, None, payload)?;
+            return Ok(env.id);
+        }
+        #[cfg(unix)]
+        if let Some(server) = self.tree_server.lock().unwrap().clone() {
+            match server.send_from_coordinator(recipient.clone(), kind, topic.clone(), None, payload)
+            {
+                Ok(env) => return Ok(env.id),
+                Err(err) => {
+                    if let Recipient::Agent(target) = &recipient
+                        && let Some(ws) = self.workspace_bus.lock().unwrap().clone()
+                        && let Ok(count) = ws.send_text(
+                            Recipient::WorkspaceSession(target.clone()),
+                            topic,
+                            text,
+                        )
+                    {
+                        return Ok(format!("ws-sent-{count}"));
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        #[cfg(unix)]
+        if let Recipient::Agent(target) = &recipient
+            && let Some(ws) = self.workspace_bus.lock().unwrap().clone()
+        {
+            let count = ws.send_text(Recipient::WorkspaceSession(target.clone()), topic, text)?;
+            return Ok(format!("ws-sent-{count}"));
+        }
+        Err("No active messaging bus (no subagents or peer bus running yet).".into())
+    }
+
+    /// Execute the `list_peers` tool.
+    pub fn execute_list_peers(self: &Arc<Self>, args: &Value) -> Result<Value, Error> {
+        let include_completed = args["include_completed"] != false;
+        let peers = self.list_all_peers();
+        let mut arr = Value::new_array();
+        for p in peers {
+            if !include_completed
+                && matches!(
+                    p.status.as_str(),
+                    "completed" | "failed" | "aborted" | "disconnected"
+                )
+            {
+                continue;
+            }
+            let _ = arr.push(p.to_json());
+        }
+        let body = object! {
+            "self": self.self_address.to_json(),
+            "depth": self.config.depth,
+            "maxDepth": self.config.max_depth,
+            "peerBusEnabled": self.peer_bus_enabled(),
+            "peers": arr,
+        };
+        Ok(object! {
+            "isError": false,
+            "content": [{"type": "text", "text": body.dump()}],
+            "details": body,
+        })
+    }
+
+    /// Execute the `wait_subagent` tool.
+    pub fn execute_wait_subagent(
+        self: &Arc<Self>,
+        args: &Value,
+        cancel: &Cancellation,
+    ) -> Result<Value, Error> {
+        let target = args["subagent_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let action = args["action"].as_str().unwrap_or("wait");
+        let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
+
+        if action == "abort" {
+            if let Some(t) = target {
+                let aborted = self.abort_one(t);
+                let text = if aborted {
+                    format!("Aborted subagent {t}.")
+                } else {
+                    format!("No running subagent matching '{t}'.")
+                };
+                return Ok(object! {
+                    "isError": false,
+                    "content": [{"type": "text", "text": text.as_str()}],
+                    "details": {"aborted": aborted, "target": t},
+                });
+            }
+            self.abort_all();
+            return Ok(object! {
+                "isError": false,
+                "content": [{"type": "text", "text": "Aborted all running subagents."}],
+                "details": {"abortedAll": true},
+            });
+        }
+
+        if action == "wait" {
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+            let waiters: Vec<Arc<RunningChild>> = {
+                let running = self.running.lock().unwrap();
+                if let Some(t) = target {
+                    let resolved = self.resolve_record_id(t);
+                    resolved
+                        .and_then(|id| running.get(&id).cloned())
+                        .into_iter()
+                        .collect()
+                } else {
+                    running.values().cloned().collect()
+                }
+            };
+            for waiter in waiters {
+                while !cancel.aborted() {
+                    let rem = deadline.saturating_duration_since(Instant::now());
+                    if rem.is_zero() || waiter.wait_timeout(rem.min(Duration::from_millis(100))) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let records = self.records.lock().unwrap();
+        let mut results = Value::new_array();
+        for rec in records.iter() {
+            if let Some(t) = target
+                && rec.id != t
+                && !rec.handle.eq_ignore_ascii_case(t)
+            {
+                continue;
+            }
+            let mut item = rec.progress_details(None);
+            if let Some(out) = &rec.final_output {
+                item["output"] = out.as_str().into();
+            }
+            let _ = results.push(item);
+        }
+        let body = object! { "subagents": results };
+        Ok(object! {
+            "isError": false,
+            "content": [{"type": "text", "text": body.dump()}],
+            "details": body,
+        })
+    }
+
+    fn resolve_record_id(&self, id_or_handle: &str) -> Option<String> {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.id == id_or_handle || r.handle.eq_ignore_ascii_case(id_or_handle))
+            .map(|r| r.id.clone())
+    }
+
+    fn allocate_handle(&self, requested: Option<&str>, id: &str) -> String {
+        let base: String = requested
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .take(28)
+            .collect();
+        let base = if base.is_empty() || base == "coordinator" {
+            id.to_owned()
+        } else {
+            base
+        };
+        let records = self.records.lock().unwrap();
+        if !records.iter().any(|r| r.handle == base) {
+            return base;
+        }
+        for n in 2..1000 {
+            let candidate = format!("{base}-{n}");
+            if !records.iter().any(|r| r.handle == candidate) {
+                return candidate;
+            }
+        }
+        id.to_owned()
+    }
+
+    /// Execute the `subagent` tool with full monotonic safety enforcement and
+    /// real-time streaming progress updates via `on_update`.
+    pub fn execute_subagent<F>(
+        self: &Arc<Self>,
+        args: &Value,
+        parent_tools: &[String],
+        inherited_provider: &InheritedProvider,
+        cancel: &Cancellation,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        // 1. Depth guard
+        if self.config.depth >= self.config.max_depth {
+            return Err(format!(
+                "Maximum subagent recursion depth ({}) reached at depth {}. Complete the task directly or use send_message to coordinate with peers.",
+                self.config.max_depth, self.config.depth
+            )
+            .into());
+        }
+
+        // 2. Task & parameters
+        let task = args["task"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("subagent requires a non-empty `task` string")?
+            .to_owned();
+
+        let requested_read_only = args["read_only"] == true
+            || args["mode"].as_str() == Some("read_only");
+        let requested_coding = args["mode"].as_str() == Some("coding");
+
+        // 3. Monotonic permission tightening: a read_only parent can NEVER
+        //    spawn a coding child!
+        if self.config.read_only && requested_coding {
+            return Err(
+                "Permission denied: a read_only subagent cannot spawn a write-enabled ('coding') child subagent."
+                    .into(),
+            );
+        }
+        let child_read_only = self.config.read_only || requested_read_only;
+
+        // Compute permitted tool subset strictly <= parent's allowed tools.
+        let parent_base: Vec<String> = parent_tools
+            .iter()
+            .filter(|t| !is_subagent_tool(t))
+            .cloned()
+            .collect();
+        let max_child_base: Vec<String> = if child_read_only {
+            READ_ONLY_BUILTINS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .filter(|t| {
+                    parent_base.is_empty()
+                        || parent_base.iter().any(|p| p == t)
+                        || *t == "read"
+                        || *t == "grep"
+                        || *t == "find"
+                        || *t == "ls"
+                })
+                .collect()
+        } else if parent_base.is_empty() {
+            vec![
+                "read".into(),
+                "bash".into(),
+                "edit".into(),
+                "write".into(),
+                "grep".into(),
+                "find".into(),
+                "ls".into(),
+            ]
+        } else {
+            parent_base.clone()
+        };
+
+        let child_tools: Vec<String> = if args["tools"].is_array() {
+            let mut chosen = Vec::new();
+            for item in args["tools"].members() {
+                let Some(t) = item.as_str() else {
+                    return Err("tools entries must be strings".into());
+                };
+                if is_subagent_tool(t) {
+                    continue;
+                }
+                if child_read_only && !READ_ONLY_BUILTINS.contains(&t) {
+                    return Err(format!(
+                        "Permission denied: tool '{t}' is not permitted in read_only subagent mode."
+                    )
+                    .into());
+                }
+                if !max_child_base.iter().any(|p| p == t) {
+                    return Err(format!(
+                        "Permission denied: tool '{t}' exceeds parent's allowed tool scope."
+                    )
+                    .into());
+                }
+                if !chosen.iter().any(|c| c == t) {
+                    chosen.push(t.to_owned());
+                }
+            }
+            chosen
+        } else {
+            max_child_base
+        };
+
+        // 4. Concurrency & tree-wide fork-bomb budgets
+        let prev_total = self.total_spawned.fetch_add(1, Ordering::SeqCst);
+        if prev_total >= self.config.max_total_in_tree {
+            self.total_spawned.fetch_sub(1, Ordering::SeqCst);
+            return Err(format!(
+                "Subagent tree limit reached ({} total subagents). Refusing to spawn more.",
+                self.config.max_total_in_tree
+            )
+            .into());
+        }
+        let prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        if prev_active >= self.config.max_concurrent {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.total_spawned.fetch_sub(1, Ordering::SeqCst);
+            return Err(format!(
+                "Maximum concurrent subagents ({}) already running. Wait for one to finish first.",
+                self.config.max_concurrent
+            )
+            .into());
+        }
+
+        // 5. Monotonic timeout clamping
+        let requested_timeout = args["timeout_secs"].as_u64().unwrap_or(DEFAULT_TIMEOUT_SECS);
+        let timeout_secs = match self.config.remaining_timeout_secs {
+            Some(parent_rem) => requested_timeout.min(parent_rem.saturating_sub(1).max(1)),
+            None => requested_timeout.clamp(1, 900),
+        };
+
+        // 6. Resolve child working directory
+        let child_cwd = if let Some(rel) = args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
+            let candidate = self.cwd.join(rel);
+            if !candidate.is_dir() {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
+            }
+            candidate
+        } else {
+            self.cwd.clone()
+        };
+
+        // 7. Model / provider / thinking overrides
+        let (child_provider, child_model) = match (args["provider"].as_str(), args["model"].as_str())
+        {
+            (Some(p), Some(m)) => (p.to_owned(), m.to_owned()),
+            (None, Some(m)) => {
+                if let Some((p, rest)) = m.split_once('/') {
+                    // Only split provider/model when not already OpenRouter two-segment model ID
+                    if matches!(
+                        p,
+                        "anthropic"
+                            | "openai"
+                            | "openrouter"
+                            | "google"
+                            | "mistral"
+                            | "xai"
+                            | "bedrock"
+                            | "azure"
+                            | "local"
+                    ) {
+                        (p.to_owned(), rest.to_owned())
+                    } else {
+                        (inherited_provider.provider.clone(), m.to_owned())
+                    }
+                } else {
+                    (inherited_provider.provider.clone(), m.to_owned())
+                }
+            }
+            (Some(p), None) => (p.to_owned(), inherited_provider.model.clone()),
+            (None, None) => (
+                inherited_provider.provider.clone(),
+                inherited_provider.model.clone(),
+            ),
+        };
+        let child_thinking = args["thinking"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| inherited_provider.thinking.clone());
+
+        let child_depth = self.config.depth + 1;
+        let seq_num = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = if self.config.depth == 0 {
+            format!("sa-{seq_num}")
+        } else {
+            format!("{}.{seq_num}", self.config.self_id)
+        };
+        let handle = self.allocate_handle(args["handle"].as_str(), &id);
+        let role = args["role"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&handle)
+            .to_owned();
+        let background = args["background"] == true;
+        let max_turns = args["max_turns"].as_u64().map(|n| n as usize);
+
+        let record = SubagentRecord {
+            id: id.clone(),
+            handle: handle.clone(),
+            role: role.clone(),
+            parent_id: self.config.self_id.clone(),
+            depth: child_depth,
+            max_depth: self.config.max_depth,
+            task: task.clone(),
+            provider: child_provider.clone(),
+            model: child_model.clone(),
+            mode: if child_read_only {
+                "read_only".to_owned()
+            } else {
+                "coding".to_owned()
+            },
+            allowed_tools: child_tools.clone(),
+            transport: self.config.transport.as_str().to_owned(),
+            status: SubagentStatus::Running,
+            started_at: Instant::now(),
+            started_ms: now_ms(),
+            finished_at: None,
+            active_tool: None,
+            tool_calls: Vec::new(),
+            transcript: String::new(),
+            messages_count: 0,
+            usage: SubagentUsage::default(),
+            final_output: None,
+            error: None,
+            pid: None,
+        };
+        let initial_details = record.progress_details(None);
+        self.records.lock().unwrap().push(record);
+        self.emit_hook(object! {
+            "type": "subagent_update",
+            "subagent": initial_details.clone(),
+        });
+        on_update(initial_details);
+
+        let child_cancel = Cancellation::default();
+        let running_child = Arc::new(RunningChild::new(child_cancel.clone()));
+        self.running
+            .lock()
+            .unwrap()
+            .insert(id.clone(), running_child.clone());
+
+        let spawn_spec = ChildLaunchSpec {
+            id: id.clone(),
+            handle: handle.clone(),
+            role: role.clone(),
+            task,
+            depth: child_depth,
+            max_depth: self.config.max_depth,
+            read_only: child_read_only,
+            allowed_tools: child_tools,
+            provider: child_provider,
+            model: child_model,
+            thinking: child_thinking,
+            cwd: child_cwd,
+            timeout_secs,
+            max_turns,
+            remaining_tree_budget: self
+                .config
+                .max_total_in_tree
+                .saturating_sub(self.total_spawned.load(Ordering::Relaxed)),
+            inherited_provider: inherited_provider.clone(),
+        };
+
+        let on_update = Arc::new(on_update);
+
+        if background {
+            let mgr = self.clone();
+            let running_ref = running_child.clone();
+            let hook_update = on_update.clone();
+            let bg_cancel = child_cancel.clone();
+            std::thread::Builder::new()
+                .name(format!("typo-subagent-{id}"))
+                .spawn(move || {
+                    let _ = mgr.run_child_sync(
+                        spawn_spec,
+                        &bg_cancel,
+                        running_ref,
+                        move |d| hook_update(d),
+                    );
+                })?;
+
+            let body = object! {
+                "subagentId": id.as_str(),
+                "handle": handle.as_str(),
+                "role": role.as_str(),
+                "depth": child_depth,
+                "status": "running",
+                "background": true,
+            };
+            return Ok(object! {
+                "isError": false,
+                "content": [{
+                    "type": "text",
+                    "text": format!(
+                        "Started background subagent '{}' (id={}, depth={}/{}). Use send_message to communicate or wait_subagent to await completion.",
+                        handle, id, child_depth, self.config.max_depth
+                    )
+                }],
+                "details": body,
+            });
+        }
+
+        // Foreground execution: link parent cancel into child cancel while running.
+        let parent_cancel = cancel.clone();
+        let linked_cancel = child_cancel.clone();
+        let stop_link = Arc::new(AtomicBool::new(false));
+        let stop_link_t = stop_link.clone();
+        let link_thread = std::thread::Builder::new()
+            .name(format!("typo-cancel-link-{id}"))
+            .spawn(move || {
+                while !stop_link_t.load(Ordering::Relaxed) {
+                    if parent_cancel.aborted() {
+                        linked_cancel.abort();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+            .ok();
+
+        let outcome = self.run_child_sync(spawn_spec, &child_cancel, running_child, move |d| {
+            on_update(d)
+        });
+        stop_link.store(true, Ordering::Relaxed);
+        if let Some(t) = link_thread {
+            let _ = t.join();
+        }
+        outcome
+    }
+
+    fn run_child_sync<F>(
+        self: &Arc<Self>,
+        spec: ChildLaunchSpec,
+        cancel: &Cancellation,
+        running_child: Arc<RunningChild>,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        let result = match self.config.transport {
+            SubagentTransportKind::InProcess => {
+                let hook: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(on_update);
+                let out = self.run_child_in_process(&spec, cancel, hook.clone());
+                let (final_details, tool_payload) = self.finalize_child_run(&spec, cancel, &running_child, out);
+                hook(final_details.clone());
+                self.emit_hook(object! {
+                    "type": "subagent_update",
+                    "subagent": final_details,
+                });
+                return tool_payload;
+            }
+            SubagentTransportKind::LocalRpcProcess => {
+                #[cfg(unix)]
+                {
+                    self.run_child_local_rpc(&spec, cancel, &running_child, &on_update)
+                }
+                #[cfg(not(unix))]
+                {
+                    let hook: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(on_update);
+                    let out = self.run_child_in_process(&spec, cancel, hook.clone());
+                    let (final_details, tool_payload) = self.finalize_child_run(&spec, cancel, &running_child, out);
+                    hook(final_details.clone());
+                    self.emit_hook(object! {
+                        "type": "subagent_update",
+                        "subagent": final_details,
+                    });
+                    return tool_payload;
+                }
+            }
+        };
+
+        let (final_details, tool_payload) =
+            self.finalize_child_run(&spec, cancel, &running_child, result);
+        on_update(final_details.clone());
+        self.emit_hook(object! {
+            "type": "subagent_update",
+            "subagent": final_details,
+        });
+        tool_payload
+    }
+
+    fn finalize_child_run(
+        &self,
+        spec: &ChildLaunchSpec,
+        cancel: &Cancellation,
+        running_child: &Arc<RunningChild>,
+        result: Result<String, Error>,
+    ) -> (Value, Result<Value, Error>) {
+        self.active_count.fetch_sub(1, Ordering::SeqCst);
+        self.running.lock().unwrap().remove(&spec.id);
+        running_child.mark_done();
+
+        let mut records = self.records.lock().unwrap();
+        let rec = records
+            .iter_mut()
+            .find(|r| r.id == spec.id)
+            .expect("subagent record exists");
+        rec.finished_at = Some(Instant::now());
+        rec.active_tool = None;
+        match result {
+            Ok(output_text) => {
+                rec.status = if cancel.aborted() {
+                    SubagentStatus::Aborted
+                } else {
+                    SubagentStatus::Completed
+                };
+                rec.final_output = Some(output_text.clone());
+                let details = rec.progress_details(None);
+                let formatted = format!(
+                    "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens)]\n{}",
+                    rec.handle,
+                    rec.role,
+                    rec.depth,
+                    rec.max_depth,
+                    rec.status.as_str(),
+                    rec.elapsed_ms() as f64 / 1000.0,
+                    rec.usage.total_tokens,
+                    if output_text.is_empty() {
+                        "(no text output)"
+                    } else {
+                        output_text.as_str()
+                    }
+                );
+                let payload = object! {
+                    "isError": false,
+                    "content": [{"type": "text", "text": formatted.as_str()}],
+                    "details": details.clone(),
+                };
+                (details, Ok(payload))
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                rec.status = if cancel.aborted() {
+                    SubagentStatus::Aborted
+                } else {
+                    SubagentStatus::Failed
+                };
+                rec.error = Some(msg.clone());
+                let details = rec.progress_details(None);
+                let payload = object! {
+                    "isError": true,
+                    "content": [{"type": "text", "text": format!("Subagent {} failed: {msg}", rec.handle)}],
+                    "details": details.clone(),
+                };
+                (details, Ok(payload))
+            }
+        }
+    }
+
+    fn build_child_system_prompt(spec: &ChildLaunchSpec) -> String {
+        let mut prompt = format!(
+            "You are subagent '{}' (role: {}, id: {}, depth {}/{}).",
+            spec.handle, spec.role, spec.id, spec.depth, spec.max_depth
+        );
+        if spec.read_only {
+            prompt.push_str(
+                " You are in read_only mode and must NOT modify files or run mutating commands.",
+            );
+        }
+        if spec.depth >= spec.max_depth {
+            prompt.push_str(
+                " You are a leaf subagent at maximum recursion depth; complete your task directly and use `send_message` / `list_peers` to coordinate with siblings or your coordinator.",
+            );
+        } else {
+            prompt.push_str(
+                " You may spawn nested subagents (up to max depth) or use `send_message` / `list_peers` to coordinate with siblings and your coordinator.",
+            );
+        }
+        prompt
+    }
+
+    fn update_record_and_emit<F>(
+        &self,
+        id: &str,
+        text_delta: Option<&str>,
+        mutate: impl FnOnce(&mut SubagentRecord),
+        on_update: &F,
+    ) where
+        F: Fn(Value),
+    {
+        let details = {
+            let mut records = self.records.lock().unwrap();
+            let Some(rec) = records.iter_mut().find(|r| r.id == id) else {
+                return;
+            };
+            mutate(rec);
+            rec.progress_details(text_delta)
+        };
+        on_update(details.clone());
+        self.emit_hook(object! {
+            "type": "subagent_update",
+            "subagent": details,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Transport A: LocalRpcProcess (`typo --mode rpc --no-extensions`)
+    // -----------------------------------------------------------------------
+
+    #[cfg(unix)]
+    fn run_child_local_rpc<F>(
+        self: &Arc<Self>,
+        spec: &ChildLaunchSpec,
+        cancel: &Cancellation,
+        running_child: &Arc<RunningChild>,
+        on_update: &F,
+    ) -> Result<String, Error>
+    where
+        F: Fn(Value),
+    {
+        // Attach child to existing Tree Bus (if we are already a child) or
+        // lazily start the coordinator's Tree Bus server.
+        let (bus_socket, bus_token) = if let (Ok(sock), Ok(tok)) = (
+            std::env::var(ENV_BUS_SOCKET),
+            std::env::var(ENV_BUS_TOKEN),
+        ) && !sock.is_empty()
+            && !tok.is_empty()
+        {
+            (PathBuf::from(sock), tok)
+        } else {
+            let server = self.ensure_tree_server(Some(format!(
+                "{}/{}",
+                spec.inherited_provider.provider, spec.inherited_provider.model
+            )))?;
+            (
+                server.socket_path().to_path_buf(),
+                server.token_hex().to_owned(),
+            )
+        };
+
+        let exe = std::env::current_exe()?;
+        let mut cmd = Command::new(&exe);
+        cmd.current_dir(&spec.cwd)
+            .arg("--mode")
+            .arg("rpc")
+            .arg("--no-extensions")
+            .arg("--no-session")
+            .arg("--no-skills")
+            .arg("--no-prompt-templates")
+            .arg("--no-themes")
+            .arg("--subagents")
+            .arg("--max-subagent-depth")
+            .arg(spec.max_depth.to_string())
+            .arg("--provider")
+            .arg(&spec.provider)
+            .arg("--model")
+            .arg(&spec.model)
+            .arg("--append-system-prompt")
+            .arg(Self::build_child_system_prompt(spec));
+
+        if let Some(thinking) = &spec.thinking
+            && !thinking.is_empty()
+        {
+            cmd.arg("--thinking").arg(thinking);
+        }
+
+        // Strict tool allowlist on CLI (contains no secrets).
+        let mut child_tool_list = spec.allowed_tools.clone();
+        child_tool_list.push("send_message".to_owned());
+        child_tool_list.push("list_peers".to_owned());
+        if spec.depth < spec.max_depth {
+            child_tool_list.push("subagent".to_owned());
+            child_tool_list.push("wait_subagent".to_owned());
+        }
+        cmd.arg("--tools").arg(child_tool_list.join(","));
+
+        // Pass ALL secrets & identity strictly via private environment (NEVER argv).
+        cmd.env(ENV_BUS_SOCKET, &bus_socket)
+            .env(ENV_BUS_TOKEN, &bus_token)
+            .env(ENV_SUBAGENT_ID, &spec.id)
+            .env(ENV_SUBAGENT_HANDLE, &spec.handle)
+            .env(ENV_SUBAGENT_PARENT, &self.config.self_id)
+            .env(ENV_SUBAGENT_ROOT, &self.config.root_id)
+            .env(ENV_SUBAGENT_DEPTH, spec.depth.to_string())
+            .env(ENV_SUBAGENT_MAX_DEPTH, spec.max_depth.to_string())
+            .env(
+                ENV_SUBAGENT_READ_ONLY,
+                if spec.read_only { "1" } else { "0" },
+            )
+            .env(ENV_SUBAGENT_REMAINING_SECS, spec.timeout_secs.to_string())
+            .env(
+                ENV_SUBAGENT_TOTAL_REMAINING,
+                spec.remaining_tree_budget.to_string(),
+            );
+
+        if let Some(key) = &spec.inherited_provider.api_key
+            && !key.is_empty()
+        {
+            cmd.env(ENV_SUBAGENT_API_KEY, key);
+        }
+        if let Some(base_url) = &spec.inherited_provider.custom_base_url {
+            cmd.env(ENV_SUBAGENT_CUSTOM_BASE_URL, base_url);
+            cmd.env(ENV_SUBAGENT_CUSTOM_PROVIDER, &spec.inherited_provider.provider);
+            cmd.env(ENV_SUBAGENT_CUSTOM_MODEL, &spec.inherited_provider.model);
+            if let Some(api) = &spec.inherited_provider.custom_api {
+                cmd.env(ENV_SUBAGENT_CUSTOM_API, api);
+            }
+        }
+
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn()?;
+        let pid = child.id();
+        *running_child.pid.lock().unwrap() = Some(pid);
+        self.update_record_and_emit(
+            &spec.id,
+            None,
+            |r| r.pid = Some(pid),
+            on_update,
+        );
+
+        let child_stdin = Arc::new(Mutex::new(child.stdin.take()));
+        let child_stdout = child.stdout.take().ok_or("missing child stdout")?;
+        let child_stderr = child.stderr.take();
+
+        // Drain stderr on a tiny helper thread so child never blocks on stderr pipe.
+        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        let stderr_buf_t = stderr_buf.clone();
+        let stderr_thread = child_stderr.map(|err_pipe| {
+            std::thread::Builder::new()
+                .name(format!("typo-sa-err-{}", spec.id))
+                .spawn(move || {
+                    let mut reader = BufReader::new(err_pipe);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                        let mut guard = stderr_buf_t.lock().unwrap();
+                        if guard.len() < 8192 {
+                            guard.push_str(&line);
+                        }
+                        line.clear();
+                    }
+                })
+                .ok()
+        });
+
+        // Send initial prompt over RPC stdin.
+        {
+            let mut stdin_guard = child_stdin.lock().unwrap();
+            if let Some(stdin) = stdin_guard.as_mut() {
+                let prompt_cmd = object! {
+                    "type": "prompt",
+                    "id": "subagent-task",
+                    "message": spec.task.as_str(),
+                };
+                writeln!(stdin, "{}", prompt_cmd.dump())?;
+                stdin.flush()?;
+            }
+        }
+
+        // Companion watchdog for timeout & cancellation reaping.
+        let deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        let done_flag = Arc::new(AtomicBool::new(false));
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let wd_done = done_flag.clone();
+        let wd_timed_out = timed_out.clone();
+        let wd_cancel = cancel.clone();
+        let wd_stdin = child_stdin.clone();
+        let watchdog = std::thread::Builder::new()
+            .name(format!("typo-sa-wd-{}", spec.id))
+            .spawn(move || {
+                while !wd_done.load(Ordering::Relaxed) {
+                    let expired = Instant::now() >= deadline;
+                    if wd_cancel.aborted() || expired {
+                        if expired {
+                            wd_timed_out.store(true, Ordering::Relaxed);
+                        }
+                        if let Ok(mut guard) = wd_stdin.lock() {
+                            if let Some(stdin) = guard.as_mut() {
+                                let _ = writeln!(stdin, r#"{{"type":"abort"}}"#);
+                                let _ = stdin.flush();
+                            }
+                            *guard = None;
+                        }
+                        terminate_pid_gracefully(pid);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            })
+            .ok();
+
+        let mut reader = BufReader::new(child_stdout);
+        let mut line = String::new();
+        let mut final_text = String::new();
+        let mut turn_error: Option<String> = None;
+        let mut tool_starts: HashMap<String, Instant> = HashMap::new();
+        let mut turns_seen = 0usize;
+
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line)?;
+            if n == 0 {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(event) = json::parse(trimmed) else {
+                continue;
+            };
+            match event["type"].as_str() {
+                Some("response") if event["success"] == false => {
+                    let err = event["error"]
+                        .as_str()
+                        .unwrap_or("subagent RPC error")
+                        .to_owned();
+                    turn_error = Some(err);
+                    break;
+                }
+                Some("message_update") => {
+                    let delta_ev = &event["assistantMessageEvent"];
+                    match delta_ev["type"].as_str() {
+                        Some("text_delta") => {
+                            if let Some(delta) = delta_ev["delta"].as_str() {
+                                self.update_record_and_emit(
+                                    &spec.id,
+                                    Some(delta),
+                                    |r| r.transcript.push_str(delta),
+                                    on_update,
+                                );
+                            }
+                        }
+                        Some("thinking_delta") => {
+                            if let Some(delta) = delta_ev["delta"].as_str() {
+                                self.update_record_and_emit(
+                                    &spec.id,
+                                    None,
+                                    |r| {
+                                        if r.active_tool.is_none() && !delta.trim().is_empty() {
+                                            r.active_tool = Some("thinking".to_owned());
+                                        }
+                                    },
+                                    on_update,
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some("tool_execution_start") => {
+                    let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
+                    let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
+                    let summary = summarize_tool_args(&tname, &event["args"]);
+                    tool_starts.insert(call_id, Instant::now());
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            r.active_tool = Some(if summary.is_empty() {
+                                tname.clone()
+                            } else {
+                                format!("{tname} {summary}")
+                            });
+                            r.tool_calls.push(SubagentToolTrace {
+                                name: tname,
+                                summary,
+                                status: "running".to_owned(),
+                                duration_ms: None,
+                            });
+                        },
+                        on_update,
+                    );
+                }
+                Some("tool_execution_end") => {
+                    let tname = event["toolName"].as_str().unwrap_or("tool");
+                    let call_id = event["toolCallId"].as_str().unwrap_or("");
+                    let is_err = event["isError"] == true;
+                    let dur = tool_starts
+                        .remove(call_id)
+                        .map(|t| t.elapsed().as_millis() as u64);
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            r.active_tool = None;
+                            if let Some(trace) = r
+                                .tool_calls
+                                .iter_mut()
+                                .rev()
+                                .find(|tc| tc.name == tname && tc.status == "running")
+                            {
+                                trace.status = if is_err { "error" } else { "ok" }.to_owned();
+                                trace.duration_ms = dur;
+                            }
+                        },
+                        on_update,
+                    );
+                }
+                Some("message_end") if event["message"]["role"] == "assistant" => {
+                    let msg = &event["message"];
+                    if let Some(err) = msg["errorMessage"].as_str().filter(|s| !s.is_empty()) {
+                        turn_error = Some(err.to_owned());
+                    }
+                    let text = extract_assistant_text(msg);
+                    if !text.is_empty() {
+                        final_text = text;
+                    }
+                    let usage = msg["usage"].clone();
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.usage.add_from_value(&usage),
+                        on_update,
+                    );
+                }
+                Some("turn_end") => {
+                    turns_seen += 1;
+                    if let Some(max) = spec.max_turns
+                        && turns_seen >= max
+                    {
+                        if let Ok(mut guard) = child_stdin.lock()
+                            && let Some(stdin) = guard.as_mut()
+                        {
+                            let _ = writeln!(stdin, r#"{{"type":"abort"}}"#);
+                            let _ = stdin.flush();
+                        }
+                    }
+                }
+                Some("agent_end") => {
+                    for m in event["messages"].members().rev() {
+                        if m["role"] == "assistant" {
+                            if let Some(err) = m["errorMessage"].as_str().filter(|s| !s.is_empty())
+                            {
+                                turn_error = Some(err.to_owned());
+                            }
+                            let text = extract_assistant_text(m);
+                            if !text.is_empty() {
+                                final_text = text;
+                            }
+                            break;
+                        }
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        done_flag.store(true, Ordering::Relaxed);
+        // Close stdin EOF so the child RPC loop exits immediately.
+        *child_stdin.lock().unwrap() = None;
+        reap_child(&mut child);
+        if let Some(w) = watchdog {
+            let _ = w.join();
+        }
+        if let Some(Some(t)) = stderr_thread {
+            let _ = t.join();
+        }
+
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        if timed_out.load(Ordering::Relaxed) {
+            return Err(format!("Subagent timed out after {}s", spec.timeout_secs).into());
+        }
+        if let Some(err) = turn_error {
+            return Err(err.into());
+        }
+        if final_text.is_empty() {
+            let err_out = stderr_buf.lock().unwrap().trim().to_owned();
+            if !err_out.is_empty() {
+                return Err(err_out.into());
+            }
+        }
+        Ok(final_text)
+    }
+
+    // -----------------------------------------------------------------------
+    // Transport B: InProcess (`typo::sdk::AgentBuilder` + `InProcessBus`)
+    // -----------------------------------------------------------------------
+
+    fn run_child_in_process(
+        self: &Arc<Self>,
+        spec: &ChildLaunchSpec,
+        cancel: &Cancellation,
+        on_update: Arc<dyn Fn(Value) + Send + Sync>,
+    ) -> Result<String, Error> {
+        let (bus, _) = self.ensure_in_process_bus(Some(format!(
+            "{}/{}",
+            spec.inherited_provider.provider, spec.inherited_provider.model
+        )))?;
+
+        let child_config = SubagentConfig {
+            enabled: true,
+            peer_bus_enabled: false,
+            depth: spec.depth,
+            max_depth: spec.max_depth,
+            max_concurrent: self.config.max_concurrent,
+            max_total_in_tree: spec.remaining_tree_budget,
+            read_only: spec.read_only,
+            remaining_timeout_secs: Some(spec.timeout_secs),
+            transport: SubagentTransportKind::InProcess,
+            self_id: spec.id.clone(),
+            self_handle: spec.handle.clone(),
+            parent_id: Some(self.config.self_id.clone()),
+            root_id: self.config.root_id.clone(),
+        };
+
+        let child_mgr = SubagentManager::new_in_process_child(
+            child_config,
+            spec.cwd.clone(),
+            self.session_id.clone(),
+            bus.clone(),
+            &spec.role,
+            Some(format!("{}/{}", spec.provider, spec.model)),
+        );
+
+        let mut builder = crate::sdk::AgentBuilder::new()
+            .working_dir(&spec.cwd)
+            .append_system_prompt(Self::build_child_system_prompt(spec))
+            .max_subagent_depth(spec.max_depth);
+
+        if let Some(base_url) = &spec.inherited_provider.custom_base_url {
+            builder = builder.custom_provider(
+                &spec.provider,
+                base_url,
+                spec.inherited_provider
+                    .custom_api
+                    .as_deref()
+                    .unwrap_or("openai-completions"),
+                spec.inherited_provider
+                    .api_key
+                    .as_deref()
+                    .unwrap_or("local"),
+                &spec.model,
+            );
+        } else {
+            builder = builder.provider(&spec.provider).model(&spec.model);
+            if let Some(key) = &spec.inherited_provider.api_key {
+                builder = builder.api_key(key);
+            }
+        }
+        if let Some(thinking) = &spec.thinking {
+            builder = builder.thinking(thinking);
+        }
+
+        let mut child_tools = spec.allowed_tools.clone();
+        child_tools.push("send_message".to_owned());
+        child_tools.push("list_peers".to_owned());
+        if spec.depth < spec.max_depth {
+            child_tools.push("subagent".to_owned());
+            child_tools.push("wait_subagent".to_owned());
+        }
+        builder = builder.tools(child_tools);
+
+        let mut session = builder.build_with_subagent_manager(child_mgr)?;
+        let mut tool_starts: HashMap<String, Instant> = HashMap::new();
+        let mgr_ref = self.clone();
+        let spec_id = spec.id.clone();
+        let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
+            let cb = |d: Value| on_update(d);
+            match event["type"].as_str() {
+                Some("message_update") => {
+                    let delta_ev = &event["assistantMessageEvent"];
+                    if delta_ev["type"] == "text_delta"
+                        && let Some(delta) = delta_ev["delta"].as_str()
+                    {
+                        mgr_ref.update_record_and_emit(
+                            &spec_id,
+                            Some(delta),
+                            |r| r.transcript.push_str(delta),
+                            &cb,
+                        );
+                    }
+                }
+                Some("tool_execution_start") => {
+                    let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
+                    let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
+                    let summary = summarize_tool_args(&tname, &event["args"]);
+                    tool_starts.insert(call_id, Instant::now());
+                    mgr_ref.update_record_and_emit(
+                        &spec_id,
+                        None,
+                        |r| {
+                            r.active_tool = Some(if summary.is_empty() {
+                                tname.clone()
+                            } else {
+                                format!("{tname} {summary}")
+                            });
+                            r.tool_calls.push(SubagentToolTrace {
+                                name: tname,
+                                summary,
+                                status: "running".to_owned(),
+                                duration_ms: None,
+                            });
+                        },
+                        &cb,
+                    );
+                }
+                Some("tool_execution_end") => {
+                    let tname = event["toolName"].as_str().unwrap_or("tool");
+                    let call_id = event["toolCallId"].as_str().unwrap_or("");
+                    let is_err = event["isError"] == true;
+                    let dur = tool_starts
+                        .remove(call_id)
+                        .map(|t| t.elapsed().as_millis() as u64);
+                    mgr_ref.update_record_and_emit(
+                        &spec_id,
+                        None,
+                        |r| {
+                            r.active_tool = None;
+                            if let Some(trace) = r
+                                .tool_calls
+                                .iter_mut()
+                                .rev()
+                                .find(|tc| tc.name == tname && tc.status == "running")
+                            {
+                                trace.status = if is_err { "error" } else { "ok" }.to_owned();
+                                trace.duration_ms = dur;
+                            }
+                        },
+                        &cb,
+                    );
+                }
+                Some("message_end") if event["message"]["role"] == "assistant" => {
+                    let usage = event["message"]["usage"].clone();
+                    mgr_ref.update_record_and_emit(
+                        &spec_id,
+                        None,
+                        |r| r.usage.add_from_value(&usage),
+                        &cb,
+                    );
+                }
+                _ => {}
+            }
+        })?;
+
+        bus.update_status(&spec.id, "completed", None);
+        Ok(response.text)
+    }
+}
+
+impl Drop for SubagentManager {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+struct ChildLaunchSpec {
+    id: String,
+    handle: String,
+    role: String,
+    task: String,
+    depth: u32,
+    max_depth: u32,
+    read_only: bool,
+    allowed_tools: Vec<String>,
+    provider: String,
+    model: String,
+    thinking: Option<String>,
+    cwd: PathBuf,
+    timeout_secs: u64,
+    max_turns: Option<usize>,
+    remaining_tree_budget: usize,
+    inherited_provider: InheritedProvider,
+}
+
+fn summarize_tool_args(name: &str, args: &Value) -> String {
+    let raw = match name {
+        "read" | "write" | "edit" | "ls" => args["path"].as_str(),
+        "grep" => args["pattern"].as_str(),
+        "find" => args["pattern"].as_str(),
+        "bash" | "powershell" => args["command"].as_str(),
+        "subagent" => args["handle"].as_str().or_else(|| args["role"].as_str()),
+        "send_message" => args["to"].as_str(),
+        _ => None,
+    };
+    raw.unwrap_or("")
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(48)
+        .collect()
+}
+
+fn extract_assistant_text(message: &Value) -> String {
+    if let Some(s) = message["content"].as_str() {
+        return s.to_owned();
+    }
+    let mut parts = Vec::new();
+    for block in message["content"].members() {
+        if block["type"] == "text"
+            && let Some(t) = block["text"].as_str()
+        {
+            parts.push(t);
+        }
+    }
+    parts.join("")
+}
+
+#[cfg(unix)]
+fn terminate_pid_gracefully(pid: u32) {
+    let Ok(raw) = i32::try_from(pid) else {
+        return;
+    };
+    let Some(pid_t) = rustix::process::Pid::from_raw(raw) else {
+        return;
+    };
+    let _ = rustix::process::kill_process(pid_t, rustix::process::Signal::TERM);
+    std::thread::sleep(Duration::from_millis(120));
+    if rustix::process::test_kill_process(pid_t).is_ok() {
+        let _ = rustix::process::kill_process(pid_t, rustix::process::Signal::KILL);
+    }
+}
+
+fn reap_child(child: &mut Child) {
+    let deadline = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+            Err(_) => return,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaf_depth_blocks_subagent_spawn() {
+        let cfg = SubagentConfig {
+            enabled: true,
+            depth: 3,
+            max_depth: 3,
+            ..SubagentConfig::default()
+        };
+        let mgr = SubagentManager::new(
+            cfg,
+            std::env::current_dir().unwrap(),
+            "sess-leaf".into(),
+            None,
+        )
+        .unwrap();
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "mock".into(),
+            thinking: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+        };
+        let err = mgr
+            .execute_subagent(
+                &object! {"task": "should fail"},
+                &["read".into()],
+                &inherited,
+                &Cancellation::default(),
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("Maximum subagent recursion depth"));
+    }
+
+    #[test]
+    fn read_only_parent_cannot_spawn_coding_child() {
+        let cfg = SubagentConfig {
+            enabled: true,
+            depth: 1,
+            max_depth: 3,
+            read_only: true,
+            ..SubagentConfig::default()
+        };
+        let mgr = SubagentManager::new(
+            cfg,
+            std::env::current_dir().unwrap(),
+            "sess-ro".into(),
+            None,
+        )
+        .unwrap();
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "mock".into(),
+            thinking: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+        };
+        let err = mgr
+            .execute_subagent(
+                &object! {"task": "try write", "mode": "coding"},
+                &["read".into(), "write".into()],
+                &inherited,
+                &Cancellation::default(),
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("read_only"));
+
+        let err2 = mgr
+            .execute_subagent(
+                &object! {"task": "try write tool", "tools": ["write"]},
+                &["read".into(), "write".into()],
+                &inherited,
+                &Cancellation::default(),
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(err2.to_string().contains("Permission denied"));
+    }
+}

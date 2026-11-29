@@ -12,8 +12,11 @@ pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "including data types, units, formatting and error behavior. Check the actual result against the examples. ",
     "Keep large inputs on disk. ",
     "For repetitive work, process the inputs in one pass using a single process. ",
-    "Use installed tools for an independent check at the requested scale. ",
-    "If a check needs an extra tool, prefer a temporary project-local dependency. ",
+    "Try an expensive operation on a small representative copy first. ",
+    "Once that works, apply it to the requested input and check the output directly. ",
+    "Repeat an expensive check only when its result could change. ",
+    "Use the existing toolchain for validation where possible. ",
+    "Before installing a missing tool, check whether an available independent check covers the requirement. ",
     "Report any unverified behavior and stop once the requested checks pass.",
 );
 

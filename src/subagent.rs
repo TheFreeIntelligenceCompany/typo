@@ -18,7 +18,7 @@ use crate::bus::{
 };
 #[cfg(unix)]
 use crate::bus::{LocalUdsBusServer, LocalUdsTransport, WorkspacePeerBus};
-use crate::provider::Cancellation;
+pub use crate::provider::Cancellation;
 use json::{JsonValue as Value, object};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -233,6 +233,10 @@ fn subagent_definition() -> Value {
                     "role": {
                         "type": "string",
                         "description": "Short 2-5 word role title displayed in the live UI and /tasks browser (e.g. 'Codebase Researcher')."
+                    },
+                    "agent": {
+                        "type": "string",
+                        "description": "Optional name of a loaded Agent/Mode from `.pi/agents/<name>.md` or `~/.typo/agent/agents/<name>.md` to apply its instructions, default model/provider, thinking level, and tool scope."
                     },
                     "mode": {
                         "type": "string",
@@ -524,6 +528,7 @@ pub struct SubagentRecord {
     pub final_output: Option<String>,
     pub error: Option<String>,
     pub pid: Option<u32>,
+    pub result_file: Option<PathBuf>,
 }
 
 impl SubagentRecord {
@@ -693,6 +698,7 @@ pub struct SubagentManager {
     next_id: AtomicU64,
     event_hook: Mutex<Option<SubagentEventHook>>,
     shutdown_flag: AtomicBool,
+    detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
 }
 
@@ -738,6 +744,7 @@ impl SubagentManager {
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
         });
 
@@ -811,6 +818,7 @@ impl SubagentManager {
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
         })
     }
@@ -1137,6 +1145,7 @@ impl SubagentManager {
                 final_output: d["finalOutput"].as_str().map(str::to_owned),
                 error: d["error"].as_str().map(str::to_owned),
                 pid: None,
+                result_file: None,
             };
             let details = rec.progress_details(d["textDelta"].as_str());
             // Insert directly after its parent (or after the parent's existing subtree) for clean tree order!
@@ -1355,6 +1364,14 @@ impl SubagentManager {
             out.extend(ws.poll_inbox());
         }
         out
+    }
+
+    pub fn config(&self) -> &SubagentConfig {
+        &self.config
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.active_count.load(Ordering::Relaxed)
     }
 
     pub fn has_running(&self) -> bool {
@@ -1585,6 +1602,9 @@ impl SubagentManager {
     }
 
     pub fn shutdown(&self) {
+        if self.detached.load(Ordering::Relaxed) {
+            return;
+        }
         if self.shutdown_flag.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -1604,6 +1624,362 @@ impl SubagentManager {
         if let Some(ws) = self.workspace_bus.lock().unwrap().take() {
             ws.shutdown();
         }
+    }
+
+    /// Detach all running background subagents and the Tree Bus server for an
+    /// in-place `exec()` hot-reload so children keep running uninterrupted and
+    /// reconnect to the new Typo binary.
+    #[cfg(unix)]
+    pub fn detach_for_reload(&self) -> Result<Option<PathBuf>, Error> {
+        self.detached.store(true, Ordering::SeqCst);
+        let (bus_socket, bus_token) = if let Some(server) = self.tree_server.lock().unwrap().take() {
+            let sock = server.socket_path().to_path_buf();
+            let tok = server.token_hex().to_owned();
+            server.detach_for_reload();
+            (Some(sock), Some(tok))
+        } else {
+            (None, None)
+        };
+
+        let records_json = {
+            let records = self.records.lock().unwrap();
+            let mut arr = Value::new_array();
+            for r in records.iter() {
+                let mut tools_arr = Value::new_array();
+                for t in &r.allowed_tools {
+                    let _ = tools_arr.push(t.as_str());
+                }
+                let _ = arr.push(object! {
+                    id: r.id.as_str(),
+                    handle: r.handle.as_str(),
+                    role: r.role.as_str(),
+                    parentId: r.parent_id.as_str(),
+                    depth: r.depth,
+                    maxDepth: r.max_depth,
+                    background: r.background,
+                    task: r.task.as_str(),
+                    provider: r.provider.as_str(),
+                    model: r.model.as_str(),
+                    mode: r.mode.as_str(),
+                    allowedTools: tools_arr,
+                    transport: r.transport.as_str(),
+                    status: r.status.as_str(),
+                    startedMs: r.started_ms,
+                    activeTool: r.active_tool.clone(),
+                    transcript: r.transcript.as_str(),
+                    messagesCount: r.messages_count,
+                    usage: {
+                        inputTokens: r.usage.input_tokens,
+                        outputTokens: r.usage.output_tokens,
+                        totalTokens: r.usage.total_tokens,
+                        cost: r.usage.cost,
+                    },
+                    finalOutput: r.final_output.clone(),
+                    error: r.error.clone(),
+                    pid: r.pid,
+                    resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                });
+            }
+            arr
+        };
+
+        let bus_msgs_json = {
+            let msgs = self.bus_messages.lock().unwrap();
+            let mut arr = Value::new_array();
+            for m in msgs.iter() {
+                let _ = arr.push(m.to_json());
+            }
+            arr
+        };
+
+        if bus_socket.is_none() && records_json.is_empty() && bus_msgs_json.is_empty() {
+            return Ok(None);
+        }
+
+        let payload = object! {
+            busSocket: bus_socket.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            busToken: bus_token,
+            nextId: self.next_id.load(Ordering::Relaxed),
+            totalSpawned: self.total_spawned.load(Ordering::Relaxed),
+            records: records_json,
+            busMessages: bus_msgs_json,
+        };
+        let root = crate::bus::runtime_root()?;
+        let path = root.join(format!("subagents-{}-{}.json", std::process::id(), now_ms()));
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, payload.dump().as_bytes())?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &path)?;
+        Ok(Some(path))
+    }
+
+    #[cfg(not(unix))]
+    pub fn detach_for_reload(&self) -> Result<Option<PathBuf>, Error> {
+        self.detached.store(true, Ordering::SeqCst);
+        Ok(None)
+    }
+
+    /// Re-bind the Tree Bus server and re-attach surviving detached subagents
+    /// after an in-place `exec()` hot-reload. Returns the number of live
+    /// subagents still running (or freshly reconciled with a result file).
+    #[cfg(unix)]
+    pub fn reattach_session(
+        self: &Arc<Self>,
+        state_path: &Path,
+        model: Option<String>,
+    ) -> Result<usize, Error> {
+        let raw = std::fs::read_to_string(state_path)?;
+        let _ = std::fs::remove_file(state_path);
+        let parsed = json::parse(&raw)?;
+
+        if let (Some(sock), Some(tok)) = (
+            parsed["busSocket"].as_str().filter(|s| !s.is_empty()),
+            parsed["busToken"].as_str().filter(|s| !s.is_empty()),
+        ) {
+            let server = LocalUdsBusServer::start_at(
+                PathBuf::from(sock),
+                tok.to_owned(),
+                self.self_address.clone(),
+                model,
+            )?;
+            server.set_spawn_budget(
+                self.config
+                    .max_total_in_tree
+                    .saturating_sub(parsed["totalSpawned"].as_usize().unwrap_or(0)),
+            );
+            server.set_observer(self.make_observer());
+            if let Some(ws) = self.workspace_bus.lock().unwrap().clone() {
+                server.attach_workspace_bus(Some(ws));
+            }
+            *self.tree_server.lock().unwrap() = Some(server);
+        }
+
+        if let Some(next_id) = parsed["nextId"].as_u64() {
+            self.next_id.fetch_max(next_id, Ordering::Relaxed);
+        }
+        if let Some(total) = parsed["totalSpawned"].as_usize() {
+            self.total_spawned.fetch_max(total, Ordering::Relaxed);
+        }
+
+        let mut restored_records = Vec::new();
+        let mut to_watch: Vec<(String, Option<u32>, Option<PathBuf>)> = Vec::new();
+        for item in parsed["records"].members() {
+            let status = match item["status"].as_str().unwrap_or("running") {
+                "queued" => SubagentStatus::Queued,
+                "completed" => SubagentStatus::Completed,
+                "failed" => SubagentStatus::Failed,
+                "aborted" => SubagentStatus::Aborted,
+                _ => SubagentStatus::Running,
+            };
+            let allowed_tools = item["allowedTools"]
+                .members()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
+            let pid = item["pid"].as_u32();
+            let result_file = item["resultFile"].as_str().map(PathBuf::from);
+            let rec = SubagentRecord {
+                id: id.clone(),
+                handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
+                role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
+                parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
+                depth: item["depth"].as_u32().unwrap_or(1),
+                max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
+                background: item["background"] == true,
+                task: item["task"].as_str().unwrap_or("").to_owned(),
+                provider: item["provider"].as_str().unwrap_or("").to_owned(),
+                model: item["model"].as_str().unwrap_or("").to_owned(),
+                mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
+                allowed_tools,
+                transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
+                status,
+                started_at: Instant::now(),
+                started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
+                finished_at: status.is_terminal().then(Instant::now),
+                active_tool: item["activeTool"].as_str().map(str::to_owned),
+                tool_calls: Vec::new(),
+                transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
+                messages_count: item["messagesCount"].as_usize().unwrap_or(0),
+                usage: SubagentUsage {
+                    input_tokens: item["usage"]["inputTokens"].as_u64().unwrap_or(0),
+                    output_tokens: item["usage"]["outputTokens"].as_u64().unwrap_or(0),
+                    total_tokens: item["usage"]["totalTokens"].as_u64().unwrap_or(0),
+                    cost: item["usage"]["cost"].as_f64().unwrap_or(0.0),
+                },
+                final_output: item["finalOutput"].as_str().map(str::to_owned),
+                error: item["error"].as_str().map(str::to_owned),
+                pid,
+                result_file: result_file.clone(),
+            };
+            if !status.is_terminal() {
+                to_watch.push((id, pid, result_file));
+            }
+            restored_records.push(rec);
+        }
+        *self.records.lock().unwrap() = restored_records;
+
+        let mut surviving = 0usize;
+        for (id, pid, result_file) in to_watch {
+            // Check if the child already finished while we were exec'ing.
+            if let Some(ref rf) = result_file
+                && rf.is_file()
+            {
+                self.apply_detached_result_file(&id, rf);
+                surviving += 1;
+                continue;
+            }
+            if let Some(child_pid) = pid
+                && crate::bus::pid_alive(child_pid)
+            {
+                surviving += 1;
+                let cancel = Cancellation::default();
+                let rc = Arc::new(RunningChild::new(cancel.clone()));
+                *rc.pid.lock().unwrap() = Some(child_pid);
+                self.running.lock().unwrap().insert(id.clone(), rc.clone());
+                self.active_count.fetch_add(1, Ordering::SeqCst);
+
+                let mgr = Arc::clone(self);
+                let watch_id = id.clone();
+                let watch_rf = result_file.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("typo-sa-reattach-{id}"))
+                    .spawn(move || {
+                        loop {
+                            if cancel.aborted() {
+                                terminate_pid_gracefully(child_pid);
+                                let mut records = mgr.records.lock().unwrap();
+                                if let Some(rec) = records.iter_mut().find(|r| r.id == watch_id)
+                                    && !rec.status.is_terminal()
+                                {
+                                    rec.status = SubagentStatus::Aborted;
+                                    rec.finished_at = Some(Instant::now());
+                                    rec.active_tool = None;
+                                    rec.error = Some("Aborted".to_owned());
+                                }
+                                break;
+                            }
+                            if let Some(ref rf) = watch_rf
+                                && rf.is_file()
+                            {
+                                mgr.apply_detached_result_file(&watch_id, rf);
+                                break;
+                            }
+                            if !crate::bus::pid_alive(child_pid) {
+                                // Final check in case the result file appeared right before exit.
+                                if let Some(ref rf) = watch_rf
+                                    && rf.is_file()
+                                {
+                                    mgr.apply_detached_result_file(&watch_id, rf);
+                                } else {
+                                    let details = {
+                                        let mut records = mgr.records.lock().unwrap();
+                                        records.iter_mut().find(|r| r.id == watch_id).map(|rec| {
+                                            if !rec.status.is_terminal() {
+                                                rec.status = SubagentStatus::Failed;
+                                                rec.finished_at = Some(Instant::now());
+                                                rec.active_tool = None;
+                                                rec.error = Some(
+                                                    "Surviving subagent exited without writing result"
+                                                        .to_owned(),
+                                                );
+                                            }
+                                            rec.progress_details(None)
+                                        })
+                                    };
+                                    if let Some(d) = details {
+                                        mgr.emit_hook(object! {
+                                            "type": "subagent_update",
+                                            "subagent": d,
+                                        });
+                                    }
+                                }
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        mgr.active_count.fetch_sub(1, Ordering::SeqCst);
+                        mgr.running.lock().unwrap().remove(&watch_id);
+                        rc.mark_done();
+                    });
+            } else {
+                // Process already exited without a result file.
+                let mut records = self.records.lock().unwrap();
+                if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
+                    rec.status = SubagentStatus::Failed;
+                    rec.finished_at = Some(Instant::now());
+                    rec.active_tool = None;
+                    rec.error = Some("Subagent exited before reattach".to_owned());
+                }
+            }
+        }
+        Ok(surviving)
+    }
+
+    #[cfg(unix)]
+    fn apply_detached_result_file(&self, id: &str, result_file: &Path) {
+        let raw = match std::fs::read_to_string(result_file) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let _ = std::fs::remove_file(result_file);
+        let Ok(parsed) = json::parse(&raw) else {
+            return;
+        };
+        let details = {
+            let mut records = self.records.lock().unwrap();
+            records.iter_mut().find(|r| r.id == id).map(|rec| {
+                let st = match parsed["status"].as_str().unwrap_or("completed") {
+                    "aborted" => SubagentStatus::Aborted,
+                    "failed" => SubagentStatus::Failed,
+                    _ => SubagentStatus::Completed,
+                };
+                rec.status = st;
+                rec.finished_at = Some(Instant::now());
+                rec.active_tool = None;
+                if let Some(out) = parsed["output"].as_str() {
+                    rec.final_output = Some(out.to_owned());
+                    if rec.transcript.is_empty() && !out.is_empty() {
+                        rec.transcript = out.to_owned();
+                    }
+                }
+                if let Some(err) = parsed["error"].as_str().filter(|s| !s.is_empty()) {
+                    rec.error = Some(err.to_owned());
+                }
+                if parsed["usage"].is_object() {
+                    rec.usage.input_tokens = parsed["usage"]["inputTokens"]
+                        .as_u64()
+                        .unwrap_or(rec.usage.input_tokens);
+                    rec.usage.output_tokens = parsed["usage"]["outputTokens"]
+                        .as_u64()
+                        .unwrap_or(rec.usage.output_tokens);
+                    rec.usage.total_tokens = parsed["usage"]["totalTokens"]
+                        .as_u64()
+                        .unwrap_or(rec.usage.total_tokens);
+                    rec.usage.cost = parsed["usage"]["cost"]
+                        .as_f64()
+                        .unwrap_or(rec.usage.cost);
+                }
+                rec.progress_details(None)
+            })
+        };
+        if let Some(d) = details {
+            self.emit_hook(object! {
+                "type": "subagent_update",
+                "subagent": d,
+            });
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub fn reattach_session(
+        self: &Arc<Self>,
+        _state_path: &Path,
+        _model: Option<String>,
+    ) -> Result<usize, Error> {
+        Ok(0)
     }
 
     // -----------------------------------------------------------------------
@@ -2205,6 +2581,16 @@ impl SubagentManager {
             .to_owned();
         let background = args["background"] == true;
         let max_turns = args["max_turns"].as_u64().map(|n| n as usize);
+        #[cfg(unix)]
+        let result_file = if background && self.config.transport == SubagentTransportKind::LocalRpcProcess {
+            crate::bus::runtime_root()
+                .ok()
+                .map(|root| root.join(format!("sa-res-{}-{}-{}.json", id, std::process::id(), now_ms())))
+        } else {
+            None
+        };
+        #[cfg(not(unix))]
+        let result_file: Option<PathBuf> = None;
 
         let record = SubagentRecord {
             id: id.clone(),
@@ -2236,6 +2622,7 @@ impl SubagentManager {
             final_output: None,
             error: None,
             pid: None,
+            result_file: result_file.clone(),
         };
         let initial_details = record.progress_details(None);
         self.records.lock().unwrap().push(record);
@@ -2273,6 +2660,8 @@ impl SubagentManager {
                 .max_total_in_tree
                 .saturating_sub(self.total_spawned.load(Ordering::Relaxed)),
             inherited_provider: inherited_provider.clone(),
+            background,
+            result_file,
         };
 
         let on_update = Arc::new(on_update);
@@ -2663,6 +3052,17 @@ impl SubagentManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        if spec.background {
+            use std::os::unix::process::CommandExt;
+            // Isolate background subagents in their own process group so they
+            // survive an in-place `exec()` hot-reload of the parent harness.
+            cmd.process_group(0);
+            cmd.env("TYPO_SUBAGENT_DETACHED", "1");
+            if let Some(ref rf) = spec.result_file {
+                cmd.env("TYPO_SUBAGENT_RESULT_FILE", rf);
+            }
+        }
+
         let mut child = cmd.spawn()?;
         let pid = child.id();
         *running_child.pid.lock().unwrap() = Some(pid);
@@ -2943,6 +3343,11 @@ impl SubagentManager {
         if let Some(Some(t)) = stderr_thread {
             let _ = t.join();
         }
+        if !self.detached.load(Ordering::Relaxed)
+            && let Some(ref rf) = spec.result_file
+        {
+            let _ = std::fs::remove_file(rf);
+        }
 
         if cancel.aborted() {
             return Err("Operation aborted".into());
@@ -3164,6 +3569,8 @@ struct ChildLaunchSpec {
     max_turns: Option<usize>,
     remaining_tree_budget: usize,
     inherited_provider: InheritedProvider,
+    background: bool,
+    result_file: Option<PathBuf>,
 }
 
 fn summarize_tool_args(name: &str, args: &Value) -> String {

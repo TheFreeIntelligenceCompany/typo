@@ -251,11 +251,16 @@ module.exports = pi => {
         assert "reloaded project instructions" in body["messages"][0]["content"]
         assert body["messages"][-1]["content"][0]["text"] == "Review the new template for example"
         assert any(m["content"] == [{"type": "text", "text": "third question"}] for m in body["messages"])
-        assert {t["function"]["name"] for t in body["tools"]} == {"read","edit","write","bash","grep","codemode"}
+        typo_runtime_tools = {"subagent", "send_message", "list_peers", "wait_subagent", "save_capability", "reload_harness"}
+        tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
+        assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1
+        assert tools_after_reload_1 - typo_runtime_tools == {"read","edit","write","bash","grep","codemode"}
         (root / "settings.json").write_text(json.dumps({"defaultTools": ["read", "+tool_search"]}))
         assert b"Reloaded" in send("/reload", b"Reloaded")
         send("check tools after second reload")
-        assert {t["function"]["name"] for t in last_request()["tools"]} == {"read","edit","write","bash","grep","codemode","tool_search"}
+        tools_after_reload_2 = {t["function"]["name"] for t in last_request()["tools"]}
+        assert typo_runtime_tools <= tools_after_reload_2, tools_after_reload_2
+        assert tools_after_reload_2 - typo_runtime_tools == {"read","edit","write","bash","grep","codemode","tool_search"}
         def import_session(path, keys, expected, missing_cwd_keys=None):
             os.write(master, f'/import "{path}"\r'.encode())
             data = bytearray()

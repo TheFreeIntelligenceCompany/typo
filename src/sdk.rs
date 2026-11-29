@@ -261,6 +261,24 @@ impl AgentBuilder {
         self
     }
 
+    /// Set the hot-reload approval policy (`"ask"`, `"auto"`, or `"deny"`).
+    pub fn hot_reload_policy(mut self, policy: impl Into<String>) -> Self {
+        self.args.hot_reload_policy = Some(policy.into());
+        self
+    }
+
+    /// Allow `reload_harness(mode: "exec")` under `hot_reload_policy("auto")`.
+    pub fn allow_self_exec(mut self, allow: bool) -> Self {
+        self.args.allow_self_exec = allow;
+        self
+    }
+
+    /// Trust project-local `.pi/` resources (skills, plugins, agents, prompts) for this session.
+    pub fn approve_project(mut self, approve: bool) -> Self {
+        self.args.project_trust_override = Some(approve);
+        self
+    }
+
     /// Enable or disable JavaScript/TypeScript extensions (disabled by default
     /// in the Rust SDK for minimum memory and zero Node.js dependency).
     pub fn extensions(mut self, enabled: bool) -> Self {

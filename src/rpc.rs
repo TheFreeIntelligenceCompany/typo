@@ -242,11 +242,20 @@ impl Queues {
     }
 }
 
+static DETACHED_SUBAGENT: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn write(value: Value) -> Result<(), Error> {
     let mut out = output::frame();
-    value.write(&mut *out)?;
-    out.write_all(b"\n")?;
-    out.flush()?;
+    if let Err(err) = value
+        .write(&mut *out)
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush())
+    {
+        if err.kind() == io::ErrorKind::BrokenPipe && DETACHED_SUBAGENT.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        return Err(err.into());
+    }
     Ok(())
 }
 fn response(cmd: &Value, result: Result<Option<Value>, Error>) -> Value {
@@ -2329,6 +2338,18 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         });
         handle
     };
+    let detached_subagent =
+        std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1");
+    DETACHED_SUBAGENT.store(detached_subagent, Ordering::Relaxed);
+    let result_file = std::env::var_os("TYPO_SUBAGENT_RESULT_FILE")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let mut detached_stdin_eof = false;
+    let mut detached_last_text = String::new();
+    let mut detached_in_tokens = 0u64;
+    let mut detached_out_tokens = 0u64;
+    let mut detached_total_tokens = 0u64;
+    let mut detached_cost = 0.0f64;
     let mut eof = false;
     loop {
         if s.shutdown_requested
@@ -2382,6 +2403,26 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     s.state["isCompacting"] = false.into();
                 }
                 if e["type"] == "message_end" {
+                    if result_file.is_some() && e["message"]["role"] == "assistant" {
+                        let mut text = String::new();
+                        for part in e["message"]["content"].members() {
+                            if part["type"] == "text"
+                                && let Some(t) = part["text"].as_str()
+                            {
+                                text.push_str(t);
+                            }
+                        }
+                        if !text.is_empty() {
+                            detached_last_text = text;
+                        }
+                        let u = &e["message"]["usage"];
+                        if u.is_object() {
+                            detached_in_tokens += u["input"].as_u64().unwrap_or(0);
+                            detached_out_tokens += u["output"].as_u64().unwrap_or(0);
+                            detached_total_tokens += u["totalTokens"].as_u64().unwrap_or(0);
+                            detached_cost += u["cost"]["total"].as_f64().unwrap_or(0.0);
+                        }
+                    }
                     s.messages.push(e["message"].clone())
                 }
                 if e["type"] == "agent_end" && !e.has_key("willRetry") {
@@ -2759,9 +2800,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 }
                 let started = s.state["isStreaming"] == true || s.settling;
                 s.settling = false;
-                if let Some(error) = error {
+                if let Some(ref error) = error {
                     if let Some(cmd) = s.pending_prompt.take() {
-                        write(response(&cmd, Err(error.into())))?;
+                        write(response(&cmd, Err(error.clone().into())))?;
                     } else if error != "Request aborted" {
                         // An aborted preflight that was already acknowledged has
                         // no prompt response left to deliver. Its cancellation is
@@ -2775,6 +2816,43 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 s.flush_pending_bash();
                 if started {
                     write(object! {"type":"agent_settled"})?;
+                }
+                if let Some(ref res_path) = result_file {
+                    let status = if s.cancel.aborted() {
+                        "aborted"
+                    } else if error.is_some() {
+                        "failed"
+                    } else {
+                        "completed"
+                    };
+                    let payload = object! {
+                        status: status,
+                        output: detached_last_text.as_str(),
+                        error: error.clone(),
+                        usage: {
+                            inputTokens: detached_in_tokens,
+                            outputTokens: detached_out_tokens,
+                            totalTokens: detached_total_tokens,
+                            cost: detached_cost,
+                        },
+                        finishedMs: crate::session::millis(),
+                    };
+                    let tmp = res_path.with_extension(format!("tmp.{}", std::process::id()));
+                    if std::fs::write(&tmp, payload.dump().as_bytes()).is_ok() {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = std::fs::set_permissions(
+                                &tmp,
+                                std::fs::Permissions::from_mode(0o600),
+                            );
+                        }
+                        let _ = std::fs::rename(&tmp, res_path);
+                    }
+                    if detached_stdin_eof {
+                        eof = true;
+                        s.shutdown_requested = true;
+                    }
                 }
                 if let Some(cmd) = s.pending_compact.take()
                     && !eof
@@ -2791,9 +2869,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 let started = s.state["isStreaming"] == true || s.settling;
                 s.settling = false;
                 s.state["isStreaming"] = false.into();
-                if let Some(error) = error {
+                if let Some(ref error) = error {
                     if let Some(cmd) = s.pending_prompt.take() {
-                        write(response(&cmd, Err(error.into())))?;
+                        write(response(&cmd, Err(error.clone().into())))?;
                     } else if error != "Request aborted" {
                         eprintln!("{error}");
                     }
@@ -2883,13 +2961,28 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 }
             }
             Input::Eof => {
-                eof = true;
-                s.close_command_input();
-                for cancel in s.bash.values() {
-                    cancel.abort()
+                let got_signal = output::EXIT_SIGNAL.load(Ordering::Relaxed) != 0;
+                if detached_subagent
+                    && !got_signal
+                    && (s.active.is_some()
+                        || s.state["isStreaming"] == true
+                        || s.pending_prompt.is_some()
+                        || !s.settled_prompts.is_empty()
+                        || !s.active_commands.is_empty())
+                {
+                    // Parent likely performed an in-place `exec()` hot-reload which
+                    // closed stdin/stdout pipes. Keep running the active turn to
+                    // completion and publish the final result via `TYPO_SUBAGENT_RESULT_FILE`.
+                    detached_stdin_eof = true;
+                } else {
+                    eof = true;
+                    s.close_command_input();
+                    for cancel in s.bash.values() {
+                        cancel.abort()
+                    }
+                    s.cancel.abort();
+                    s.subagents.shutdown();
                 }
-                s.cancel.abort();
-                s.subagents.shutdown();
             }
         }
         if s.agent.is_some() {

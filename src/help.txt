@@ -78,6 +78,10 @@ Tools & instructions
       --no-themes             Disable automatic theme discovery
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
+      --hot-reload-policy P   Approval policy for reload_harness / save_capability:
+                              ask (default), auto (autonomous w/ circuit breaker), deny
+      --auto-hot-reload       Shorthand for --hot-reload-policy auto
+      --allow-self-exec       Allow reload_harness(mode="exec") binary hot-reload under auto
       --                      Treat remaining arguments as messages or @files
 
 RPC protocol (--mode rpc)

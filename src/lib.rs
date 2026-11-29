@@ -8,6 +8,7 @@
 extern crate self as typo;
 
 mod agent;
+mod agents_mode;
 mod anthropic;
 mod anthropic_oauth;
 mod auth_command;
@@ -54,6 +55,7 @@ mod file_mutation;
 mod footer;
 mod fuzzy;
 mod google;
+pub mod hot_reload;
 mod ignore;
 mod image;
 mod image_generation;
@@ -633,6 +635,10 @@ pub struct Args {
     pub max_subagent_depth: Option<u32>,
     pub peer_bus: bool,
     pub service_tier: Option<String>,
+    pub hot_reload_policy: Option<String>,
+    pub allow_self_exec: bool,
+    pub reload_handoff: Option<String>,
+    pub raw_args: Vec<String>,
     pub verbose: bool,
     pub offline: bool,
     pub provider: Option<String>,
@@ -758,8 +764,10 @@ pub fn js_number_text(text: &str) -> f64 {
 
 /// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
-    let mut it = args.into_iter().peekable();
+    let raw_vec: Vec<String> = args.into_iter().collect();
+    let mut it = raw_vec.clone().into_iter().peekable();
     let mut out = Args::default();
+    out.raw_args = raw_vec;
     while let Some(arg) = it.next() {
         let next = it.peek().map(String::as_str);
         match arg.as_str() {
@@ -809,6 +817,26 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             }
             "--max-subagent-depth" => {
                 out.error("--max-subagent-depth requires a non-negative integer".to_owned());
+            }
+            "--auto-hot-reload" => out.hot_reload_policy = Some("auto".into()),
+            "--allow-self-exec" => out.allow_self_exec = true,
+            "--hot-reload-policy" if next.is_some_and(|s| !s.starts_with('-')) => {
+                let raw = it.next().unwrap();
+                match crate::hot_reload::HotReloadPolicy::parse(&raw) {
+                    Some(policy) => out.hot_reload_policy = Some(policy.as_str().to_owned()),
+                    None => out.error(format!(
+                        "Invalid --hot-reload-policy \"{raw}\" (expected ask, auto, or deny)"
+                    )),
+                }
+            }
+            "--hot-reload-policy" => {
+                out.error("--hot-reload-policy requires ask, auto, or deny".to_owned());
+            }
+            "--reload-handoff" if next.is_some_and(|s| !s.starts_with('-')) => {
+                out.reload_handoff = it.next();
+            }
+            "--reload-handoff" => {
+                out.error("--reload-handoff requires a file path".to_owned());
             }
             "--verbose" => out.verbose = true,
             "--offline" => out.offline = true,
@@ -1027,8 +1055,16 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--theme", Some("PATH"), true, "Load a theme file or directory"),
         opt(None, "--no-themes", None, false, "Disable automatic theme discovery"),
         opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
-        opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust")
+        opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
+        opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
+        opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
+        opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")
     ];
+
+    let mut harness_tools = json::JsonValue::new_array();
+    for def in hot_reload::harness_tool_definitions() {
+        let _ = harness_tools.push(def["function"].clone());
+    }
 
     object! {
         "schemaVersion": 1,
@@ -1085,6 +1121,7 @@ pub fn describe_cli() -> JsonValue {
             "all": ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"]
         },
         "subagentTools": subagent_tools,
+        "harnessTools": harness_tools,
         "rpc": {
             "framing": "One JSON object per line (JSONL) on stdin and stdout.",
             "correlation": "Any stdin command may include optional string field `id`, echoed back on its matching `{\"type\":\"response\",\"id\":...}` frame.",

@@ -1044,6 +1044,7 @@ pub struct Resources {
     pub(crate) unavailable_packages:
         std::collections::HashMap<&'static str, std::collections::HashSet<String>>,
     pub(crate) bootstrap_host: Option<std::sync::Arc<crate::extensions::Host>>,
+    pub(crate) inline_providers: Vec<(String, Value)>,
     pub cwd: PathBuf,
     pub agent: PathBuf,
     pub(crate) home: Option<PathBuf>,
@@ -1069,6 +1070,7 @@ impl Resources {
             no_extensions: false,
             unavailable_packages: std::collections::HashMap::new(),
             bootstrap_host: None,
+            inline_providers: Vec::new(),
             cwd,
             agent,
             home: None,
@@ -1092,6 +1094,15 @@ impl Resources {
             .is_some_and(|unavailable| unavailable.contains(source))
     }
 
+    pub(crate) fn register_inline_provider(&mut self, id: impl Into<String>, config: Value) {
+        let id = id.into();
+        if let Some(existing) = self.inline_providers.iter_mut().find(|(k, _)| *k == id) {
+            existing.1 = config;
+        } else {
+            self.inline_providers.push((id, config));
+        }
+    }
+
     pub fn providers(&self) -> crate::catalog::ProviderRegistrations {
         let mut registry = self
             .bootstrap_host
@@ -1102,6 +1113,9 @@ impl Resources {
                 providers
             })
             .unwrap_or_default();
+        for (id, config) in &self.inline_providers {
+            registry.register_provider(id, config.clone());
+        }
         registry.runtime_key = self.runtime_key.clone();
         registry.llama = self.builtin_extension_enabled("builtin:llama.cpp");
         registry
@@ -1251,6 +1265,7 @@ impl Resources {
             "mcp.json",
             "extensions",
             "skills",
+            "agents",
             "prompts",
             "themes",
             "SYSTEM.md",
@@ -1281,6 +1296,7 @@ impl Resources {
             unavailable_packages: Default::default(),
             project_settings: Value::Null,
             bootstrap_host: None,
+            inline_providers: Vec::new(),
         };
         // Extensions must see the same stored terminal overrides as the
         // native renderer. Project settings can refine this after trust.

@@ -26,6 +26,7 @@ const EXIT_OUTPUT: &[&str] = &["transcript", "resume-hint"];
 const SCROLLBARS: &[&str] = &["auto", "always", "hidden"];
 const SERVICE_TIERS: &[&str] = &["off", "fast", "ultrafast", "priority", "flex"];
 const SUBAGENT_DEPTHS: &[&str] = &["1", "2", "3", "4", "5"];
+const HOT_RELOAD_POLICIES: &[&str] = &["ask", "auto", "deny"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -336,6 +337,22 @@ const SETTINGS: &[Setting] = &[
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },
+    Setting {
+        id: "hot-reload-policy",
+        path: &["hotReloadPolicy"],
+        label: "Hot reload policy",
+        description: "Approval mode when the agent calls reload_harness / save_capability: ask (prompt user), auto (autonomous w/ circuit breaker), or deny",
+        choices: Choices::Static(HOT_RELOAD_POLICIES),
+        kind: Kind::Text,
+    },
+    Setting {
+        id: "allow-self-binary-exec",
+        path: &["allowSelfBinaryExec"],
+        label: "Allow self binary exec",
+        description: "When hot reload policy is auto, allow reload_harness(mode=\"exec\") to replace the running binary in-place",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
 ];
 
 fn value(agent: &Agent, setting: &Setting) -> String {
@@ -410,6 +427,8 @@ fn value(agent: &Agent, setting: &Setting) -> String {
             .unwrap_or_else(|| "off".into()),
         "max-subagent-depth" => agent.subagents.max_depth().to_string(),
         "peer-bus" => agent.subagents.peer_bus_enabled().to_string(),
+        "hot-reload-policy" => settings.hot_reload_policy.as_str().into(),
+        "allow-self-binary-exec" => settings.allow_self_binary_exec.to_string(),
         _ => unreachable!(),
     }
 }
@@ -654,6 +673,14 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 .as_ref()
                 .map(|c| format!("{}/{}", c.provider, c.model));
             let _ = agent.subagents.set_peer_bus_enabled(next == "true", model)?;
+        }
+        "hot-reload-policy" => {
+            if let Some(policy) = crate::hot_reload::HotReloadPolicy::parse(next) {
+                agent.settings.hot_reload_policy = policy;
+            }
+        }
+        "allow-self-binary-exec" => {
+            agent.settings.allow_self_binary_exec = next == "true";
         }
         _ => unreachable!(),
     }

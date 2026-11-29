@@ -40,6 +40,11 @@ const BUILTINS: &[(&str, &str)] = &[
         "fast",
         "[off|fast|ultrafast|priority|flex|spark] — Toggle Codex/Anthropic fast mode",
     ),
+    (
+        "agent",
+        "[name|off] — Switch active Agent/Mode persona (.pi/agents/*.md)",
+    ),
+    ("mode", "Alias for /agent (switch Agent/Mode persona)"),
     ("changelog", "Show changelog entries"),
     ("hotkeys", "Show all keyboard shortcuts"),
     ("fork", "Create a new fork from a previous user message"),
@@ -56,7 +61,11 @@ const BUILTINS: &[(&str, &str)] = &[
     ("resume", "Resume a different session"),
     (
         "reload",
-        "Reload keybindings, extensions, skills, prompts, themes, and context files",
+        "Reload keybindings, extensions, skills, prompts, themes, agents, and context files",
+    ),
+    (
+        "reload-app",
+        "Hot-reload the Typo binary in-place while keeping running subagents alive",
     ),
     ("exit", "Exit typo"),
     ("quit", "Quit typo"),
@@ -113,6 +122,7 @@ pub struct Catalog {
     registry: Option<crate::catalog::ProviderRegistrations>,
     scoped: Vec<Value>,
     thinking: Vec<&'static str>,
+    agents: Vec<(String, String)>,
     models: std::cell::OnceCell<Vec<Value>>,
     #[cfg(any(unix, windows))]
     login: std::cell::OnceCell<Vec<(String, String, String)>>,
@@ -174,6 +184,13 @@ impl Catalog {
             cwd: agent.settings.shell.cwd.clone(),
             registry: Some(agent.prompt_resources.providers.clone()),
             thinking: crate::thinking::available(&agent.model_description()),
+            agents: agent
+                .prompt_resources
+                .agents
+                .modes
+                .iter()
+                .map(|m| (m.name.clone(), m.description.clone()))
+                .collect(),
             scoped: agent.scope.iter().map(|m| m.model.clone()).collect(),
             ..Default::default()
         }
@@ -232,6 +249,13 @@ impl Catalog {
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                "agent" | "mode" if !prefix.is_empty() => ranked(
+                    std::iter::once(("off".to_owned(), "Reset to default assistant mode".to_owned()))
+                        .chain(self.agents.iter().cloned()),
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id.clone(), label: id, description: desc},
                 ),
                 "tasks" | "subagents" if !prefix.is_empty() => ranked(
                     [

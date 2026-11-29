@@ -523,6 +523,42 @@ pub(crate) fn render_subagent_card(
 pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Option<String> {
     let max_w = width.saturating_sub(2).max(36);
     match name {
+        "save_capability" => {
+            let kind = super::strip_ansi_and_controls(
+                args["kind"].as_str().unwrap_or("capability"),
+                false,
+            );
+            let cap_name = super::strip_ansi_and_controls(
+                args["name"].as_str().unwrap_or(""),
+                false,
+            );
+            let scope = super::strip_ansi_and_controls(
+                args["scope"].as_str().unwrap_or("project"),
+                false,
+            );
+            let label = format!(" ● Save {kind} · {cap_name} ({scope})");
+            Some(crate::canvas::bold_accent(
+                &crate::session_picker::clipped_ellipsis(&label, max_w),
+            ))
+        }
+        "reload_harness" => {
+            let mode = super::strip_ansi_and_controls(
+                args["mode"].as_str().unwrap_or("resources"),
+                false,
+            );
+            let reason = super::strip_ansi_and_controls(
+                args["reason"].as_str().unwrap_or(""),
+                false,
+            );
+            let label = if reason.is_empty() {
+                format!(" ↻ Reload harness · {mode}")
+            } else {
+                format!(" ↻ Reload harness ({mode}) · {reason}")
+            };
+            Some(crate::canvas::bold_accent(
+                &crate::session_picker::clipped_ellipsis(&label, max_w),
+            ))
+        }
         "subagent" => Some(render_subagent_launch(args, width)),
         "wait_subagent" => {
             let action = args["action"].as_str().unwrap_or("wait");
@@ -712,6 +748,67 @@ pub(crate) fn render_bus_tool_result_labeled(
         _ => summary.to_owned(),
     };
     match name {
+        "save_capability" => {
+            if is_error {
+                let first = result_text.lines().next().unwrap_or("Save failed");
+                return Some(crate::canvas::error(&format!(
+                    "   ✗ {}",
+                    crate::session_picker::clipped_ellipsis(
+                        &super::strip_ansi_and_controls(first, false),
+                        width.saturating_sub(6).max(32),
+                    )
+                )));
+            }
+            let kind = super::strip_ansi_and_controls(
+                details["kind"].as_str().unwrap_or("capability"),
+                false,
+            );
+            let cap_name = super::strip_ansi_and_controls(
+                details["name"].as_str().unwrap_or(""),
+                false,
+            );
+            let path = super::strip_ansi_and_controls(
+                details["path"].as_str().unwrap_or(""),
+                false,
+            );
+            let line = format!("   ✓ Saved {kind} `{cap_name}` → {path}");
+            Some(crate::canvas::success(
+                &crate::session_picker::clipped_ellipsis(&line, width.saturating_sub(2).max(36)),
+            ))
+        }
+        "reload_harness" => {
+            if is_error {
+                let first = result_text.lines().next().unwrap_or("Reload failed");
+                return Some(crate::canvas::error(&format!(
+                    "   ✗ {}",
+                    crate::session_picker::clipped_ellipsis(
+                        &super::strip_ansi_and_controls(first, false),
+                        width.saturating_sub(6).max(32),
+                    )
+                )));
+            }
+            let mode = details["mode"].as_str().unwrap_or("resources");
+            let surviving = details["survivingSubagents"].as_usize().unwrap_or(0);
+            let sub_part = if surviving > 0 {
+                format!(" · {surviving} subagent{} survived", if surviving == 1 { "" } else { "s" })
+            } else {
+                String::new()
+            };
+            let line = if mode == "exec" {
+                let ver = details["verifiedVersion"].as_str().unwrap_or("verified");
+                format!("   ↻ Re-execing binary ({ver}){sub_part}")
+            } else {
+                let skills = details["skills"].as_usize().unwrap_or(0);
+                let agents = details["agents"].as_usize().unwrap_or(0);
+                let exts = details["extensions"].as_usize().unwrap_or(0);
+                format!(
+                    "   ↻ Reloaded {skills} skill(s), {agents} agent(s), {exts} extension(s){sub_part}"
+                )
+            };
+            Some(crate::canvas::success(
+                &crate::session_picker::clipped_ellipsis(&line, width.saturating_sub(2).max(36)),
+            ))
+        }
         "wait_subagent" => {
             if details["subagents"].is_array() && !details["subagents"].is_empty() {
                 let mut completed = 0usize;

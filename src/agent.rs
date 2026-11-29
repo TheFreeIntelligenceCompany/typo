@@ -242,6 +242,18 @@ pub struct Agent {
     pub prompt_resources: std::sync::Arc<PromptResources>,
     /// `-e` paths the last reload could no longer find.
     pub(crate) missing_extensions: Vec<std::path::PathBuf>,
+    /// Active Claude-style Agent/Mode applied to the main session via `/agent <name>`.
+    pub active_agent: Option<crate::agents_mode::AgentMode>,
+    /// Queued in-place binary hot-reload requested by `reload_harness(mode: "exec")`.
+    pub(crate) pending_hot_reload: Option<crate::hot_reload::HotReloadRequest>,
+    /// Sliding 5-minute circuit-breaker window for autonomous hot-reloads.
+    pub(crate) reload_window: crate::hot_reload::ReloadWindow,
+    /// Set to true when the user chooses "Allow for this session" at a hot-reload prompt.
+    pub(crate) session_hot_reload_approved: bool,
+    /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
+    pub(crate) interactive_prompt_available: bool,
+    /// Set by `Agent::reload` so the next turn refreshes `system` sections in the active session.
+    sections_reloaded: bool,
 }
 
 pub(crate) fn normalize_service_tier(raw: Option<&str>) -> Option<String> {
@@ -312,6 +324,9 @@ pub struct AgentSettings {
     compaction: crate::compaction::Settings,
     pub resize_images: bool,
     pub block_images: bool,
+    pub hot_reload_policy: crate::hot_reload::HotReloadPolicy,
+    pub allow_self_binary_exec: bool,
+    pub hot_reload_max_per_window: u32,
 }
 
 /// Upstream reads these two booleans from `"1"` in the environment when the
@@ -497,6 +512,28 @@ impl AgentSettings {
                 &resources.project_settings,
             ),
             compaction: crate::compaction::Settings(resources.setting("compaction").clone()),
+            hot_reload_policy: args
+                .hot_reload_policy
+                .as_deref()
+                .and_then(crate::hot_reload::HotReloadPolicy::parse)
+                .or_else(|| {
+                    std::env::var(crate::hot_reload::ENV_POLICY)
+                        .ok()
+                        .and_then(|v| crate::hot_reload::HotReloadPolicy::parse(&v))
+                })
+                .or_else(|| {
+                    resources
+                        .setting("hotReloadPolicy")
+                        .as_str()
+                        .and_then(crate::hot_reload::HotReloadPolicy::parse)
+                })
+                .unwrap_or(crate::hot_reload::HotReloadPolicy::Ask),
+            allow_self_binary_exec: args.allow_self_exec
+                || resources.setting("allowSelfBinaryExec").as_bool() == Some(true),
+            hot_reload_max_per_window: resources
+                .setting("hotReloadMaxPerWindow")
+                .as_u32()
+                .unwrap_or(crate::hot_reload::DEFAULT_MAX_RELOADS_PER_WINDOW),
         })
     }
 
@@ -529,6 +566,7 @@ pub struct PromptResources {
     pub(crate) extension_sources: Vec<Value>,
     pub(crate) templates: templates::Templates,
     pub(crate) skills: skills::Skills,
+    pub(crate) agents: crate::agents_mode::AgentModes,
 }
 impl PromptResources {
     /// Recompute the skills section after `resources_discover` adds skills.
@@ -629,6 +667,7 @@ impl PromptResources {
         let templates =
             templates::Templates::load(resources, args.no_prompt_templates, &args.prompt_template);
         let skills = skills::Skills::load(resources, args.no_skills, &args.skill);
+        let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
         let initialization = crate::extensions::Extensions::initialize(
             resources,
@@ -669,6 +708,24 @@ impl PromptResources {
             &skills.section(&declared),
         );
         let mut sections = built.sections;
+        let agents_section = agents.prompt_block();
+        if !agents_section.is_empty() {
+            let existing: Vec<_> = sections
+                .entries()
+                .map(|(k, v)| (k.to_owned(), v.clone()))
+                .collect();
+            let mut rebuilt = json::JsonValue::new_object();
+            for (k, v) in existing {
+                if k == "cwd" && !rebuilt.has_key("agents") {
+                    rebuilt["agents"] = agents_section.as_str().into();
+                }
+                rebuilt[k.as_str()] = v;
+            }
+            if !rebuilt.has_key("agents") {
+                rebuilt["agents"] = agents_section.as_str().into();
+            }
+            sections = rebuilt;
+        }
         mcp.append_servers_section(&mut sections);
         let system = sections
             .entries()
@@ -710,6 +767,7 @@ impl PromptResources {
                 providers: resources.providers(),
                 skills,
                 templates,
+                agents,
             },
             mcp,
             extensions,
@@ -945,7 +1003,7 @@ impl Agent {
                     maxTokens: 16_384u64
                 }]
             };
-            resources.providers().register_provider(&provider_id, config);
+            resources.register_inline_provider(&provider_id, config);
             Some((base_url, api, key))
         } else {
             None
@@ -1161,37 +1219,7 @@ impl Agent {
             session_id,
             active_model_label,
         )?;
-        let include_spawn = subagent_cfg.enabled && !subagent_cfg.is_leaf();
-        let include_messaging = subagent_cfg.enabled || subagent_cfg.peer_bus_enabled;
-        if include_spawn || include_messaging {
-            for def in crate::subagent::tool_definitions(include_spawn, include_messaging) {
-                let Some(tname) = def["function"]["name"].as_str() else {
-                    continue;
-                };
-                if args.exclude_tools.iter().any(|x| x == tname) {
-                    continue;
-                }
-                if args.tool_allowlist
-                    && !args.subagents
-                    && !args.tools.iter().any(|t| t == tname)
-                {
-                    continue;
-                }
-                if args.tool_allowlist
-                    && args.subagents
-                    && args.tools.iter().any(|t| crate::subagent::is_subagent_tool(t))
-                    && !args.tools.iter().any(|t| t == tname)
-                {
-                    continue;
-                }
-                if !definitions
-                    .members()
-                    .any(|existing| existing["function"]["name"] == tname)
-                {
-                    definitions.push(def)?;
-                }
-            }
-        }
+        Self::attach_runtime_tools(&subagent_cfg, args, &mut definitions)?;
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -1253,7 +1281,138 @@ impl Agent {
             estimate,
             nested: Default::default(),
             prompt_resources: prompt_resources.into(),
+            active_agent: None,
+            pending_hot_reload: None,
+            reload_window: Default::default(),
+            session_hot_reload_approved: false,
+            interactive_prompt_available: false,
+            sections_reloaded: false,
         })
+    }
+
+    fn attach_runtime_tools(
+        subagent_cfg: &crate::subagent::SubagentConfig,
+        args: &Args,
+        definitions: &mut Value,
+    ) -> Result<(), Error> {
+        let include_spawn = subagent_cfg.enabled && !subagent_cfg.is_leaf();
+        let include_messaging = subagent_cfg.enabled || subagent_cfg.peer_bus_enabled;
+        if include_spawn || include_messaging {
+            for def in crate::subagent::tool_definitions(include_spawn, include_messaging) {
+                let Some(tname) = def["function"]["name"].as_str() else {
+                    continue;
+                };
+                if args.exclude_tools.iter().any(|x| x == tname) {
+                    continue;
+                }
+                if args.tool_allowlist
+                    && !args.subagents
+                    && !args.tools.iter().any(|t| t == tname)
+                {
+                    continue;
+                }
+                if args.tool_allowlist
+                    && args.subagents
+                    && args.tools.iter().any(|t| crate::subagent::is_subagent_tool(t))
+                    && !args.tools.iter().any(|t| t == tname)
+                {
+                    continue;
+                }
+                if !definitions
+                    .members()
+                    .any(|existing| existing["function"]["name"] == tname)
+                {
+                    definitions.push(def)?;
+                }
+            }
+        }
+        let include_harness = (subagent_cfg.enabled || args.hot_reload_policy.is_some())
+            && subagent_cfg.depth == 0
+            && !subagent_cfg.read_only
+            && !args.no_subagents
+            && !args.no_tools;
+        if include_harness {
+            for def in crate::hot_reload::harness_tool_definitions() {
+                let Some(tname) = def["function"]["name"].as_str() else {
+                    continue;
+                };
+                if args.exclude_tools.iter().any(|x| x == tname) {
+                    continue;
+                }
+                if args.tool_allowlist && !args.tools.iter().any(|t| t == tname) {
+                    continue;
+                }
+                if !definitions
+                    .members()
+                    .any(|existing| existing["function"]["name"] == tname)
+                {
+                    definitions.push(def)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_interactive_prompt_available(&mut self, available: bool) {
+        self.interactive_prompt_available = available;
+    }
+
+    pub fn take_pending_hot_reload(&mut self) -> Option<crate::hot_reload::HotReloadRequest> {
+        self.pending_hot_reload.take()
+    }
+
+    pub fn set_active_agent(
+        &mut self,
+        name: Option<&str>,
+    ) -> Result<Option<crate::agents_mode::AgentMode>, Error> {
+        let next = match name.map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(target) => {
+                let Some(found) = self.prompt_resources.agents.find(target).cloned() else {
+                    let available: Vec<&str> = self
+                        .prompt_resources
+                        .agents
+                        .modes
+                        .iter()
+                        .map(|m| m.name.as_str())
+                        .collect();
+                    let hint = if available.is_empty() {
+                        "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
+                    } else {
+                        format!("Available agents: {}", available.join(", "))
+                    };
+                    return Err(format!("Agent mode `{target}` not found. {hint}").into());
+                };
+                Some(found)
+            }
+        };
+        self.active_agent = next.clone();
+        self.apply_active_agent_prompt();
+        Ok(next)
+    }
+
+    fn apply_active_agent_prompt(&mut self) {
+        let base = self.prompt_resources.system.as_str();
+        let next_system = if let Some(mode) = &self.active_agent {
+            if mode.instructions.trim().is_empty() {
+                base.to_owned()
+            } else {
+                format!(
+                    "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
+                    mode.name,
+                    mode.instructions.trim()
+                )
+            }
+        } else {
+            base.to_owned()
+        };
+        self.estimate.replace_system(
+            self.messages[0]["content"].as_str().unwrap_or_default(),
+            &self.definitions,
+            &next_system,
+            &self.definitions,
+        );
+        self.messages[0]["content"] = next_system.into();
     }
 
     pub(crate) fn set_inherited_custom_provider(
@@ -1682,6 +1841,22 @@ impl Agent {
             previous.as_ref().map(|s| (&s.global, &s.project)),
         )?;
         resources.runtime_key = self.prompt_resources.providers.runtime_key.clone();
+        if let Some((base_url, api, key)) = &self.inherited_custom_provider
+            && let Some(conn) = &self.connection
+        {
+            let config = object! {
+                baseUrl: base_url.as_str(),
+                api: api.as_str(),
+                apiKey: key.as_str(),
+                models: [{
+                    id: conn.model.as_str(),
+                    name: conn.model.as_str(),
+                    contextWindow: 128_000u64,
+                    maxTokens: 16_384u64
+                }]
+            };
+            resources.register_inline_provider(&conn.provider, config);
+        }
         resources.reloading = true;
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
@@ -1698,8 +1873,9 @@ impl Agent {
                 .map(|s| (*s).to_owned()),
         );
         selected.extend(self.mcp.active_names());
-        let (next, mut mcp, extensions, definitions) =
+        let (next, mut mcp, extensions, mut definitions) =
             PromptResources::load(args, &resources, &selected, &scope)?;
+        Self::attach_runtime_tools(self.subagents.config(), args, &mut definitions)?;
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -1722,8 +1898,15 @@ impl Agent {
         self.messages[0]["content"] = next.system.as_str().into();
         self.prompt_resources = next.into();
         self.definitions = definitions;
+        if let Some(prev) = self.active_agent.clone() {
+            if let Some(updated) = self.prompt_resources.agents.find(&prev.name).cloned() {
+                self.active_agent = Some(updated);
+            }
+            self.apply_active_agent_prompt();
+        }
         self.prepared_loadout = Value::Null;
         self.unfiltered_tool_section = None;
+        self.sections_reloaded = true;
         self.scope = scope;
         self.settings = AgentSettings::load(&resources, args)?;
         self.set_tools_expanded(tools_expanded)?;
@@ -3415,7 +3598,66 @@ impl Agent {
                     let subagents = self.subagents.clone();
                     let parent_tools = self.active_parent_tool_names();
                     let inherited = self.inherited_provider()?;
-                    let args = args.clone();
+                    let mut args = args.clone();
+                    if name == "subagent"
+                        && let Some(agent_name) = args["agent"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        && let Some(mode) = self.prompt_resources.agents.find(agent_name)
+                    {
+                        if args["role"].is_null()
+                            || args["role"].as_str().unwrap_or("").trim().is_empty()
+                        {
+                            args["role"] = mode.name.as_str().into();
+                        }
+                        if args["provider"].is_null()
+                            && let Some(provider) = &mode.provider
+                        {
+                            args["provider"] = provider.as_str().into();
+                        }
+                        if args["model"].is_null()
+                            && let Some(model) = &mode.model
+                        {
+                            args["model"] = model.as_str().into();
+                        }
+                        if args["thinking"].is_null()
+                            && let Some(thinking) = &mode.thinking
+                        {
+                            args["thinking"] = thinking.as_str().into();
+                        }
+                        if args["service_tier"].is_null()
+                            && let Some(tier) = &mode.service_tier
+                        {
+                            args["service_tier"] = tier.as_str().into();
+                        }
+                        if args["mode"].is_null()
+                            && args["read_only"].is_null()
+                            && let Some(ro) = mode.read_only
+                        {
+                            args["read_only"] = ro.into();
+                        }
+                        if args["tools"].is_null()
+                            && let Some(tools) = &mode.tools
+                        {
+                            let mut arr = Value::new_array();
+                            for t in tools {
+                                let _ = arr.push(t.as_str());
+                            }
+                            args["tools"] = arr;
+                        }
+                        if !mode.instructions.trim().is_empty()
+                            && let Some(task) = args["task"].as_str()
+                        {
+                            let hydrated = format!(
+                                "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
+                                mode.name,
+                                mode.instructions.trim(),
+                                task
+                            );
+                            args["task"] = hydrated.into();
+                        }
+                    }
                     let name = name.clone();
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
@@ -4667,6 +4909,13 @@ impl Agent {
         {
             return Err(format!("Tool {name} not found").into());
         }
+        if crate::hot_reload::is_harness_tool(name) {
+            return match name {
+                "save_capability" => self.execute_save_capability(arguments),
+                "reload_harness" => self.execute_reload_harness(arguments, sink),
+                _ => Err(format!("Unknown harness tool {name}").into()),
+            };
+        }
         if crate::subagent::is_subagent_tool(name) {
             let mut call = call.clone();
             call["function"]["arguments"] = arguments.dump().into();
@@ -4740,6 +4989,298 @@ impl Agent {
             return self.run_shell_tool(call, name, arguments, sink);
         }
         self.execute_builtin(name, arguments, &sink.cancel)
+    }
+
+    fn authorize_hot_reload(
+        &mut self,
+        action_label: &str,
+        is_binary_exec: bool,
+        reason: &str,
+        record_window: bool,
+    ) -> Result<(), Error> {
+        use crate::hot_reload::HotReloadPolicy;
+        match self.settings.hot_reload_policy {
+            HotReloadPolicy::Deny => Err(format!(
+                "{action_label} is disabled (`hotReloadPolicy: deny`). Ask the user to switch Hot reload policy to `ask` or `auto` in `/settings` (or pass `--hot-reload-policy ask|auto`)."
+            )
+            .into()),
+            HotReloadPolicy::Auto => {
+                if is_binary_exec && !self.settings.allow_self_binary_exec {
+                    return Err(
+                        "Autonomous binary `exec` hot-reload is disabled under `hotReloadPolicy: auto`. Enable `allowSelfBinaryExec: true` in settings.json (or pass `--allow-self-exec`), or use `mode: \"resources\"` for in-process reloads."
+                            .into(),
+                    );
+                }
+                if record_window {
+                    self.reload_window
+                        .try_record(self.settings.hot_reload_max_per_window)
+                        .map_err(|e| -> Error { e.into() })?;
+                }
+                Ok(())
+            }
+            HotReloadPolicy::Ask => {
+                if self.session_hot_reload_approved {
+                    return Ok(());
+                }
+                if !self.interactive_prompt_available {
+                    return Err(format!(
+                        "{action_label} requires user approval under `hotReloadPolicy: ask`, but no interactive terminal is attached. Re-run with `--hot-reload-policy auto` (or `TYPO_HOT_RELOAD_POLICY=auto`) for autonomous operation."
+                    )
+                    .into());
+                }
+                let running = self.subagents.running_count();
+                let sub_note = if running > 0 {
+                    format!(" ({running} running subagent{} will survive)", if running == 1 { "" } else { "s" })
+                } else {
+                    String::new()
+                };
+                let title = format!("{action_label}: {reason}{sub_note}");
+                let choices = ["Allow once", "Allow for this session", "Deny"];
+                match crate::session_picker::select_dialog(&title, &choices)? {
+                    Some(choice) if choice == choices[0] => Ok(()),
+                    Some(choice) if choice == choices[1] => {
+                        self.session_hot_reload_approved = true;
+                        Ok(())
+                    }
+                    _ => Err(format!("User denied {action_label}.").into()),
+                }
+            }
+        }
+    }
+
+    fn execute_save_capability(&mut self, arguments: Value) -> Result<Value, Error> {
+        let kind = arguments["kind"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let name = arguments["name"].as_str().unwrap_or("").trim().to_owned();
+        let scope = arguments["scope"]
+            .as_str()
+            .unwrap_or("project")
+            .trim()
+            .to_ascii_lowercase();
+        if self.settings.hot_reload_policy == crate::hot_reload::HotReloadPolicy::Deny {
+            self.authorize_hot_reload(
+                &format!("Save capability ({kind} `{name}`)"),
+                false,
+                "save_capability blocked by policy",
+                false,
+            )?;
+        } else if scope == "user" || scope == "global" || kind == "plugin" || kind == "extension" {
+            self.authorize_hot_reload(
+                &format!("Save {scope} {kind} `{name}`"),
+                false,
+                &format!("writes executable/global capability `{name}`"),
+                false,
+            )?;
+        }
+        let agent_dir = resources::agent_dir()?;
+        let saved = crate::hot_reload::write_capability(
+            &arguments,
+            &self.settings.shell.cwd,
+            &agent_dir,
+        )
+        .map_err(|e| -> Error {
+            format!("save_capability validation failed: {e}\nInspect the parameters/frontmatter, fix the issue, and retry.").into()
+        })?;
+        let summary = format!(
+            "Saved {} `{}` ({} scope, {} bytes) to {}\n{}",
+            saved.kind,
+            saved.name,
+            saved.scope,
+            saved.bytes,
+            saved.path.display(),
+            saved.note
+        );
+        Ok(object! {
+            isError: false,
+            content: [{"type": "text", text: summary.as_str()}],
+            details: {
+                kind: saved.kind.as_str(),
+                name: saved.name.as_str(),
+                scope: saved.scope.as_str(),
+                path: saved.path.to_string_lossy().into_owned(),
+                bytes: saved.bytes,
+                note: saved.note.as_str(),
+            }
+        })
+    }
+
+    fn execute_reload_harness(
+        &mut self,
+        arguments: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let mode = arguments["mode"]
+            .as_str()
+            .unwrap_or("resources")
+            .trim()
+            .to_ascii_lowercase();
+        let reason = arguments["reason"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Harness hot-reload requested")
+            .to_owned();
+        let surviving = self.subagents.running_count();
+        match mode.as_str() {
+            "resources" | "" => {
+                self.authorize_hot_reload("Hot-reload resources", false, &reason, true)?;
+                let args = self.args.clone();
+                if let Err(err) = self.reload(&args, sink) {
+                    let msg = format!(
+                        "Resource hot-reload failed: {err}\nInspect any recently saved skill, plugin, agent, or prompt file for syntax/frontmatter errors, fix it, and call `reload_harness` again."
+                    );
+                    return Ok(object! {
+                        isError: true,
+                        content: [{"type": "text", text: msg.as_str()}],
+                        details: {
+                            mode: "resources",
+                            reloaded: false,
+                            error: err.to_string(),
+                            survivingSubagents: surviving,
+                        }
+                    });
+                }
+                let mut diagnostics = Value::new_array();
+                for d in self.prompt_resources.skills.diagnostics() {
+                    let _ = diagnostics.push(object! {
+                        source: "skill",
+                        path: d.path.to_string_lossy().into_owned(),
+                        message: d.message.as_str(),
+                    });
+                }
+                for (path, msg) in &self.prompt_resources.templates.diagnostics {
+                    let _ = diagnostics.push(object! {
+                        source: "prompt",
+                        path: path.to_string_lossy().into_owned(),
+                        message: msg.as_str(),
+                    });
+                }
+                for (path, msg) in &self.prompt_resources.agents.diagnostics {
+                    let _ = diagnostics.push(object! {
+                        source: "agent",
+                        path: path.to_string_lossy().into_owned(),
+                        message: msg.as_str(),
+                    });
+                }
+                for missing in &self.missing_extensions {
+                    let _ = diagnostics.push(object! {
+                        source: "extension",
+                        path: missing.to_string_lossy().into_owned(),
+                        message: "Extension path not found",
+                    });
+                }
+                if !self.prompt_resources.trusted {
+                    let _ = diagnostics.push(object! {
+                        source: "trust",
+                        path: self.settings.shell.cwd.to_string_lossy().into_owned(),
+                        message: "Workspace is not trusted; project-local `.pi/` extensions, skills, and agents will not load until trusted.",
+                    });
+                }
+                let skills_n = self.prompt_resources.skills.commands.len();
+                let agents_n = self.prompt_resources.agents.modes.len();
+                let prompts_n = self.prompt_resources.templates.commands.len();
+                let exts_n = self.prompt_resources.extension_sources.len();
+                let diag_n = diagnostics.len();
+                let mut text = format!(
+                    "Reloaded resources ({reason}): {skills_n} skill(s), {agents_n} agent(s), {prompts_n} prompt(s), {exts_n} extension(s), {surviving} surviving subagent(s)."
+                );
+                if diag_n > 0 {
+                    text.push_str(&format!("\nDiagnostics ({diag_n}):\n"));
+                    for d in diagnostics.members() {
+                        text.push_str(&format!(
+                            "- [{}] {}: {}\n",
+                            d["source"].as_str().unwrap_or("info"),
+                            d["path"].as_str().unwrap_or(""),
+                            d["message"].as_str().unwrap_or("")
+                        ));
+                    }
+                }
+                Ok(object! {
+                    isError: false,
+                    content: [{"type": "text", text: text.as_str()}],
+                    details: {
+                        mode: "resources",
+                        reloaded: true,
+                        reason: reason.as_str(),
+                        skills: skills_n,
+                        agents: agents_n,
+                        prompts: prompts_n,
+                        extensions: exts_n,
+                        survivingSubagents: surviving,
+                        diagnostics: diagnostics,
+                    }
+                })
+            }
+            "exec" => {
+                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true)?;
+                let target_bin = if let Some(raw) = arguments["binary_path"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let p = std::path::PathBuf::from(raw);
+                    if p.is_absolute() {
+                        p
+                    } else {
+                        self.settings.shell.cwd.join(p)
+                    }
+                } else {
+                    std::env::current_exe()?
+                };
+                let verified_version = match crate::hot_reload::verify_binary(&target_bin) {
+                    Ok(v) => v,
+                    Err(diag) => {
+                        let msg = format!(
+                            "Binary pre-exec verification failed — keeping current harness running.\n{diag}\nInspect the build/error above, fix it, and retry `reload_harness`."
+                        );
+                        return Ok(object! {
+                            isError: true,
+                            content: [{"type": "text", text: msg.as_str()}],
+                            details: {
+                                mode: "exec",
+                                reloaded: false,
+                                binaryPath: target_bin.to_string_lossy().into_owned(),
+                                error: diag,
+                                survivingSubagents: surviving,
+                            }
+                        });
+                    }
+                };
+                let continue_prompt = arguments["continue_prompt"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                self.pending_hot_reload = Some(crate::hot_reload::HotReloadRequest {
+                    reason: reason.clone(),
+                    continue_prompt: continue_prompt.clone(),
+                    binary_path: Some(target_bin.clone()),
+                });
+                let text = format!(
+                    "Verified `{}` ({verified_version}). Performing in-place binary hot-reload ({reason}); {surviving} running subagent(s) will survive and reconnect.",
+                    target_bin.display()
+                );
+                Ok(object! {
+                    isError: false,
+                    content: [{"type": "text", text: text.as_str()}],
+                    details: {
+                        mode: "exec",
+                        reloaded: true,
+                        reason: reason.as_str(),
+                        binaryPath: target_bin.to_string_lossy().into_owned(),
+                        verifiedVersion: verified_version.as_str(),
+                        survivingSubagents: surviving,
+                    }
+                })
+            }
+            other => Err(format!(
+                "Invalid reload_harness mode `{other}` (expected `resources` or `exec`)."
+            )
+            .into()),
+        }
     }
 
     fn run_shell_tool(
@@ -5413,6 +5954,16 @@ impl Agent {
         } else {
             let mut sections = if update_sections {
                 let mut sections = self.prompt_resources.system_message["sections"].clone();
+                if let Some(mode) = &self.active_agent
+                    && !mode.instructions.trim().is_empty()
+                {
+                    sections["active_agent"] = format!(
+                        "<active_agent name=\"{}\">\n{}\n</active_agent>",
+                        mode.name,
+                        mode.instructions.trim()
+                    )
+                    .into();
+                }
                 self.mcp.append_servers_section(&mut sections);
                 if sections.has_key("tools") {
                     let selected: Vec<_> = self
@@ -7715,10 +8266,15 @@ impl Agent {
             let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
             self.sync_rpc_selection();
             let changed = self.refresh_mcp_tools(sink)?;
-            if (!loadout_prepared || changed)
-                && let Some(update) = self.prepare_prompt_options(&Value::Null, false, sink)?
+            let reload_sections = std::mem::take(&mut self.sections_reloaded);
+            if (!loadout_prepared || changed || reload_sections)
+                && let Some(update) =
+                    self.prepare_prompt_options(&Value::Null, reload_sections, sink)?
             {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
+            }
+            if reload_sections && self.active_agent.is_some() {
+                self.apply_active_agent_prompt();
             }
             loadout_prepared = false;
             if let Some(connection) = self.connection.as_mut() {
@@ -8156,6 +8712,10 @@ impl Agent {
                 self.subagents.abort_all();
             } else {
                 let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
+            }
+            if self.pending_hot_reload.is_some() {
+                self.end_agent_run(new_messages, false, sink)?;
+                return Ok(reply["content"].as_str().unwrap_or("").to_owned());
             }
             let mut pending = sink.dequeue(terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {

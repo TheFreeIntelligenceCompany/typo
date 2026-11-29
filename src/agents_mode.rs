@@ -1,0 +1,327 @@
+//! First-class Agent / Mode definitions discovered from `.pi/agents/*.md` and
+//! `~/.typo/agent/agents/*.md` (Claude-style agent personas with YAML frontmatter
+//! and Markdown system-prompt instructions).
+
+use crate::resources::Resources;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentMode {
+    pub name: String,
+    pub description: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    pub service_tier: Option<String>,
+    pub tools: Option<Vec<String>>,
+    pub read_only: Option<bool>,
+    pub max_subagent_depth: Option<u32>,
+    pub instructions: String,
+    pub path: PathBuf,
+    pub scope: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AgentModes {
+    pub modes: Vec<AgentMode>,
+    pub diagnostics: Vec<(PathBuf, String)>,
+}
+
+impl AgentModes {
+    /// Discover agent/mode definitions from user (`~/.typo/agent/agents`) and
+    /// trusted project (`<cwd>/.pi/agents`) roots. Project definitions override
+    /// user definitions with the same name (case-insensitive).
+    pub fn load(resources: &Resources) -> Self {
+        let mut by_key: HashMap<String, AgentMode> = HashMap::new();
+        let mut diagnostics = Vec::new();
+
+        // Load user scope first so trusted project scope overrides cleanly.
+        let mut roots: Vec<(PathBuf, &str)> = vec![(resources.agent.join("agents"), "user")];
+        if resources.trusted {
+            roots.push((resources.cwd.join(".pi").join("agents"), "project"));
+        }
+
+        for (dir, scope) in roots {
+            if !dir.is_dir() {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                })
+                .collect();
+            files.sort();
+            for path in files {
+                match parse_agent_file(&path, scope) {
+                    Ok(mode) => {
+                        by_key.insert(mode.name.to_ascii_lowercase(), mode);
+                    }
+                    Err(err) => {
+                        diagnostics.push((path, err));
+                    }
+                }
+            }
+        }
+
+        let mut modes: Vec<AgentMode> = by_key.into_values().collect();
+        modes.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        Self { modes, diagnostics }
+    }
+
+    pub fn find(&self, name: &str) -> Option<&AgentMode> {
+        let needle = name.trim().to_ascii_lowercase();
+        self.modes
+            .iter()
+            .find(|m| m.name.to_ascii_lowercase() == needle)
+    }
+
+    /// Format `<available_agents>` system-prompt block when at least one agent
+    /// definition is loaded; returns empty string otherwise (preserving exact
+    /// Pi 1.0.0 system prompt when no custom agents exist).
+    pub fn prompt_block(&self) -> String {
+        if self.modes.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "The following specialized agent modes are available. You can invoke them via `subagent(agent: \"<name>\", task: \"...\")` or the user can switch the main session with `/agent <name>`:\n<available_agents>\n",
+        );
+        for m in &self.modes {
+            let mut attrs = Vec::new();
+            if let Some(model) = &m.model {
+                if let Some(prov) = &m.provider {
+                    attrs.push(format!("model={prov}/{model}"));
+                } else {
+                    attrs.push(format!("model={model}"));
+                }
+            }
+            if m.read_only == Some(true) {
+                attrs.push("mode=read_only".to_owned());
+            }
+            let attr_str = if attrs.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", attrs.join(", "))
+            };
+            let desc = if m.description.is_empty() {
+                "Custom agent mode"
+            } else {
+                m.description.as_str()
+            };
+            out.push_str(&format!("- `{}` ({}){attr_str}: {desc}\n", m.name, m.scope));
+        }
+        out.push_str("</available_agents>");
+        out
+    }
+}
+
+pub fn parse_agent_file(path: &Path, scope: &str) -> Result<AgentMode, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("failed to read agent file: {e}"))?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("agent")
+        .trim()
+        .to_owned();
+    parse_agent_markdown(&raw, &stem, path, scope)
+}
+
+pub fn parse_agent_markdown(
+    raw: &str,
+    default_name: &str,
+    path: &Path,
+    scope: &str,
+) -> Result<AgentMode, String> {
+    let text = raw.replace("\r\n", "\n");
+    let (frontmatter, body) = if let Some(rest) = text.strip_prefix("---\n") {
+        let Some(end) = rest.find("\n---\n").or_else(|| {
+            rest.ends_with("\n---")
+                .then(|| rest.len().saturating_sub(4))
+        }) else {
+            return Err("unclosed YAML frontmatter (`---` missing closing fence)".to_owned());
+        };
+        let fm = &rest[..end];
+        let after = if end + 5 <= rest.len() {
+            &rest[end + 5..]
+        } else {
+            ""
+        };
+        (Some(fm), after.trim())
+    } else {
+        (None, text.trim())
+    };
+
+    let mut name = default_name.to_owned();
+    let mut description = String::new();
+    let mut provider: Option<String> = None;
+    let mut model: Option<String> = None;
+    let mut thinking: Option<String> = None;
+    let mut service_tier: Option<String> = None;
+    let mut tools: Option<Vec<String>> = None;
+    let mut read_only: Option<bool> = None;
+    let mut max_subagent_depth: Option<u32> = None;
+
+    if let Some(fm) = frontmatter {
+        let mut active_list_key: Option<&str> = None;
+        for line in fm.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some(item) = trimmed.strip_prefix("- ")
+                && active_list_key == Some("tools")
+            {
+                let clean = unquote(item.trim());
+                if !clean.is_empty() {
+                    tools.get_or_insert_with(Vec::new).push(clean);
+                }
+                continue;
+            }
+            active_list_key = None;
+            let Some((k, v)) = trimmed.split_once(':') else {
+                return Err(format!("invalid frontmatter line (expected `key: value`): {trimmed}"));
+            };
+            let key = k.trim().to_ascii_lowercase();
+            let val = unquote(v.trim());
+            match key.as_str() {
+                "name" if !val.is_empty() => name = val,
+                "description" => description = val,
+                "provider" if !val.is_empty() => provider = Some(val),
+                "model" if !val.is_empty() => {
+                    if let Some((p, m)) = val.split_once('/')
+                        && provider.is_none()
+                    {
+                        provider = Some(p.trim().to_owned());
+                        model = Some(m.trim().to_owned());
+                    } else {
+                        model = Some(val);
+                    }
+                }
+                "thinking" | "thinkinglevel" | "thinking_level" if !val.is_empty() => {
+                    thinking = Some(val.to_ascii_lowercase());
+                }
+                "servicetier" | "service_tier" | "fast" if !val.is_empty() => {
+                    service_tier = Some(val.to_ascii_lowercase());
+                }
+                "mode" => match val.to_ascii_lowercase().as_str() {
+                    "read_only" | "readonly" | "read-only" | "review" | "audit" => {
+                        read_only = Some(true);
+                    }
+                    "coding" | "write" | "full" => read_only = Some(false),
+                    "" => {}
+                    other => {
+                        return Err(format!(
+                            "invalid `mode: {other}` (expected `coding` or `read_only`)"
+                        ));
+                    }
+                },
+                "read_only" | "readonly" => match val.to_ascii_lowercase().as_str() {
+                    "true" | "yes" | "1" => read_only = Some(true),
+                    "false" | "no" | "0" => read_only = Some(false),
+                    other => return Err(format!("invalid boolean for `{key}`: {other}")),
+                },
+                "maxsubagentdepth" | "max_subagent_depth" if !val.is_empty() => {
+                    let parsed = val.parse::<u32>().map_err(|_| {
+                        format!("invalid integer for `{key}`: {val}")
+                    })?;
+                    max_subagent_depth = Some(parsed);
+                }
+                "tools" => {
+                    if val.is_empty() {
+                        active_list_key = Some("tools");
+                        tools = Some(Vec::new());
+                    } else {
+                        let inner = val
+                            .strip_prefix('[')
+                            .and_then(|s| s.strip_suffix(']'))
+                            .unwrap_or(&val);
+                        let list: Vec<String> = inner
+                            .split(',')
+                            .map(|s| unquote(s.trim()))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        tools = Some(list);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if name.trim().is_empty() {
+        return Err("agent name cannot be empty".to_owned());
+    }
+    Ok(AgentMode {
+        name,
+        description,
+        provider,
+        model,
+        thinking,
+        service_tier,
+        tools,
+        read_only,
+        max_subagent_depth,
+        instructions: body.to_owned(),
+        path: path.to_path_buf(),
+        scope: scope.to_owned(),
+    })
+}
+
+fn unquote(s: &str) -> String {
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        s[1..s.len() - 1].to_owned()
+    } else {
+        s.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_agent_markdown_with_frontmatter_and_tools() {
+        let src = "---\nname: security-auditor\ndescription: Audits smart contracts and auth paths\nmodel: anthropic/claude-sonnet-4-5\nthinking: high\nmode: read_only\ntools: [read, grep, find]\n---\n\nAlways verify authorization checks and boundary conditions.\n";
+        let mode = parse_agent_markdown(
+            src,
+            "fallback",
+            Path::new("/tmp/security-auditor.md"),
+            "project",
+        )
+        .expect("valid agent");
+        assert_eq!(mode.name, "security-auditor");
+        assert_eq!(mode.description, "Audits smart contracts and auth paths");
+        assert_eq!(mode.provider.as_deref(), Some("anthropic"));
+        assert_eq!(mode.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert_eq!(mode.thinking.as_deref(), Some("high"));
+        assert_eq!(mode.read_only, Some(true));
+        assert_eq!(
+            mode.tools.as_deref(),
+            Some(&["read".to_owned(), "grep".to_owned(), "find".to_owned()][..])
+        );
+        assert!(mode.instructions.contains("authorization checks"));
+    }
+
+    #[test]
+    fn reports_unclosed_frontmatter_as_diagnostic() {
+        let err = parse_agent_markdown(
+            "---\nname: broken\ndescription: missing fence\n",
+            "broken",
+            Path::new("/tmp/broken.md"),
+            "project",
+        )
+        .unwrap_err();
+        assert!(err.contains("unclosed YAML frontmatter"), "{err}");
+    }
+}

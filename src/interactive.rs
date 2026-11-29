@@ -962,6 +962,18 @@ fn command(
         "/fast" => {
             fast_command(agent, arg, fullscreen, sink)?;
         }
+        "/agent" | "/mode" => {
+            agent_command(agent, arg, fullscreen)?;
+        }
+        "/reload-app" | "/hot-reload" | "/reexec" if arg.trim().is_empty() => {
+            let current_exe = std::env::current_exe()?;
+            crate::hot_reload::verify_binary(&current_exe).map_err(|e| -> Error { e.into() })?;
+            agent.pending_hot_reload = Some(crate::hot_reload::HotReloadRequest {
+                reason: "Manual /reload-app".to_owned(),
+                continue_prompt: None,
+                binary_path: Some(current_exe),
+            });
+        }
         "/resume" if arg.is_empty() => {
             if let Some(path) = crate::session_picker::select(args, Some(agent))? {
                 let path = std::path::absolute(path)?;
@@ -1692,6 +1704,106 @@ fn fast_command(
     Ok(())
 }
 
+fn agent_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Error> {
+    let raw = arg.trim();
+    if raw.is_empty() {
+        let modes = agent.prompt_resources.agents.modes.clone();
+        if modes.is_empty() {
+            let current = agent
+                .active_agent
+                .as_ref()
+                .map(|m| format!("Active agent: {}. ", m.name))
+                .unwrap_or_default();
+            emit_notice(
+                fullscreen,
+                crate::canvas::muted(&format!(
+                    "{current}No agent modes found in .pi/agents/*.md or ~/.typo/agent/agents/*.md (create one or ask Typo to save_capability)."
+                )),
+            );
+            return Ok(());
+        }
+        #[cfg(any(unix, windows))]
+        {
+            let active_name = agent.active_agent.as_ref().map(|m| m.name.as_str());
+            let mut labels: Vec<String> = Vec::with_capacity(modes.len() + 1);
+            let mut names: Vec<Option<String>> = Vec::with_capacity(modes.len() + 1);
+            labels.push(if active_name.is_none() {
+                "default (active) — standard Typo assistant".to_owned()
+            } else {
+                "default — standard Typo assistant".to_owned()
+            });
+            names.push(None);
+            for m in &modes {
+                let marker = if active_name == Some(m.name.as_str()) {
+                    " (active)"
+                } else {
+                    ""
+                };
+                let desc = if m.description.is_empty() {
+                    "Custom agent mode"
+                } else {
+                    m.description.as_str()
+                };
+                labels.push(format!("{}{marker} [{}] — {desc}", m.name, m.scope));
+                names.push(Some(m.name.clone()));
+            }
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            if let Some(choice) = crate::session_picker::select_dialog("Select Agent Mode (/agent)", &refs)?
+                && let Some(pos) = labels.iter().position(|l| l == &choice)
+            {
+                let selected = names[pos].as_deref();
+                let activated = agent.set_active_agent(selected)?;
+                let notice = match activated {
+                    None => crate::canvas::muted("Agent mode: default (off)"),
+                    Some(m) => crate::canvas::success(&format!(
+                        "Agent mode: {} ({}) — {}",
+                        m.name,
+                        m.scope,
+                        if m.description.is_empty() {
+                            "active"
+                        } else {
+                            m.description.as_str()
+                        }
+                    )),
+                };
+                emit_notice(fullscreen, notice);
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let list: Vec<&str> = modes.iter().map(|m| m.name.as_str()).collect();
+            emit_notice(
+                fullscreen,
+                crate::canvas::muted(&format!("Available agent modes: {}", list.join(", "))),
+            );
+        }
+        return Ok(());
+    }
+    let low = raw.to_ascii_lowercase();
+    if matches!(low.as_str(), "off" | "default" | "none" | "clear") {
+        agent.set_active_agent(None)?;
+        emit_notice(fullscreen, crate::canvas::muted("Agent mode: default (off)"));
+        return Ok(());
+    }
+    let activated = agent.set_active_agent(Some(raw))?;
+    if let Some(m) = activated {
+        emit_notice(
+            fullscreen,
+            crate::canvas::success(&format!(
+                "Agent mode: {} ({}) — {}",
+                m.name,
+                m.scope,
+                if m.description.is_empty() {
+                    "active"
+                } else {
+                    m.description.as_str()
+                }
+            )),
+        );
+    }
+    Ok(())
+}
+
 /// Shared check (used by both the idle loop and mid-turn input handler) for
 /// Typo built-in commands whose unexpected extra arguments must be rejected
 /// locally rather than billed to the LLM as a user prompt.
@@ -1712,6 +1824,9 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "changelog"
             | "hotkeys"
             | "reload"
+            | "reload-app"
+            | "hot-reload"
+            | "reexec"
             | "share"
             | "trust"
             | "logout"
@@ -2147,6 +2262,59 @@ pub fn run(
     #[cfg(not(any(unix, windows)))]
     let fullscreen = false;
     #[cfg(any(unix, windows))]
+    {
+        agent.set_interactive_prompt_available(true);
+    }
+    let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
+    let mut binary_update_notified = false;
+    let handoff_state = args
+        .reload_handoff
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os(crate::hot_reload::ENV_HANDOFF).map(std::path::PathBuf::from))
+        .and_then(|p| crate::hot_reload::HandoffState::take_from_path(&p));
+    let mut handoff_notice: Option<String> = None;
+    let mut handoff_draft: Option<String> = None;
+    let mut handoff_continue: Option<String> = None;
+    if let Some(handoff) = handoff_state {
+        agent.reload_window = crate::hot_reload::ReloadWindow::from_handoff(
+            handoff.reload_count_window,
+            handoff.reload_window_start_ms,
+        );
+        if let Some(ref mode_name) = handoff.active_agent {
+            let _ = agent.set_active_agent(Some(mode_name));
+        }
+        let surviving = if let Some(ref sa_path) = handoff.subagent_state_path {
+            let model = agent
+                .connection
+                .as_ref()
+                .map(|c| format!("{}/{}", c.provider, c.model));
+            agent.subagents.reattach_session(sa_path, model).unwrap_or(0)
+        } else {
+            0
+        };
+        let reason_part = if handoff.reload_reason.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", handoff.reload_reason)
+        };
+        let sub_part = if surviving > 0 {
+            format!(
+                " · {surviving} subagent{} survived",
+                if surviving == 1 { "" } else { "s" }
+            )
+        } else {
+            String::new()
+        };
+        handoff_notice = Some(crate::canvas::success(&format!(
+            "↻ Harness hot-reloaded{reason_part}{sub_part}"
+        )));
+        if !handoff.composer_draft.is_empty() {
+            handoff_draft = Some(handoff.composer_draft);
+        }
+        handoff_continue = handoff.continue_prompt;
+    }
+    #[cfg(any(unix, windows))]
     let mut editor = crate::editor::Editor::open(if fullscreen {
         crate::terminal::Mode::FullscreenEditor
     } else {
@@ -2292,7 +2460,37 @@ pub fn run(
     let mut decisions = TrustDecisions::new();
     // A command submitted mid-turn runs as soon as the turn is over.
     let mut pending_commands = std::collections::VecDeque::<String>::new();
+    if let Some(draft) = handoff_draft {
+        sink.edit_draft(crate::events::EditorChange::Set(draft));
+    }
+    if let Some(cont) = handoff_continue {
+        pending_commands.push_back(cont);
+    }
+    if let Some(notice) = handoff_notice {
+        #[cfg(any(unix, windows))]
+        if fullscreen {
+            editor.show_status(&notice);
+        } else {
+            println!(" {notice}");
+        }
+        #[cfg(not(any(unix, windows)))]
+        println!(" {notice}");
+    }
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
+        if !binary_update_notified && binary_fp.as_ref().is_some_and(|fp| fp.has_changed()) {
+            binary_update_notified = true;
+            let note = crate::canvas::muted(
+                "↻ New typo binary ready on disk · run /reload-app to switch without losing subagents",
+            );
+            #[cfg(any(unix, windows))]
+            if fullscreen {
+                editor.show_status(&note);
+            } else {
+                println!(" {note}");
+            }
+            #[cfg(not(any(unix, windows)))]
+            println!(" {note}");
+        }
         agent.run_triggered_messages(&mut sink)?;
         if agent.prompt_resources.resolved_project_trust {
             decisions
@@ -2721,6 +2919,8 @@ pub fn run(
                                         | "/tasks"
                                         | "/subagents"
                                         | "/peers"
+                                        | "/agent"
+                                        | "/mode"
                                         | "/fork"
                                         | "/clone"
                                         | "/import"
@@ -2752,6 +2952,42 @@ pub fn run(
                         if agent.session.as_ref().map(|s| &s.header["id"]) != session_id.as_ref() {
                             populate_history(&mut editor, &agent);
                         }
+                        if let Some(req) = agent.take_pending_hot_reload() {
+                            let target_bin = req
+                                .binary_path
+                                .clone()
+                                .unwrap_or(std::env::current_exe()?);
+                            let session_path = agent.session.as_ref().map(|s| s.path.clone());
+                            let subagent_state_path = agent.subagents.detach_for_reload()?;
+                            let handoff = crate::hot_reload::HandoffState {
+                                version: crate::hot_reload::HANDOFF_VERSION,
+                                session_path: session_path.clone(),
+                                cwd: agent.settings.shell.cwd.clone(),
+                                original_args: args.raw_args.clone(),
+                                subagent_state_path,
+                                active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+                                composer_draft: String::new(),
+                                scroll_offset: 0,
+                                continue_prompt: req.continue_prompt,
+                                reload_reason: req.reason,
+                                reload_count_window: agent.reload_window.count,
+                                reload_window_start_ms: agent.reload_window.window_start_ms,
+                                last_error_diagnostic: None,
+                            };
+                            let handoff_path = handoff.write_secure()?;
+                            let reexec_args = crate::hot_reload::build_reexec_args(
+                                &args.raw_args,
+                                session_path.as_deref(),
+                            );
+                            #[cfg(any(unix, windows))]
+                            drop(editor);
+                            crate::hot_reload::exec_replace(
+                                &target_bin,
+                                &reexec_args,
+                                &handoff_path,
+                            )?;
+                            return Ok(());
+                        }
                         continue;
                     }
                     Err(e) => {
@@ -2773,6 +3009,8 @@ pub fn run(
                                     | "/tasks"
                                     | "/subagents"
                                     | "/peers"
+                                    | "/agent"
+                                    | "/mode"
                                     | "/fork"
                                     | "/import"
                                     | "/trust"
@@ -2819,6 +3057,8 @@ pub fn run(
                                 | "subagents"
                                 | "peers"
                                 | "fast"
+                                | "agent"
+                                | "mode"
                                 | "name"
                                 | "tree"
                                 | "fork"
@@ -2830,6 +3070,9 @@ pub fn run(
                                 | "changelog"
                                 | "hotkeys"
                                 | "reload"
+                                | "reload-app"
+                                | "hot-reload"
+                                | "reexec"
                                 | "share"
                                 | "trust"
                                 | "bug"
@@ -2973,6 +3216,53 @@ pub fn run(
             #[cfg(unix)]
             {
                 *signal_cancel.lock().unwrap() = sink.cancel.clone();
+            }
+        }
+        if let Some(req) = agent.take_pending_hot_reload() {
+            let target_bin = req
+                .binary_path
+                .clone()
+                .unwrap_or(std::env::current_exe()?);
+            match crate::hot_reload::verify_binary(&target_bin) {
+                Ok(_) => {
+                    let session_path = agent.session.as_ref().map(|s| s.path.clone());
+                    let subagent_state_path = agent.subagents.detach_for_reload()?;
+                    let handoff = crate::hot_reload::HandoffState {
+                        version: crate::hot_reload::HANDOFF_VERSION,
+                        session_path: session_path.clone(),
+                        cwd: agent.settings.shell.cwd.clone(),
+                        original_args: args.raw_args.clone(),
+                        subagent_state_path,
+                        active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+                        composer_draft: String::new(),
+                        scroll_offset: 0,
+                        continue_prompt: req.continue_prompt,
+                        reload_reason: req.reason,
+                        reload_count_window: agent.reload_window.count,
+                        reload_window_start_ms: agent.reload_window.window_start_ms,
+                        last_error_diagnostic: None,
+                    };
+                    let handoff_path = handoff.write_secure()?;
+                    let reexec_args = crate::hot_reload::build_reexec_args(
+                        &args.raw_args,
+                        session_path.as_deref(),
+                    );
+                    #[cfg(any(unix, windows))]
+                    drop(editor);
+                    crate::hot_reload::exec_replace(&target_bin, &reexec_args, &handoff_path)?;
+                    return Ok(());
+                }
+                Err(err) => {
+                    let msg = crate::canvas::error(&format!("Hot-reload aborted: {err}"));
+                    #[cfg(any(unix, windows))]
+                    if fullscreen {
+                        editor.show_status(&msg);
+                    } else {
+                        eprintln!("{msg}");
+                    }
+                    #[cfg(not(any(unix, windows)))]
+                    eprintln!("{msg}");
+                }
             }
         }
     }

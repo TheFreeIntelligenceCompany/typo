@@ -1255,7 +1255,7 @@ fn set_file_mode_0600(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn pid_alive(pid: u32) -> bool {
+pub fn pid_alive(pid: u32) -> bool {
     let Ok(raw) = i32::try_from(pid) else {
         return false;
     };
@@ -1298,6 +1298,7 @@ mod unix_uds {
         key: Vec<u8>,
         coordinator_addr: AgentAddress,
         shutdown: Arc<AtomicBool>,
+        detached: AtomicBool,
         hub: Arc<Mutex<UdsHubState>>,
         local_mailbox: Arc<Mailbox>,
         seq: AtomicU64,
@@ -1314,6 +1315,21 @@ mod unix_uds {
             let token_hex = hex_encode(&key);
             let sock_name = format!("tree-{}.sock", random_hex(6)?);
             let socket_path = root.join(sock_name);
+            Self::start_at(socket_path, token_hex, coordinator_addr, model)
+        }
+
+        /// Bind (or rebind after `exec()` hot-reload) a Tree Bus server at a
+        /// specific UDS socket path with an existing 256-bit hex capability token
+        /// so surviving detached subagents reconnect transparently.
+        pub fn start_at(
+            socket_path: PathBuf,
+            token_hex: String,
+            coordinator_addr: AgentAddress,
+            model: Option<String>,
+        ) -> Result<Arc<Self>, Error> {
+            let key = hex_decode(&token_hex)
+                .filter(|k| k.len() == 32)
+                .ok_or("invalid bus token_hex (expected 64 hex chars)")?;
             let _ = fs::remove_file(&socket_path);
             let listener = UnixListener::bind(&socket_path)?;
             set_file_mode_0600(&socket_path)?;
@@ -1352,6 +1368,7 @@ mod unix_uds {
                 key: key.clone(),
                 coordinator_addr,
                 shutdown: shutdown.clone(),
+                detached: AtomicBool::new(false),
                 hub: hub.clone(),
                 local_mailbox,
                 seq: AtomicU64::new(1),
@@ -1502,6 +1519,13 @@ mod unix_uds {
             peers
         }
 
+        /// Stop accepting connections in preparation for an in-place `exec()`
+        /// hot-reload without unlinking the socket path on disk.
+        pub fn detach_for_reload(&self) {
+            self.detached.store(true, Ordering::SeqCst);
+            self.shutdown();
+        }
+
         pub fn shutdown(&self) {
             if self.shutdown.swap(true, Ordering::SeqCst) {
                 return;
@@ -1510,7 +1534,9 @@ mod unix_uds {
             if let Some(handle) = self.accept_thread.lock().unwrap().take() {
                 let _ = handle.join();
             }
-            let _ = fs::remove_file(&self.socket_path);
+            if !self.detached.load(Ordering::Relaxed) {
+                let _ = fs::remove_file(&self.socket_path);
+            }
         }
     }
 
@@ -1810,7 +1836,7 @@ mod unix_uds {
     pub struct LocalUdsTransport {
         address: AgentAddress,
         key: Vec<u8>,
-        writer: Mutex<UnixStream>,
+        writer: Arc<Mutex<UnixStream>>,
         mailbox: Arc<Mailbox>,
         pending_replies: Arc<Mutex<HashMap<String, std::sync::mpsc::SyncSender<Value>>>>,
         on_abort: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
@@ -1818,6 +1844,43 @@ mod unix_uds {
         req_seq: AtomicU64,
         closed: Arc<AtomicBool>,
         reader_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    }
+
+    fn connect_and_auth_uds(
+        socket_path: &Path,
+        token_hex: &str,
+        address: &AgentAddress,
+        role: &str,
+        model: Option<&str>,
+    ) -> Result<(BufReader<UnixStream>, UnixStream), Error> {
+        let stream = UnixStream::connect(socket_path)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut write_clone = stream.try_clone()?;
+        let mut reader = BufReader::new(stream);
+
+        let mut hello = object! {
+            "type": "auth",
+            "token": token_hex,
+            "address": address.to_json(),
+            "role": role,
+            "status": "running",
+            "pid": std::process::id(),
+        };
+        if let Some(m) = model {
+            hello["model"] = m.into();
+        }
+        write_json_line(&mut write_clone, &hello)?;
+        let reply_line = read_bounded_line(&mut reader, 16 * 1024)?
+            .ok_or("bus server closed connection during auth")?;
+        let reply = json::parse(&reply_line)?;
+        if reply["type"] != "auth_ok" {
+            let err = reply["error"].as_str().unwrap_or("authentication failed");
+            return Err(BusError::Unauthorized(err.to_owned()).into());
+        }
+        let _ = reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(150)));
+        Ok((reader, write_clone))
     }
 
     impl LocalUdsTransport {
@@ -1831,31 +1894,10 @@ mod unix_uds {
             let key = hex_decode(token_hex)
                 .filter(|k| k.len() == 32)
                 .ok_or("invalid TYPO_BUS_TOKEN (expected 64-char hex)")?;
-            let stream = UnixStream::connect(socket_path)?;
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            let mut write_clone = stream.try_clone()?;
-            let mut reader = BufReader::new(stream);
+            let (mut reader, write_clone) =
+                connect_and_auth_uds(socket_path, token_hex, &address, role, model)?;
 
-            let mut hello = object! {
-                "type": "auth",
-                "token": token_hex,
-                "address": address.to_json(),
-                "role": role,
-                "status": "running",
-                "pid": std::process::id(),
-            };
-            if let Some(m) = model {
-                hello["model"] = m.into();
-            }
-            write_json_line(&mut write_clone, &hello)?;
-            let reply_line = read_bounded_line(&mut reader, 16 * 1024)?
-                .ok_or("bus server closed connection during auth")?;
-            let reply = json::parse(&reply_line)?;
-            if reply["type"] != "auth_ok" {
-                let err = reply["error"].as_str().unwrap_or("authentication failed");
-                return Err(BusError::Unauthorized(err.to_owned()).into());
-            }
-
+            let writer = Arc::new(Mutex::new(write_clone));
             let mailbox = Arc::new(Mailbox::default());
             let pending_replies: Arc<Mutex<HashMap<String, std::sync::mpsc::SyncSender<Value>>>> =
                 Arc::new(Mutex::new(HashMap::new()));
@@ -1867,10 +1909,13 @@ mod unix_uds {
             let reader_abort = on_abort.clone();
             let reader_closed = closed.clone();
             let reader_key = key.clone();
+            let reader_writer = writer.clone();
+            let reconn_socket = socket_path.to_path_buf();
+            let reconn_token = token_hex.to_owned();
+            let reconn_addr = address.clone();
+            let reconn_role = role.to_owned();
+            let reconn_model = model.map(str::to_owned);
 
-            let _ = reader
-                .get_ref()
-                .set_read_timeout(Some(Duration::from_millis(150)));
             let handle = std::thread::Builder::new()
                 .name("typo-uds-client".into())
                 .spawn(move || {
@@ -1878,7 +1923,6 @@ mod unix_uds {
                         let line =
                             match read_bounded_line(&mut reader, MAX_PAYLOAD_BYTES + 16 * 1024) {
                                 Ok(Some(line)) => line,
-                                Ok(None) => break,
                                 Err(BusError::Io(msg))
                                     if msg.contains("WouldBlock")
                                         || msg.contains("TimedOut")
@@ -1887,7 +1931,36 @@ mod unix_uds {
                                 {
                                     continue;
                                 }
-                                Err(_) => break,
+                                Ok(None) | Err(_) => {
+                                    // Parent may be hot-reloading via `exec()`. Attempt
+                                    // bounded reconnection to the same UDS socket with the
+                                    // same capability token before giving up.
+                                    let deadline = Instant::now() + Duration::from_secs(10);
+                                    let mut backoff_ms = 40u64;
+                                    let mut reconnected = false;
+                                    while !reader_closed.load(Ordering::Relaxed)
+                                        && Instant::now() < deadline
+                                    {
+                                        std::thread::sleep(Duration::from_millis(backoff_ms));
+                                        backoff_ms = (backoff_ms * 2).min(200);
+                                        if let Ok((new_reader, new_writer)) = connect_and_auth_uds(
+                                            &reconn_socket,
+                                            &reconn_token,
+                                            &reconn_addr,
+                                            &reconn_role,
+                                            reconn_model.as_deref(),
+                                        ) {
+                                            *reader_writer.lock().unwrap() = new_writer;
+                                            reader = new_reader;
+                                            reconnected = true;
+                                            break;
+                                        }
+                                    }
+                                    if reconnected {
+                                        continue;
+                                    }
+                                    break;
+                                }
                             };
                         let Ok(frame) = json::parse(&line) else {
                             continue;
@@ -1927,7 +2000,7 @@ mod unix_uds {
             Ok(Arc::new(Self {
                 address,
                 key,
-                writer: Mutex::new(write_clone),
+                writer,
                 mailbox,
                 pending_replies,
                 on_abort,
@@ -1983,12 +2056,30 @@ mod unix_uds {
             frame["reqId"] = req_id.as_str().into();
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             self.pending_replies.lock().unwrap().insert(req_id.clone(), tx);
-            {
-                let mut w = self.writer.lock().unwrap();
-                if let Err(e) = write_json_line(&mut w, &frame) {
-                    self.pending_replies.lock().unwrap().remove(&req_id);
-                    return Err(e.into());
+            let mut last_err: Option<io::Error> = None;
+            for attempt in 0..8 {
+                let res = {
+                    let mut w = self.writer.lock().unwrap();
+                    write_json_line(&mut w, &frame)
+                };
+                match res {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(e) if attempt < 7 && !self.closed.load(Ordering::Relaxed) => {
+                        last_err = Some(e);
+                        std::thread::sleep(Duration::from_millis(80));
+                    }
+                    Err(e) => {
+                        self.pending_replies.lock().unwrap().remove(&req_id);
+                        return Err(e.into());
+                    }
                 }
+            }
+            if let Some(e) = last_err {
+                self.pending_replies.lock().unwrap().remove(&req_id);
+                return Err(e.into());
             }
             match rx.recv_timeout(timeout) {
                 Ok(v) => Ok(v),

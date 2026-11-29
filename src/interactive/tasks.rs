@@ -1429,6 +1429,7 @@ mod tests {
                     final_output: None,
                     error: None,
                     pid: Some(12345),
+                    result_file: None,
                 },
                 SubagentRecord {
                     id: "sa-1.1".into(),
@@ -1456,6 +1457,7 @@ mod tests {
                     final_output: Some("Found 4 callers.".into()),
                     error: None,
                     pid: None,
+                    result_file: None,
                 },
             ],
             messages: vec![BusMessageRecord {

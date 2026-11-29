@@ -856,10 +856,15 @@ fn format_task_row(entry: &BrowserEntry, is_sel: bool, inner_w: usize, tick: usi
                 SubagentStatus::Aborted => "⊘",
             };
             let secs = rec.elapsed_ms() as f64 / 1000.0;
-            let meta = if rec.usage.total_tokens > 0 {
-                format!(" d{} {:.1}s {}t", rec.depth, secs, format_tokens(rec.usage.total_tokens))
+            let h_tag = if rec.harness != "typo" && !rec.harness.is_empty() {
+                format!(" [{}]", rec.harness)
             } else {
-                format!(" d{} {:.1}s", rec.depth, secs)
+                String::new()
+            };
+            let meta = if rec.usage.total_tokens > 0 {
+                format!("{h_tag} d{} {:.1}s {}t", rec.depth, secs, format_tokens(rec.usage.total_tokens))
+            } else {
+                format!("{h_tag} d{} {:.1}s", rec.depth, secs)
             };
             let left_prefix = format!("{cursor}{indent}{glyph} ");
             let meta_w = UnicodeWidthStr::width(meta.as_str());
@@ -957,8 +962,8 @@ fn build_detail_lines(entry: Option<&BrowserEntry>, snap: &SubagentSnapshot) -> 
                     r.status.as_str()
                 ),
                 format!(
-                    "Parent: {}   Depth: {}/{}   Transport: {}",
-                    r.parent_id, r.depth, r.max_depth, r.transport
+                    "Parent: {}   Depth: {}/{}   Harness: {} ({})",
+                    r.parent_id, r.depth, r.max_depth, r.harness, r.transport
                 ),
                 format!("Model:  {}/{}", r.provider, r.model),
                 format!("Scope:  {} ({tools})", r.mode),
@@ -1411,6 +1416,7 @@ mod tests {
                     model: "deepseek/deepseek-chat".into(),
                     mode: "read_only".into(),
                     allowed_tools: vec!["read".into(), "grep".into()],
+                    harness: "typo".into(),
                     transport: "local-rpc".into(),
                     status: SubagentStatus::Running,
                     started_at: Instant::now(),
@@ -1444,6 +1450,7 @@ mod tests {
                     model: "deepseek/deepseek-chat".into(),
                     mode: "read_only".into(),
                     allowed_tools: vec!["grep".into()],
+                    harness: "typo".into(),
                     transport: "local-rpc".into(),
                     status: SubagentStatus::Completed,
                     started_at: Instant::now(),

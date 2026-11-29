@@ -135,6 +135,53 @@ Exposure modes:
 - **System prompt:** Override with `--system-prompt` or extend with `--append-system-prompt` (accepts inline text or a file path), or place `SYSTEM.md` / `APPEND_SYSTEM.md` in trusted project resources.
 - **Prompt templates:** Markdown files under `prompts/` become `/template-name` slash commands.
 - **Skills:** Skill directories under `skills/` can be invoked with `/skill:name`.
+- **Agent modes (`agents/*.md`):** Claude-style agent personas with YAML frontmatter (`name`, `description`, `harness`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`) loaded from `~/.typo/agent/agents/` and trusted `.pi/agents/`. Activate in the main session with `/agent <name>` (alias `/mode`), or delegate via `subagent(agent: "<name>", task: "...")`.
+
+## Hot-Reload & Self-Extending Harness
+
+Configure hot-reload permissions in `settings.json` (or `/settings`):
+
+```json
+{
+  "hotReloadPolicy": "ask",
+  "allowSelfBinaryExec": false,
+  "hotReloadMaxPerWindow": 5
+}
+```
+
+- `hotReloadPolicy`: `"ask"` (default — prompts interactively), `"auto"` (autonomous for RL / self-improvement loops with a 5-minute circuit breaker), or `"deny"`.
+- `allowSelfBinaryExec`: when `hotReloadPolicy` is `"auto"`, opt in to allowing `reload_harness(mode: "exec")` to swap the running Typo binary in-place (verified with `--version` before `exec()`).
+- Manual binary hot-restart: run `/reload-app` interactively; running background subagents stay alive in isolated process groups and automatically reconnect to Typo's Tree Bus.
+
+## Official External CLI Harnesses (`harnesses.json`)
+
+Orchestrate official first-party CLIs—**Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, **OpenCode (`opencode`)**, **Gemini CLI (`gemini`)**, and custom ACP/CLI agents—inside Typo without ever scraping OAuth tokens or spoofing vendor headers. External subagents automatically connect to Typo's Tree Bus via `typo mcp bus-bridge`, enabling multi-model adversarial reviews and peer messaging across harnesses.
+
+> **Terms of Service note:** Typo intentionally omits Google Antigravity (`agy acp`) because Section 6 of Google Antigravity's Additional Terms of Service prohibits accessing Antigravity via third-party software/harnesses. For automated or commercial multi-agent orchestration on any provider (including Gemini CLI, Claude Code, and Codex), review each vendor's terms and prefer API-key / commercial authentication (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, Vertex/Bedrock, OpenRouter, or OpenCode with your own keys/local models).
+
+```sh
+# Check installed official CLIs and authentication status
+typo harnesses list
+typo harnesses check --json
+```
+
+Manage harnesses, launch official CLI login (`claude auth login`, `codex login`, `opencode auth login`, `gemini`), or register custom ACP/CLI harnesses interactively via `/provider harnesses`. Custom harnesses are stored in `~/.typo/agent/harnesses.json` (or trusted `.pi/harnesses.json`):
+
+```json
+{
+  "harnesses": {
+    "my-acp-agent": {
+      "displayName": "My ACP Agent",
+      "protocol": "acp",
+      "command": "my-agent",
+      "args": ["acp", "--stdio"],
+      "enabled": true
+    }
+  }
+}
+```
+
+See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for the full architecture and adversarial review examples.
 
 ## Keybindings (`keybindings.json`)
 

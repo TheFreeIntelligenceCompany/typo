@@ -141,7 +141,27 @@ typo -t read,grep,find,ls -p "Trace how sessions are saved"
 typo --no-tools -p "Explain Rust lifetimes in 3 bullets"
 ```
 
-## 6. Try the Offline Examples
+## 6. Use External Official Harnesses & Multi-Model Reviews
+
+Typo can orchestrate locally installed official CLIs—**Claude Code**, **OpenAI Codex**, **OpenCode**, **Gemini CLI** (recommended with `GEMINI_API_KEY` / Vertex AI), and custom ACP agents—directly as subagents, bridged over Typo's authenticated Tree Bus (`typo mcp bus-bridge`) so different models collaborate and critique each other's work:
+
+```sh
+# Inspect installed official CLIs and auth status
+typo harnesses list
+
+# Inside Typo interactive mode: sign in or enable harnesses
+/provider harnesses
+```
+
+You can combine them in `.pi/agents/*.md` personas (`harness: claude`, `harness: codex`, `harness: opencode`) or ask Typo directly:
+
+```text
+Spawn claude and codex read-only subagents in parallel to do an adversarial review of src/bus.rs and coordinate their findings over typo_bus.
+```
+
+See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for full setup, examples, and Terms of Service compliance boundaries (including why Google Antigravity `agy acp` is intentionally omitted).
+
+## 7. Try the Offline Examples
 
 You can test every major mode immediately without any API key using the bundled mock provider:
 

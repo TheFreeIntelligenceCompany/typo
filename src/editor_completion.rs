@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
-    ("provider", "Add provider, API key, or custom model"),
+    ("provider", "Add provider, API key, subscription harness, or custom model"),
     ("setup", "Guided setup for provider, API key, and model"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),

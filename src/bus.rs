@@ -670,6 +670,11 @@ pub struct ReplayGuard {
 impl ReplayGuard {
     const MAX_SEEN_IDS: usize = 4096;
 
+    pub fn next_seq_for(&self, addr: &AgentAddress) -> u64 {
+        let sender_key = format!("{}:{}:{}", addr.node_id, addr.session_id, addr.agent_id);
+        self.last_seq.get(&sender_key).copied().unwrap_or(0) + 1
+    }
+
     pub fn check_and_record(&mut self, envelope: &MessageEnvelope) -> Result<(), BusError> {
         if envelope.seq == 0 {
             return Err(BusError::ReplayDetected {
@@ -1281,6 +1286,7 @@ mod unix_uds {
     struct UdsHubState {
         peers: HashMap<String, PeerInfo>,
         writers: HashMap<String, Arc<Mutex<UnixStream>>>,
+        pending_mailboxes: HashMap<String, VecDeque<MessageEnvelope>>,
         local_mailbox: Arc<Mailbox>,
         replay: ReplayGuard,
         rate: RateLimiter,
@@ -1354,6 +1360,7 @@ mod unix_uds {
             let hub = Arc::new(Mutex::new(UdsHubState {
                 peers,
                 writers: HashMap::new(),
+                pending_mailboxes: HashMap::new(),
                 local_mailbox: local_mailbox.clone(),
                 replay: ReplayGuard::default(),
                 rate: RateLimiter::default(),
@@ -1584,7 +1591,7 @@ mod unix_uds {
             _ => {}
         }
 
-        let (deliver_coord, writers, observer) = {
+        let (deliver_coord, writers, buffered, observer) = {
             let mut st = hub.lock().unwrap();
             st.rate.check(&envelope.from.agent_id)?;
             st.replay.check_and_record(&envelope)?;
@@ -1592,21 +1599,31 @@ mod unix_uds {
                 resolve_tree_recipients(&st.peers, &envelope.from.agent_id, &envelope.to)?;
             let mut deliver_coord = None;
             let mut writers = Vec::new();
+            let mut buffered = 0usize;
             for id in target_ids {
                 if id == "coordinator" {
                     deliver_coord = Some(st.local_mailbox.clone());
                 } else if let Some(w) = st.writers.get(&id).cloned() {
                     writers.push(w);
+                } else if st.peers.contains_key(&id) {
+                    // Pre-registered peer (e.g. external harness booting its MCP bus-bridge)
+                    // receives queued messages immediately once its bridge authenticates.
+                    let q = st.pending_mailboxes.entry(id).or_default();
+                    if q.len() >= 64 {
+                        q.pop_front();
+                    }
+                    q.push_back(envelope.clone());
+                    buffered += 1;
                 }
             }
-            (deliver_coord, writers, st.observer.clone())
+            (deliver_coord, writers, buffered, st.observer.clone())
         };
 
         if let Some(obs) = observer {
             obs(&envelope);
         }
 
-        let mut delivered = 0usize;
+        let mut delivered = buffered;
         if let Some(mb) = deliver_coord {
             let mut q = mb.queue.lock().unwrap();
             q.push_back(envelope.clone());
@@ -1696,8 +1713,21 @@ mod unix_uds {
         address.trust_tier = TrustTier::Subagent;
         let agent_id = address.agent_id.clone();
 
-        {
+        let (next_seq, pending_envelopes) = {
             let mut st = hub.lock().unwrap();
+            let prev_transport = st.peers.get(&agent_id).map(|p| p.transport.clone());
+            let prev_model = st.peers.get(&agent_id).and_then(|p| p.model.clone());
+            let transport = hello["transport"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or(prev_transport)
+                .unwrap_or_else(|| "local-uds".to_owned());
+            let model = hello["model"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or(prev_model);
             st.peers.insert(
                 agent_id.clone(),
                 PeerInfo {
@@ -1705,16 +1735,37 @@ mod unix_uds {
                     role: hello["role"].as_str().unwrap_or("Subagent").to_owned(),
                     status: hello["status"].as_str().unwrap_or("running").to_owned(),
                     active_tool: None,
-                    model: hello["model"].as_str().map(str::to_owned),
+                    model,
                     pid: hello["pid"].as_u32(),
-                    transport: "local-uds".to_owned(),
+                    transport,
                     started_ms: now_ms(),
                 },
             );
             st.writers.insert(agent_id.clone(), writer.clone());
-        }
-        if write_json_line(&mut writer.lock().unwrap(), &object! {"type":"auth_ok"}).is_err() {
+            let next_seq = st.replay.next_seq_for(&address);
+            let pending = st
+                .pending_mailboxes
+                .remove(&agent_id)
+                .unwrap_or_default();
+            (next_seq, pending)
+        };
+        if write_json_line(
+            &mut writer.lock().unwrap(),
+            &object! {"type":"auth_ok","nextSeq":next_seq},
+        )
+        .is_err()
+        {
             return;
+        }
+        // Flush any envelopes buffered while this peer was booting or reconnecting.
+        for env in pending_envelopes {
+            let frame = object! {
+                "type": "deliver",
+                "envelope": env.to_json(),
+            };
+            if write_json_line(&mut writer.lock().unwrap(), &frame).is_err() {
+                return;
+            }
         }
 
         while !shutdown.load(Ordering::Relaxed) {
@@ -1824,11 +1875,17 @@ mod unix_uds {
         }
 
         let mut st = hub.lock().unwrap();
-        st.writers.remove(&agent_id);
-        if let Some(peer) = st.peers.get_mut(&agent_id)
-            && peer.status == "running"
-        {
-            peer.status = "disconnected".to_owned();
+        let is_current = st
+            .writers
+            .get(&agent_id)
+            .is_some_and(|w| Arc::ptr_eq(w, &writer));
+        if is_current {
+            st.writers.remove(&agent_id);
+            if let Some(peer) = st.peers.get_mut(&agent_id)
+                && peer.status == "running"
+            {
+                peer.status = "disconnected".to_owned();
+            }
         }
     }
 
@@ -1840,7 +1897,7 @@ mod unix_uds {
         mailbox: Arc<Mailbox>,
         pending_replies: Arc<Mutex<HashMap<String, std::sync::mpsc::SyncSender<Value>>>>,
         on_abort: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
-        seq: AtomicU64,
+        seq: Arc<AtomicU64>,
         req_seq: AtomicU64,
         closed: Arc<AtomicBool>,
         reader_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -1852,7 +1909,8 @@ mod unix_uds {
         address: &AgentAddress,
         role: &str,
         model: Option<&str>,
-    ) -> Result<(BufReader<UnixStream>, UnixStream), Error> {
+        transport: Option<&str>,
+    ) -> Result<(BufReader<UnixStream>, UnixStream, u64), Error> {
         let stream = UnixStream::connect(socket_path)?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut write_clone = stream.try_clone()?;
@@ -1869,6 +1927,9 @@ mod unix_uds {
         if let Some(m) = model {
             hello["model"] = m.into();
         }
+        if let Some(tr) = transport {
+            hello["transport"] = tr.into();
+        }
         write_json_line(&mut write_clone, &hello)?;
         let reply_line = read_bounded_line(&mut reader, 16 * 1024)?
             .ok_or("bus server closed connection during auth")?;
@@ -1877,10 +1938,11 @@ mod unix_uds {
             let err = reply["error"].as_str().unwrap_or("authentication failed");
             return Err(BusError::Unauthorized(err.to_owned()).into());
         }
+        let next_seq = reply["nextSeq"].as_u64().unwrap_or(1).max(1);
         let _ = reader
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(150)));
-        Ok((reader, write_clone))
+        Ok((reader, write_clone, next_seq))
     }
 
     impl LocalUdsTransport {
@@ -1891,11 +1953,22 @@ mod unix_uds {
             role: &str,
             model: Option<&str>,
         ) -> Result<Arc<Self>, Error> {
+            Self::connect_with_transport(socket_path, token_hex, address, role, model, None)
+        }
+
+        pub fn connect_with_transport(
+            socket_path: &Path,
+            token_hex: &str,
+            address: AgentAddress,
+            role: &str,
+            model: Option<&str>,
+            transport: Option<&str>,
+        ) -> Result<Arc<Self>, Error> {
             let key = hex_decode(token_hex)
                 .filter(|k| k.len() == 32)
                 .ok_or("invalid TYPO_BUS_TOKEN (expected 64-char hex)")?;
-            let (mut reader, write_clone) =
-                connect_and_auth_uds(socket_path, token_hex, &address, role, model)?;
+            let (mut reader, write_clone, initial_seq) =
+                connect_and_auth_uds(socket_path, token_hex, &address, role, model, transport)?;
 
             let writer = Arc::new(Mutex::new(write_clone));
             let mailbox = Arc::new(Mailbox::default());
@@ -1904,17 +1977,20 @@ mod unix_uds {
             let on_abort: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> =
                 Arc::new(Mutex::new(None));
             let closed = Arc::new(AtomicBool::new(false));
+            let seq = Arc::new(AtomicU64::new(initial_seq));
             let reader_mailbox = mailbox.clone();
             let reader_pending = pending_replies.clone();
             let reader_abort = on_abort.clone();
             let reader_closed = closed.clone();
             let reader_key = key.clone();
             let reader_writer = writer.clone();
+            let reader_seq = seq.clone();
             let reconn_socket = socket_path.to_path_buf();
             let reconn_token = token_hex.to_owned();
             let reconn_addr = address.clone();
             let reconn_role = role.to_owned();
             let reconn_model = model.map(str::to_owned);
+            let reconn_transport = transport.map(str::to_owned);
 
             let handle = std::thread::Builder::new()
                 .name("typo-uds-client".into())
@@ -1943,13 +2019,17 @@ mod unix_uds {
                                     {
                                         std::thread::sleep(Duration::from_millis(backoff_ms));
                                         backoff_ms = (backoff_ms * 2).min(200);
-                                        if let Ok((new_reader, new_writer)) = connect_and_auth_uds(
-                                            &reconn_socket,
-                                            &reconn_token,
-                                            &reconn_addr,
-                                            &reconn_role,
-                                            reconn_model.as_deref(),
-                                        ) {
+                                        if let Ok((new_reader, new_writer, next_seq)) =
+                                            connect_and_auth_uds(
+                                                &reconn_socket,
+                                                &reconn_token,
+                                                &reconn_addr,
+                                                &reconn_role,
+                                                reconn_model.as_deref(),
+                                                reconn_transport.as_deref(),
+                                            )
+                                        {
+                                            reader_seq.fetch_max(next_seq, Ordering::Relaxed);
                                             *reader_writer.lock().unwrap() = new_writer;
                                             reader = new_reader;
                                             reconnected = true;
@@ -2004,7 +2084,7 @@ mod unix_uds {
                 mailbox,
                 pending_replies,
                 on_abort,
-                seq: AtomicU64::new(1),
+                seq,
                 req_seq: AtomicU64::new(1),
                 closed,
                 reader_thread: Mutex::new(Some(handle)),

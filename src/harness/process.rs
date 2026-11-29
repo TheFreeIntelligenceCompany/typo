@@ -1,0 +1,224 @@
+//! Zero-`unsafe` process-group management, RAII `0600` temp files, secret-env
+//! scrubbing, and bounded CLI probing for external official harnesses.
+
+use crate::Error;
+use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
+use crate::subagent::{
+    ENV_SUBAGENT_API_KEY, ENV_SUBAGENT_CUSTOM_API, ENV_SUBAGENT_CUSTOM_BASE_URL,
+    ENV_SUBAGENT_CUSTOM_MODEL, ENV_SUBAGENT_CUSTOM_PROVIDER,
+};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// RAII guard for a `0600` temporary file (e.g. Claude's `--mcp-config`) under
+/// `bus::runtime_root()`. Automatically unlinked on normal exit, error, or panic.
+pub struct PrivateTempFile {
+    path: PathBuf,
+}
+
+impl PrivateTempFile {
+    pub fn create(prefix: &str, ext: &str, contents: &[u8]) -> Result<Self, Error> {
+        #[cfg(unix)]
+        let dir = crate::bus::runtime_root()?;
+        #[cfg(not(unix))]
+        let dir = std::env::temp_dir();
+        let now = crate::session::millis();
+        let pid = std::process::id();
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{prefix}-{pid}-{now}-{seq}.{ext}"));
+        let tmp = dir.join(format!(".{prefix}-{pid}-{now}-{seq}.tmp"));
+        fs::write(&tmp, contents)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+        }
+        fs::rename(&tmp, &path)?;
+        Ok(Self { path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PrivateTempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Remove Typo's private inherited API keys / custom-endpoint env vars before
+/// spawning a third-party official harness so Typo credentials never leak.
+pub fn scrub_typo_secrets(cmd: &mut Command) {
+    cmd.env_remove(ENV_SUBAGENT_API_KEY)
+        .env_remove(ENV_SUBAGENT_CUSTOM_BASE_URL)
+        .env_remove(ENV_SUBAGENT_CUSTOM_PROVIDER)
+        .env_remove(ENV_SUBAGENT_CUSTOM_MODEL)
+        .env_remove(ENV_SUBAGENT_CUSTOM_API);
+}
+
+/// Attach `typo mcp bus-bridge` environment variables to a command without
+/// placing any secret token into CLI argv.
+pub(crate) fn apply_bus_bridge_env(cmd: &mut Command, ctx: &super::HarnessLaunchContext) {
+    cmd.env(ENV_BUS_SOCKET, &ctx.bus_socket)
+        .env(ENV_BUS_TOKEN, &ctx.bus_token)
+        .env("TYPO_SUBAGENT_ID", &ctx.spec.id)
+        .env("TYPO_SUBAGENT_HANDLE", &ctx.spec.handle)
+        .env("TYPO_SUBAGENT_ROLE", &ctx.spec.role)
+        .env("TYPO_SUBAGENT_DEPTH", ctx.spec.depth.to_string())
+        .env("TYPO_SESSION_ID", &ctx.session_id)
+        .env("TYPO_HARNESS_NAME", &ctx.harness_id)
+        .env("TYPO_SUBAGENT_MODEL", &ctx.spec.model);
+}
+
+/// Isolate the spawned harness in its own Unix process group (`pgid == pid`)
+/// so aborting or timing out reaps the harness, its `typo mcp bus-bridge`, and
+/// any nested shell/tool children with zero orphans.
+pub fn configure_isolated_process_group(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Gracefully terminate an entire Unix process group (`SIGTERM` -> wait -> `SIGKILL`).
+#[cfg(unix)]
+pub fn terminate_process_group(pid: u32, grace: Duration) {
+    let Ok(raw) = i32::try_from(pid) else {
+        return;
+    };
+    let Some(pgid) = rustix::process::Pid::from_raw(raw) else {
+        return;
+    };
+    let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::TERM);
+    let _ = rustix::process::kill_process(pgid, rustix::process::Signal::TERM);
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline && crate::bus::pid_alive(pid) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if crate::bus::pid_alive(pid) {
+        let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+        let _ = rustix::process::kill_process(pgid, rustix::process::Signal::KILL);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn terminate_process_group(_pid: u32, _grace: Duration) {}
+
+/// Reap a child process, escalating to process-group termination if it lingers.
+pub fn reap_harness_child(child: &mut Child, pid: u32) {
+    let deadline = Instant::now() + Duration::from_millis(600);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() >= deadline => {
+                terminate_process_group(pid, Duration::from_millis(300));
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+            Err(_) => {
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
+}
+
+/// Output of a bounded short CLI probe command (e.g. `<bin> --version` or `auth status`).
+#[derive(Clone, Debug)]
+pub struct ProbeCommandOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+}
+
+impl ProbeCommandOutput {
+    pub fn success(&self) -> bool {
+        !self.timed_out && self.exit_code == Some(0)
+    }
+}
+
+/// Run a short probe command with a strict timeout so hanging binaries or
+/// interactive auth prompts never stall `/provider` or `typo harnesses check`.
+pub fn run_bounded_probe(
+    command: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Result<ProbeCommandOutput, String> {
+    let mut cmd = Command::new(command);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_isolated_process_group(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to spawn `{command}`: {e}"))?;
+    let pid = child.id();
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_thread = stdout_pipe.map(|p| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = p.take(64 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let err_thread = stderr_pipe.map(|p| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = p.take(64 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let exit_code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code(),
+            Ok(None) if Instant::now() >= deadline => {
+                timed_out = true;
+                terminate_process_group(pid, Duration::from_millis(200));
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+            Err(_) => break None,
+        }
+    };
+
+    let stdout = out_thread
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let stderr = err_thread
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+
+    Ok(ProbeCommandOutput {
+        exit_code,
+        stdout,
+        stderr,
+        timed_out,
+    })
+}

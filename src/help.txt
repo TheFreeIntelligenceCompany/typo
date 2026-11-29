@@ -111,6 +111,7 @@ Examples
   typo --mode rpc --no-session --subagents --peer-bus
   typo auth check --provider openrouter --json
   typo mcp list --json
+  typo harnesses list --json
   typo --continue -p 'What changed?'
 
 Environment & exit codes

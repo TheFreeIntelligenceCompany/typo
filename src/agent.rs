@@ -1219,6 +1219,7 @@ impl Agent {
             session_id,
             active_model_label,
         )?;
+        subagents.set_project_trusted(prompt_resources.trusted);
         Self::attach_runtime_tools(&subagent_cfg, args, &mut definitions)?;
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
@@ -1896,6 +1897,7 @@ impl Agent {
             &definitions,
         );
         self.messages[0]["content"] = next.system.as_str().into();
+        self.subagents.set_project_trusted(next.trusted);
         self.prompt_resources = next.into();
         self.definitions = definitions;
         if let Some(prev) = self.active_agent.clone() {
@@ -3610,6 +3612,11 @@ impl Agent {
                             || args["role"].as_str().unwrap_or("").trim().is_empty()
                         {
                             args["role"] = mode.name.as_str().into();
+                        }
+                        if args["harness"].is_null()
+                            && let Some(harness) = &mode.harness
+                        {
+                            args["harness"] = harness.as_str().into();
                         }
                         if args["provider"].is_null()
                             && let Some(provider) = &mode.provider

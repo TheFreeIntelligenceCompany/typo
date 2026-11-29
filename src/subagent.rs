@@ -236,7 +236,11 @@ fn subagent_definition() -> Value {
                     },
                     "agent": {
                         "type": "string",
-                        "description": "Optional name of a loaded Agent/Mode from `.pi/agents/<name>.md` or `~/.typo/agent/agents/<name>.md` to apply its instructions, default model/provider, thinking level, and tool scope."
+                        "description": "Optional name of a loaded Agent/Mode from `.pi/agents/<name>.md` or `~/.typo/agent/agents/<name>.md` to apply its instructions, default model/provider, harness, thinking level, and tool scope."
+                    },
+                    "harness": {
+                        "type": "string",
+                        "description": "Optional runtime harness to execute this subagent with: 'typo' (default native Typo), 'claude' (Claude Code CLI), 'codex' (OpenAI Codex CLI), 'opencode' (OpenCode ACP), 'gemini' (Gemini CLI ACP via API key), or a custom harness ID from harnesses.json. External harnesses automatically connect to Typo's Tree Bus via `typo_bus` MCP tools."
                     },
                     "mode": {
                         "type": "string",
@@ -515,6 +519,7 @@ pub struct SubagentRecord {
     pub model: String,
     pub mode: String,
     pub allowed_tools: Vec<String>,
+    pub harness: String,
     pub transport: String,
     pub status: SubagentStatus,
     pub started_at: Instant,
@@ -580,6 +585,7 @@ impl SubagentRecord {
             "model": self.model.as_str(),
             "mode": self.mode.as_str(),
             "allowedTools": allowed_tools,
+            "harness": self.harness.as_str(),
             "transport": self.transport.as_str(),
             "status": self.status.as_str(),
             "snippet": self.latest_snippet(),
@@ -700,6 +706,8 @@ pub struct SubagentManager {
     shutdown_flag: AtomicBool,
     detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
+    project_trusted: AtomicBool,
+    typo_exe_override: Mutex<Option<PathBuf>>,
 }
 
 impl SubagentManager {
@@ -746,6 +754,8 @@ impl SubagentManager {
             shutdown_flag: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
+            project_trusted: AtomicBool::new(false),
+            typo_exe_override: Mutex::new(None),
         });
 
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
@@ -820,6 +830,8 @@ impl SubagentManager {
             shutdown_flag: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
+            project_trusted: AtomicBool::new(false),
+            typo_exe_override: Mutex::new(None),
         })
     }
 
@@ -1132,6 +1144,7 @@ impl SubagentManager {
                 model: d["model"].as_str().unwrap_or("").to_owned(),
                 mode: d["mode"].as_str().unwrap_or("read_only").to_owned(),
                 allowed_tools,
+                harness: d["harness"].as_str().unwrap_or("typo").to_owned(),
                 transport: d["transport"].as_str().unwrap_or("local-rpc").to_owned(),
                 status,
                 started_at: Instant::now(),
@@ -1368,6 +1381,16 @@ impl SubagentManager {
 
     pub fn config(&self) -> &SubagentConfig {
         &self.config
+    }
+
+    pub fn set_project_trusted(&self, trusted: bool) {
+        self.project_trusted.store(trusted, Ordering::Relaxed);
+    }
+
+    /// Override the `typo` executable path used when launching `typo mcp bus-bridge`
+    /// (useful in Rust integration tests where `std::env::current_exe()` is the test binary).
+    pub fn set_typo_exe_override(&self, path: PathBuf) {
+        *self.typo_exe_override.lock().unwrap() = Some(path);
     }
 
     pub fn running_count(&self) -> usize {
@@ -1662,6 +1685,7 @@ impl SubagentManager {
                     model: r.model.as_str(),
                     mode: r.mode.as_str(),
                     allowedTools: tools_arr,
+                    harness: r.harness.as_str(),
                     transport: r.transport.as_str(),
                     status: r.status.as_str(),
                     startedMs: r.started_ms,
@@ -1794,6 +1818,7 @@ impl SubagentManager {
                 model: item["model"].as_str().unwrap_or("").to_owned(),
                 mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
                 allowed_tools,
+                harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
                 transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
                 status,
                 started_at: Instant::now(),
@@ -2579,10 +2604,36 @@ impl SubagentManager {
             .filter(|s| !s.is_empty())
             .unwrap_or(&handle)
             .to_owned();
+        let (external_harness, harness_explicit_model) = crate::harness::parse_harness_shorthand(
+            args["harness"].as_str(),
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        );
+        let harness_id = external_harness.unwrap_or_else(|| "typo".to_owned());
+        let is_external = harness_id != "typo";
+        let (record_provider, record_model, record_transport) = if is_external {
+            (
+                format!("harness:{harness_id}"),
+                harness_explicit_model
+                    .clone()
+                    .unwrap_or_else(|| "default".to_owned()),
+                format!("harness:{harness_id}"),
+            )
+        } else {
+            (
+                child_provider.clone(),
+                child_model.clone(),
+                self.config.transport.as_str().to_owned(),
+            )
+        };
+
         let background = args["background"] == true;
         let max_turns = args["max_turns"].as_u64().map(|n| n as usize);
         #[cfg(unix)]
-        let result_file = if background && self.config.transport == SubagentTransportKind::LocalRpcProcess {
+        let result_file = if background
+            && !is_external
+            && self.config.transport == SubagentTransportKind::LocalRpcProcess
+        {
             crate::bus::runtime_root()
                 .ok()
                 .map(|root| root.join(format!("sa-res-{}-{}-{}.json", id, std::process::id(), now_ms())))
@@ -2601,15 +2652,16 @@ impl SubagentManager {
             max_depth: self.max_depth(),
             background,
             task: task.clone(),
-            provider: child_provider.clone(),
-            model: child_model.clone(),
+            provider: record_provider,
+            model: record_model,
             mode: if child_read_only {
                 "read_only".to_owned()
             } else {
                 "coding".to_owned()
             },
             allowed_tools: child_tools.clone(),
-            transport: self.config.transport.as_str().to_owned(),
+            harness: harness_id.clone(),
+            transport: record_transport,
             status: SubagentStatus::Running,
             started_at: Instant::now(),
             started_ms: now_ms(),
@@ -2648,6 +2700,8 @@ impl SubagentManager {
             max_depth: self.max_depth(),
             read_only: child_read_only,
             allowed_tools: child_tools,
+            harness: harness_id,
+            explicit_model: harness_explicit_model,
             provider: child_provider,
             model: child_model,
             thinking: child_thinking,
@@ -2744,34 +2798,47 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
-        let result = match self.config.transport {
-            SubagentTransportKind::InProcess => {
-                let hook: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(on_update);
-                let out = self.run_child_in_process(&spec, cancel, hook.clone());
-                let (final_details, tool_payload) = self.finalize_child_run(&spec, cancel, &running_child, out);
-                hook(final_details.clone());
-                self.emit_hook(object! {
-                    "type": "subagent_update",
-                    "subagent": final_details,
-                });
-                return tool_payload;
+        let result = if spec.harness != "typo" {
+            #[cfg(unix)]
+            {
+                self.run_child_external_harness(&spec, cancel, &running_child, &on_update)
             }
-            SubagentTransportKind::LocalRpcProcess => {
-                #[cfg(unix)]
-                {
-                    self.run_child_local_rpc(&spec, cancel, &running_child, &on_update)
-                }
-                #[cfg(not(unix))]
-                {
+            #[cfg(not(unix))]
+            {
+                Err("External subscription harnesses require Unix domain sockets (macOS/Linux)".into())
+            }
+        } else {
+            match self.config.transport {
+                SubagentTransportKind::InProcess => {
                     let hook: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(on_update);
                     let out = self.run_child_in_process(&spec, cancel, hook.clone());
-                    let (final_details, tool_payload) = self.finalize_child_run(&spec, cancel, &running_child, out);
+                    let (final_details, tool_payload) =
+                        self.finalize_child_run(&spec, cancel, &running_child, out);
                     hook(final_details.clone());
                     self.emit_hook(object! {
                         "type": "subagent_update",
                         "subagent": final_details,
                     });
                     return tool_payload;
+                }
+                SubagentTransportKind::LocalRpcProcess => {
+                    #[cfg(unix)]
+                    {
+                        self.run_child_local_rpc(&spec, cancel, &running_child, &on_update)
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let hook: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(on_update);
+                        let out = self.run_child_in_process(&spec, cancel, hook.clone());
+                        let (final_details, tool_payload) =
+                            self.finalize_child_run(&spec, cancel, &running_child, out);
+                        hook(final_details.clone());
+                        self.emit_hook(object! {
+                            "type": "subagent_update",
+                            "subagent": final_details,
+                        });
+                        return tool_payload;
+                    }
                 }
             }
         };
@@ -2926,6 +2993,247 @@ impl SubagentManager {
             "type": "subagent_update",
             "subagent": details,
         });
+    }
+
+    // -----------------------------------------------------------------------
+    // Transport C: Official External Subscription Harness (Claude, Codex, OpenCode, ACP)
+    // -----------------------------------------------------------------------
+
+    #[cfg(unix)]
+    fn run_child_external_harness<F>(
+        self: &Arc<Self>,
+        spec: &ChildLaunchSpec,
+        cancel: &Cancellation,
+        running_child: &Arc<RunningChild>,
+        on_update: &F,
+    ) -> Result<String, Error>
+    where
+        F: Fn(Value),
+    {
+        let agent_dir = crate::resources::agent_dir()?;
+        let trusted = self.project_trusted.load(Ordering::Relaxed);
+        let registry = crate::harness::HarnessRegistry::load(&self.cwd, &agent_dir, trusted);
+        let Some(harness_spec) = registry.get(&spec.harness).cloned() else {
+            let names: Vec<&str> = registry.all().into_iter().map(|h| h.id.as_str()).collect();
+            return Err(format!(
+                "Unknown harness `{}`. Available harnesses: {}. Configure custom harnesses in ~/.typo/agent/harnesses.json.",
+                spec.harness,
+                names.join(", ")
+            )
+            .into());
+        };
+        if !harness_spec.enabled {
+            return Err(format!(
+                "Harness `{}` is disabled. Enable it in `/provider harnesses` or ~/.typo/agent/settings.json.",
+                harness_spec.id
+            )
+            .into());
+        }
+
+        // Attach to existing Tree Bus (if child) or start coordinator's Tree Bus server.
+        let (bus_socket, bus_token, maybe_server) = if let (Ok(sock), Ok(tok)) = (
+            std::env::var(ENV_BUS_SOCKET),
+            std::env::var(ENV_BUS_TOKEN),
+        ) && !sock.is_empty()
+            && !tok.is_empty()
+        {
+            (PathBuf::from(sock), tok, None)
+        } else {
+            let server = self.ensure_tree_server(Some(format!(
+                "{}/{}",
+                spec.inherited_provider.provider, spec.inherited_provider.model
+            )))?;
+            (
+                server.socket_path().to_path_buf(),
+                server.token_hex().to_owned(),
+                Some(server),
+            )
+        };
+
+        // Pre-register peer on Tree Bus BEFORE launching the external CLI so
+        // early messages from coordinator or faster sibling harnesses buffer
+        // safely until `typo mcp bus-bridge` connects and authenticates.
+        if let Some(ref server) = maybe_server {
+            server.register_local_peer(crate::bus::PeerInfo {
+                address: AgentAddress {
+                    node_id: "local".to_owned(),
+                    session_id: self.session_id.clone(),
+                    agent_id: spec.id.clone(),
+                    handle: spec.handle.clone(),
+                    depth: spec.depth,
+                    trust_tier: TrustTier::Subagent,
+                },
+                role: spec.role.clone(),
+                status: "running".to_owned(),
+                active_tool: None,
+                model: spec
+                    .explicit_model
+                    .clone()
+                    .or_else(|| harness_spec.default_model.clone()),
+                pid: None,
+                transport: format!("harness:{}", harness_spec.id),
+                started_ms: now_ms(),
+            });
+        }
+
+        let typo_exe = self
+            .typo_exe_override
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(std::env::current_exe()?);
+        let orchestration_prompt =
+            crate::harness::build_orchestration_prompt(spec, &harness_spec.id);
+        let ctx = crate::harness::HarnessLaunchContext {
+            harness_id: harness_spec.id.clone(),
+            spec: spec.clone(),
+            explicit_model: spec.explicit_model.clone(),
+            bus_socket,
+            bus_token,
+            session_id: self.session_id.clone(),
+            typo_exe,
+            orchestration_prompt,
+        };
+
+        let tool_starts: Mutex<HashMap<String, Instant>> = Mutex::new(HashMap::new());
+        let on_pid = |pid: u32| {
+            *running_child.pid.lock().unwrap() = Some(pid);
+            self.update_record_and_emit(&spec.id, None, |r| r.pid = Some(pid), on_update);
+        };
+        let on_event = |ev: crate::harness::HarnessEvent| {
+            use crate::harness::HarnessEvent;
+            match ev {
+                HarnessEvent::ResolvedModel(model) => {
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.model = model,
+                        on_update,
+                    );
+                }
+                HarnessEvent::TextDelta(delta) => {
+                    self.update_record_and_emit(
+                        &spec.id,
+                        Some(&delta),
+                        |r| r.transcript.push_str(&delta),
+                        on_update,
+                    );
+                }
+                HarnessEvent::ThinkingDelta => {
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            if r.active_tool.is_none() {
+                                r.active_tool = Some("thinking".to_owned());
+                            }
+                        },
+                        on_update,
+                    );
+                }
+                HarnessEvent::ToolStart {
+                    call_id,
+                    name,
+                    summary,
+                } => {
+                    if !call_id.is_empty() {
+                        tool_starts
+                            .lock()
+                            .unwrap()
+                            .insert(call_id, Instant::now());
+                    }
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            r.active_tool = Some(if summary.is_empty() {
+                                name.clone()
+                            } else {
+                                format!("{name} {summary}")
+                            });
+                            r.tool_calls.push(SubagentToolTrace {
+                                name,
+                                summary,
+                                status: "running".to_owned(),
+                                duration_ms: None,
+                            });
+                        },
+                        on_update,
+                    );
+                }
+                HarnessEvent::ToolEnd {
+                    call_id,
+                    name,
+                    is_error,
+                } => {
+                    let dur = if call_id.is_empty() {
+                        None
+                    } else {
+                        tool_starts
+                            .lock()
+                            .unwrap()
+                            .remove(&call_id)
+                            .map(|t| t.elapsed().as_millis() as u64)
+                    };
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            r.active_tool = None;
+                            if let Some(trace) = r.tool_calls.iter_mut().rev().find(|tc| {
+                                tc.status == "running" && (name.is_empty() || tc.name == name)
+                            }) {
+                                trace.status = if is_error { "error" } else { "ok" }.to_owned();
+                                trace.duration_ms = dur;
+                            }
+                        },
+                        on_update,
+                    );
+                }
+                HarnessEvent::Usage {
+                    input,
+                    output,
+                    total,
+                    cost,
+                } => {
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            r.usage.input_tokens += input;
+                            r.usage.output_tokens += output;
+                            r.usage.total_tokens += total;
+                            r.usage.cost += cost;
+                        },
+                        on_update,
+                    );
+                }
+                HarnessEvent::Diagnostic(msg) => {
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            if !r.transcript.is_empty() && !r.transcript.ends_with('\n') {
+                                r.transcript.push('\n');
+                            }
+                            r.transcript.push_str(&format!("[diagnostic: {msg}]\n"));
+                        },
+                        on_update,
+                    );
+                }
+            }
+        };
+
+        let result = crate::harness::run_harness(&harness_spec, &ctx, cancel, &on_pid, &on_event);
+        if let Some(ref server) = maybe_server {
+            let final_st = match (&result, cancel.aborted()) {
+                (_, true) => "aborted",
+                (Ok(_), false) => "completed",
+                (Err(_), false) => "failed",
+            };
+            server.update_peer_status(&spec.id, final_st, None);
+        }
+        result
     }
 
     // -----------------------------------------------------------------------
@@ -3551,26 +3859,29 @@ impl Drop for SubagentManager {
     }
 }
 
-struct ChildLaunchSpec {
-    id: String,
-    handle: String,
-    role: String,
-    task: String,
-    depth: u32,
-    max_depth: u32,
-    read_only: bool,
-    allowed_tools: Vec<String>,
-    provider: String,
-    model: String,
-    thinking: Option<String>,
-    service_tier: Option<String>,
-    cwd: PathBuf,
-    timeout_secs: u64,
-    max_turns: Option<usize>,
-    remaining_tree_budget: usize,
-    inherited_provider: InheritedProvider,
-    background: bool,
-    result_file: Option<PathBuf>,
+#[derive(Clone)]
+pub(crate) struct ChildLaunchSpec {
+    pub id: String,
+    pub handle: String,
+    pub role: String,
+    pub task: String,
+    pub depth: u32,
+    pub max_depth: u32,
+    pub read_only: bool,
+    pub allowed_tools: Vec<String>,
+    pub harness: String,
+    pub explicit_model: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub thinking: Option<String>,
+    pub service_tier: Option<String>,
+    pub cwd: PathBuf,
+    pub timeout_secs: u64,
+    pub max_turns: Option<usize>,
+    pub remaining_tree_budget: usize,
+    pub inherited_provider: InheritedProvider,
+    pub background: bool,
+    pub result_file: Option<PathBuf>,
 }
 
 fn summarize_tool_args(name: &str, args: &Value) -> String {

@@ -1263,6 +1263,7 @@ impl Resources {
         let has_resources = [
             "settings.json",
             "mcp.json",
+            "harnesses.json",
             "extensions",
             "skills",
             "agents",

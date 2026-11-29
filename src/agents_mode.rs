@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub struct AgentMode {
     pub name: String,
     pub description: String,
+    pub harness: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub thinking: Option<String>,
@@ -97,6 +98,9 @@ impl AgentModes {
         );
         for m in &self.modes {
             let mut attrs = Vec::new();
+            if let Some(harness) = &m.harness {
+                attrs.push(format!("harness={harness}"));
+            }
             if let Some(model) = &m.model {
                 if let Some(prov) = &m.provider {
                     attrs.push(format!("model={prov}/{model}"));
@@ -162,6 +166,7 @@ pub fn parse_agent_markdown(
 
     let mut name = default_name.to_owned();
     let mut description = String::new();
+    let mut harness: Option<String> = None;
     let mut provider: Option<String> = None;
     let mut model: Option<String> = None;
     let mut thinking: Option<String> = None;
@@ -195,9 +200,39 @@ pub fn parse_agent_markdown(
             match key.as_str() {
                 "name" if !val.is_empty() => name = val,
                 "description" => description = val,
-                "provider" if !val.is_empty() => provider = Some(val),
+                "harness" if !val.is_empty() => {
+                    let canon = crate::harness::canonical_harness_id(&val);
+                    if canon != "typo" {
+                        harness = Some(canon);
+                    }
+                }
+                "provider" if !val.is_empty() => {
+                    if let Some(rest) = val.strip_prefix("harness:") {
+                        let canon = crate::harness::canonical_harness_id(rest);
+                        if canon != "typo" {
+                            harness = Some(canon);
+                        }
+                    } else {
+                        provider = Some(val);
+                    }
+                }
                 "model" if !val.is_empty() => {
-                    if let Some((p, m)) = val.split_once('/')
+                    if let Some(rest) = val.strip_prefix("harness:") {
+                        if let Some((h, inner)) = rest.split_once('/') {
+                            let canon = crate::harness::canonical_harness_id(h);
+                            if canon != "typo" {
+                                harness = Some(canon);
+                            }
+                            if !inner.trim().is_empty() {
+                                model = Some(inner.trim().to_owned());
+                            }
+                        } else {
+                            let canon = crate::harness::canonical_harness_id(rest);
+                            if canon != "typo" {
+                                harness = Some(canon);
+                            }
+                        }
+                    } else if let Some((p, m)) = val.split_once('/')
                         && provider.is_none()
                     {
                         provider = Some(p.trim().to_owned());
@@ -263,6 +298,7 @@ pub fn parse_agent_markdown(
     Ok(AgentMode {
         name,
         description,
+        harness,
         provider,
         model,
         thinking,

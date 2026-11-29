@@ -1,4 +1,5 @@
 mod arguments;
+pub(crate) mod bus_bridge;
 mod client;
 pub(crate) use client::BatchEvent;
 mod http;
@@ -75,6 +76,7 @@ const HELP: &str = r#"Usage:
   typo mcp list [--json]
   typo mcp login <server> [--timeout <seconds>]
   typo mcp logout <server>
+  typo mcp bus-bridge
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
 Reads ~/.typo/agent/mcp.json and, in trusted projects, .pi/mcp.json.
@@ -85,6 +87,7 @@ Commands:
   list                    Show state, tools, and errors (exits 1 on failure)
   login <server>          Sign in through the browser
   logout <server>         Delete the stored OAuth credentials
+  bus-bridge              Run authenticated stdio MCP server bridging external harnesses to Typo's Tree Bus
 
 Options for add and remove:
   -l, --local             Use .pi/mcp.json in the current project instead of the global file
@@ -190,6 +193,7 @@ pub fn run(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
         "logout" => list::logout(rest)?,
         "add" => edit_command(rest, true)?,
         "remove" => edit_command(rest, false)?,
+        "bus-bridge" => bus_bridge::run()?,
         cmd => return Err(format!("Unknown mcp command \"{cmd}\".\n{HINT}").into()),
     }
     Ok(ExitCode::SUCCESS)

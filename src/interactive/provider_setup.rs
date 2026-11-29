@@ -548,6 +548,244 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
     Ok(true)
 }
 
+/// Manage official external harnesses (Claude Code, OpenAI Codex, OpenCode,
+/// Gemini CLI via API key, and custom ACP/CLI harnesses).
+pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
+    let dir = resources::agent_dir()?;
+    loop {
+        let registry = crate::harness::HarnessRegistry::load(
+            &agent.settings.shell.cwd,
+            &dir,
+            agent.prompt_resources.trusted,
+        );
+        let probes = registry.probe_all();
+        let mut options: Vec<String> = probes
+            .iter()
+            .map(|p| {
+                let badge = match p.auth {
+                    crate::harness::HarnessAuthState::Ready => "✓ ready",
+                    crate::harness::HarnessAuthState::LoginRequired => "⚠ login required",
+                    crate::harness::HarnessAuthState::NotInstalled => "○ not installed",
+                    crate::harness::HarnessAuthState::Unknown => "? unknown",
+                };
+                let ver = p
+                    .version
+                    .as_deref()
+                    .map(|v| format!(" · {v}"))
+                    .unwrap_or_default();
+                let state = if p.enabled { "" } else { " · disabled" };
+                format!("{} ({}) · {badge}{ver}{state}", p.display_name, p.id)
+            })
+            .collect();
+        options.push("+ Add custom ACP / CLI harness (saves to harnesses.json)".to_owned());
+
+        let Some(choice) = select_provider("Official Subscription Harnesses", &options, "")? else {
+            return Ok(true);
+        };
+        if choice == probes.len() {
+            add_custom_harness(&dir, agent.settings.fullscreen)?;
+            continue;
+        }
+        let Some(probe) = probes.get(choice) else {
+            continue;
+        };
+        let Some(spec) = registry.get(&probe.id).cloned() else {
+            continue;
+        };
+        let toggle_label = if spec.enabled {
+            "Disable harness"
+        } else {
+            "Enable harness"
+        };
+        let login_label = format!("Sign in via official CLI (`{}`)", spec.login_hint());
+        let model_label = format!(
+            "Set default model (current: {})",
+            spec.default_model.as_deref().unwrap_or("harness default")
+        );
+        let perm_label = format!(
+            "Toggle coding permission mode (current: {})",
+            spec.permission_mode
+        );
+        let actions = [
+            login_label.as_str(),
+            toggle_label,
+            model_label.as_str(),
+            perm_label.as_str(),
+            "Back",
+        ];
+        let title = format!(
+            "{} ({}) — {} · {}",
+            probe.display_name,
+            probe.id,
+            probe.auth.as_str(),
+            probe.auth_detail
+        );
+        let Some(action) = crate::session_picker::select_dialog(&title, &actions)? else {
+            continue;
+        };
+        if action == actions[0] {
+            if !probe.installed {
+                super::emit_notice(
+                    agent.settings.fullscreen,
+                    crate::canvas::warning(&format!(
+                        "`{}` is not installed on PATH. {}",
+                        spec.command, probe.auth_detail
+                    )),
+                );
+                continue;
+            }
+            let (bin, login_args) = if let Some((first, rest)) = spec.login_command.split_first() {
+                (first.clone(), rest.to_vec())
+            } else {
+                (spec.command.clone(), vec!["login".to_owned()])
+            };
+            let status = std::process::Command::new(&bin)
+                .args(&login_args)
+                .stdin(std::process::Stdio::inherit())
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit())
+                .status();
+            match status {
+                Ok(s) if s.success() => super::emit_notice(
+                    agent.settings.fullscreen,
+                    crate::canvas::success(&format!(
+                        "✓ Official CLI login finished for {} (`{}`).",
+                        spec.display_name, spec.id
+                    )),
+                ),
+                Ok(s) => super::emit_notice(
+                    agent.settings.fullscreen,
+                    crate::canvas::warning(&format!(
+                        "`{}` exited with {:?}.",
+                        spec.login_hint(),
+                        s.code()
+                    )),
+                ),
+                Err(e) => super::emit_notice(
+                    agent.settings.fullscreen,
+                    crate::canvas::error(&format!("Could not run `{}`: {e}", spec.login_hint())),
+                ),
+            }
+        } else if action == actions[1] {
+            let next_enabled = !spec.enabled;
+            let id = spec.id.clone();
+            resources::update_global_settings(|settings| {
+                if !settings["harnesses"].is_object() {
+                    settings["harnesses"] = Value::new_object();
+                }
+                if !settings["harnesses"][id.as_str()].is_object() {
+                    settings["harnesses"][id.as_str()] = Value::new_object();
+                }
+                settings["harnesses"][id.as_str()]["enabled"] = next_enabled.into();
+                Ok(())
+            })?;
+        } else if action == actions[2] {
+            if let Some(m) = prompt_field(
+                &format!("Default model for {} ({})", spec.display_name, spec.id),
+                "Leave blank to use the harness's own default model",
+                spec.default_model.as_deref().unwrap_or(""),
+                false,
+                true,
+            )? {
+                let id = spec.id.clone();
+                resources::update_global_settings(|settings| {
+                    if !settings["harnesses"].is_object() {
+                        settings["harnesses"] = Value::new_object();
+                    }
+                    if !settings["harnesses"][id.as_str()].is_object() {
+                        settings["harnesses"][id.as_str()] = Value::new_object();
+                    }
+                    settings["harnesses"][id.as_str()]["defaultModel"] = m.as_str().into();
+                    Ok(())
+                })?;
+            }
+        } else if action == actions[3] {
+            let next_mode = if spec.permission_mode == "plan" {
+                "acceptEdits"
+            } else {
+                "plan"
+            };
+            let id = spec.id.clone();
+            resources::update_global_settings(|settings| {
+                if !settings["harnesses"].is_object() {
+                    settings["harnesses"] = Value::new_object();
+                }
+                if !settings["harnesses"][id.as_str()].is_object() {
+                    settings["harnesses"][id.as_str()] = Value::new_object();
+                }
+                settings["harnesses"][id.as_str()]["permissionMode"] = next_mode.into();
+                Ok(())
+            })?;
+        }
+    }
+}
+
+fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Error> {
+    let Some(id) = prompt_field_validated(
+        "Add Custom Harness — ID",
+        "Short lowercase slug used in subagent(harness: \"<id>\")",
+        "my-acp-agent",
+        false,
+        false,
+        |s| crate::hot_reload::validate_slug(s).map(|_| ()),
+    )?
+    else {
+        return Ok(());
+    };
+    let Some(command) = prompt_field(
+        &format!("Add Custom Harness ({id}) — Command"),
+        "Executable name on PATH or absolute path",
+        "my-agent",
+        false,
+        false,
+    )?
+    else {
+        return Ok(());
+    };
+    let Some(args_raw) = prompt_field(
+        &format!("Add Custom Harness ({id}) — Arguments (optional)"),
+        "Space-separated arguments (e.g. `acp --stdio`)",
+        "acp --stdio",
+        false,
+        true,
+    )?
+    else {
+        return Ok(());
+    };
+    let proto_choices = ["acp", "claude-stream-json", "codex-exec-json", "opencode-jsonl"];
+    let Some(protocol) = crate::session_picker::select_dialog(
+        &format!("Add Custom Harness ({id}) — Protocol"),
+        &proto_choices,
+    )?
+    else {
+        return Ok(());
+    };
+    let mut args_arr = Value::new_array();
+    for part in args_raw.split_whitespace() {
+        let _ = args_arr.push(part);
+    }
+    resources::update_json(dir, "harnesses.json", |doc| {
+        if !doc["harnesses"].is_object() {
+            doc["harnesses"] = Value::new_object();
+        }
+        doc["harnesses"][id.as_str()] = object! {
+            displayName: id.as_str(),
+            protocol: protocol.as_str(),
+            command: command.as_str(),
+            args: args_arr.clone(),
+            enabled: true,
+        };
+        Ok(())
+    })?;
+    super::emit_notice(
+        fullscreen,
+        crate::canvas::success(&format!(
+            "✓ Saved custom harness `{id}` ({protocol}) to ~/.typo/agent/harnesses.json."
+        )),
+    );
+    Ok(())
+}
+
 /// Interactive `/provider` and `/setup` hub.
 pub(super) fn run(
     agent: &mut Agent,
@@ -560,6 +798,9 @@ pub(super) fn run(
         "key" | "api" | "apikey" | "api-key" => return add_api_key(agent, args, sink),
         "custom" | "add" | "new" => return add_custom_provider(agent, sink),
         "model" | "add-model" => return add_model(agent, sink),
+        "harnesses" | "harness" | "subscriptions" | "subscription" => {
+            return manage_harnesses(agent);
+        }
         "oauth" | "login" | "account" => {
             super::auth::login(agent, args, "", sink)?;
             agent.update_footer_providers()?;
@@ -578,6 +819,7 @@ pub(super) fn run(
         "Sign in with account / OAuth (ChatGPT, Claude, OpenRouter, Copilot, ...)".to_owned(),
         "Add custom provider (Ollama, LM Studio, vLLM, OpenAI/Anthropic compatible)".to_owned(),
         "Add a model to an existing provider".to_owned(),
+        "External CLI harnesses (Claude Code, Codex, OpenCode, Gemini ACP, custom)".to_owned(),
     ];
     let Some(choice) = select_provider("Provider & Model Setup", &options, "")? else {
         return Ok(false);
@@ -591,6 +833,7 @@ pub(super) fn run(
         }
         2 => add_custom_provider(agent, sink),
         3 => add_model(agent, sink),
+        4 => manage_harnesses(agent),
         _ => Ok(false),
     }
 }

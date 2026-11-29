@@ -224,6 +224,11 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         .or_else(|| (args["read_only"] == true).then_some("read_only"))
         .unwrap_or("coding");
     let bg = args["background"] == true;
+    let harness = args["harness"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("typo"))
+        .map(|s| super::strip_ansi_and_controls(s, false));
     let task = super::strip_ansi_and_controls(
         args["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
         false,
@@ -233,11 +238,15 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     } else {
         handle
     };
-    let tag = if bg {
-        format!("{mode} · bg")
-    } else {
-        mode.to_owned()
-    };
+    let mut parts = Vec::new();
+    if let Some(h) = harness {
+        parts.push(h);
+    }
+    parts.push(mode.to_owned());
+    if bg {
+        parts.push("bg".to_owned());
+    }
+    let tag = parts.join(" · ");
     let prefix = format!(" ● Subagent · {label} [{tag}]");
     let prefix_w = crate::width::visible_width(&prefix);
     let max_w = width.saturating_sub(2).max(36);
@@ -306,10 +315,21 @@ pub(crate) fn render_subagent_card(
         "aborted" => ("⊘", crate::canvas::warning("⊘")),
         _ => ("✗", crate::canvas::error("✗")),
     };
+    let harness = details["harness"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("typo"))
+        .map(|s| super::strip_ansi_and_controls(s, false));
     let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
-        format!("{handle} · {role}")
+        match harness {
+            Some(h) => format!("{handle} · {role} [{h}]"),
+            None => format!("{handle} · {role}"),
+        }
     } else {
-        handle.clone()
+        match harness {
+            Some(h) => format!("{handle} [{h}]"),
+            None => handle.clone(),
+        }
     };
     let meta = if matches!(status, "running" | "queued") {
         format!("d{depth} · bg")

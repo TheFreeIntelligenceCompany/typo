@@ -55,6 +55,7 @@ mod file_mutation;
 mod footer;
 mod fuzzy;
 mod google;
+pub mod harness;
 pub mod hot_reload;
 mod ignore;
 mod image;
@@ -592,6 +593,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "auth") {
         args.next();
         auth_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "harnesses") {
+        args.next();
+        harness::run_cli(args.collect())
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -1077,6 +1081,7 @@ pub fn describe_cli() -> JsonValue {
             "typo --export session.jsonl [output.html]",
             "typo auth --help",
             "typo mcp --help",
+            "typo harnesses [list|check] [--json]",
             "typo install|remove|uninstall|list|update --help",
             "typo config [-l] [--approve|--no-approve]"
         ],
@@ -1108,7 +1113,8 @@ pub fn describe_cli() -> JsonValue {
         },
         "subcommands": [
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
-            { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout [--json]", "help": "typo mcp --help" },
+            { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|bus-bridge [--json]", "help": "typo mcp --help" },
+            { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },
             { "name": "remove", "aliases": ["uninstall"], "usage": "typo remove <source> [-l]", "help": "typo remove --help" },
             { "name": "list", "usage": "typo list", "help": "typo list --help" },
@@ -1122,6 +1128,16 @@ pub fn describe_cli() -> JsonValue {
         },
         "subagentTools": subagent_tools,
         "harnessTools": harness_tools,
+        "harnesses": {
+            "builtins": [
+                { "id": "claude", "displayName": "Claude Code", "protocol": "claude-stream-json", "command": "claude" },
+                { "id": "codex", "displayName": "OpenAI Codex", "protocol": "codex-exec-json", "command": "codex" },
+                { "id": "opencode", "displayName": "OpenCode (ACP)", "protocol": "acp", "command": "opencode" },
+                { "id": "gemini", "displayName": "Gemini CLI (ACP · API key)", "protocol": "acp", "command": "gemini" }
+            ],
+            "busBridge": "typo mcp bus-bridge",
+            "configPaths": ["~/.typo/agent/harnesses.json", ".pi/harnesses.json (trusted projects only)"]
+        },
         "rpc": {
             "framing": "One JSON object per line (JSONL) on stdin and stdout.",
             "correlation": "Any stdin command may include optional string field `id`, echoed back on its matching `{\"type\":\"response\",\"id\":...}` frame.",

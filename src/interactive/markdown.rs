@@ -257,6 +257,7 @@ impl Markdown {
         }
     }
     pub(crate) fn render(&self, src: &str, width: usize, kind: &str, streaming: bool) -> String {
+        let full_width = width;
         let width = width.saturating_sub(2 * self.output_pad).max(1);
         let transformed = self
             .transformer
@@ -279,7 +280,60 @@ impl Markdown {
             }
             _ => self,
         };
+        if kind == "user" {
+            let inner_w = width.saturating_sub(2).max(1);
+            let rendered = theme.render_untransformed(src, inner_w);
+            return self.format_user_block(&rendered, full_width);
+        }
         self.add_margin(&theme.render_untransformed(src, width))
+    }
+
+    /// Render user turns with a distinct `❯ ` prompt chevron and full-width
+    /// theme `userMessageBg` tint so user prompts stand out clearly from
+    /// assistant output both in the terminal and when copy-pasted.
+    fn format_user_block(&self, rendered: &str, full_width: usize) -> String {
+        if rendered.is_empty() {
+            return String::new();
+        }
+        let margin = " ".repeat(self.output_pad);
+        let bg = self.token_bg("userMessageBg");
+        let accent = self.token_fg("accent");
+        let user_fg = self.token_fg("userMessageText");
+        let use_band = self.styled && !bg.is_empty() && bg != "\x1b[49m";
+        // Leave 1 column on the right for the optional fullscreen scrollbar so
+        // full-width background padding never wraps onto an extra blank row.
+        let target_w = full_width.saturating_sub(1).max(1);
+
+        rendered
+            .split('\n')
+            .enumerate()
+            .map(|(idx, line)| {
+                let prefix = if idx == 0 {
+                    if self.styled && !accent.is_empty() {
+                        format!("{margin}{accent}\x1b[1m❯\x1b[22m\x1b[39m {user_fg}")
+                    } else {
+                        format!("{margin}❯ ")
+                    }
+                } else if self.styled && !user_fg.is_empty() {
+                    format!("{margin}  {user_fg}")
+                } else {
+                    format!("{margin}  ")
+                };
+                if use_band {
+                    let preserved = line
+                        .replace("\x1b[0m", &format!("\x1b[0m{bg}{user_fg}"))
+                        .replace("\x1b[m", &format!("\x1b[0m{bg}{user_fg}"))
+                        .replace("\x1b[49m", &bg);
+                    let body = format!("{prefix}{preserved}");
+                    let vis = crate::width::visible_width(&body);
+                    let pad = " ".repeat(target_w.saturating_sub(vis));
+                    format!("{bg}{body}{pad}\x1b[39m\x1b[49m")
+                } else {
+                    format!("{prefix}{line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
     pub(crate) fn add_margin(&self, text: &str) -> String {
         if self.output_pad == 0 || text.is_empty() {

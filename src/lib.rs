@@ -409,6 +409,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if args.describe {
+        println!("{}", describe_cli().dump());
+        return Ok(());
+    }
     if let Some(input) = &args.export {
         let path = export::file(input, args.messages.first().map(String::as_str), &args)
             .map_err(|error| format!("Error: {error}"))?;
@@ -613,6 +617,7 @@ pub enum DiagnosticIndex {
 pub struct Args {
     pub help: bool,
     pub version: bool,
+    pub describe: bool,
     pub continue_session: bool,
     pub resume: bool,
     pub no_session: bool,
@@ -760,6 +765,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
         match arg.as_str() {
             "--help" | "-h" => out.help = true,
             "--version" | "-v" => out.version = true,
+            "--describe" => out.describe = true,
             "--continue" | "-c" => out.continue_session = true,
             "--resume" | "-r" => out.resume = true,
             "--no-session" => out.no_session = true,
@@ -940,4 +946,204 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
         }
     }
     out
+}
+
+/// Machine-readable self-description of the `typo` CLI, modes, flags, native
+/// subagent/bus tool schemas, RPC protocol, environment variables, and exit codes
+/// (`typo --describe`) so AI agents and tooling can invoke `typo` accurately
+/// without scraping prose help text.
+pub fn describe_cli() -> JsonValue {
+    let mut subagent_tools = JsonValue::new_array();
+    for def in subagent::tool_definitions(true, true) {
+        let _ = subagent_tools.push(def);
+    }
+
+    let opt = |short: Option<&str>,
+               long: &str,
+               value: Option<&str>,
+               repeatable: bool,
+               description: &str| {
+        let mut item = object! {
+            "long": long,
+            "repeatable": repeatable,
+            "description": description,
+        };
+        if let Some(s) = short {
+            item["short"] = s.into();
+        }
+        if let Some(v) = value {
+            item["value"] = v.into();
+        }
+        item
+    };
+
+    let options = json::array![
+        opt(Some("-h"), "--help", None, false, "Show human-readable CLI help"),
+        opt(Some("-v"), "--version", None, false, "Print typo version"),
+        opt(None, "--describe", None, false, "Print machine-readable JSON CLI/tool/RPC schema and exit"),
+        opt(Some("-p"), "--print", Some("[message]"), false, "Run non-interactively, print final assistant reply, and exit"),
+        opt(None, "--mode", Some("text|json|rpc"), false, "Output mode: text, json (JSONL event stream), or rpc (duplex JSONL)"),
+        opt(None, "--tui-mode", Some("fullscreen|regular"), false, "Interactive terminal mode (default: fullscreen)"),
+        opt(None, "--verbose", None, false, "Show expanded startup details"),
+        opt(None, "--offline", None, false, "Skip startup network checks"),
+        opt(None, "--provider", Some("NAME"), false, "Select model provider"),
+        opt(None, "--model", Some("ID"), false, "Select model by ID or provider/model"),
+        opt(None, "--models", Some("PATTERNS"), false, "Comma-separated model patterns for selection and cycling"),
+        opt(None, "--list-models", Some("[QUERY]"), false, "List available models, optionally filtered by query"),
+        opt(None, "--thinking", Some("off|minimal|low|medium|high|xhigh|max"), false, "Set reasoning/thinking level"),
+        opt(None, "--fast", None, false, "Shorthand for --service-tier fast"),
+        opt(None, "--service-tier", Some("off|fast|ultrafast|priority|flex"), false, "Set provider speed/service tier"),
+        opt(None, "--api-key", Some("KEY"), false, "Override provider API key for this run (prefer env vars)"),
+        opt(Some("-c"), "--continue", None, false, "Continue latest session for current directory"),
+        opt(Some("-r"), "--resume", None, false, "Open interactive session picker"),
+        opt(None, "--session", Some("PATH|ID"), false, "Open session by path or ID prefix"),
+        opt(None, "--session-id", Some("ID"), false, "Create or reopen session with this ID"),
+        opt(None, "--session-dir", Some("DIR"), false, "Override session storage directory"),
+        opt(None, "--fork", Some("PATH|ID"), false, "Fork a new session from an existing transcript"),
+        opt(Some("-n"), "--name", Some("NAME"), false, "Set session name"),
+        opt(None, "--no-session", None, false, "Keep conversation in memory without writing a session file"),
+        opt(None, "--export", Some("FILE"), false, "Export a saved session JSONL to self-contained HTML"),
+        opt(None, "--use-theme", Some("NAME"), false, "Select initial terminal or HTML export theme"),
+        opt(None, "--subagents", None, false, "Enable native streaming subagent & bus tools (required in -p/json/rpc unless --max-subagent-depth is set)"),
+        opt(None, "--no-subagents", None, false, "Disable native subagent & bus tools"),
+        opt(None, "--max-subagent-depth", Some("N"), false, "Maximum subagent recursion depth (default: 3; also enables subagents)"),
+        opt(None, "--peer-bus", None, false, "Enable authenticated HMAC-SHA256 same-folder peer session bus"),
+        opt(Some("-t"), "--tools", Some("NAMES"), false, "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"),
+        opt(Some("-xt"), "--exclude-tools", Some("NAMES"), false, "Exclude comma-separated tools"),
+        opt(Some("-nt"), "--no-tools", None, false, "Disable default tool set"),
+        opt(Some("-nbt"), "--no-builtin-tools", None, false, "Disable every built-in tool"),
+        opt(None, "--system-prompt", Some("VALUE"), false, "Replace system prompt with text or file path"),
+        opt(None, "--append-system-prompt", Some("VALUE"), true, "Append text or file path to system prompt"),
+        opt(Some("-nc"), "--no-context-files", None, false, "Skip project instruction files (AGENTS.md / CLAUDE.md)"),
+        opt(Some("-e"), "--extension", Some("PATH"), true, "Load a local JS/TS extension"),
+        opt(Some("-ne"), "--no-extensions", None, false, "Disable automatic extension discovery"),
+        opt(None, "--skill", Some("PATH"), true, "Load a skill file or directory"),
+        opt(Some("-ns"), "--no-skills", None, false, "Disable automatic skill discovery"),
+        opt(None, "--prompt-template", Some("PATH"), true, "Load prompt templates from a path"),
+        opt(Some("-np"), "--no-prompt-templates", None, false, "Disable automatic prompt template discovery"),
+        opt(None, "--theme", Some("PATH"), true, "Load a theme file or directory"),
+        opt(None, "--no-themes", None, false, "Disable automatic theme discovery"),
+        opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
+        opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust")
+    ];
+
+    object! {
+        "schemaVersion": 1,
+        "name": "typo",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Fast, standalone Rust coding-agent harness with native streaming subagents, authenticated inter-agent & same-folder peer messaging, and Pi 1.0 parity.",
+        "usage": [
+            "typo [options] [@file ...] [message ...]",
+            "typo --describe",
+            "typo --export session.jsonl [output.html]",
+            "typo auth --help",
+            "typo mcp --help",
+            "typo install|remove|uninstall|list|update --help",
+            "typo config [-l] [--approve|--no-approve]"
+        ],
+        "modes": {
+            "interactive": {
+                "description": "Fullscreen or regular terminal UI when stdin/stdout are TTYs without -p/--mode.",
+                "subagentsEnabledByDefault": true,
+                "example": "typo --peer-bus"
+            },
+            "print": {
+                "flags": ["-p", "--print"],
+                "description": "Non-interactive run that prints the final assistant text and exits.",
+                "subagentsEnabledByDefault": false,
+                "example": "typo -p --no-session 'Summarize this repo'"
+            },
+            "json": {
+                "flags": ["--mode", "json"],
+                "description": "Non-interactive run streaming newline-delimited JSON events to stdout.",
+                "subagentsEnabledByDefault": false,
+                "example": "typo --mode json --no-session --subagents 'Run two subagents in parallel'"
+            },
+            "rpc": {
+                "flags": ["--mode", "rpc"],
+                "description": "Bidirectional JSONL protocol over stdin (commands) and stdout (responses + streaming events).",
+                "subagentsEnabledByDefault": false,
+                "note": "@file positional arguments are rejected in rpc mode.",
+                "example": "typo --mode rpc --no-session --subagents --peer-bus"
+            }
+        },
+        "subcommands": [
+            { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
+            { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout [--json]", "help": "typo mcp --help" },
+            { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },
+            { "name": "remove", "aliases": ["uninstall"], "usage": "typo remove <source> [-l]", "help": "typo remove --help" },
+            { "name": "list", "usage": "typo list", "help": "typo list --help" },
+            { "name": "update", "usage": "typo update [source]", "help": "typo update --help" },
+            { "name": "config", "usage": "typo config [-l] [--approve|--no-approve]", "help": "typo config --help" }
+        ],
+        "options": options,
+        "builtinTools": {
+            "default": ["read", "bash", "edit", "write"],
+            "all": ["read", "bash", "edit", "write", "grep", "find", "ls"]
+        },
+        "subagentTools": subagent_tools,
+        "rpc": {
+            "framing": "One JSON object per line (JSONL) on stdin and stdout.",
+            "correlation": "Any stdin command may include optional string field `id`, echoed back on its matching `{\"type\":\"response\",\"id\":...}` frame.",
+            "stdinCommands": [
+                { "type": "prompt", "fields": { "message": "string (required)", "images": "array (optional)", "id": "string (optional)" } },
+                { "type": "steer", "fields": { "message": "string (required)", "id": "string (optional)" } },
+                { "type": "follow_up", "fields": { "message": "string (required)", "id": "string (optional)" } },
+                { "type": "abort", "fields": { "id": "string (optional)" }, "description": "Abort active turn and all running subagents." },
+                { "type": "abort_subagent", "fields": { "handle": "string (preferred)", "subagentId": "string (preferred)", "target": "string (alias)", "id": "string (optional RPC correlation id)" }, "description": "Abort a specific subagent (direct child or grandchild)." },
+                { "type": "list_subagents", "fields": { "id": "string (optional)" } },
+                { "type": "list_peers", "fields": { "id": "string (optional)" } },
+                { "type": "send_bus_message", "fields": { "to": "string (required)", "message": "string (required)", "topic": "string (optional)", "id": "string (optional)" } },
+                { "type": "poll_bus_inbox", "fields": { "id": "string (optional)" } },
+                { "type": "get_state", "fields": { "id": "string (optional)" } },
+                { "type": "get_messages", "fields": { "id": "string (optional)" } },
+                { "type": "get_last_assistant_text", "fields": { "id": "string (optional)" } },
+                { "type": "get_session_stats", "fields": { "id": "string (optional)" } },
+                { "type": "get_available_models", "fields": { "id": "string (optional)" } },
+                { "type": "set_model", "fields": { "provider": "string (required)", "modelId": "string (required)", "id": "string (optional)" } },
+                { "type": "set_thinking_level", "fields": { "level": "off|minimal|low|medium|high|xhigh|max", "id": "string (optional)" } },
+                { "type": "compact", "fields": { "customInstructions": "string (optional)", "id": "string (optional)" } },
+                { "type": "new_session", "fields": { "id": "string (optional)" } },
+                { "type": "switch_session", "fields": { "sessionPath": "string (required)", "id": "string (optional)" } },
+                { "type": "fork", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
+                { "type": "clone", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
+                { "type": "export_html", "fields": { "outputPath": "string (optional)", "id": "string (optional)" } },
+                { "type": "bash", "fields": { "command": "string (required)", "id": "string (optional)" } },
+                { "type": "abort_bash", "fields": { "id": "string (optional)" } }
+            ],
+            "stdoutEvents": [
+                "response",
+                "agent_start",
+                "turn_start",
+                "message_start",
+                "message_update",
+                "message_end",
+                "tool_execution_start",
+                "tool_execution_update",
+                "tool_execution_end",
+                "subagent_update",
+                "agent_message",
+                "turn_end",
+                "agent_end",
+                "agent_settled",
+                "compaction_start",
+                "compaction_end"
+            ]
+        },
+        "environment": {
+            "OPENROUTER_API_KEY": "OpenRouter API key",
+            "OPENAI_API_KEY": "OpenAI API key",
+            "ANTHROPIC_API_KEY": "Anthropic API key",
+            "GEMINI_API_KEY": "Google Gemini API key",
+            "TYPO_AGENT_DIR": "Config & auth directory (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR)",
+            "TYPO_SESSION_DIR": "Session storage directory (fallback: PI_CODING_AGENT_SESSION_DIR)",
+            "PI_OFFLINE": "Set to 1 to skip startup network checks"
+        },
+        "exitCodes": {
+            "0": "Success",
+            "1": "Error or aborted request",
+            "129": "Terminated by SIGHUP",
+            "143": "Terminated by SIGTERM"
+        }
+    }
 }

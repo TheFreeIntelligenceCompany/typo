@@ -2247,6 +2247,14 @@ impl Editor {
                     }
                 }
                 Key::Mouse(mouse) => {
+                    if self.viewport.is_none() && self.term.is_fullscreen() {
+                        on_event(
+                            self,
+                            EditorEvent::LoadTranscript,
+                            pastes.expand(&before),
+                            pastes.expand(&after),
+                        )?;
+                    }
                     self.handle_mouse(mouse)?;
                     action = previous;
                 }

@@ -2,31 +2,38 @@ typo — Fast, standalone Rust coding-agent harness by dennisonbertram
 (originally based on Pi 1.0 as a port to Rust)
 
 Usage: typo [options] [@file ...] [message ...]
+       typo --describe
        typo --export session.jsonl [output.html]
        typo auth --help
        typo mcp --help
-       typo install|remove|list|update --help
+       typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
 
 Start an interactive conversation by running typo in a terminal. Each message
-argument starts a turn. Piped text and @file attachments go into the first turn.
+argument starts a turn. Piped stdin and @file attachments go into the first turn.
+For programmatic/agent discovery, run `typo --describe` to print a complete
+machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 
-Output
-  -p, --print [message]       Print the final assistant reply and exit
-      --mode text|json|rpc    Text, newline-delimited events, or duplex JSONL RPC
-      --tui-mode MODE         Terminal interface mode: regular or fullscreen (default)
+Output & automation
+  -p, --print [message]       Run non-interactively, print the final reply, and exit
+      --mode text|json|rpc    text (final reply), json (JSONL event stream), or
+                              rpc (bidirectional JSONL over stdin/stdout)
+      --tui-mode MODE         Interactive UI: fullscreen (default) or regular
       --verbose               Show expanded startup details in the terminal
       --offline               Skip startup network checks and use installed packages
+      --describe              Print machine-readable JSON CLI/tool/RPC schema and exit
   -h, --help                  Show this help
   -v, --version               Show the typo version
 
-Models
-      --provider NAME         Choose the model provider
+Models & speed
+      --provider NAME         Choose the model provider (e.g. openrouter, openai-codex, anthropic)
       --model ID              Choose a model by ID or provider/model
       --models PATTERNS       Comma-separated model patterns for selection and cycling
       --list-models [QUERY]   List available models, optionally matching a query
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
-      --api-key KEY           Override the provider credential for this run
+      --fast                  Shorthand for --service-tier fast
+      --service-tier TIER     Speed tier: off (standard), fast, ultrafast, priority, flex
+      --api-key KEY           Override the provider credential for this run (prefer env vars)
 
 Sessions
   -c, --continue              Continue the latest session for this project
@@ -36,21 +43,31 @@ Sessions
       --session-dir DIR       Choose the session storage directory
       --fork PATH|ID          Start a separate session from an existing transcript
   -n, --name NAME             Set the session name
-      --no-session            Keep the conversation in memory
+      --no-session            Keep the conversation in memory (no JSONL file written)
       --export FILE           Export a saved session to self-contained HTML
-      --use-theme NAME        Select the initial terminal theme or HTML export theme
+      --use-theme NAME        Initial terminal theme (obsidian, dark, light, ember, nord,
+                              paper, system, automatic) or HTML export theme
 
-Tools and instructions
-  -t, --tools NAMES           Allow comma-separated tools from read, bash, edit,
-                              write, grep, find, ls, and powershell (Windows).
+Subagents & peer messaging
+      --subagents             Enable native streaming subagent & bus tools:
+                              subagent, wait_subagent, send_message, list_peers
+                              (default: ON in interactive mode; OFF in -p/json/rpc
+                              unless --subagents or --max-subagent-depth is passed)
+      --no-subagents          Disable native subagent & bus tools
+      --max-subagent-depth N  Max recursion depth (default: 3; also enables subagents)
+      --peer-bus              Enable HMAC-SHA256 same-folder peer session bus
+
+Tools & instructions
+  -t, --tools NAMES           Allow comma-separated built-in tools from:
+                              read, bash, edit, write, grep, find, ls, powershell (Windows)
                               Default: read,bash,edit,write
- -xt, --exclude-tools NAMES   Exclude the listed tools
+ -xt, --exclude-tools NAMES   Exclude listed tools
  -nt, --no-tools              Disable the default tool set
 -nbt, --no-builtin-tools      Disable every built-in tool
-      --system-prompt VALUE   Replace the system prompt with text or a file
+      --system-prompt VALUE   Replace the system prompt with text or a file path
       --append-system-prompt VALUE
-                              Append text or a file to the system prompt (repeatable)
- -nc, --no-context-files      Skip project instruction files
+                              Append text or a file path to the system prompt (repeatable)
+ -nc, --no-context-files      Skip project instruction files (AGENTS.md / CLAUDE.md)
   -e, --extension PATH        Load a local extension (repeatable)
  -ne, --no-extensions         Disable automatic extension discovery
       --skill PATH            Load a skill file or directory (repeatable)
@@ -61,21 +78,40 @@ Tools and instructions
       --no-themes             Disable automatic theme discovery
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
-      --subagents             Enable native streaming subagent & messaging tools
-      --no-subagents          Disable native subagent tools
-      --max-subagent-depth N  Maximum subagent recursion depth (default: 3)
-      --peer-bus              Enable authenticated same-folder peer session bus
-      --fast                  Enable fast mode (Codex/OpenAI service_tier=fast, Anthropic speed=fast)
-      --service-tier TIER     Speed/service tier: off, fast, ultrafast, priority, flex
-      --                      Treat the remaining arguments as messages or @files
+      --                      Treat remaining arguments as messages or @files
+
+RPC protocol (--mode rpc)
+  Send one JSON object per line on stdin; read JSONL events/responses on stdout.
+  Include optional `"id"` on any request to correlate its `"type":"response"`.
+  Core commands:
+    prompt           {"type":"prompt","message":"...","id":"req-1"}
+    steer/follow_up  {"type":"steer"|"follow_up","message":"..."}
+    abort            {"type":"abort","id":"req-2"}
+    abort_subagent   {"type":"abort_subagent","handle":"<h>"|"subagentId":"<id>","id":"req-3"}
+    list_subagents   {"type":"list_subagents","id":"req-4"}
+    list_peers       {"type":"list_peers","id":"req-5"}
+    send_bus_message {"type":"send_bus_message","to":"<target>","message":"...","topic":"..."}
+    poll_bus_inbox   {"type":"poll_bus_inbox"}
+    get_state        {"type":"get_state"}  |  get_messages  |  get_last_assistant_text
+    set_model        {"type":"set_model","provider":"...","modelId":"..."}
+    set_thinking_level {"type":"set_thinking_level","level":"..."}
+    compact | new_session | switch_session | fork | clone | export_html | bash | abort_bash
+  Key stdout events:
+    response, agent_start, message_update, tool_execution_start/update/end,
+    subagent_update, agent_message, agent_end, agent_settled
 
 Examples
-  typo -p --provider openrouter --model openai/gpt-4o-mini 'Explain this repo'
-  typo --mode json --no-session @README.md 'Summarize the setup steps'
-  typo --mode rpc
-  typo --continue -p
+  typo --describe
+  typo -p --provider openrouter --model deepseek/deepseek-chat 'Explain this repo'
+  typo --mode json --no-session --subagents @README.md 'Summarize with 2 subagents'
+  typo --mode rpc --no-session --subagents --peer-bus
+  typo auth check --provider openrouter --json
+  typo mcp list --json
+  typo --continue -p 'What changed?'
 
-Set OPENROUTER_API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY).
-TYPO_AGENT_DIR selects the agent configuration directory (defaults to ~/.typo/agent;
-falls back to PI_CODING_AGENT_DIR). TYPO_SESSION_DIR selects session storage
-(falls back to PI_CODING_AGENT_SESSION_DIR).
+Environment & exit codes
+  API keys: OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY.
+  TYPO_AGENT_DIR selects config dir (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR).
+  TYPO_SESSION_DIR selects session storage (fallback: PI_CODING_AGENT_SESSION_DIR).
+  PI_OFFLINE=1 disables startup network checks.
+  Exit codes: 0 success, 1 error, 129 SIGHUP, 143 SIGTERM.

@@ -366,6 +366,8 @@ pub struct Viewport {
     scrollbar_hide_at: Option<Instant>,
     selection: Option<Selection>,
     selection_press_active: bool,
+    last_click: Option<(Instant, usize, usize, u8)>,
+    click_selection_count: u8,
     flashes: Vec<Flash>,
     dirty: bool,
     fullscreen: bool,
@@ -400,6 +402,8 @@ impl Viewport {
             scrollbar_hide_at: None,
             selection: None,
             selection_press_active: false,
+            last_click: None,
+            click_selection_count: 0,
             flashes: Vec::new(),
             dirty: true,
             fullscreen,
@@ -865,12 +869,88 @@ impl Viewport {
 
     pub fn start_selection(&mut self, screen_row: usize, column: usize) {
         self.selection_press_active = true;
-        let point = (self.content_row(screen_row), column);
+        let content_row = self.content_row(screen_row);
+        let now = Instant::now();
+        let count = match self.last_click {
+            Some((at, prev_row, prev_col, prev_count))
+                if now.duration_since(at) <= Duration::from_millis(400)
+                    && prev_row == content_row
+                    && (prev_count >= 2 || prev_col.abs_diff(column) <= 1) =>
+            {
+                if prev_count >= 3 { 1 } else { prev_count + 1 }
+            }
+            _ => 1,
+        };
+        self.last_click = Some((now, content_row, column, count));
+        self.click_selection_count = count;
+
+        if count == 2
+            && let Some((word_start, word_end)) = self.word_bounds_at(content_row, column)
+        {
+            self.selection = Some(Selection {
+                anchor: (content_row, word_start),
+                focus: (content_row, word_end),
+            });
+            self.dirty = true;
+            return;
+        }
+        if count == 3
+            && let Some((line_start, line_end)) = self.line_bounds_at(content_row)
+        {
+            self.selection = Some(Selection {
+                anchor: (content_row, line_start),
+                focus: (content_row, line_end),
+            });
+            self.dirty = true;
+            return;
+        }
+        let point = (content_row, column);
         self.selection = Some(Selection {
             anchor: point,
             focus: point,
         });
         self.dirty = true;
+    }
+
+    fn word_bounds_at(&self, content_row: usize, column: usize) -> Option<(usize, usize)> {
+        let text = self.row_text(content_row);
+        let cells = cell_spans(text);
+        if cells.is_empty() {
+            return None;
+        }
+        let idx = cells
+            .iter()
+            .position(|c| column >= c.start && column < c.end)
+            .or_else(|| cells.iter().rposition(|c| c.start <= column))?;
+        let is_word = |cell: &CellSpan| {
+            let sliced = slice_cells(text, cell.start, cell.end);
+            let plain = crate::display_rows::display_controls().replace_all(&sliced, "");
+            plain
+                .chars()
+                .any(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/'))
+        };
+        if !is_word(&cells[idx]) {
+            return None;
+        }
+        let mut start_idx = idx;
+        while start_idx > 0 && is_word(&cells[start_idx - 1]) {
+            start_idx -= 1;
+        }
+        let mut end_idx = idx;
+        while end_idx + 1 < cells.len() && is_word(&cells[end_idx + 1]) {
+            end_idx += 1;
+        }
+        let start_col = cells[start_idx].start;
+        let end_col = cells[end_idx].end.saturating_sub(1);
+        (end_col > start_col).then_some((start_col, end_col))
+    }
+
+    fn line_bounds_at(&self, content_row: usize) -> Option<(usize, usize)> {
+        let text = self.row_text(content_row);
+        let cells = cell_spans(text);
+        let last = cells.last()?;
+        let end_col = last.end.saturating_sub(1);
+        (end_col > 0).then_some((0, end_col))
     }
 
     pub fn extend_selection(&mut self, screen_row: usize, column: usize) {
@@ -896,7 +976,14 @@ impl Viewport {
     }
 
     pub fn release_selection(&mut self, row: usize, column: usize) {
-        self.extend_selection(row, column);
+        let content_row = self.content_row(row);
+        let keep_multi_click = self.click_selection_count >= 2
+            && self.last_click.is_some_and(|(_, click_row, click_col, _)| {
+                click_row == content_row && click_col.abs_diff(column) <= 1
+            });
+        if !keep_multi_click {
+            self.extend_selection(row, column);
+        }
         self.selection_press_active = false;
     }
 
@@ -1931,6 +2018,29 @@ mod tests {
 
     fn viewport(messages: Vec<(bool, String)>, scrollbar: Scrollbar) -> Viewport {
         Viewport::new(messages, scrollbar, styles(), true)
+    }
+
+    #[test]
+    fn double_and_triple_click_select_word_and_line() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(vec![(false, "hello snake.html world".into())], Scrollbar::Auto)
+            .show_initial(40, 5, &mut output)
+            .unwrap();
+        // Single click without drag clears selection.
+        viewport.start_selection(0, 8);
+        viewport.release_selection(0, 8);
+        assert_eq!(viewport.selection_text(), None);
+        // Double click selects the whole token `snake.html`.
+        viewport.start_selection(0, 8);
+        viewport.release_selection(0, 8);
+        assert_eq!(viewport.selection_text().as_deref(), Some("snake.html"));
+        // Triple click selects the full line.
+        viewport.start_selection(0, 8);
+        viewport.release_selection(0, 8);
+        assert_eq!(
+            viewport.selection_text().as_deref(),
+            Some("hello snake.html world")
+        );
     }
 
     #[test]

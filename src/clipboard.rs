@@ -122,7 +122,8 @@ pub fn copy(text: &str) -> Result<(), Error> {
             &STANDARD.encode(text),
         );
     }
-    if remote || (!copied && headless) {
+    let _ = headless;
+    if remote || !copied {
         match terminal_copy(text) {
             Err(_) if copied => return Ok(()),
             result => return result,

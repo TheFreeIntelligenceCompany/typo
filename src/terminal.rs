@@ -1446,7 +1446,7 @@ fn mouse_enable_sequence() -> &'static str {
         || std::env::var("TERM")
             .is_ok_and(|term| term.starts_with("tmux") || term.starts_with("screen"));
     if multiplexer {
-        "\x1b[?1000h\x1b[?1006h"
+        "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
     } else {
         "\x1b[?1003h\x1b[?1006h"
     }

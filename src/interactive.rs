@@ -436,9 +436,29 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
             let text = strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
             writeln!(out, "⇄ {from} → {to}: {text}")?;
         }
-        Some("tool_execution_start") if event["toolName"] == "subagent" => {
-            let header = transcript::render_subagent_launch(&event["args"], terminal_width());
-            writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+        Some("tool_execution_start")
+            if matches!(
+                event["toolName"].as_str(),
+                Some(
+                    "subagent"
+                        | "wait_subagent"
+                        | "send_message"
+                        | "list_peers"
+                        | "read"
+                        | "bash"
+                        | "write"
+                        | "edit"
+                        | "grep"
+                        | "find"
+                        | "ls"
+                )
+            ) =>
+        {
+            if let Some(header) = event["toolName"].as_str().and_then(|n| {
+                transcript::render_bus_tool_call(n, &event["args"], terminal_width())
+            }) {
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+            }
         }
         Some("tool_execution_end") if event["toolName"] == "subagent" => {
             let text = event["result"]["content"]
@@ -454,6 +474,43 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
                 terminal_width(),
             );
             writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
+        }
+        Some("tool_execution_end")
+            if matches!(
+                event["toolName"].as_str(),
+                Some(
+                    "wait_subagent"
+                        | "send_message"
+                        | "list_peers"
+                        | "read"
+                        | "bash"
+                        | "write"
+                        | "edit"
+                        | "grep"
+                        | "find"
+                        | "ls"
+                )
+            ) && !event["result"]["content"]
+                .members()
+                .any(|p| p["type"] == "image") =>
+        {
+            let text = event["result"]["content"]
+                .members()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let Some(rendered) = event["toolName"].as_str().and_then(|n| {
+                transcript::render_bus_tool_result(
+                    n,
+                    &event["result"]["details"],
+                    event["isError"] == true,
+                    &text,
+                    false,
+                    terminal_width(),
+                )
+            }) {
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&rendered))?;
+            }
         }
         Some("tool_execution_start") if event["toolName"] == "codemode" => {
             writeln!(out, "[codemode]")?;

@@ -885,3 +885,103 @@ fn rejects_invalid_session_options_before_startup() {
         assert_eq!(out.stderr, message.as_bytes());
     }
 }
+
+#[test]
+fn describe_cli_schema_is_valid_json_and_matches_parser() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .arg("--describe")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        out.stderr.is_empty(),
+        "--describe must not write to stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc = json::parse(&String::from_utf8(out.stdout).unwrap()).expect("valid JSON schema");
+    assert_eq!(doc["name"], "typo");
+    assert_eq!(doc["schemaVersion"], 1);
+    assert_eq!(doc["modes"]["interactive"]["subagentsEnabledByDefault"], true);
+    assert_eq!(doc["modes"]["rpc"]["subagentsEnabledByDefault"], false);
+    assert_eq!(doc["modes"]["json"]["subagentsEnabledByDefault"], false);
+
+    // Drift guard: every documented option in `--describe` must be recognized by `parse_args`
+    // (never silently landing in `unknown_flags`).
+    assert!(doc["options"].len() >= 40, "expected full flag catalog");
+    for opt in doc["options"].members() {
+        let long = opt["long"].as_str().expect("long flag");
+        let mut argv = vec![long.to_owned()];
+        if let Some(val) = opt["value"].as_str() {
+            let sample = match long {
+                "--mode" => "rpc",
+                "--tui-mode" => "fullscreen",
+                "--thinking" => "medium",
+                "--service-tier" => "fast",
+                "--max-subagent-depth" => "3",
+                _ if val.starts_with('[') => "",
+                _ => "sample",
+            };
+            if !sample.is_empty() {
+                argv.push(sample.to_owned());
+            }
+        }
+        let parsed = parse_args(argv);
+        assert!(
+            parsed.errors.is_empty(),
+            "documented flag {long} failed parse_args: {:?}",
+            parsed.errors
+        );
+        assert!(
+            parsed.unknown_flags.is_empty(),
+            "documented flag {long} landed in unknown_flags: {:?}",
+            parsed.unknown_flags
+        );
+    }
+
+    // All 4 native subagent/bus tool schemas must be exposed live.
+    let tool_names: Vec<&str> = doc["subagentTools"]
+        .members()
+        .filter_map(|t| t["function"]["name"].as_str())
+        .collect();
+    assert_eq!(
+        tool_names,
+        vec!["subagent", "send_message", "list_peers", "wait_subagent"]
+    );
+
+    // RPC commands & events must include subagent/bus orchestration primitives.
+    let rpc_cmds: Vec<&str> = doc["rpc"]["stdinCommands"]
+        .members()
+        .filter_map(|c| c["type"].as_str())
+        .collect();
+    for required in [
+        "prompt",
+        "abort",
+        "abort_subagent",
+        "list_subagents",
+        "list_peers",
+        "send_bus_message",
+        "poll_bus_inbox",
+    ] {
+        assert!(rpc_cmds.contains(&required), "missing RPC command {required}");
+    }
+
+    // `--help` must advertise `--describe`, subagent defaults, and RPC commands.
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    let help_text = String::from_utf8(help.stdout).unwrap();
+    for needle in [
+        "--describe",
+        "--subagents",
+        "--max-subagent-depth",
+        "--peer-bus",
+        "--service-tier",
+        "abort_subagent",
+        "send_bus_message",
+        "Exit codes:",
+    ] {
+        assert!(help_text.contains(needle), "--help missing {needle}");
+    }
+}

@@ -1880,6 +1880,7 @@ impl SubagentManager {
 
         let records = self.records.lock().unwrap();
         let mut results = Value::new_array();
+        let mut summary_sections = Vec::new();
         for rec in records.iter() {
             if let Some(t) = target
                 && rec.id != t
@@ -1891,12 +1892,40 @@ impl SubagentManager {
             if let Some(out) = &rec.final_output {
                 item["output"] = out.as_str().into();
             }
+            let body_text = rec
+                .final_output
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| (!rec.transcript.trim().is_empty()).then_some(rec.transcript.as_str()))
+                .or_else(|| rec.error.as_deref().filter(|s| !s.trim().is_empty()))
+                .unwrap_or("(no text output)");
+            summary_sections.push(format!(
+                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}",
+                rec.handle,
+                rec.role,
+                rec.depth,
+                rec.max_depth,
+                rec.status.as_str(),
+                rec.elapsed_ms() as f64 / 1000.0,
+                rec.tool_calls.len(),
+                rec.usage.total_tokens,
+                body_text.trim(),
+            ));
             let _ = results.push(item);
         }
         let body = object! { "subagents": results };
+        let summary_text = if summary_sections.is_empty() {
+            if let Some(t) = target {
+                format!("No subagent matching '{t}'.")
+            } else {
+                "No subagents have been launched in this session.".to_owned()
+            }
+        } else {
+            summary_sections.join("\n\n")
+        };
         Ok(object! {
             "isError": false,
-            "content": [{"type": "text", "text": body.dump()}],
+            "content": [{"type": "text", "text": summary_text.as_str()}],
             "details": body,
         })
     }

@@ -217,6 +217,15 @@ pub(crate) fn render_subagent_card(
         "completed"
     });
 
+    // Compact single-line receipt when a background subagent is first launched
+    // (avoid repeating an empty 3-line box right beneath the launch header;
+    // live progress animates in the docked Kimi panel and completion renders
+    // full Kimi rounded cards via `wait_subagent` or session replay).
+    if !expanded && matches!(status, "running" | "queued") {
+        let line = format!("  ↳ Running in background · d{depth} · live panel below · /tasks");
+        return crate::canvas::muted(&crate::session_picker::clipped(&line, width.max(36)));
+    }
+
     let (badge_plain, badge_styled) = match status {
         "completed" => ("✓", crate::canvas::success("✓")),
         "running" | "queued" => ("▶", crate::canvas::accent("▶")),
@@ -335,32 +344,82 @@ pub(crate) fn render_subagent_card(
             "  Background subagent launched in a prior session",
         )));
     } else {
-        let mut parts = Vec::new();
+        let mut meta_parts = Vec::new();
         if tool_count > 0 {
             let noun = if tool_count == 1 { "tool" } else { "tools" };
-            parts.push(format!("{tool_count} {noun}"));
+            meta_parts.push(format!("{tool_count} {noun}"));
+            // Highlight notable write/edit file path from the tool trace when available.
+            if let Some(key_tool) = details["toolCalls"].members().rev().find(|tc| {
+                matches!(tc["name"].as_str(), Some("write" | "edit"))
+                    && !tc["summary"].as_str().unwrap_or("").is_empty()
+            }) {
+                let tname = key_tool["name"].as_str().unwrap_or("edit");
+                let targ = super::strip_ansi_and_controls(
+                    key_tool["summary"].as_str().unwrap_or(""),
+                    false,
+                );
+                let short_path = targ.rsplit('/').next().unwrap_or(&targ);
+                meta_parts.push(format!("{tname} {short_path}"));
+            }
         }
         if messages_count > 0 {
             let noun = if messages_count == 1 { "msg" } else { "msgs" };
-            parts.push(format!("{messages_count} {noun}"));
+            meta_parts.push(format!("{messages_count} {noun}"));
         }
-        let snippet = clean_result
+        if !meta_parts.is_empty() {
+            rows.push(wrap_row(&crate::canvas::dim(&format!(
+                "  {}",
+                meta_parts.join(" · ")
+            ))));
+        }
+        let answer_lines: Vec<String> = clean_result
             .lines()
             .map(str::trim)
-            .find(|l| {
+            .filter(|l| {
                 !l.is_empty()
                     && !l.starts_with("[Subagent ")
                     && !l.starts_with("Subagent ")
                     && !l.starts_with("Started background subagent ")
             })
-            .or_else(|| clean_result.lines().map(str::trim).find(|l| !l.is_empty()))
-            .unwrap_or("");
-        if !snippet.is_empty() {
-            parts.push(snippet.to_owned());
-        }
-        if !parts.is_empty() {
-            let summary_line = format!("  {}", parts.join(" · "));
-            rows.push(wrap_row(&crate::canvas::muted(&summary_line)));
+            .map(str::to_owned)
+            .collect();
+        let summary_source = if !answer_lines.is_empty() {
+            answer_lines.join(" ")
+        } else {
+            clean_result
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_owned()
+        };
+        if !summary_source.is_empty() {
+            let body_w = inner_w.saturating_sub(4).max(16);
+            let mut wrapped_lines: Vec<String> = Vec::new();
+            let mut cur = String::new();
+            let mut cur_w = 0usize;
+            for word in summary_source.split_whitespace() {
+                let ww = crate::width::visible_width(word);
+                if cur_w > 0 && cur_w + 1 + ww > body_w {
+                    wrapped_lines.push(std::mem::take(&mut cur));
+                    cur_w = 0;
+                    if wrapped_lines.len() >= 2 {
+                        break;
+                    }
+                }
+                if cur_w > 0 {
+                    cur.push(' ');
+                    cur_w += 1;
+                }
+                cur.push_str(word);
+                cur_w += ww;
+            }
+            if !cur.is_empty() && wrapped_lines.len() < 2 {
+                wrapped_lines.push(cur);
+            }
+            for line in wrapped_lines {
+                rows.push(wrap_row(&crate::canvas::muted(&format!("  {line}"))));
+            }
         }
     }
 
@@ -381,6 +440,537 @@ pub(crate) fn render_subagent_card(
     );
     rows.push(bottom_row);
     rows.join("\n")
+}
+
+/// Clean single-line call header for native subagent/bus tools AND built-in
+/// file/shell tools (Muse Code / Claude Code / FreePi style — never raw JSON).
+pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Option<String> {
+    let max_w = width.max(36);
+    match name {
+        "subagent" => Some(render_subagent_launch(args, width)),
+        "wait_subagent" => {
+            let action = args["action"].as_str().unwrap_or("wait");
+            let target = args["subagent_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| super::strip_ansi_and_controls(s, false));
+            let label = match (action, target.as_deref()) {
+                ("abort", Some(t)) => format!("● Abort subagent · {t}"),
+                ("abort", None) => "● Abort all subagents".to_owned(),
+                ("status", Some(t)) => format!("● Subagent status · {t}"),
+                ("status", None) => "● Subagent status".to_owned(),
+                (_, Some(t)) => format!("● Wait · {t}"),
+                (_, None) => "● Wait · awaiting subagents".to_owned(),
+            };
+            Some(crate::canvas::bold_accent(&crate::session_picker::clipped(
+                &label, max_w,
+            )))
+        }
+        "send_message" => {
+            let to = super::strip_ansi_and_controls(
+                args["to"].as_str().unwrap_or("peer"),
+                false,
+            );
+            let topic = super::strip_ansi_and_controls(
+                args["topic"].as_str().unwrap_or(""),
+                false,
+            );
+            let msg = super::strip_ansi_and_controls(
+                args["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or(""),
+                false,
+            );
+            let prefix = if topic.is_empty() {
+                format!("● Message → {to}")
+            } else {
+                format!("● Message → {to} [{topic}]")
+            };
+            let prefix_w = crate::width::visible_width(&prefix);
+            if msg.trim().is_empty() || prefix_w + 4 >= max_w {
+                return Some(crate::canvas::bold_accent(&crate::session_picker::clipped(
+                    &prefix, max_w,
+                )));
+            }
+            let clip = crate::session_picker::clipped(msg.trim(), max_w.saturating_sub(prefix_w + 2));
+            Some(format!(
+                "{}  {}",
+                crate::canvas::bold_accent(&prefix),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "list_peers" => Some(crate::canvas::bold_accent(&crate::session_picker::clipped(
+            "● Peers · listing tree & workspace peers",
+            max_w,
+        ))),
+        "read" => {
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
+            let range = match (args["offset"].as_u64(), args["limit"].as_u64()) {
+                (Some(o), Some(l)) => format!(":{o}..{}", o + l),
+                (Some(o), None) => format!(":{o}+"),
+                (None, Some(l)) => format!(" (first {l} lines)"),
+                _ => String::new(),
+            };
+            let detail = format!("{path}{range}");
+            let clip = crate::session_picker::clipped(&detail, max_w.saturating_sub(9));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● Read"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "bash" => {
+            let cmd = super::strip_ansi_and_controls(
+                args["command"]
+                    .as_str()
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim(),
+                false,
+            );
+            let clip = crate::session_picker::clipped(&cmd, max_w.saturating_sub(8));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● Ran"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "write" => {
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
+            let clip = crate::session_picker::clipped(&path, max_w.saturating_sub(10));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● Write"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "edit" => {
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
+            let clip = crate::session_picker::clipped(&path, max_w.saturating_sub(9));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● Edit"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "grep" => {
+            let pattern =
+                super::strip_ansi_and_controls(args["pattern"].as_str().unwrap_or(""), false);
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
+            let detail = if path.is_empty() {
+                format!("\"{pattern}\"")
+            } else {
+                format!("\"{pattern}\" in {path}")
+            };
+            let clip = crate::session_picker::clipped(&detail, max_w.saturating_sub(9));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● Grep"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "find" => {
+            let pattern =
+                super::strip_ansi_and_controls(args["pattern"].as_str().unwrap_or("*"), false);
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
+            let detail = if path.is_empty() {
+                pattern
+            } else {
+                format!("{pattern} in {path}")
+            };
+            let clip = crate::session_picker::clipped(&detail, max_w.saturating_sub(9));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● Find"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "ls" => {
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or("."), false);
+            let clip = crate::session_picker::clipped(&path, max_w.saturating_sub(9));
+            Some(format!(
+                "{} {}",
+                crate::canvas::accent("● List"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Clean, human-readable rendering for `wait_subagent`, `send_message`, and `list_peers` results.
+pub(crate) fn render_bus_tool_result(
+    name: &str,
+    details: &Value,
+    is_error: bool,
+    result_text: &str,
+    expanded: bool,
+    width: usize,
+) -> Option<String> {
+    match name {
+        "wait_subagent" => {
+            if details["subagents"].is_array() && !details["subagents"].is_empty() {
+                let mut completed = 0usize;
+                let mut failed = 0usize;
+                let mut aborted = 0usize;
+                let mut running = 0usize;
+                let mut max_elapsed_ms = 0u64;
+                let mut total_tokens = 0u64;
+                let mut cards = Vec::new();
+                for sub in details["subagents"].members() {
+                    match sub["status"].as_str().unwrap_or("completed") {
+                        "completed" => completed += 1,
+                        "aborted" => aborted += 1,
+                        "running" | "queued" => running += 1,
+                        _ => failed += 1,
+                    }
+                    max_elapsed_ms = max_elapsed_ms.max(sub["elapsedMs"].as_u64().unwrap_or(0));
+                    total_tokens += sub["usage"]["totalTokens"].as_u64().unwrap_or(0);
+                    let sub_text = sub["output"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| sub["finalOutput"].as_str().filter(|s| !s.trim().is_empty()))
+                        .or_else(|| sub["transcript"].as_str().filter(|s| !s.trim().is_empty()))
+                        .or_else(|| sub["error"].as_str())
+                        .unwrap_or("");
+                    let sub_err = sub["status"] == "failed";
+                    cards.push(render_subagent_card(sub, sub_err, sub_text, expanded, width));
+                }
+                let mut status_parts = Vec::new();
+                if completed > 0 {
+                    status_parts.push(format!("{completed} completed"));
+                }
+                if running > 0 {
+                    status_parts.push(format!("{running} running"));
+                }
+                if aborted > 0 {
+                    status_parts.push(format!("{aborted} aborted"));
+                }
+                if failed > 0 {
+                    status_parts.push(format!("{failed} failed"));
+                }
+                let elapsed = max_elapsed_ms as f64 / 1000.0;
+                let badge = if failed > 0 {
+                    crate::canvas::error("✗")
+                } else if aborted > 0 && completed == 0 {
+                    crate::canvas::warning("⊘")
+                } else {
+                    crate::canvas::success("✓")
+                };
+                let stats = if total_tokens > 0 {
+                    format!("{elapsed:.1}s · {} tok", format_compact_tokens(total_tokens))
+                } else {
+                    format!("{elapsed:.1}s")
+                };
+                let summary = format!(
+                    "  {badge} {} · {}",
+                    crate::canvas::muted(&status_parts.join(", ")),
+                    crate::canvas::dim(&stats)
+                );
+                let mut out = vec![summary];
+                out.extend(cards);
+                return Some(out.join("\n"));
+            }
+            if details["abortedAll"] == true {
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::warning("⊘"),
+                    crate::canvas::muted("Aborted all running subagents")
+                ));
+            }
+            if details.has_key("aborted") {
+                let target = super::strip_ansi_and_controls(
+                    details["target"].as_str().unwrap_or("subagent"),
+                    false,
+                );
+                return Some(if details["aborted"] == true {
+                    format!(
+                        "  {} {}",
+                        crate::canvas::warning("⊘"),
+                        crate::canvas::muted(&format!("Aborted subagent {target}"))
+                    )
+                } else {
+                    format!(
+                        "  {}",
+                        crate::canvas::dim(&format!("No running subagent matching '{target}'"))
+                    )
+                });
+            }
+            let clean = super::strip_ansi_and_controls(result_text, false);
+            let first = clean.lines().next().unwrap_or("").trim();
+            if first.is_empty() {
+                Some(crate::canvas::dim("  No subagents found"))
+            } else {
+                Some(crate::canvas::muted(&format!("  {first}")))
+            }
+        }
+        "send_message" => {
+            if is_error {
+                let clean = super::strip_ansi_and_controls(result_text, false);
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::error("✗"),
+                    crate::canvas::muted(clean.lines().next().unwrap_or("Delivery failed").trim())
+                ));
+            }
+            let to = super::strip_ansi_and_controls(
+                details["to"].as_str().unwrap_or("peer"),
+                false,
+            );
+            let mut lines = vec![format!(
+                "  {} {}",
+                crate::canvas::success("✓"),
+                crate::canvas::muted(&format!("Delivered to {to}"))
+            )];
+            if details["reply"].is_object() {
+                let from = super::strip_ansi_and_controls(
+                    details["reply"]["from"].as_str().unwrap_or("peer"),
+                    false,
+                );
+                let reply_text = super::strip_ansi_and_controls(
+                    details["reply"]["text"].as_str().unwrap_or(""),
+                    false,
+                );
+                let clip = crate::session_picker::clipped(
+                    reply_text.trim(),
+                    width.saturating_sub(20).max(24),
+                );
+                lines.push(format!(
+                    "  {} {}: {}",
+                    crate::canvas::accent("↳"),
+                    crate::canvas::bold_accent(&from),
+                    crate::canvas::muted(&clip)
+                ));
+            }
+            Some(lines.join("\n"))
+        }
+        "list_peers" => {
+            if !details["peers"].is_array() {
+                return None;
+            }
+            let count = details["peers"].len();
+            if count == 0 {
+                return Some(crate::canvas::dim("  No active peers"));
+            }
+            if expanded {
+                let mut lines = vec![crate::canvas::dim(&format!("  {count} peers:"))];
+                for p in details["peers"].members() {
+                    let handle = super::strip_ansi_and_controls(
+                        p["handle"].as_str().or_else(|| p["id"].as_str()).unwrap_or("peer"),
+                        false,
+                    );
+                    let status = super::strip_ansi_and_controls(
+                        p["status"].as_str().unwrap_or("active"),
+                        false,
+                    );
+                    let tier = super::strip_ansi_and_controls(
+                        p["trustTier"].as_str().unwrap_or("subagent"),
+                        false,
+                    );
+                    lines.push(crate::canvas::muted(&format!(
+                        "    • {handle} ({status} · {tier})"
+                    )));
+                }
+                return Some(lines.join("\n"));
+            }
+            let labels: Vec<String> = details["peers"]
+                .members()
+                .take(6)
+                .map(|p| {
+                    let handle = super::strip_ansi_and_controls(
+                        p["handle"].as_str().or_else(|| p["id"].as_str()).unwrap_or("peer"),
+                        false,
+                    );
+                    let status = super::strip_ansi_and_controls(
+                        p["status"].as_str().unwrap_or("active"),
+                        false,
+                    );
+                    format!("{handle} [{status}]")
+                })
+                .collect();
+            let extra = if count > 6 {
+                format!(" +{} more", count - 6)
+            } else {
+                String::new()
+            };
+            let line = format!("  {count} peers: {}{extra}", labels.join(", "));
+            Some(crate::canvas::muted(&crate::session_picker::clipped(
+                &line,
+                width.max(36),
+            )))
+        }
+        "edit" => {
+            if is_error {
+                let clean = super::strip_ansi_and_controls(result_text, false);
+                let first = clean.lines().next().unwrap_or("Edit failed").trim();
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::error("✗"),
+                    crate::canvas::muted(first)
+                ));
+            }
+            let Some(diff) = details["diff"].as_str().filter(|s| !s.is_empty()) else {
+                let clean = super::strip_ansi_and_controls(result_text, false);
+                let first = clean.lines().next().unwrap_or("Edited").trim();
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::success("✓"),
+                    crate::canvas::muted(first)
+                ));
+            };
+            let diff_lines: Vec<&str> = diff.lines().collect();
+            let added = diff_lines.iter().filter(|l| l.starts_with('+')).count();
+            let removed = diff_lines.iter().filter(|l| l.starts_with('-')).count();
+            let mut out = vec![format!(
+                "  {} {} ({} {})",
+                crate::canvas::success("✓"),
+                crate::canvas::muted("Edited"),
+                crate::canvas::success(&format!("+{added}")),
+                crate::canvas::error(&format!("-{removed}")),
+            )];
+            let limit = if expanded { diff_lines.len() } else { 10 };
+            let max_w = width.saturating_sub(4).max(24);
+            for line in diff_lines.iter().take(limit) {
+                let clean = super::strip_ansi_and_controls(line, false);
+                let clipped = crate::session_picker::clipped(&clean, max_w);
+                let styled = if clean.starts_with('+') {
+                    crate::canvas::success(&clipped)
+                } else if clean.starts_with('-') {
+                    crate::canvas::error(&clipped)
+                } else {
+                    crate::canvas::dim(&clipped)
+                };
+                out.push(format!("    {styled}"));
+            }
+            if diff_lines.len() > limit {
+                out.push(crate::canvas::dim(&format!(
+                    "    … (+{} more diff lines · Ctrl+O to expand)",
+                    diff_lines.len() - limit
+                )));
+            }
+            Some(out.join("\n"))
+        }
+        "write" => {
+            let clean = super::strip_ansi_and_controls(result_text, false);
+            let first = clean.lines().next().unwrap_or("Wrote file").trim();
+            Some(if is_error {
+                format!(
+                    "  {} {}",
+                    crate::canvas::error("✗"),
+                    crate::canvas::muted(first)
+                )
+            } else {
+                format!(
+                    "  {} {}",
+                    crate::canvas::success("✓"),
+                    crate::canvas::muted(first)
+                )
+            })
+        }
+        "read" if !expanded => {
+            if is_error {
+                let clean = super::strip_ansi_and_controls(result_text, false);
+                let first = clean.lines().next().unwrap_or("Read failed").trim();
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::error("✗"),
+                    crate::canvas::muted(first)
+                ));
+            }
+            // Fall through to default tool_result when an image is attached so Kitty/iTerm2 renders it.
+            if result_text.is_empty() {
+                return None;
+            }
+            let line_count = result_text.lines().count();
+            let noun = if line_count == 1 { "line" } else { "lines" };
+            Some(format!(
+                "  {} {} {}",
+                crate::canvas::success("✓"),
+                crate::canvas::muted(&format!("{line_count} {noun}")),
+                crate::canvas::dim("· Ctrl+O to expand")
+            ))
+        }
+        "bash" if !expanded => {
+            let clean = super::strip_ansi_and_controls(result_text, true);
+            let lines: Vec<&str> = clean.lines().collect();
+            if lines.is_empty() {
+                return Some(format!(
+                    "  {} {}",
+                    if is_error {
+                        crate::canvas::error("✗")
+                    } else {
+                        crate::canvas::success("✓")
+                    },
+                    crate::canvas::dim("(no output)")
+                ));
+            }
+            let max_w = width.saturating_sub(4).max(24);
+            let mut out = Vec::new();
+            let preview_n = 4usize;
+            for (i, line) in lines.iter().take(preview_n).enumerate() {
+                let clipped = crate::session_picker::clipped(line, max_w);
+                if i == 0 {
+                    let glyph = if is_error {
+                        crate::canvas::error("✗")
+                    } else {
+                        crate::canvas::success("✓")
+                    };
+                    out.push(format!("  {glyph} {}", crate::canvas::muted(&clipped)));
+                } else {
+                    out.push(format!("    {}", crate::canvas::dim(&clipped)));
+                }
+            }
+            if lines.len() > preview_n {
+                out.push(crate::canvas::dim(&format!(
+                    "    … (+{} more lines · Ctrl+O to expand)",
+                    lines.len() - preview_n
+                )));
+            }
+            Some(out.join("\n"))
+        }
+        "grep" | "find" | "ls" if !expanded => {
+            let clean = super::strip_ansi_and_controls(result_text, true);
+            let lines: Vec<&str> = clean.lines().filter(|l| !l.trim().is_empty()).collect();
+            if is_error {
+                let first = lines.first().copied().unwrap_or("Failed").trim();
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::error("✗"),
+                    crate::canvas::muted(first)
+                ));
+            }
+            if lines.is_empty() {
+                return Some(format!(
+                    "  {} {}",
+                    crate::canvas::success("✓"),
+                    crate::canvas::dim("(no matches)")
+                ));
+            }
+            let max_w = width.saturating_sub(4).max(24);
+            let mut out = vec![format!(
+                "  {} {} {}",
+                crate::canvas::success("✓"),
+                crate::canvas::muted(&format!("{} {}", lines.len(), if lines.len() == 1 { "item" } else { "items" })),
+                if lines.len() > 3 {
+                    crate::canvas::dim("· Ctrl+O to expand")
+                } else {
+                    String::new()
+                }
+            )];
+            for line in lines.iter().take(3) {
+                let clipped = crate::session_picker::clipped(line, max_w);
+                out.push(format!("    {}", crate::canvas::dim(&clipped)));
+            }
+            Some(out.join("\n"))
+        }
+        _ => None,
+    }
 }
 
 fn tool_header(name: &Value, arguments: &Value) -> String {
@@ -697,11 +1287,16 @@ pub(super) fn saved(
                         .or_else(|| call["renderCall"].as_str())
                         .map(renderer_text)
                         .unwrap_or_else(|| {
-                            if block["name"] == "subagent" {
-                                render_subagent_launch(&block["arguments"], super::terminal_width())
-                            } else {
-                                tool_header(&block["name"], &block["arguments"])
-                            }
+                            block["name"]
+                                .as_str()
+                                .and_then(|n| {
+                                    render_bus_tool_call(
+                                        n,
+                                        &block["arguments"],
+                                        super::terminal_width(),
+                                    )
+                                })
+                                .unwrap_or_else(|| tool_header(&block["name"], &block["arguments"]))
                         });
                     if !header.is_empty() {
                         lines.push(header);
@@ -764,6 +1359,21 @@ pub(super) fn saved(
                                 display.expanded,
                                 super::terminal_width(),
                             )
+                        } else if !message["content"]
+                            .members()
+                            .any(|p| p["type"] == "image")
+                            && let Some(formatted) = message["toolName"].as_str().and_then(|n| {
+                                render_bus_tool_result(
+                                    n,
+                                    &message["details"],
+                                    message["isError"] == true,
+                                    &raw_tool_text(message),
+                                    display.expanded,
+                                    super::terminal_width(),
+                                )
+                            })
+                        {
+                            formatted
                         } else {
                             tool_result(
                                 message,
@@ -1248,14 +1858,13 @@ impl Live {
                 );
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
             }
-            "tool_execution_start" if generic_tool => writeln!(
-                out,
-                "{}",
-                crate::width::normalize_terminal_text(&tool_header(
-                    &event["toolName"],
-                    &event["args"]
-                ))
-            )?,
+            "tool_execution_start" if generic_tool => {
+                let header = event["toolName"]
+                    .as_str()
+                    .and_then(|n| render_bus_tool_call(n, &event["args"], super::terminal_width()))
+                    .unwrap_or_else(|| tool_header(&event["toolName"], &event["args"]));
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+            }
             "tool_execution_update" if generic_tool => {
                 let snapshot = tool_text(&event["partialResult"]);
                 if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
@@ -1272,14 +1881,33 @@ impl Live {
                 }
             }
             "tool_execution_end" if generic_tool => {
-                let output = tool_result(
-                    &event["result"],
-                    event["isError"] == true,
-                    expanded,
-                    &self.images,
-                    fullscreen,
-                    super::terminal_width(),
-                );
+                let has_image = event["result"]["content"]
+                    .members()
+                    .any(|p| p["type"] == "image");
+                let output = (!has_image)
+                    .then(|| {
+                        event["toolName"].as_str().and_then(|n| {
+                            render_bus_tool_result(
+                                n,
+                                &event["result"]["details"],
+                                event["isError"] == true,
+                                &raw_tool_text(&event["result"]),
+                                expanded,
+                                super::terminal_width(),
+                            )
+                        })
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        tool_result(
+                            &event["result"],
+                            event["isError"] == true,
+                            expanded,
+                            &self.images,
+                            fullscreen,
+                            super::terminal_width(),
+                        )
+                    });
                 if !output.is_empty() {
                     writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                 }
@@ -1595,5 +2223,92 @@ mod renderer_text_tests {
         assert!(replayed.contains('╭') && replayed.contains('╰'), "{replayed:?}");
         assert!(replayed.contains("alpha"), "{replayed:?}");
         assert!(!replayed.contains("[31m"), "{replayed:?}");
+    }
+
+    #[test]
+    fn wait_subagent_and_bus_tools_render_clean_kimi_output_instead_of_raw_json() {
+        let call = super::render_bus_tool_call(
+            "wait_subagent",
+            &json::object! { "timeout_secs": 120 },
+            100,
+        )
+        .expect("wait_subagent call header");
+        assert!(call.contains("Wait"), "{call:?}");
+        assert!(!call.contains("timeout_secs"), "must not dump raw JSON args: {call:?}");
+
+        let details = json::object! {
+            "subagents": [
+                {
+                    "kind": "subagent",
+                    "subagentId": "sa-1",
+                    "handle": "snake-game",
+                    "role": "Snake Game Builder",
+                    "depth": 1,
+                    "status": "completed",
+                    "elapsedMs": 86736,
+                    "usage": { "totalTokens": 23818 },
+                    "toolCalls": [
+                        { "name": "write", "summary": "/Users/dennison/develop/pi-port/snake.html", "status": "ok" }
+                    ],
+                    "output": "Created `/Users/dennison/develop/pi-port/snake.html`. Polished responsive Snake."
+                },
+                {
+                    "kind": "subagent",
+                    "subagentId": "sa-2",
+                    "handle": "memory-game",
+                    "role": "Memory Game Builder",
+                    "depth": 1,
+                    "status": "completed",
+                    "elapsedMs": 72973,
+                    "usage": { "totalTokens": 82351 },
+                    "toolCalls": [
+                        { "name": "write", "summary": "/Users/dennison/develop/pi-port/memory.html", "status": "ok" }
+                    ],
+                    "output": "Created `/Users/dennison/develop/pi-port/memory.html`. Accessible memory game."
+                }
+            ]
+        };
+        let rendered = super::render_bus_tool_result(
+            "wait_subagent",
+            &details,
+            false,
+            "",
+            false,
+            100,
+        )
+        .expect("wait_subagent result");
+        assert!(rendered.contains("2 completed"), "{rendered:?}");
+        assert!(rendered.contains("snake-game"), "{rendered:?}");
+        assert!(rendered.contains("memory-game"), "{rendered:?}");
+        assert!(rendered.contains("write snake.html"), "{rendered:?}");
+        assert!(rendered.contains('╭') && rendered.contains('╰'), "{rendered:?}");
+        assert!(!rendered.contains("{\"subagents\""), "must never dump raw JSON: {rendered:?}");
+
+        let msg_call = super::render_bus_tool_call(
+            "send_message",
+            &json::object! { "to": "researcher-1", "message": "Share findings" },
+            100,
+        )
+        .expect("send_message call");
+        assert!(msg_call.contains("Message → researcher-1"), "{msg_call:?}");
+        assert!(!msg_call.contains("{\"to\""), "{msg_call:?}");
+
+        let msg_res = super::render_bus_tool_result(
+            "send_message",
+            &json::object! { "delivered": true, "to": "researcher-1" },
+            false,
+            "",
+            false,
+            100,
+        )
+        .expect("send_message result");
+        assert!(msg_res.contains("Delivered to researcher-1"), "{msg_res:?}");
+
+        // User prompts carry distinct chevron + theme userMessageBg band, unlike assistant text.
+        let md = super::super::markdown::Markdown::with_styles(true);
+        let user_out = md.render("hello world", 80, "user", false);
+        let asst_out = md.render("hello world", 80, "assistant", false);
+        assert!(user_out.contains('❯'), "user turn must display ❯ chevron: {user_out:?}");
+        assert!(!asst_out.contains('❯'), "assistant turn must not display ❯ chevron: {asst_out:?}");
     }
 }

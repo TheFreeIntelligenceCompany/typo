@@ -916,10 +916,15 @@ struct InProcessState {
 pub struct InProcessBus {
     key: Vec<u8>,
     state: Mutex<InProcessState>,
+    spawns_remaining: std::sync::atomic::AtomicUsize,
 }
 
 impl InProcessBus {
     pub fn new() -> Result<Arc<Self>, Error> {
+        Self::with_spawn_budget(24)
+    }
+
+    pub fn with_spawn_budget(budget: usize) -> Result<Arc<Self>, Error> {
         Ok(Arc::new(Self {
             key: random_bytes(32)?,
             state: Mutex::new(InProcessState {
@@ -929,7 +934,30 @@ impl InProcessBus {
                 rate: RateLimiter::default(),
                 observer: None,
             }),
+            spawns_remaining: std::sync::atomic::AtomicUsize::new(budget),
         }))
+    }
+
+    pub fn try_reserve_spawn(&self) -> bool {
+        let mut cur = self.spawns_remaining.load(Ordering::Relaxed);
+        loop {
+            if cur == 0 {
+                return false;
+            }
+            match self.spawns_remaining.compare_exchange_weak(
+                cur,
+                cur - 1,
+                Ordering::SeqCst,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    pub fn release_spawn_reservation(&self) {
+        self.spawns_remaining.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn set_observer(&self, observer: BusObserver) {
@@ -1139,23 +1167,55 @@ impl MessageTransport for InProcessBusTransport {
 
 #[cfg(unix)]
 pub fn ensure_secure_dir(path: &Path) -> Result<(), Error> {
-    use std::os::unix::fs::PermissionsExt;
-    if !path.exists() {
-        fs::create_dir_all(path)?;
-    }
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    let stat = rustix::fs::stat(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     let uid = rustix::process::getuid().as_raw();
-    if stat.st_uid != uid {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to use symlinked runtime directory {}",
+                    path.display()
+                )
+                .into());
+            }
+            if !meta.is_dir() {
+                return Err(format!(
+                    "runtime path {} exists and is not a directory",
+                    path.display()
+                )
+                .into());
+            }
+            if meta.uid() != uid {
+                return Err(format!(
+                    "refusing to use runtime directory {} owned by uid {} (expected {})",
+                    path.display(),
+                    meta.uid(),
+                    uid
+                )
+                .into());
+            }
+            if (meta.permissions().mode() & 0o077) != 0 {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(path)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != uid {
         return Err(format!(
-            "refusing to use runtime directory {} owned by uid {} (expected {})",
-            path.display(),
-            stat.st_uid,
-            uid
+            "runtime directory {} failed security verification",
+            path.display()
         )
         .into());
     }
-    let mode = stat.st_mode & 0o777;
+    let mode = meta.permissions().mode() & 0o777;
     if mode & 0o077 != 0 {
         return Err(format!(
             "refusing to use runtime directory {} with insecure permissions {:o}",
@@ -1172,13 +1232,16 @@ pub fn ensure_secure_dir(path: &Path) -> Result<(), Error> {
 #[cfg(unix)]
 pub fn runtime_root() -> Result<PathBuf, Error> {
     let uid = rustix::process::getuid().as_raw();
+    // Leave ample room for `/typo-<uid>/ws-<16>/s-<8>-<pid>-<4>.sock` (< 96 bytes < 104 SUN_LEN).
+    let max_xdg = if cfg!(target_os = "macos") { 36 } else { 52 };
     if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR")
         && !xdg.is_empty()
-        && xdg.len() <= 50
+        && xdg.len() <= max_xdg
     {
         let dir = PathBuf::from(xdg).join(format!("typo-{uid}"));
-        ensure_secure_dir(&dir)?;
-        return Ok(dir);
+        if ensure_secure_dir(&dir).is_ok() {
+            return Ok(dir);
+        }
     }
     let dir = PathBuf::from(format!("/tmp/typo-{uid}"));
     ensure_secure_dir(&dir)?;
@@ -1223,6 +1286,7 @@ mod unix_uds {
         rate: RateLimiter,
         observer: Option<BusObserver>,
         workspace_bus: Option<Arc<WorkspacePeerBus>>,
+        spawns_remaining: usize,
     }
 
     /// Coordinator-owned Unix Domain Socket hub authenticating every child
@@ -1279,6 +1343,7 @@ mod unix_uds {
                 rate: RateLimiter::default(),
                 observer: None,
                 workspace_bus: None,
+                spawns_remaining: 24,
             }));
             let shutdown = Arc::new(AtomicBool::new(false));
             let server = Arc::new(Self {
@@ -1334,6 +1399,23 @@ mod unix_uds {
 
         pub fn set_observer(&self, observer: BusObserver) {
             self.hub.lock().unwrap().observer = Some(observer);
+        }
+
+        pub fn set_spawn_budget(&self, budget: usize) {
+            self.hub.lock().unwrap().spawns_remaining = budget;
+        }
+
+        pub fn try_reserve_spawn(&self) -> bool {
+            let mut st = self.hub.lock().unwrap();
+            if st.spawns_remaining == 0 {
+                return false;
+            }
+            st.spawns_remaining -= 1;
+            true
+        }
+
+        pub fn release_spawn_reservation(&self) {
+            self.hub.lock().unwrap().spawns_remaining += 1;
         }
 
         pub fn attach_workspace_bus(&self, ws: Option<Arc<WorkspacePeerBus>>) {
@@ -1692,6 +1774,25 @@ mod unix_uds {
                         peer.active_tool = cmd["activeTool"].as_str().map(str::to_owned);
                     }
                 }
+                Some("reserve_spawn") => {
+                    let req_id = cmd["reqId"].as_str().unwrap_or("");
+                    let ok = {
+                        let mut st = hub.lock().unwrap();
+                        if st.spawns_remaining > 0 {
+                            st.spawns_remaining -= 1;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    let _ = write_json_line(
+                        &mut writer.lock().unwrap(),
+                        &object! {"type":"reserve_spawn_reply","reqId":req_id,"ok":ok},
+                    );
+                }
+                Some("release_spawn") => {
+                    hub.lock().unwrap().spawns_remaining += 1;
+                }
                 _ => {}
             }
         }
@@ -1712,6 +1813,7 @@ mod unix_uds {
         writer: Mutex<UnixStream>,
         mailbox: Arc<Mailbox>,
         pending_replies: Arc<Mutex<HashMap<String, std::sync::mpsc::SyncSender<Value>>>>,
+        on_abort: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
         seq: AtomicU64,
         req_seq: AtomicU64,
         closed: Arc<AtomicBool>,
@@ -1757,9 +1859,12 @@ mod unix_uds {
             let mailbox = Arc::new(Mailbox::default());
             let pending_replies: Arc<Mutex<HashMap<String, std::sync::mpsc::SyncSender<Value>>>> =
                 Arc::new(Mutex::new(HashMap::new()));
+            let on_abort: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> =
+                Arc::new(Mutex::new(None));
             let closed = Arc::new(AtomicBool::new(false));
             let reader_mailbox = mailbox.clone();
             let reader_pending = pending_replies.clone();
+            let reader_abort = on_abort.clone();
             let reader_closed = closed.clone();
             let reader_key = key.clone();
 
@@ -1792,12 +1897,21 @@ mod unix_uds {
                                 if let Ok(env) = MessageEnvelope::from_json(&frame["envelope"])
                                     && env.verify(&reader_key).is_ok()
                                 {
-                                    let mut q = reader_mailbox.queue.lock().unwrap();
-                                    q.push_back(env);
-                                    reader_mailbox.notify.notify_all();
+                                    if env.kind == MessageKind::Abort {
+                                        // Control signal: trigger cancellation immediately and
+                                        // do NOT enqueue as a user/agent prompt message.
+                                        if let Some(cb) = reader_abort.lock().unwrap().clone() {
+                                            cb();
+                                        }
+                                        reader_mailbox.notify.notify_all();
+                                    } else {
+                                        let mut q = reader_mailbox.queue.lock().unwrap();
+                                        q.push_back(env);
+                                        reader_mailbox.notify.notify_all();
+                                    }
                                 }
                             }
-                            Some("send_ok" | "send_err" | "peers") => {
+                            Some("send_ok" | "send_err" | "peers" | "reserve_spawn_reply") => {
                                 if let Some(req_id) = frame["reqId"].as_str()
                                     && let Some(tx) = reader_pending.lock().unwrap().remove(req_id)
                                 {
@@ -1816,11 +1930,16 @@ mod unix_uds {
                 writer: Mutex::new(write_clone),
                 mailbox,
                 pending_replies,
+                on_abort,
                 seq: AtomicU64::new(1),
                 req_seq: AtomicU64::new(1),
                 closed,
                 reader_thread: Mutex::new(Some(handle)),
             }))
+        }
+
+        pub fn set_abort_handler(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+            *self.on_abort.lock().unwrap() = Some(cb);
         }
 
         pub fn next_seq(&self) -> u64 {
@@ -1847,6 +1966,16 @@ mod unix_uds {
             env.sign(&self.key);
             self.send(env.clone())?;
             Ok(env)
+        }
+
+        pub fn try_reserve_spawn(&self) -> Result<bool, Error> {
+            let reply = self.request(object! {"type":"reserve_spawn"}, Duration::from_secs(3))?;
+            Ok(reply["ok"] == true)
+        }
+
+        pub fn release_spawn_reservation(&self) {
+            let mut w = self.writer.lock().unwrap();
+            let _ = write_json_line(&mut w, &object! {"type":"release_spawn"});
         }
 
         fn request(&self, mut frame: Value, timeout: Duration) -> Result<Value, Error> {
@@ -1961,6 +2090,7 @@ mod unix_uds {
         ws_dir: PathBuf,
         ws_hash: String,
         socket_path: PathBuf,
+        socket_identity: (u64, u64),
         session_id: String,
         handle: String,
         model: Option<String>,
@@ -2004,18 +2134,24 @@ mod unix_uds {
             let short: String = session_id
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                .take(16)
+                .take(8)
                 .collect();
             let short = if short.is_empty() {
-                random_hex(6)?
+                random_hex(4)?
             } else {
                 short
             };
-            let socket_path = ws_dir.join(format!("s-{short}.sock"));
-            let _ = fs::remove_file(&socket_path);
+            let nonce = random_hex(2)?;
+            let pid = std::process::id();
+            let socket_path = ws_dir.join(format!("s-{short}-{pid}-{nonce}.sock"));
             let listener = UnixListener::bind(&socket_path)?;
             set_file_mode_0600(&socket_path)?;
             listener.set_nonblocking(true)?;
+            let socket_identity = {
+                use std::os::unix::fs::MetadataExt;
+                let meta = fs::symlink_metadata(&socket_path)?;
+                (meta.dev(), meta.ino())
+            };
 
             let mailbox = Arc::new(Mailbox::default());
             let observer: Arc<Mutex<Option<BusObserver>>> = Arc::new(Mutex::new(None));
@@ -2025,6 +2161,7 @@ mod unix_uds {
                 ws_dir: ws_dir.clone(),
                 ws_hash,
                 socket_path: socket_path.clone(),
+                socket_identity,
                 session_id: session_id.clone(),
                 handle: handle.clone(),
                 model: model.clone(),
@@ -2104,8 +2241,11 @@ mod unix_uds {
 
         fn register_in_peers_file(&self) -> Result<(), Error> {
             self.with_peers_lock(|| {
-                let mut peers = read_and_prune_peers(&self.peers_file());
-                peers.retain(|p| p["sessionId"].as_str() != Some(self.session_id.as_str()));
+                let mut peers = read_and_prune_peers(&self.peers_file(), &self.ws_dir);
+                peers.retain(|p| {
+                    !(p["sessionId"].as_str() == Some(self.session_id.as_str())
+                        && p["socket"].as_str() == Some(self.socket_path.to_string_lossy().as_ref()))
+                });
                 let mut entry = object! {
                     "sessionId": self.session_id.as_str(),
                     "handle": self.handle.as_str(),
@@ -2122,9 +2262,13 @@ mod unix_uds {
         }
 
         fn unregister_from_peers_file(&self) {
+            let my_sock = self.socket_path.to_string_lossy().into_owned();
             let _ = self.with_peers_lock(|| {
-                let mut peers = read_and_prune_peers(&self.peers_file());
-                peers.retain(|p| p["sessionId"].as_str() != Some(self.session_id.as_str()));
+                let mut peers = read_and_prune_peers(&self.peers_file(), &self.ws_dir);
+                peers.retain(|p| {
+                    !(p["sessionId"].as_str() == Some(self.session_id.as_str())
+                        && p["socket"].as_str() == Some(my_sock.as_str()))
+                });
                 write_peers_atomic(&self.peers_file(), &peers)
             });
         }
@@ -2132,11 +2276,11 @@ mod unix_uds {
         pub fn list_peers(&self) -> Vec<PeerInfo> {
             let entries = self
                 .with_peers_lock(|| {
-                    let entries = read_and_prune_peers(&self.peers_file());
+                    let entries = read_and_prune_peers(&self.peers_file(), &self.ws_dir);
                     let _ = write_peers_atomic(&self.peers_file(), &entries);
                     Ok(entries)
                 })
-                .unwrap_or_else(|_| read_and_prune_peers(&self.peers_file()));
+                .unwrap_or_else(|_| read_and_prune_peers(&self.peers_file(), &self.ws_dir));
             entries
                 .into_iter()
                 .filter(|e| e["sessionId"].as_str() != Some(self.session_id.as_str()))
@@ -2199,7 +2343,7 @@ mod unix_uds {
             to: &Recipient,
             envelope: &MessageEnvelope,
         ) -> Result<usize, Error> {
-            let entries = read_and_prune_peers(&self.peers_file());
+            let entries = read_and_prune_peers(&self.peers_file(), &self.ws_dir);
             let targets: Vec<PathBuf> = match to {
                 Recipient::WorkspaceSession(target) => entries
                     .iter()
@@ -2233,14 +2377,29 @@ mod unix_uds {
             outbound.sign(&self.key);
 
             let mut sent = 0usize;
+            let mut last_err: Option<Error> = None;
             for sock in targets {
-                if send_one_workspace_peer(&sock, &self.key_hex, &outbound).is_ok() {
-                    sent += 1;
+                match send_one_workspace_peer(&sock, &self.key_hex, &outbound) {
+                    Ok(()) => sent += 1,
+                    Err(e) => last_err = Some(e),
                 }
             }
             if sent == 0
                 && let Recipient::WorkspaceSession(target) = to
             {
+                if let Some(err) = last_err {
+                    let msg = err.to_string();
+                    // Preserve explicit server rejections (e.g. rate limiting, replay, auth)
+                    // instead of collapsing them into "peer not found".
+                    if msg.contains("rate limit")
+                        || msg.contains("replay")
+                        || msg.contains("unauthorized")
+                        || msg.contains("payload")
+                        || msg.contains("rejected")
+                    {
+                        return Err(err);
+                    }
+                }
                 return Err(BusError::PeerNotFound(format!("session:{target}")).into());
             }
             Ok(sent)
@@ -2269,7 +2428,17 @@ mod unix_uds {
                 let _ = h.join();
             }
             self.unregister_from_peers_file();
-            let _ = fs::remove_file(&self.socket_path);
+            // Validate socket type + exact captured (dev, ino) owner identity before unlinking.
+            let should_unlink = fs::symlink_metadata(&self.socket_path)
+                .ok()
+                .is_some_and(|meta| {
+                    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+                    meta.file_type().is_socket()
+                        && (meta.dev(), meta.ino()) == self.socket_identity
+                });
+            if should_unlink {
+                let _ = fs::remove_file(&self.socket_path);
+            }
         }
     }
 
@@ -2328,7 +2497,8 @@ mod unix_uds {
         Ok((key, hex))
     }
 
-    fn read_and_prune_peers(path: &Path) -> Vec<Value> {
+    fn read_and_prune_peers(path: &Path, ws_dir: &Path) -> Vec<Value> {
+        use std::os::unix::fs::FileTypeExt;
         let Ok(raw) = fs::read_to_string(path) else {
             return Vec::new();
         };
@@ -2339,10 +2509,15 @@ mod unix_uds {
         for entry in parsed.members() {
             let pid = entry["pid"].as_u32().unwrap_or(0);
             let sock = entry["socket"].as_str().unwrap_or("");
-            if pid > 0 && pid_alive(pid) && !sock.is_empty() && Path::new(sock).exists() {
+            let sock_path = Path::new(sock);
+            let inside_ws = !sock.is_empty() && sock_path.parent() == Some(ws_dir);
+            let is_socket = inside_ws
+                && fs::symlink_metadata(sock_path)
+                    .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_socket());
+            if pid > 0 && pid_alive(pid) && is_socket {
                 live.push(entry.clone());
-            } else if !sock.is_empty() && (pid == 0 || !pid_alive(pid)) {
-                let _ = fs::remove_file(sock);
+            } else if is_socket && (pid == 0 || !pid_alive(pid)) {
+                let _ = fs::remove_file(sock_path);
             }
         }
         live

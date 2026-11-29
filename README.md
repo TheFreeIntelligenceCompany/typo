@@ -80,7 +80,7 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - `list_peers` — inspect active/completed subagents in the tree plus discovered same-folder peer sessions.
   - `wait_subagent` — await, inspect, or abort background subagents.
 - **Dual transports (`SubagentTransportKind`)**:
-  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. Pressing `Esc` or sending RPC `abort` immediately reaps all child processes with zero orphans.
+  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. Pressing `Esc` during an active turn (or `X` inside `/tasks` for idle background subagents, or sending RPC `abort`) immediately reaps child processes with zero orphans.
   - `InProcess`: runs child agents directly in-process over `InProcessBus` via `typo::sdk::AgentBuilder` for ultra-low-latency Rust embedding.
 - **Recursion depth & monotonic safety budgets**:
   - Enforces `--max-subagent-depth` (default `3`), max concurrency (`6`), and tree-wide spawn caps (`24`) to prevent fork bombs.

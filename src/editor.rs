@@ -806,6 +806,33 @@ impl Editor {
             frame.clear(&mut self.term.output)?;
             return writeln!(self.term.output, "{rendered}");
         }
+        // In regular (inline) mode, clear the editor frame before opening an
+        // interactive overlay slash command so closing the overlay does not leave
+        // a stale bordered `/settings` box behind in terminal scrollback.
+        if !self.term.is_fullscreen() {
+            let cmd = source.trim().split_whitespace().next().unwrap_or("");
+            if matches!(
+                cmd,
+                "/settings"
+                    | "/model"
+                    | "/theme"
+                    | "/tasks"
+                    | "/subagents"
+                    | "/scoped-models"
+                    | "/resume"
+                    | "/tree"
+                    | "/fork"
+                    | "/thinking"
+                    | "/trust"
+                    | "/provider"
+                    | "/setup"
+                    | "/login"
+                    | "/logout"
+                    | "/peers"
+            ) {
+                return frame.clear(&mut self.term.output);
+            }
+        }
         frame.finish(&mut self.term.output)
     }
 
@@ -1588,7 +1615,17 @@ impl Editor {
         Ok(())
     }
 
+    pub fn mark_viewport_dirty(&mut self) {
+        self.term.refresh_dimensions();
+        if let Some(viewport) = &mut self.viewport {
+            viewport.mark_dirty();
+        }
+        self.viewport_pending = self.term.is_fullscreen();
+    }
+
     pub fn redraw_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        self.term.refresh_dimensions();
+        self.widgets.suggestions.clear();
         if let Some(host) = &self.widget_host {
             self.last_display = host.transcript_display.lock().unwrap().clone();
         }
@@ -1596,9 +1633,13 @@ impl Editor {
             return self.show_initial_transcript(messages);
         }
         self.set_transcript(messages);
-        let height = self.viewport_height(1);
-        if let Some(viewport) = &mut self.viewport {
-            viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+        if self.term.is_fullscreen() {
+            self.viewport_pending = true;
+        } else {
+            let height = self.viewport_height(1);
+            if let Some(viewport) = &mut self.viewport {
+                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+            }
         }
         Ok(())
     }
@@ -2731,6 +2772,7 @@ impl Editor {
                     &mut self.term.output,
                 )?
             {
+                self.viewport_pending = false;
                 frame = crate::editor_layout::Frame::default();
             }
             self.draw_draft(&text, before.len(), &pastes, &mut frame, None)?;

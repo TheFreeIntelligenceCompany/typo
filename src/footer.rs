@@ -337,6 +337,22 @@ impl Footer {
         let context_available = usage.is_some();
         let context_percent = usage.as_ref().and_then(|usage| usage["percent"].as_f64());
 
+        let active_api = connection
+            .and_then(|c| c.descriptor["api"].as_str())
+            .unwrap_or("");
+        let active_service_tier = agent
+            .settings
+            .service_tier
+            .as_deref()
+            .filter(|tier| match active_api {
+                "openai-responses" | "openai-codex-responses" => {
+                    matches!(*tier, "fast" | "ultrafast" | "priority" | "flex")
+                }
+                "anthropic-messages" => matches!(*tier, "fast" | "ultrafast" | "priority"),
+                _ => false,
+            })
+            .map(str::to_owned);
+
         Self {
             cwd: cwd.clone(),
             home: nonempty_env("HOME")
@@ -356,7 +372,7 @@ impl Footer {
             model: selected,
             routed,
             provider_count: agent.footer_provider_count,
-            service_tier: agent.settings.service_tier.clone(),
+            service_tier: active_service_tier,
         }
     }
 

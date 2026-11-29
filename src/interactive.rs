@@ -35,6 +35,151 @@ pub(crate) fn printable(text: &str) -> String {
         .collect()
 }
 
+/// Strip ANSI 7-bit (`ESC`) and 8-bit C1 (`0x9B`/`0x9D`/`0x90`...) CSI/OSC/DCS
+/// sequences, BiDi override/isolate controls, and all non-printable control characters
+/// (preserving `\n` when `keep_newlines` is true) so untrusted model/tool/bus
+/// output can never corrupt terminal boxes or leave `[31m` / `31m` debris behind.
+pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            i += 1;
+            if i < bytes.len() {
+                match bytes[i] {
+                    b'[' => {
+                        // 7-bit CSI sequence: ESC [ params intermediate final (0x40..=0x7e)
+                        i += 1;
+                        while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                            i += 1;
+                        }
+                        if i < bytes.len() {
+                            i += 1;
+                        }
+                    }
+                    b']' => {
+                        // 7-bit OSC sequence: ESC ] ... (BEL, ESC \, or UTF-8 C1 ST 0xC2 0x9C)
+                        i += 1;
+                        while i < bytes.len() {
+                            if bytes[i] == 0x07 {
+                                i += 1;
+                                break;
+                            }
+                            if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                                i += 2;
+                                break;
+                            }
+                            if bytes[i] == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] == 0x9C {
+                                i += 2;
+                                break;
+                            }
+                            i += 1;
+                        }
+                    }
+                    b'P' | b'_' | b'^' | b'X' => {
+                        // 7-bit DCS / APC / PM / SOS: terminated by BEL, ST (ESC \), or UTF-8 0xC2 0x9C
+                        i += 1;
+                        while i < bytes.len() {
+                            if bytes[i] == 0x07 {
+                                i += 1;
+                                break;
+                            }
+                            if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                                i += 2;
+                                break;
+                            }
+                            if bytes[i] == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] == 0x9C {
+                                i += 2;
+                                break;
+                            }
+                            i += 1;
+                        }
+                    }
+                    _ => {
+                        // Two-byte escape sequence
+                        i += 1;
+                    }
+                }
+            }
+            continue;
+        }
+        while i < bytes.len() && !text.is_char_boundary(i) {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        i += ch.len_utf8();
+        match ch {
+            // 8-bit C1 CSI (U+009B): consume params + final byte (0x40..=0x7E)
+            '\u{009B}' => {
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                continue;
+            }
+            // 8-bit C1 OSC (U+009D): consume until BEL, ST (ESC \), or UTF-8 C1 ST (0xC2 0x9C)
+            '\u{009D}' => {
+                while i < bytes.len() {
+                    if bytes[i] == 0x07 {
+                        i += 1;
+                        break;
+                    }
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    if bytes[i] == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] == 0x9C {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            // 8-bit C1 DCS/SOS/PM/APC: consume until BEL, ST (ESC \), or UTF-8 0xC2 0x9C
+            '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
+                while i < bytes.len() {
+                    if bytes[i] == 0x07 {
+                        i += 1;
+                        break;
+                    }
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    if bytes[i] == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] == 0x9C {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            // Strip Unicode BiDi overrides/isolates/marks so RLO (U+202E) cannot reverse card borders
+            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+                continue;
+            }
+            '\n' => {
+                if keep_newlines {
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+            }
+            '\t' => out.push(' '),
+            c if !c.is_control() => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 thread_local! {
     static PENDING_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -280,13 +425,35 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
         Some("message_end") if event["message"]["role"] == "assistant" => writeln!(out)?,
         Some("agent_message") => {
             let m = &event["message"];
-            let from = m["fromHandle"]
-                .as_str()
-                .or_else(|| m["fromId"].as_str())
-                .unwrap_or("peer");
-            let to = m["to"].as_str().unwrap_or("coordinator");
-            let text = m["text"].as_str().unwrap_or("").replace('\n', " ");
-            writeln!(out, "⇄ {from} → {to}: {}", printable(&text))?;
+            let from = strip_ansi_and_controls(
+                m["fromHandle"]
+                    .as_str()
+                    .or_else(|| m["fromId"].as_str())
+                    .unwrap_or("peer"),
+                false,
+            );
+            let to = strip_ansi_and_controls(m["to"].as_str().unwrap_or("coordinator"), false);
+            let text = strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
+            writeln!(out, "⇄ {from} → {to}: {text}")?;
+        }
+        Some("tool_execution_start") if event["toolName"] == "subagent" => {
+            let header = transcript::render_subagent_launch(&event["args"], terminal_width());
+            writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+        }
+        Some("tool_execution_end") if event["toolName"] == "subagent" => {
+            let text = event["result"]["content"]
+                .members()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let card = transcript::render_subagent_card(
+                &event["result"]["details"],
+                event["isError"] == true,
+                &text,
+                false,
+                terminal_width(),
+            );
+            writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
         }
         Some("tool_execution_start") if event["toolName"] == "codemode" => {
             writeln!(out, "[codemode]")?;
@@ -721,8 +888,15 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
         #[cfg(any(unix, windows))]
-        "/tasks" | "/subagents" if arg.trim().is_empty() => {
-            tasks::run(agent, tasks::TaskFilter::All)?;
+        "/tasks" | "/subagents" => {
+            if let Some(filter) = tasks::TaskFilter::from_arg(arg) {
+                tasks::run(agent, filter)?;
+            } else {
+                emit_notice(
+                    fullscreen,
+                    crate::canvas::warning("Usage: /tasks [all|running|done|peers]"),
+                );
+            }
         }
         #[cfg(any(unix, windows))]
         "/peers" => {
@@ -973,8 +1147,14 @@ fn command(
                 Some(s) => s,
                 None => Session::memory(None)?,
             };
+            let had_running =
+                agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
-            emit_notice(fullscreen, "New session");
+            if had_running {
+                emit_notice(fullscreen, "New session (stopped running subagents)");
+            } else {
+                emit_notice(fullscreen, "New session");
+            }
         }
         "/clear" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
             if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
@@ -1005,8 +1185,14 @@ fn command(
                 Some(s) => s,
                 None => Session::memory(None)?,
             };
+            let had_running =
+                agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
-            emit_notice(fullscreen, "Started new session");
+            if had_running {
+                emit_notice(fullscreen, "Started new session (stopped running subagents)");
+            } else {
+                emit_notice(fullscreen, "Started new session");
+            }
         }
         "/name" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
@@ -1187,6 +1373,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     let entry_count = entries.len();
     let warning_at = agent.anthropic_warning_at.unwrap_or(entry_count).min(entry_count);
     let mut output = Vec::new();
+    let subagent_snap = agent.subagents.snapshot();
     for (index, entry) in entries.into_iter().enumerate() {
         if index == warning_at
             && let Some(warning) = &warning
@@ -1223,6 +1410,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             &markdown,
             &images,
             fullscreen,
+            Some(&subagent_snap.records),
         ) {
             output.push(item);
             if message["role"] == "assistant"
@@ -1251,9 +1439,57 @@ pub(crate) fn notice_text(markdown: &markdown::Markdown, text: &str) -> String {
         .join("\n")
 }
 
-fn show_model_config_error() -> Result<(), Error> {
-    if let Err(error) = crate::resources::config(&crate::resources::agent_dir()?, "models.json") {
-        eprintln!("models.json error: {error}");
+fn show_model_config_error(fullscreen: bool) -> Result<(), Error> {
+    let dir = crate::resources::agent_dir()?;
+    let settings_path = dir.join("settings.json");
+    if settings_path.exists() {
+        match crate::resources::config(&dir, "settings.json") {
+            Err(error) => {
+                let msg = format!("settings.json error (using defaults): {error}");
+                if fullscreen {
+                    emit_notice(true, crate::canvas::warning(&msg));
+                } else {
+                    eprintln!("{msg}");
+                }
+            }
+            Ok(doc) => {
+                if !doc.is_object() {
+                    let msg = "settings.json error (expected JSON object; using defaults)";
+                    if fullscreen {
+                        emit_notice(true, crate::canvas::warning(msg));
+                    } else {
+                        eprintln!("{msg}");
+                    }
+                } else if let Some(theme) = doc["theme"].as_str() {
+                    let known = matches!(theme, "dark" | "light" | "system" | "automatic")
+                        || crate::canvas::CURATED_THEMES
+                            .iter()
+                            .any(|(id, _, _)| *id == theme);
+                    let custom_theme_exists = dir
+                        .join("themes")
+                        .join(format!("{theme}.json"))
+                        .is_file();
+                    if !known && !custom_theme_exists {
+                        let msg = format!(
+                            "settings.json warning: unknown theme \"{theme}\" (falling back to default)"
+                        );
+                        if fullscreen {
+                            emit_notice(true, crate::canvas::warning(&msg));
+                        } else {
+                            eprintln!("{msg}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Err(error) = crate::resources::config(&dir, "models.json") {
+        let msg = format!("models.json error: {error}");
+        if fullscreen {
+            emit_notice(true, crate::canvas::error(&msg));
+        } else {
+            eprintln!("{msg}");
+        }
     }
     Ok(())
 }
@@ -1329,8 +1565,7 @@ fn fast_command(
     }
 
     let next_tier: Option<String> = if raw.is_empty() {
-        let is_openai = matches!(api.as_str(), "openai-responses" | "openai-codex-responses")
-            || matches!(provider.as_str(), "openai" | "openai-codex");
+        let is_openai = matches!(api.as_str(), "openai-responses" | "openai-codex-responses");
         match agent.settings.service_tier.as_deref() {
             None => Some("fast".into()),
             Some("fast") if is_openai => Some("ultrafast".into()),
@@ -1369,28 +1604,116 @@ fn fast_command(
     let summary = match next_tier.as_deref() {
         None => crate::canvas::muted("Speed mode: standard (off)"),
         Some(tier) => {
-            let wire_note = if matches!(api.as_str(), "openai-responses" | "openai-codex-responses")
-                || matches!(provider.as_str(), "openai" | "openai-codex")
-            {
-                format!("OpenAI/Codex service_tier=\"{tier}\"")
-            } else if api == "anthropic-messages" || provider == "anthropic" {
+            let icon = if tier == "ultrafast" { "⚡⚡" } else { "⚡" };
+            if matches!(api.as_str(), "openai-responses" | "openai-codex-responses") {
+                crate::canvas::success(&format!(
+                    "Speed mode: {icon} {tier} · OpenAI/Codex service_tier=\"{tier}\""
+                ))
+            } else if api == "anthropic-messages" {
                 if matches!(tier, "fast" | "ultrafast" | "priority") {
-                    "Anthropic speed=\"fast\" + beta fast-mode-2026-02-01".to_owned()
+                    crate::canvas::success(&format!(
+                        "Speed mode: {icon} {tier} · Anthropic speed=\"fast\" + fast-mode beta"
+                    ))
                 } else {
-                    format!("saved tier=\"{tier}\" (Anthropic only accelerates fast/priority)")
+                    crate::canvas::warning(&format!(
+                        "Speed mode: {tier} saved · inactive on Anthropic (use fast/priority)"
+                    ))
                 }
             } else {
-                format!(
-                    "saved tier=\"{tier}\" (applies on OpenAI/Codex & Anthropic models; current provider: {})",
-                    if provider.is_empty() { "none" } else { provider.as_str() }
-                )
-            };
-            let icon = if tier == "ultrafast" { "⚡⚡" } else { "⚡" };
-            crate::canvas::success(&format!("Speed mode: {icon} {tier} ({wire_note})"))
+                let route = match (provider.is_empty(), api.is_empty()) {
+                    (false, false) => format!("{provider} ({api})"),
+                    (false, true) => provider.clone(),
+                    _ => "none".to_owned(),
+                };
+                crate::canvas::warning(&format!(
+                    "Speed mode: {tier} saved · inactive on {route} (Responses/Anthropic only)"
+                ))
+            }
         }
     };
     emit_notice(fullscreen, summary);
     Ok(())
+}
+
+/// Shared check (used by both the idle loop and mid-turn input handler) for
+/// Typo built-in commands whose unexpected extra arguments must be rejected
+/// locally rather than billed to the LLM as a user prompt.
+pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
+    matches!(
+        bare.to_ascii_lowercase().as_str(),
+        "help"
+            | "?"
+            | "settings"
+            | "scoped-models"
+            | "status"
+            | "usage"
+            | "tasks"
+            | "subagents"
+            | "peers"
+            | "fast"
+            | "clear"
+            | "changelog"
+            | "hotkeys"
+            | "reload"
+            | "share"
+            | "trust"
+            | "logout"
+            | "copy"
+            | "debug"
+            | "exit"
+            | "quit"
+            | "q"
+    )
+}
+
+/// Validate a slash command line that takes optional sub-arguments (`/fast`,
+/// `/peers`, `/tasks`, `/subagents`) or no arguments at all. Returns
+/// `Some(warning)` when the command has invalid/unexpected arguments and must
+/// NOT be sent to the model.
+pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> {
+    if trimmed.contains('\n') || !trimmed.starts_with('/') || trimmed.starts_with("//") {
+        return None;
+    }
+    let (cmd_word, rest) = trimmed.split_once(' ').unwrap_or((trimmed, ""));
+    let arg = rest.trim();
+    if arg.is_empty() {
+        return None;
+    }
+    let bare = cmd_word.strip_prefix('/').unwrap_or("");
+    if !rejects_extra_args_command(bare) {
+        return None;
+    }
+    match bare.to_ascii_lowercase().as_str() {
+        "tasks" | "subagents" => {
+            if tasks::TaskFilter::from_arg(arg).is_none() {
+                Some("Usage: /tasks [all|running|done|peers]".to_owned())
+            } else {
+                None
+            }
+        }
+        "peers" => {
+            let low = arg.to_ascii_lowercase();
+            if matches!(low.as_str(), "on" | "enable" | "off" | "disable" | "ui" | "open") {
+                None
+            } else {
+                Some("Usage: /peers [on|off|ui]".to_owned())
+            }
+        }
+        "fast" => {
+            let low = arg.to_ascii_lowercase();
+            if matches!(
+                low.as_str(),
+                "off" | "standard" | "auto" | "default" | "none" | "fast" | "ultrafast" | "priority" | "flex" | "spark"
+            ) {
+                None
+            } else {
+                Some("Usage: /fast [off|fast|ultrafast|priority|flex|spark]".to_owned())
+            }
+        }
+        _ => Some(format!(
+            "Unexpected arguments for \"{cmd_word}\". Type /help to see usage."
+        )),
+    }
 }
 
 fn slash_help_text() -> String {
@@ -1753,7 +2076,7 @@ pub fn run(
             migrated_credentials.join(", ")
         );
     }
-    show_model_config_error()?;
+    show_model_config_error(fullscreen)?;
     agent.maybe_warn_anthropic_subscription_auth();
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
@@ -1801,6 +2124,13 @@ pub fn run(
     #[cfg(any(unix, windows))]
     if fullscreen
         && agent.settings.theme.is_none()
+        && !crate::resources::agent_dir().is_ok_and(|dir| {
+            let p = dir.join("settings.json");
+            p.exists()
+                && crate::resources::config(&dir, "settings.json")
+                    .map(|v| !v.is_object())
+                    .unwrap_or(true)
+        })
         && args.tui_mode.is_none()
         && args.use_theme.is_none()
         && args.session.is_none()
@@ -1832,6 +2162,7 @@ pub fn run(
     #[cfg(any(unix, windows))]
     if fullscreen {
         editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;
+        flush_notices(&mut editor);
     } else {
         show_history(&agent, fullscreen);
     }
@@ -1912,6 +2243,7 @@ pub fn run(
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());
+                    editor.set_subagents(agent.subagents.clone());
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
                 #[cfg(any(unix, windows))]
@@ -2158,7 +2490,10 @@ pub fn run(
                             crate::terminal::EditorEvent::AbortTurn => {}
                         }
                         #[cfg(any(unix, windows))]
-                        editor.set_footer(crate::footer::Footer::from_agent(&agent));
+                        {
+                            editor.set_subagents(agent.subagents.clone());
+                            editor.set_footer(crate::footer::Footer::from_agent(&agent));
+                        }
                         sink.take_editor_changes()
                     },
                     )?
@@ -2388,6 +2723,7 @@ pub fn run(
                                 | "tasks"
                                 | "subagents"
                                 | "peers"
+                                | "fast"
                                 | "name"
                                 | "tree"
                                 | "fork"
@@ -2406,6 +2742,25 @@ pub fn run(
                                 | "quit"
                                 | "q"
                         );
+                        if rejects_extra_args_command(bare)
+                            && !trimmed.contains('\n')
+                            && trimmed != cmd_word
+                            && agent.extension_commands().resolve(trimmed).is_none()
+                        {
+                            let msg = format!(
+                                "Unexpected arguments for \"{cmd_word}\". Type /help to see usage."
+                            );
+                            let warning = crate::canvas::warning(&msg);
+                            #[cfg(any(unix, windows))]
+                            if fullscreen {
+                                editor.show_status(&warning);
+                            } else {
+                                eprintln!("{warning}");
+                            }
+                            #[cfg(not(any(unix, windows)))]
+                            eprintln!("{warning}");
+                            continue;
+                        }
                         let known_command = is_builtin_name
                             || agent
                                 .commands()

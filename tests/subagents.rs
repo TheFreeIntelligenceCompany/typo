@@ -700,3 +700,466 @@ with tempfile.TemporaryDirectory(prefix="typo-tasks-pty-") as tmp:
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn read_only_delegation_intersects_parent_tools_monotonically() {
+    let seen_child_tools = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_clone = seen_child_tools.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_c = calls.clone();
+
+    let server = LoopbackServer::start(move |body| {
+        let sys = body["messages"][0]["content"].as_str().unwrap_or("");
+        let is_child = sys.contains("You are subagent '");
+        if is_child {
+            let mut names = Vec::new();
+            for t in body["tools"].members() {
+                if let Some(n) = t["function"]["name"].as_str() {
+                    names.push(n.to_owned());
+                }
+            }
+            *seen_clone.lock().unwrap() = names;
+            return sse_text("Child done.");
+        }
+        let n = calls_c.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            sse_tool_calls(vec![(
+                "call-ro-1",
+                "subagent",
+                object! {
+                    task: "Inspect with read_only mode",
+                    handle: "ro-child",
+                    mode: "read_only",
+                },
+            )])
+        } else {
+            sse_text("Coordinator done.")
+        }
+    });
+
+    let mut agent = AgentBuilder::new()
+        .custom_provider("localmock", &server.base_url, "openai-completions", "test-key", "mock")
+        .tools(vec!["read".into(), "subagent".into()])
+        .with_subagents(SubagentTransportKind::InProcess)
+        .offline()
+        .build()
+        .expect("build parent agent");
+
+    let out = agent.prompt("Spawn a read_only subagent").expect("prompt").text;
+    assert!(out.contains("Coordinator done"), "{out}");
+
+    let child_tools = seen_child_tools.lock().unwrap().clone();
+    assert!(child_tools.iter().any(|t| t == "read"), "child must keep read: {child_tools:?}");
+    for forbidden in ["grep", "find", "ls", "bash", "edit", "write"] {
+        assert!(
+            !child_tools.iter().any(|t| t == forbidden),
+            "read_only child must NOT escalate to {forbidden} when parent only had read: {child_tools:?}"
+        );
+    }
+}
+
+#[test]
+fn central_tree_spawn_budget_prevents_sibling_overshoot() {
+    use typo::bus::InProcessBus;
+
+    let bus = InProcessBus::with_spawn_budget(2).expect("in-process bus");
+    assert!(bus.try_reserve_spawn());
+    assert!(bus.try_reserve_spawn());
+    assert!(!bus.try_reserve_spawn(), "third reservation across tree must fail");
+    bus.release_spawn_reservation();
+    assert!(bus.try_reserve_spawn(), "releasing reservation frees a slot");
+    assert!(!bus.try_reserve_spawn());
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_grandchild_abort_cancels_leaf_and_stops_further_requests() {
+    let leaf_requests = Arc::new(AtomicUsize::new(0));
+    let leaf_req_c = leaf_requests.clone();
+    let leaf_entered = Arc::new(AtomicBool::new(false));
+    let leaf_entered_c = leaf_entered.clone();
+
+    let server = LoopbackServer::start(move |body| {
+        let sys = body["messages"][0]["content"].as_str().unwrap_or("");
+        let last_role = body["messages"]
+            .members()
+            .last()
+            .and_then(|m| m["role"].as_str())
+            .unwrap_or("");
+        if sys.contains("You are subagent 'leaf-abort'") {
+            leaf_req_c.fetch_add(1, Ordering::SeqCst);
+            leaf_entered_c.store(true, Ordering::SeqCst);
+            // Hold response for 6 seconds so direct abort must interrupt it early!
+            std::thread::sleep(Duration::from_secs(6));
+            return sse_text("LEAF_SHOULD_HAVE_BEEN_ABORTED");
+        }
+        if sys.contains("You are subagent 'mid-abort'") {
+            if last_role == "user" {
+                return sse_tool_calls(vec![(
+                    "call-leaf-abort",
+                    "subagent",
+                    object! {
+                        handle: "leaf-abort",
+                        role: "Leaf Target",
+                        mode: "read_only",
+                        task: "Wait until aborted directly",
+                    },
+                )]);
+            }
+            return sse_text("MID_SAW_LEAF_END");
+        }
+        if last_role == "user" {
+            return sse_tool_calls(vec![(
+                "call-mid-abort",
+                "subagent",
+                object! {
+                    handle: "mid-abort",
+                    role: "Middle Parent",
+                    mode: "read_only",
+                    task: "Spawn leaf-abort at depth 2",
+                },
+            )]);
+        }
+        sse_text("ROOT_DONE_AFTER_LEAF_ABORT")
+    });
+
+    let base = std::env::temp_dir().join(format!(
+        "typo-gc-abort-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let agent_dir = base.join("agent");
+    let work_dir = base.join("work");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::create_dir_all(&work_dir).unwrap();
+    std::fs::write(
+        agent_dir.join("models.json"),
+        object! {
+            "providers": {
+                "localmock": {
+                    "baseUrl": server.base_url.as_str(),
+                    "api": "openai-completions",
+                    "apiKey": "k",
+                    "models": [{"id": "mock", "name": "mock", "contextWindow": 64000, "maxTokens": 4096}]
+                }
+            }
+        }
+        .dump(),
+    )
+    .unwrap();
+
+    let mut proc = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .current_dir(&work_dir)
+        .env("TYPO_AGENT_DIR", &agent_dir)
+        .env("PI_CODING_AGENT_DIR", &agent_dir)
+        .args([
+            "--mode",
+            "rpc",
+            "--provider",
+            "localmock",
+            "--model",
+            "mock",
+            "--no-session",
+            "--no-extensions",
+            "--offline",
+            "--max-subagent-depth",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = proc.stdin.take().unwrap();
+    let stdout = proc.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+
+    let t0 = Instant::now();
+    writeln!(
+        stdin,
+        "{}",
+        object! {"type": "prompt", "message": "Run recursive abort test"}.dump()
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let mut sent_abort = false;
+    let mut abort_acked = false;
+    let mut stale_after_abort: Vec<String> = Vec::new();
+    let mut saw_root_end = false;
+    let mut leaf_final_status = String::new();
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        line.clear();
+        let n = reader.read_line(&mut line).unwrap();
+        if n == 0 {
+            break;
+        }
+        let Ok(ev) = json::parse(&line) else {
+            continue;
+        };
+        if ev["type"] == "response" && ev["command"] == "abort_subagent" {
+            assert_eq!(ev["id"].as_str(), Some("req-abort-leaf-42"));
+            assert_eq!(ev["success"], true);
+            assert_eq!(ev["data"]["aborted"], true);
+            assert_eq!(ev["data"]["target"].as_str(), Some("leaf-abort"));
+            abort_acked = true;
+        }
+        if abort_acked
+            && ev["type"] == "subagent_update"
+            && ev["subagent"]["handle"] == "leaf-abort"
+        {
+            let st = ev["subagent"]["status"].as_str().unwrap_or("");
+            if st != "aborted" {
+                stale_after_abort.push(st.to_owned());
+            }
+        }
+        if !sent_abort
+            && ev["type"] == "subagent_update"
+            && ev["subagent"]["handle"] == "leaf-abort"
+        {
+            // Wait briefly for leaf's HTTP request to reach the mock server so we prove
+            // direct abort interrupts an in-flight provider request.
+            let wait_until = Instant::now() + Duration::from_secs(2);
+            while !leaf_entered.load(Ordering::SeqCst) && Instant::now() < wait_until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            sent_abort = true;
+            writeln!(
+                stdin,
+                "{}",
+                object! {"type": "abort_subagent", "id": "req-abort-leaf-42", "handle": "leaf-abort"}.dump()
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+        }
+        if ev["type"] == "agent_end" {
+            saw_root_end = true;
+            writeln!(stdin, "{}", object! {"type": "list_subagents"}.dump()).unwrap();
+            stdin.flush().unwrap();
+        }
+        if ev["type"] == "response" && ev["command"] == "list_subagents" {
+            for s in ev["data"]["subagents"].members() {
+                if s["handle"] == "leaf-abort" {
+                    leaf_final_status = s["status"].as_str().unwrap_or("").to_owned();
+                }
+            }
+            break;
+        }
+    }
+    drop(stdin);
+    let _ = proc.wait();
+    let elapsed = t0.elapsed();
+    let _ = std::fs::remove_dir_all(&base);
+
+    assert!(sent_abort, "leaf-abort should have appeared and been aborted");
+    assert!(abort_acked, "abort_subagent response should have arrived");
+    assert!(
+        stale_after_abort.is_empty(),
+        "no stale non-aborted subagent_update may be forwarded after abort_subagent ack, got {stale_after_abort:?}"
+    );
+    assert!(saw_root_end, "coordinator turn should complete cleanly after leaf abort");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "grandchild abort should interrupt leaf well before 6s hold, took {elapsed:?}"
+    );
+    assert_eq!(
+        leaf_requests.load(Ordering::SeqCst),
+        1,
+        "aborted grandchild must NOT make a second LLM request for the abort control envelope"
+    );
+    assert_eq!(
+        leaf_final_status, "aborted",
+        "leaf-abort must stay aborted, got {leaf_final_status:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cancel_subagent_running_bash_leaves_zero_orphans_repeatedly() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let base = std::env::temp_dir().join(format!(
+        "typo-bash-orphan-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let agent_dir = base.join("agent");
+    let work_dir = base.join("work");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::create_dir_all(&work_dir).unwrap();
+
+    for iter in 0..8usize {
+        let tag = format!("TYPO_ORPHAN_TAG_{}_{}", std::process::id(), iter);
+        let marker = work_dir.join(format!("leaked_{iter}.txt"));
+        let cmd_str = format!(
+            ": {tag}; sh -c 'sleep 12' {tag}; echo LEAKED > '{}'",
+            marker.display(),
+        );
+        let cmd_for_srv = cmd_str.clone();
+        let server = LoopbackServer::start(move |body| {
+            let msgs = &body["messages"];
+            let sys = msgs[0]["content"].as_str().unwrap_or("");
+            let has_tool_result = msgs.members().any(|m| m["role"] == "tool");
+            if sys.contains("bash-worker") {
+                if !has_tool_result {
+                    sse_tool_calls(vec![(
+                        "call_bash",
+                        "bash",
+                        object! { "command": cmd_for_srv.as_str() },
+                    )])
+                } else {
+                    sse_text("worker finished")
+                }
+            } else if !has_tool_result {
+                sse_tool_calls(vec![(
+                    "call_sa",
+                    "subagent",
+                    object! {
+                        "handle": "bash-worker",
+                        "role": "Bash Worker",
+                        "mode": "coding",
+                        "tools": ["bash"],
+                        "task": "Run long bash command"
+                    },
+                )])
+            } else {
+                sse_text("coordinator finished")
+            }
+        });
+
+        std::fs::write(
+            agent_dir.join("models.json"),
+            object! {
+                "providers": {
+                    "localmock": {
+                        "baseUrl": server.base_url.as_str(),
+                        "api": "openai-completions",
+                        "apiKey": "k",
+                        "models": [{"id": "mock", "name": "mock", "contextWindow": 64000, "maxTokens": 4096}]
+                    }
+                }
+            }
+            .dump(),
+        )
+        .unwrap();
+
+        let mut proc = Command::new(env!("CARGO_BIN_EXE_typo"))
+            .current_dir(&work_dir)
+            .env("TYPO_AGENT_DIR", &agent_dir)
+            .env("PI_CODING_AGENT_DIR", &agent_dir)
+            .args([
+                "--mode",
+                "rpc",
+                "--provider",
+                "localmock",
+                "--model",
+                "mock",
+                "--no-session",
+                "--no-extensions",
+                "--offline",
+                "--max-subagent-depth",
+                "3",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let mut stdin = proc.stdin.take().unwrap();
+        let stdout = proc.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+
+        writeln!(
+            stdin,
+            "{}",
+            object! {"type": "prompt", "message": "Start bash subagent"}.dump()
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+
+        // Wait until the bash child process carrying our unique tag is actually live.
+        let wait_live = Instant::now() + Duration::from_secs(6);
+        let mut saw_live = false;
+        while Instant::now() < wait_live {
+            let ps = Command::new("ps")
+                .args(["-ww", "-eo", "pid,ppid,command"])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&ps.stdout);
+            if text.lines().any(|l| l.contains(&tag) && !l.contains("ps -ww")) {
+                saw_live = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if !saw_live {
+            drop(stdin);
+            let mut rest = String::new();
+            let _ = reader.read_to_string(&mut rest);
+            let _ = proc.wait();
+            panic!("iter {iter}: bash command with {tag} never started; rpc stdout:\n{rest}");
+        }
+
+        // Alternate between targeted abort_subagent and full RPC abort.
+        if iter % 2 == 0 {
+            writeln!(
+                stdin,
+                "{}",
+                object! {"type": "abort_subagent", "handle": "bash-worker"}.dump()
+            )
+            .unwrap();
+        } else {
+            writeln!(stdin, "{}", object! {"type": "abort"}.dump()).unwrap();
+        }
+        stdin.flush().unwrap();
+
+        // Drain until agent_end then shut down coordinator cleanly.
+        let mut line = String::new();
+        let end_deadline = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < end_deadline {
+            line.clear();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                break;
+            }
+            if let Ok(ev) = json::parse(&line)
+                && ev["type"] == "agent_end"
+            {
+                break;
+            }
+        }
+        drop(stdin);
+        let _ = proc.wait();
+        std::thread::sleep(Duration::from_millis(120));
+
+        let ps = Command::new("ps")
+            .args(["-ww", "-eo", "pid,ppid,command"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&ps.stdout);
+        let survivors: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains(&tag) && !l.contains("ps -ww"))
+            .collect();
+        assert!(
+            survivors.is_empty(),
+            "iter {iter}: orphaned bash/sleep survived cancel: {survivors:?}"
+        );
+        assert!(
+            !marker.exists(),
+            "iter {iter}: leaked marker file was created after cancel"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}

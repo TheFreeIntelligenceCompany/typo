@@ -781,6 +781,70 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     hooks.clear_draft();
                     continue;
                 }
+                if !follow_up
+                    && let Some(warning) =
+                        crate::interactive::reject_invalid_typo_command_args(&text)
+                {
+                    editor.show_turn_error(&crate::canvas::warning(&warning));
+                    editor.add_history(&text);
+                    hooks.clear_draft();
+                    if hooks.finished() {
+                        break;
+                    }
+                    continue;
+                }
+                if !follow_up {
+                    let (cmd_name, cmd_arg) =
+                        text.split_once(' ').unwrap_or((text.as_str(), ""));
+                    if cmd_name.eq_ignore_ascii_case("/tasks")
+                        || cmd_name.eq_ignore_ascii_case("/subagents")
+                    {
+                        if let Some(filter) =
+                            crate::interactive::tasks::TaskFilter::from_arg(cmd_arg)
+                        {
+                            if let Some(subagents) = hooks.subagents.as_ref() {
+                                let _ = crate::working_indicator::dialog(true);
+                                let _ = crate::interactive::tasks::run_with_manager(
+                                    subagents, filter,
+                                );
+                                let _ = crate::working_indicator::dialog(false);
+                                editor.mark_viewport_dirty();
+                            }
+                        } else {
+                            editor.show_turn_error(&crate::canvas::warning(
+                                "Usage: /tasks [all|running|done|peers]",
+                            ));
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
+                    if cmd_name.eq_ignore_ascii_case("/peers")
+                        && matches!(
+                            cmd_arg.trim().to_ascii_lowercase().as_str(),
+                            "ui" | "open"
+                        )
+                    {
+                        if let Some(subagents) = hooks.subagents.as_ref() {
+                            let _ = crate::working_indicator::dialog(true);
+                            let _ = crate::interactive::tasks::run_with_manager(
+                                subagents,
+                                crate::interactive::tasks::TaskFilter::Peers,
+                            );
+                            let _ = crate::working_indicator::dialog(false);
+                            editor.mark_viewport_dirty();
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 if editor.commands.immediate_command(&text) {
                     // A built-in command with Alt+Enter is a follow-up prompt in
                     // Pi. Enter runs it now, before the turn settles.
@@ -788,6 +852,21 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
                             hooks.shutdown.store(true, Ordering::SeqCst);
                             hooks.cancel.abort();
+                            break;
+                        }
+                        if matches!(text.as_str(), "/new" | "/clear") {
+                            if let Some(subagents) = hooks.subagents.clone() {
+                                if subagents.has_running() {
+                                    subagents.note_stopped_for_session_reset();
+                                }
+                                let _ = std::thread::Builder::new()
+                                    .name("typo-reset-subagents".into())
+                                    .spawn(move || subagents.abort_all());
+                            }
+                            hooks.cancel.abort();
+                            commands.push(text.clone());
+                            editor.add_history(&text);
+                            hooks.clear_draft();
                             break;
                         }
                         if live.local(&text) {

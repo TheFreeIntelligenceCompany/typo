@@ -1372,6 +1372,18 @@ impl Server {
                 }
                 object! { "messages": arr }
             }
+            "abort_subagent" => {
+                // `id` on an RPC command is the JSONL request correlation ID, so always
+                // prefer explicit `subagentId` / `target` / `handle` before falling back to `id`.
+                let target = cmd["subagentId"]
+                    .as_str()
+                    .or_else(|| cmd["target"].as_str())
+                    .or_else(|| cmd["handle"].as_str())
+                    .or_else(|| cmd["id"].as_str())
+                    .ok_or("Missing required field: subagentId, handle, or target")?;
+                let aborted = self.subagents.abort_one(target);
+                object! { "aborted": aborted, "target": target }
+            }
             "abort" => {
                 self.subagents.abort_all();
                 return Ok(None);
@@ -2859,7 +2871,16 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 ))?;
             }
             Input::BusEvent(ev) => {
-                write(ev)?;
+                if ev["type"] == "subagent_update"
+                    && let Some(id) = ev["subagent"]["subagentId"].as_str()
+                    && let Some(st) = ev["subagent"]["status"].as_str()
+                    && matches!(st, "queued" | "running")
+                    && s.subagents.is_terminal(id)
+                {
+                    // Drop stale queued non-terminal updates once the subagent has already terminated.
+                } else {
+                    write(ev)?;
+                }
             }
             Input::Eof => {
                 eof = true;

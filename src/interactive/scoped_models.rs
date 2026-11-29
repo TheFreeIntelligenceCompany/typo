@@ -142,7 +142,26 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         } else if saved {
             screen.push_str("Model selection saved to settings\r\n");
         }
-        screen.push_str(&format!("Enter toggle   {} enable all   {} clear all   {} provider\r\n{}/{} reorder   Esc close",t.key_label(Key::ModelsEnable(true),"Ctrl+A"),t.key_label(Key::ModelsEnable(false),"Ctrl+X"),t.key_label(Key::ModelProvider,"Ctrl+P"),t.key_label(Key::ModelReorder(true),"Alt+↑"),t.key_label(Key::ModelReorder(false),"Alt+↓")));
+        let enable_all = t.key_label(Key::ModelsEnable(true), "Ctrl+A");
+        let clear_all = t.key_label(Key::ModelsEnable(false), "Ctrl+X");
+        let provider_key = t.key_label(Key::ModelProvider, "Ctrl+P");
+        let up_key = t.key_label(Key::ModelReorder(true), "Alt+↑");
+        let down_key = t.key_label(Key::ModelReorder(false), "Alt+↓");
+        if t.width >= 68 {
+            screen.push_str(&format!(
+                "Enter toggle   {enable_all} enable all   {clear_all} clear all   {provider_key} provider\r\n{up_key}/{down_key} reorder   Esc close"
+            ));
+        } else {
+            screen.push_str(&crate::session_picker::clipped(
+                &format!("Enter toggle  {enable_all} all  {clear_all} clear  {provider_key} prov"),
+                t.width,
+            ));
+            screen.push_str("\r\n");
+            screen.push_str(&crate::session_picker::clipped(
+                &format!("{up_key}/{down_key} move  {save} save  Esc close"),
+                t.width,
+            ));
+        }
         t.output.write_all(screen.as_bytes())?;
         t.output.flush()?;
         let key = t.key()?;

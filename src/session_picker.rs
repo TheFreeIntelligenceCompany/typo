@@ -618,6 +618,14 @@ pub fn settings_menu(
                 clipped(&query, term.width.saturating_sub(8))
             ),
         );
+        let label_col = visible
+            .iter()
+            .skip(start)
+            .take(height)
+            .map(|&(_, i)| rows[i].label.width())
+            .max()
+            .unwrap_or(16)
+            .min(term.width.saturating_sub(14).max(12));
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
             let marker = if cursor == selected { ">" } else { " " };
@@ -626,28 +634,28 @@ pub fn settings_menu(
             } else {
                 ""
             };
-            let text = clipped(
-                &format!("{marker} {}    {}{suffix}", row.label, row.current),
-                term.width,
-            );
+            let label_clipped = clipped(row.label, label_col);
+            let pad = if query.is_empty() {
+                label_col.saturating_sub(label_clipped.width()) + 4
+            } else {
+                4
+            };
+            let prefix = format!("{marker} {label_clipped}{}", " ".repeat(pad));
+            let full = format!("{prefix}{}{suffix}", row.current);
+            let text = clipped(&full, term.width);
             let styled = if cursor == selected {
                 crate::canvas::selected_row(&text)
+            } else if let Some(val) = text.strip_prefix(&prefix) {
+                format!("{prefix}{}", crate::canvas::accent(val))
             } else {
-                let prefix = format!("{marker} {}    ", row.label);
-                if let Some(val) = text.strip_prefix(&prefix) {
-                    format!("{prefix}{}", crate::canvas::accent(val))
-                } else {
-                    text
-                }
+                text
             };
             push_row(&mut screen, &styled);
         }
         let active = visible.get(selected).map(|(_, i)| *i);
         let description = active.map_or("No matching settings", |i| rows[i].description);
-        push_row(
-            &mut screen,
-            &crate::canvas::muted(&clipped(description, term.width)),
-        );
+        let desc_line = crate::footer::truncate(description, term.width, "…");
+        push_row(&mut screen, &crate::canvas::muted(&desc_line));
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
             &clipped(&term.selection_hint("change", true), term.width),
         )));
@@ -1072,19 +1080,33 @@ pub fn select(
         if list.is_empty() {
             screen.push_str("No matching sessions\r\n");
         }
-        screen.push_str(&clipped(
-            &format!(
-                "{}   Tab folders   {} sort   {} named   {} path",
-                term.selection_hint("open", true),
-                term.key_label(Key::Sort, "^S"),
-                term.key_label(Key::Named, "^N"),
-                term.key_label(Key::Path, "^P"),
-            ),
-            term.width,
-        ));
-        screen.push_str("\r\n^D delete");
-        if active.is_some() {
-            screen.push_str("   ^R rename");
+        let sort_key = term.key_label(Key::Sort, "^S");
+        let named_key = term.key_label(Key::Named, "^N");
+        let path_key = term.key_label(Key::Path, "^P");
+        if term.width >= 76 {
+            screen.push_str(&clipped(
+                &format!(
+                    "{}   Tab folders   {sort_key} sort   {named_key} named   {path_key} path",
+                    term.selection_hint("open", true),
+                ),
+                term.width,
+            ));
+            screen.push_str("\r\n^D delete");
+            if active.is_some() {
+                screen.push_str("   ^R rename");
+            }
+        } else {
+            screen.push_str(&clipped(
+                &format!("Enter open  Esc cancel  Tab dir  {sort_key} sort"),
+                term.width,
+            ));
+            let line2 = if active.is_some() {
+                format!("{named_key} named  {path_key} path  ^D del  ^R rename")
+            } else {
+                format!("{named_key} named  {path_key} path  ^D del")
+            };
+            screen.push_str("\r\n");
+            screen.push_str(&clipped(&line2, term.width));
         }
         if !status.is_empty() {
             screen.push_str("\r\n");

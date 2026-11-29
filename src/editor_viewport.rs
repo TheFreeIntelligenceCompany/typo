@@ -427,6 +427,10 @@ impl Viewport {
         }
     }
 
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
         self.messages = messages;
         self.reflow(self.layout_width.max(1));

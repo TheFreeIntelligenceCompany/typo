@@ -1333,6 +1333,16 @@ impl Agent {
                     .filter(|pair| pair.0 == conn.provider)
                     .map(|pair| pair.1.clone())
             });
+        let custom_providers = self.prompt_resources.providers.custom_names();
+        let mut known_providers: Vec<String> = crate::provider_names::PROVIDERS
+            .iter()
+            .map(|p| p.0.to_owned())
+            .collect();
+        for name in &custom_providers {
+            if !known_providers.iter().any(|p| p == name) {
+                known_providers.push(name.clone());
+            }
+        }
         Ok(crate::subagent::InheritedProvider {
             provider: conn.provider.clone(),
             model: conn.model.clone(),
@@ -1341,6 +1351,8 @@ impl Agent {
             api_key,
             custom_base_url,
             custom_api,
+            known_providers,
+            custom_providers,
         })
     }
 
@@ -1629,6 +1641,9 @@ impl Agent {
         reason: &str,
         sink: &Events,
     ) -> Result<(), Error> {
+        // Cancel and reap any background subagents belonging to the outgoing session
+        // so /new, /clear, /resume, /fork, /clone, /import never leave invisible runaway workers.
+        self.subagents.abort_all();
         let (shutdown, start) = self.replacement_events(next.session.as_ref(), reason);
         self.session_event(shutdown, sink)?;
         self.publish_cache_warms(sink)?;
@@ -6022,6 +6037,9 @@ impl Agent {
         input: crate::rpc::StartedInput,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        if self.subagents.config.depth > 0 {
+            self.subagents.set_remote_abort_target(sink.cancel.clone());
+        }
         match input {
             crate::rpc::StartedInput::User((prompt, images), expand) => {
                 self.prompt_ready_with_expansion(prompt, images, expand, sink)
@@ -6071,6 +6089,9 @@ impl Agent {
         expand: bool,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        if self.subagents.config.depth > 0 {
+            self.subagents.set_remote_abort_target(sink.cancel.clone());
+        }
         if expand && self.handle_prompt_command(&prompt.0, sink)? {
             return Ok(String::new());
         }

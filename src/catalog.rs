@@ -44,6 +44,26 @@ impl ProviderRegistrations {
         self.config_error.lock().unwrap().is_some()
     }
 
+    pub(crate) fn custom_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .entries
+            .read()
+            .unwrap()
+            .entries()
+            .map(|(k, _)| k.to_owned())
+            .collect();
+        if let Ok(dir) = crate::resources::agent_dir()
+            && let Ok(cfg) = crate::resources::config(&dir, "models.json")
+        {
+            for (k, _) in cfg["providers"].entries() {
+                if !names.iter().any(|n| n == k) {
+                    names.push(k.to_owned());
+                }
+            }
+        }
+        names
+    }
+
     pub(crate) fn api_key(&self, provider: &str) -> Option<&str> {
         self.runtime_key
             .as_deref()

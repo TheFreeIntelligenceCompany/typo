@@ -176,6 +176,8 @@ pub struct InheritedProvider {
     pub api_key: Option<String>,
     pub custom_base_url: Option<String>,
     pub custom_api: Option<String>,
+    pub known_providers: Vec<String>,
+    pub custom_providers: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -503,6 +505,7 @@ pub struct SubagentRecord {
     pub parent_id: String,
     pub depth: u32,
     pub max_depth: u32,
+    pub background: bool,
     pub task: String,
     pub provider: String,
     pub model: String,
@@ -554,6 +557,10 @@ impl SubagentRecord {
             }
             let _ = tool_calls.push(item);
         }
+        let mut allowed_tools = Value::new_array();
+        for t in &self.allowed_tools {
+            let _ = allowed_tools.push(t.as_str());
+        }
         let mut details = object! {
             "kind": "subagent",
             "subagentId": self.id.as_str(),
@@ -562,9 +569,12 @@ impl SubagentRecord {
             "parentId": self.parent_id.as_str(),
             "depth": self.depth,
             "maxDepth": self.max_depth,
+            "background": self.background,
+            "task": self.task.as_str(),
             "provider": self.provider.as_str(),
             "model": self.model.as_str(),
             "mode": self.mode.as_str(),
+            "allowedTools": allowed_tools,
             "transport": self.transport.as_str(),
             "status": self.status.as_str(),
             "snippet": self.latest_snippet(),
@@ -573,6 +583,12 @@ impl SubagentRecord {
             "usage": self.usage.to_json(),
             "elapsedMs": self.elapsed_ms(),
         };
+        if !self.transcript.is_empty() {
+            details["transcript"] = self.transcript.as_str().into();
+        }
+        if let Some(out) = &self.final_output {
+            details["finalOutput"] = out.as_str().into();
+        }
         if let Some(tool) = &self.active_tool {
             details["activeTool"] = tool.as_str().into();
         }
@@ -677,6 +693,7 @@ pub struct SubagentManager {
     next_id: AtomicU64,
     event_hook: Mutex<Option<SubagentEventHook>>,
     shutdown_flag: AtomicBool,
+    stopped_for_session_reset: AtomicBool,
 }
 
 impl SubagentManager {
@@ -721,6 +738,7 @@ impl SubagentManager {
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            stopped_for_session_reset: AtomicBool::new(false),
         });
 
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
@@ -741,9 +759,11 @@ impl SubagentManager {
             *mgr.tree_client.lock().unwrap() = Some(transport);
         }
 
-        // If workspace peer bus was requested, start it now.
-        if config.peer_bus_enabled {
-            let _ = mgr.set_peer_bus_enabled(true, model);
+        // If workspace peer bus was requested, start it now and surface any error.
+        if config.peer_bus_enabled
+            && let Err(err) = mgr.set_peer_bus_enabled(true, model)
+        {
+            eprintln!("Warning: failed to start workspace peer bus (--peer-bus): {err}");
         }
 
         Ok(mgr)
@@ -791,6 +811,7 @@ impl SubagentManager {
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            stopped_for_session_reset: AtomicBool::new(false),
         })
     }
 
@@ -848,16 +869,21 @@ impl SubagentManager {
         self: &Arc<Self>,
         model: Option<String>,
     ) -> Result<Arc<LocalUdsBusServer>, Error> {
-        let mut guard = self.tree_server.lock().unwrap();
-        if let Some(server) = guard.as_ref() {
-            return Ok(server.clone());
-        }
-        let server = LocalUdsBusServer::start(self.self_address.clone(), model)?;
-        server.set_observer(self.make_observer());
+        let server = {
+            let mut guard = self.tree_server.lock().unwrap();
+            if let Some(server) = guard.as_ref() {
+                return Ok(server.clone());
+            }
+            let server = LocalUdsBusServer::start(self.self_address.clone(), model)?;
+            server.set_spawn_budget(self.config.max_total_in_tree);
+            server.set_observer(self.make_observer());
+            *guard = Some(server.clone());
+            server
+        };
+        // Read workspace_bus AFTER dropping tree_server guard to prevent lock inversion.
         if let Some(ws) = self.workspace_bus.lock().unwrap().clone() {
             server.attach_workspace_bus(Some(ws));
         }
-        *guard = Some(server.clone());
         Ok(server)
     }
 
@@ -871,7 +897,7 @@ impl SubagentManager {
         if let (Some(bus), Some(tr)) = (bus_guard.as_ref(), tr_guard.as_ref()) {
             return Ok((bus.clone(), tr.clone()));
         }
-        let bus = InProcessBus::new()?;
+        let bus = InProcessBus::with_spawn_budget(self.config.max_total_in_tree)?;
         bus.set_observer(self.make_observer());
         let tr = bus.register(self.self_address.clone(), "Coordinator", model);
         *bus_guard = Some(bus.clone());
@@ -888,31 +914,32 @@ impl SubagentManager {
     ) -> Result<bool, Error> {
         #[cfg(unix)]
         {
-            let mut ws_guard = self.workspace_bus.lock().unwrap();
-            if enabled {
-                if ws_guard.is_none() {
-                    let ws = WorkspacePeerBus::start(
-                        &self.cwd,
-                        self.session_id.clone(),
-                        self.self_address.handle.clone(),
-                        model,
-                    )?;
-                    ws.set_observer(self.make_observer());
-                    if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
-                        server.attach_workspace_bus(Some(ws.clone()));
+            let attached: Option<Arc<WorkspacePeerBus>> = {
+                let mut ws_guard = self.workspace_bus.lock().unwrap();
+                if enabled {
+                    if ws_guard.is_none() {
+                        let ws = WorkspacePeerBus::start(
+                            &self.cwd,
+                            self.session_id.clone(),
+                            self.self_address.handle.clone(),
+                            model,
+                        )?;
+                        ws.set_observer(self.make_observer());
+                        *ws_guard = Some(ws);
                     }
-                    *ws_guard = Some(ws);
+                    ws_guard.clone()
+                } else {
+                    if let Some(ws) = ws_guard.take() {
+                        ws.shutdown();
+                    }
+                    None
                 }
-                Ok(true)
-            } else {
-                if let Some(ws) = ws_guard.take() {
-                    ws.shutdown();
-                }
-                if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
-                    server.attach_workspace_bus(None);
-                }
-                Ok(false)
+            };
+            // Attach/detach AFTER releasing workspace_bus guard to prevent lock inversion.
+            if let Some(server) = self.tree_server.lock().unwrap().clone() {
+                server.attach_workspace_bus(attached);
             }
+            Ok(enabled)
         }
         #[cfg(not(unix))]
         {
@@ -934,6 +961,195 @@ impl SubagentManager {
 
     pub fn max_depth(&self) -> u32 {
         self.max_depth_limit.load(Ordering::Relaxed)
+    }
+
+    fn try_reserve_tree_spawn(self: &Arc<Self>, model: Option<String>) -> bool {
+        match self.config.transport {
+            SubagentTransportKind::InProcess => {
+                if let Ok((bus, _)) = self.ensure_in_process_bus(model) {
+                    return bus.try_reserve_spawn();
+                }
+                return false;
+            }
+            SubagentTransportKind::LocalRpcProcess => {
+                #[cfg(unix)]
+                {
+                    if let Some(client) = self.tree_client.lock().unwrap().clone() {
+                        // Authoritative tree-wide check via coordinator; never fall back to local counter on RPC error.
+                        return client.try_reserve_spawn().unwrap_or(false);
+                    }
+                    // Root coordinator: ensure the central UDS Tree Bus server exists BEFORE reserving
+                    // so the very first spawn charges the authoritative tree-wide counter.
+                    if let Ok(server) = self.ensure_tree_server(model) {
+                        return server.try_reserve_spawn();
+                    }
+                    return false;
+                }
+            }
+        }
+        #[allow(unreachable_code)]
+        {
+            let prev = self.total_spawned.fetch_add(1, Ordering::SeqCst);
+            if prev >= self.config.max_total_in_tree {
+                self.total_spawned.fetch_sub(1, Ordering::SeqCst);
+                return false;
+            }
+            true
+        }
+    }
+
+    /// Install a cancellation hook so an authenticated `MessageKind::Abort`
+    /// delivered over the Tree Bus immediately aborts this subagent's active
+    /// turn and any nested children.
+    pub fn set_remote_abort_target(self: &Arc<Self>, cancel: Cancellation) {
+        #[cfg(unix)]
+        if let Some(client) = self.tree_client.lock().unwrap().clone() {
+            let mgr = Arc::clone(self);
+            client.set_abort_handler(Arc::new(move || {
+                cancel.abort();
+                let mgr_bg = Arc::clone(&mgr);
+                let _ = std::thread::Builder::new()
+                    .name("typo-sa-remote-abort".to_owned())
+                    .spawn(move || mgr_bg.abort_all());
+            }));
+        }
+    }
+
+    fn release_tree_spawn(&self) {
+        if let Some(bus) = self.in_process_bus.lock().unwrap().clone() {
+            bus.release_spawn_reservation();
+            return;
+        }
+        #[cfg(unix)]
+        if let Some(client) = self.tree_client.lock().unwrap().clone() {
+            client.release_spawn_reservation();
+            return;
+        }
+        #[cfg(unix)]
+        if let Some(server) = self.tree_server.lock().unwrap().clone() {
+            server.release_spawn_reservation();
+            return;
+        }
+        self.total_spawned.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Upsert a descendant (grandchild+) subagent record streamed from a child
+    /// RPC process so the root coordinator's `/tasks` and `list_subagents` show
+    /// the full recursive tree. Returns `Some(details)` if the update should be
+    /// forwarded to RPC/UI subscribers, or `None` if the descendant is already
+    /// in a terminal state (e.g. coordinator already aborted it).
+    fn upsert_descendant_from_details(&self, d: &Value) -> Option<Value> {
+        let id = d["subagentId"].as_str().filter(|s| !s.is_empty())?;
+        let status = match d["status"].as_str().unwrap_or("running") {
+            "queued" => SubagentStatus::Queued,
+            "completed" => SubagentStatus::Completed,
+            "failed" => SubagentStatus::Failed,
+            "aborted" => SubagentStatus::Aborted,
+            _ => SubagentStatus::Running,
+        };
+        let mut guard = self.records.lock().unwrap();
+        let allowed_tools: Vec<String> = d["allowedTools"]
+            .members()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        if let Some(existing) = guard.iter_mut().find(|r| r.id == id) {
+            // Once a descendant has reached a terminal state (e.g. coordinator aborted it),
+            // never let an in-flight update overwrite it or leak stale running/failed frames.
+            if existing.status.is_terminal() {
+                return None;
+            }
+            existing.status = status;
+            if status.is_terminal() && existing.finished_at.is_none() {
+                existing.finished_at = Some(Instant::now());
+            }
+            if !allowed_tools.is_empty() {
+                existing.allowed_tools = allowed_tools;
+            }
+            existing.active_tool = d["activeTool"].as_str().map(str::to_owned);
+            if let Some(full_tr) = d["transcript"].as_str().filter(|s| !s.is_empty()) {
+                existing.transcript = full_tr.to_owned();
+            } else if let Some(delta) = d["textDelta"].as_str() {
+                existing.transcript.push_str(delta);
+            }
+            if let Some(out) = d["finalOutput"].as_str().filter(|s| !s.is_empty()) {
+                existing.final_output = Some(out.to_owned());
+                if existing.transcript.is_empty() {
+                    existing.transcript = out.to_owned();
+                }
+            }
+            if let Some(err) = d["error"].as_str().filter(|s| !s.is_empty()) {
+                existing.error = Some(err.to_owned());
+            }
+            existing.messages_count = d["messagesCount"]
+                .as_usize()
+                .unwrap_or(existing.messages_count);
+            if d["usage"].is_object() {
+                existing.usage = SubagentUsage {
+                    input_tokens: d["usage"]["inputTokens"].as_u64().unwrap_or(0),
+                    output_tokens: d["usage"]["outputTokens"].as_u64().unwrap_or(0),
+                    total_tokens: d["usage"]["totalTokens"].as_u64().unwrap_or(0),
+                    cost: d["usage"]["cost"].as_f64().unwrap_or(0.0),
+                };
+            }
+            if d["toolCalls"].is_array() {
+                existing.tool_calls = d["toolCalls"]
+                    .members()
+                    .map(|tc| SubagentToolTrace {
+                        name: tc["name"].as_str().unwrap_or("tool").to_owned(),
+                        summary: tc["summary"].as_str().unwrap_or("").to_owned(),
+                        status: tc["status"].as_str().unwrap_or("ok").to_owned(),
+                        duration_ms: tc["durationMs"].as_u64(),
+                    })
+                    .collect();
+            }
+            Some(existing.progress_details(d["textDelta"].as_str()))
+        } else {
+            let parent_id = d["parentId"].as_str().unwrap_or("coordinator").to_owned();
+            let transcript = d["transcript"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| d["textDelta"].as_str())
+                .unwrap_or("")
+                .to_owned();
+            let rec = SubagentRecord {
+                id: id.to_owned(),
+                handle: d["handle"].as_str().unwrap_or(id).to_owned(),
+                role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
+                parent_id: parent_id.clone(),
+                depth: d["depth"].as_u32().unwrap_or(2),
+                max_depth: d["maxDepth"].as_u32().unwrap_or(self.max_depth()),
+                background: d["background"] == true,
+                task: d["task"].as_str().unwrap_or("").to_owned(),
+                provider: d["provider"].as_str().unwrap_or("").to_owned(),
+                model: d["model"].as_str().unwrap_or("").to_owned(),
+                mode: d["mode"].as_str().unwrap_or("read_only").to_owned(),
+                allowed_tools,
+                transport: d["transport"].as_str().unwrap_or("local-rpc").to_owned(),
+                status,
+                started_at: Instant::now(),
+                started_ms: now_ms(),
+                finished_at: status.is_terminal().then(Instant::now),
+                active_tool: d["activeTool"].as_str().map(str::to_owned),
+                tool_calls: Vec::new(),
+                transcript,
+                messages_count: d["messagesCount"].as_usize().unwrap_or(0),
+                usage: SubagentUsage::default(),
+                final_output: d["finalOutput"].as_str().map(str::to_owned),
+                error: d["error"].as_str().map(str::to_owned),
+                pid: None,
+            };
+            let details = rec.progress_details(d["textDelta"].as_str());
+            // Insert directly after its parent (or after the parent's existing subtree) for clean tree order!
+            if let Some(pos) = guard
+                .iter()
+                .rposition(|r| r.id == parent_id || r.parent_id == parent_id)
+            {
+                guard.insert(pos + 1, rec);
+            } else {
+                guard.push(rec);
+            }
+            Some(details)
+        }
     }
 
     pub fn set_max_depth(&self, depth: u32) {
@@ -1145,47 +1361,193 @@ impl SubagentManager {
         self.active_count.load(Ordering::Relaxed) > 0
     }
 
-    /// Abort a single subagent by id or handle.
+    pub fn note_stopped_for_session_reset(&self) {
+        self.stopped_for_session_reset.store(true, Ordering::SeqCst);
+    }
+
+    pub fn take_stopped_for_session_reset(&self) -> bool {
+        self.stopped_for_session_reset.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn is_terminal(&self, id: &str) -> bool {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.id == id)
+            .is_some_and(|r| r.status.is_terminal())
+    }
+
+    fn descendant_ids_locked(records: &[SubagentRecord], ancestor_id: &str) -> Vec<String> {
+        let mut affected = std::collections::HashSet::new();
+        affected.insert(ancestor_id.to_owned());
+        loop {
+            let mut added = false;
+            for r in records.iter() {
+                if affected.contains(&r.parent_id) && affected.insert(r.id.clone()) {
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        affected.remove(ancestor_id);
+        records
+            .iter()
+            .filter(|r| affected.contains(&r.id))
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    /// Mark every non-terminal descendant of `ancestor_id` in `records` with a
+    /// terminal status so cancelling or finishing a parent never leaves phantom
+    /// running grandchildren in `/tasks` or the live panel.
+    fn finalize_descendants_locked(
+        records: &mut [SubagentRecord],
+        ancestor_id: &str,
+        status: SubagentStatus,
+        reason: &str,
+    ) -> Vec<Value> {
+        let desc_ids: std::collections::HashSet<String> =
+            Self::descendant_ids_locked(records, ancestor_id)
+                .into_iter()
+                .collect();
+        let now = Instant::now();
+        let mut emitted = Vec::new();
+        for r in records.iter_mut() {
+            if desc_ids.contains(&r.id) && !r.status.is_terminal() {
+                r.status = status;
+                r.finished_at = Some(now);
+                r.active_tool = None;
+                if r.error.is_none() {
+                    r.error = Some(reason.to_owned());
+                }
+                emitted.push(r.progress_details(None));
+            }
+        }
+        emitted
+    }
+
+    fn send_bus_abort_to(&self, target_id: &str) {
+        let payload = object! {"text": "Aborted by coordinator"};
+        #[cfg(unix)]
+        if let Some(server) = self.tree_server.lock().unwrap().clone() {
+            let _ = server.send_from_coordinator(
+                Recipient::Agent(target_id.to_owned()),
+                MessageKind::Abort,
+                Some("abort".into()),
+                None,
+                payload,
+            );
+        } else if let Some(client) = self.tree_client.lock().unwrap().clone() {
+            let _ = client.send_signed(
+                Recipient::Agent(target_id.to_owned()),
+                MessageKind::Abort,
+                Some("abort".into()),
+                None,
+                payload,
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = (target_id, payload);
+    }
+
+    fn send_bus_abort_subtree(&self, root_id: &str) {
+        let non_terminal_descendants: Vec<String> = {
+            let records = self.records.lock().unwrap();
+            let desc_ids: std::collections::HashSet<String> =
+                Self::descendant_ids_locked(&records, root_id)
+                    .into_iter()
+                    .collect();
+            records
+                .iter()
+                .rev()
+                .filter(|r| desc_ids.contains(&r.id) && !r.status.is_terminal())
+                .map(|r| r.id.clone())
+                .collect()
+        };
+        for desc_id in non_terminal_descendants {
+            self.send_bus_abort_to(&desc_id);
+        }
+        self.send_bus_abort_to(root_id);
+    }
+
+    /// Abort a single subagent by id or handle (works for BOTH direct children
+    /// and deeper descendants via authenticated `MessageKind::Abort` bus delivery).
     pub fn abort_one(&self, id_or_handle: &str) -> bool {
-        let target_id = {
+        let target = {
             let records = self.records.lock().unwrap();
             records
                 .iter()
                 .find(|r| {
                     r.id == id_or_handle || r.handle.eq_ignore_ascii_case(id_or_handle)
                 })
-                .map(|r| r.id.clone())
+                .map(|r| (r.id.clone(), r.status.is_terminal()))
         };
-        let Some(target_id) = target_id else {
+        let Some((target_id, is_terminal)) = target else {
             return false;
         };
         let handle = self.running.lock().unwrap().get(&target_id).cloned();
+        if handle.is_none() && is_terminal {
+            return false;
+        }
+        // Always deliver authenticated bus Abort to descendants (leaves first) and
+        // the target itself so active `bash` tool calls kill their process groups
+        // cleanly without racing double SIGTERM / premature SIGKILL.
+        self.send_bus_abort_subtree(&target_id);
         if let Some(h) = handle {
+            // Signal the child's watchdog (sole owner of graceful stdin abort+EOF
+            // and fallback process termination) instead of racing SIGTERM here.
             h.cancel.abort();
-            #[cfg(unix)]
-            if let Some(pid) = *h.pid.lock().unwrap() {
-                terminate_pid_gracefully(pid);
-            }
-            if let Some(rec) = self
-                .records
-                .lock()
-                .unwrap()
+        }
+        let mut updates = Vec::new();
+        {
+            let mut records = self.records.lock().unwrap();
+            if let Some(rec) = records
                 .iter_mut()
                 .find(|r| r.id == target_id && !r.status.is_terminal())
             {
                 rec.status = SubagentStatus::Aborted;
                 rec.finished_at = Some(Instant::now());
+                rec.active_tool = None;
                 rec.error = Some("Aborted".to_owned());
+                updates.push(rec.progress_details(None));
             }
-            true
-        } else {
-            false
+            updates.extend(Self::finalize_descendants_locked(
+                &mut records,
+                &target_id,
+                SubagentStatus::Aborted,
+                "Parent aborted",
+            ));
         }
+        for details in updates {
+            self.emit_hook(object! {
+                "type": "subagent_update",
+                "subagent": details,
+            });
+        }
+        true
     }
 
     /// Abort and reap ALL currently running subagents (called on `Esc`, RPC
-    /// `abort`, or coordinator drop).
+    /// `abort`, `/new`, `/clear`, or coordinator drop).
     pub fn abort_all(&self) {
+        let non_terminal_ids: Vec<String> = {
+            let records = self.records.lock().unwrap();
+            records
+                .iter()
+                .rev()
+                .filter(|r| !r.status.is_terminal())
+                .map(|r| r.id.clone())
+                .collect()
+        };
+        // Send authenticated bus Abort to every non-terminal agent (deepest
+        // leaves first) BEFORE cancelling parents so nested `bash` tool process
+        // groups are cleanly terminated before any parent exits.
+        for id in &non_terminal_ids {
+            self.send_bus_abort_to(id);
+        }
         let active: Vec<(String, Arc<RunningChild>)> = self
             .running
             .lock()
@@ -1194,22 +1556,31 @@ impl SubagentManager {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (_, h) in &active {
+            // Wake each child's watchdog for graceful stdin abort + EOF + reap;
+            // never race a second SIGTERM from abort_all.
             h.cancel.abort();
-            #[cfg(unix)]
-            if let Some(pid) = *h.pid.lock().unwrap() {
-                terminate_pid_gracefully(pid);
-            }
         }
         for (_, h) in &active {
-            let _ = h.wait_timeout(Duration::from_millis(500));
+            let _ = h.wait_timeout(Duration::from_millis(2500));
         }
-        let mut records = self.records.lock().unwrap();
-        for rec in records.iter_mut() {
-            if !rec.status.is_terminal() {
-                rec.status = SubagentStatus::Aborted;
-                rec.finished_at = Some(Instant::now());
-                rec.error = Some("Aborted".to_owned());
+        let mut updates = Vec::new();
+        {
+            let mut records = self.records.lock().unwrap();
+            for rec in records.iter_mut() {
+                if !rec.status.is_terminal() {
+                    rec.status = SubagentStatus::Aborted;
+                    rec.finished_at = Some(Instant::now());
+                    rec.active_tool = None;
+                    rec.error = Some("Aborted".to_owned());
+                    updates.push(rec.progress_details(None));
+                }
             }
+        }
+        for details in updates {
+            self.emit_hook(object! {
+                "type": "subagent_update",
+                "subagent": details,
+            });
         }
     }
 
@@ -1341,6 +1712,23 @@ impl SubagentManager {
                 || matches!(&recipient, Recipient::Agent(t) if t == "coordinator" || t == &self.self_address.agent_id))
         {
             return Err("You are already the root coordinator (depth 0). Reply directly to the user instead of calling send_message to 'coordinator'.".into());
+        }
+        if kind != MessageKind::Abort
+            && let Recipient::Agent(target) = &recipient
+        {
+            let records = self.records.lock().unwrap();
+            if let Some(rec) = records
+                .iter()
+                .find(|r| r.id == *target || r.handle.eq_ignore_ascii_case(target))
+                && rec.status.is_terminal()
+            {
+                return Err(format!(
+                    "Cannot message finished subagent {} ({})",
+                    rec.handle,
+                    rec.status.as_str()
+                )
+                .into());
+            }
         }
         let payload = object! {"text": text};
         match &recipient {
@@ -1523,20 +1911,25 @@ impl SubagentManager {
     }
 
     fn allocate_handle(&self, requested: Option<&str>, id: &str) -> String {
-        let base: String = requested
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(id)
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .take(28)
-            .collect();
+        let cleaned = requested
+            .map(|s| crate::interactive::strip_ansi_and_controls(s, false))
+            .unwrap_or_default();
+        let base: String = if cleaned.trim().is_empty() {
+            id.to_owned()
+        } else {
+            cleaned
+                .trim()
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .take(28)
+                .collect()
+        };
         let base = if base.is_empty() || base == "coordinator" {
             id.to_owned()
         } else {
@@ -1600,6 +1993,7 @@ impl SubagentManager {
         let child_read_only = self.config.read_only || requested_read_only;
 
         // Compute permitted tool subset strictly <= parent's allowed tools.
+        // Never widen an empty parent ordinary-tool scope (e.g. `--no-tools` or `--tools subagent`).
         let parent_base: Vec<String> = parent_tools
             .iter()
             .filter(|t| !is_subagent_tool(t))
@@ -1609,25 +2003,8 @@ impl SubagentManager {
             READ_ONLY_BUILTINS
                 .iter()
                 .map(|s| (*s).to_owned())
-                .filter(|t| {
-                    parent_base.is_empty()
-                        || parent_base.iter().any(|p| p == t)
-                        || *t == "read"
-                        || *t == "grep"
-                        || *t == "find"
-                        || *t == "ls"
-                })
+                .filter(|t| parent_base.iter().any(|p| p == t))
                 .collect()
-        } else if parent_base.is_empty() {
-            vec![
-                "read".into(),
-                "bash".into(),
-                "edit".into(),
-                "write".into(),
-                "grep".into(),
-                "find".into(),
-                "ls".into(),
-            ]
         } else {
             parent_base.clone()
         };
@@ -1662,10 +2039,12 @@ impl SubagentManager {
             max_child_base
         };
 
-        // 4. Concurrency & tree-wide fork-bomb budgets
-        let prev_total = self.total_spawned.fetch_add(1, Ordering::SeqCst);
-        if prev_total >= self.config.max_total_in_tree {
-            self.total_spawned.fetch_sub(1, Ordering::SeqCst);
+        // 4. Concurrency & tree-wide fork-bomb budgets (central authority across sibling branches)
+        let reserved_central = self.try_reserve_tree_spawn(Some(format!(
+            "{}/{}",
+            inherited_provider.provider, inherited_provider.model
+        )));
+        if !reserved_central {
             return Err(format!(
                 "Subagent tree limit reached ({} total subagents). Refusing to spawn more.",
                 self.config.max_total_in_tree
@@ -1675,7 +2054,7 @@ impl SubagentManager {
         let prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
         if prev_active >= self.config.max_concurrent {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
-            self.total_spawned.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
             return Err(format!(
                 "Maximum concurrent subagents ({}) already running. Wait for one to finish first.",
                 self.config.max_concurrent
@@ -1695,6 +2074,7 @@ impl SubagentManager {
             let candidate = self.cwd.join(rel);
             if !candidate.is_dir() {
                 self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
                 return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
             }
             candidate
@@ -1708,27 +2088,57 @@ impl SubagentManager {
             (Some(p), Some(m)) => (p.to_owned(), m.to_owned()),
             (None, Some(m)) => {
                 if let Some((p, rest)) = m.split_once('/') {
-                    // Only split provider/model when not already OpenRouter two-segment model ID
-                    if matches!(
-                        p,
-                        "anthropic"
-                            | "openai"
-                            | "openai-codex"
-                            | "openrouter"
-                            | "google"
-                            | "mistral"
-                            | "xai"
-                            | "kimi-code"
-                            | "github-copilot"
-                            | "groq"
-                            | "deepseek"
-                            | "bedrock"
-                            | "azure"
-                            | "local"
-                    ) {
-                        (p.to_owned(), rest.to_owned())
+                    let is_router_parent = matches!(
+                        inherited_provider.provider.as_str(),
+                        "openrouter" | "vercel-ai-gateway" | "huggingface" | "together"
+                    );
+                    if is_router_parent {
+                        // On multi-vendor routers like OpenRouter, model IDs are `vendor/model`
+                        // (e.g. `deepseek/deepseek-chat`). Only switch provider if `p` is the
+                        // router itself (stripping redundant prefix) or a non-builtin custom
+                        // `models.json` alias (e.g. `otherqa/alt`, `anth/claude`). Never let a
+                        // built-in vendor slug (like `deepseek`) hijack an OpenRouter catalog ID.
+                        let is_builtin_vendor = crate::provider_names::PROVIDERS
+                            .iter()
+                            .any(|bp| bp.0 == p);
+                        if p == inherited_provider.provider {
+                            (p.to_owned(), rest.to_owned())
+                        } else if !is_builtin_vendor
+                            && inherited_provider.custom_providers.iter().any(|cp| cp == p)
+                        {
+                            (p.to_owned(), rest.to_owned())
+                        } else {
+                            (inherited_provider.provider.clone(), m.to_owned())
+                        }
                     } else {
-                        (inherited_provider.provider.clone(), m.to_owned())
+                        let is_known_provider = inherited_provider
+                            .known_providers
+                            .iter()
+                            .any(|kp| kp == p)
+                            || matches!(
+                                p,
+                                "anthropic"
+                                    | "openai"
+                                    | "openai-codex"
+                                    | "openrouter"
+                                    | "google"
+                                    | "mistral"
+                                    | "xai"
+                                    | "kimi-code"
+                                    | "github-copilot"
+                                    | "groq"
+                                    | "deepseek"
+                                    | "amazon-bedrock"
+                                    | "azure-openai-responses"
+                                    | "bedrock"
+                                    | "azure"
+                                    | "local"
+                            );
+                        if is_known_provider {
+                            (p.to_owned(), rest.to_owned())
+                        } else {
+                            (inherited_provider.provider.clone(), m.to_owned())
+                        }
                     }
                 } else {
                     (inherited_provider.provider.clone(), m.to_owned())
@@ -1774,6 +2184,7 @@ impl SubagentManager {
             parent_id: self.config.self_id.clone(),
             depth: child_depth,
             max_depth: self.max_depth(),
+            background,
             task: task.clone(),
             provider: child_provider.clone(),
             model: child_model.clone(),
@@ -1877,6 +2288,8 @@ impl SubagentManager {
         // Foreground execution: link parent cancel into child cancel while running.
         let parent_cancel = cancel.clone();
         let linked_cancel = child_cancel.clone();
+        let mgr_link = Arc::clone(self);
+        let id_link = id.clone();
         let stop_link = Arc::new(AtomicBool::new(false));
         let stop_link_t = stop_link.clone();
         let link_thread = std::thread::Builder::new()
@@ -1884,10 +2297,11 @@ impl SubagentManager {
             .spawn(move || {
                 while !stop_link_t.load(Ordering::Relaxed) {
                     if parent_cancel.aborted() {
+                        mgr_link.send_bus_abort_subtree(&id_link);
                         linked_cancel.abort();
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(20));
+                    std::thread::sleep(Duration::from_millis(15));
                 }
             })
             .ok();
@@ -1965,61 +2379,86 @@ impl SubagentManager {
         self.running.lock().unwrap().remove(&spec.id);
         running_child.mark_done();
 
-        let mut records = self.records.lock().unwrap();
-        let rec = records
-            .iter_mut()
-            .find(|r| r.id == spec.id)
-            .expect("subagent record exists");
-        rec.finished_at = Some(Instant::now());
-        rec.active_tool = None;
-        match result {
-            Ok(output_text) => {
-                rec.status = if cancel.aborted() {
-                    SubagentStatus::Aborted
-                } else {
-                    SubagentStatus::Completed
-                };
-                rec.final_output = Some(output_text.clone());
-                let details = rec.progress_details(None);
-                let formatted = format!(
-                    "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens)]\n{}",
-                    rec.handle,
-                    rec.role,
-                    rec.depth,
-                    rec.max_depth,
-                    rec.status.as_str(),
-                    rec.elapsed_ms() as f64 / 1000.0,
-                    rec.usage.total_tokens,
-                    if output_text.is_empty() {
-                        "(no text output)"
-                    } else {
-                        output_text.as_str()
+        let (final_status, out, desc_updates) = {
+            let mut records = self.records.lock().unwrap();
+            let (final_status, out) = {
+                let rec = records
+                    .iter_mut()
+                    .find(|r| r.id == spec.id)
+                    .expect("subagent record exists");
+                let already_aborted = rec.status == SubagentStatus::Aborted;
+                rec.finished_at = Some(Instant::now());
+                rec.active_tool = None;
+                match result {
+                    Ok(output_text) => {
+                        rec.status = if already_aborted || cancel.aborted() {
+                            SubagentStatus::Aborted
+                        } else {
+                            SubagentStatus::Completed
+                        };
+                        rec.final_output = Some(output_text.clone());
+                        let details = rec.progress_details(None);
+                        let formatted = format!(
+                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens)]\n{}",
+                            rec.handle,
+                            rec.role,
+                            rec.depth,
+                            rec.max_depth,
+                            rec.status.as_str(),
+                            rec.elapsed_ms() as f64 / 1000.0,
+                            rec.usage.total_tokens,
+                            if output_text.is_empty() {
+                                "(no text output)"
+                            } else {
+                                output_text.as_str()
+                            }
+                        );
+                        let payload = object! {
+                            "isError": false,
+                            "content": [{"type": "text", "text": formatted.as_str()}],
+                            "details": details.clone(),
+                        };
+                        (rec.status, (details, Ok(payload)))
                     }
-                );
-                let payload = object! {
-                    "isError": false,
-                    "content": [{"type": "text", "text": formatted.as_str()}],
-                    "details": details.clone(),
-                };
-                (details, Ok(payload))
-            }
-            Err(err) => {
-                let msg = err.to_string();
-                rec.status = if cancel.aborted() {
-                    SubagentStatus::Aborted
-                } else {
-                    SubagentStatus::Failed
-                };
-                rec.error = Some(msg.clone());
-                let details = rec.progress_details(None);
-                let payload = object! {
-                    "isError": true,
-                    "content": [{"type": "text", "text": format!("Subagent {} failed: {msg}", rec.handle)}],
-                    "details": details.clone(),
-                };
-                (details, Ok(payload))
-            }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        rec.status = if already_aborted || cancel.aborted() {
+                            SubagentStatus::Aborted
+                        } else {
+                            SubagentStatus::Failed
+                        };
+                        rec.error = Some(msg.clone());
+                        let details = rec.progress_details(None);
+                        let payload = object! {
+                            "isError": true,
+                            "content": [{"type": "text", "text": format!("Subagent {} failed: {msg}", rec.handle)}],
+                            "details": details.clone(),
+                        };
+                        (rec.status, (details, Ok(payload)))
+                    }
+                }
+            };
+            let desc_status = match final_status {
+                SubagentStatus::Aborted => SubagentStatus::Aborted,
+                _ => SubagentStatus::Failed,
+            };
+            let desc_reason = match final_status {
+                SubagentStatus::Aborted => "Parent aborted",
+                SubagentStatus::Failed => "Parent failed",
+                _ => "Parent exited",
+            };
+            let desc_updates =
+                Self::finalize_descendants_locked(&mut records, &spec.id, desc_status, desc_reason);
+            (final_status, out, desc_updates)
+        };
+        let _ = final_status;
+        for details in desc_updates {
+            self.emit_hook(object! {
+                "type": "subagent_update",
+                "subagent": details,
+            });
         }
+        out
     }
 
     fn build_child_system_prompt(spec: &ChildLaunchSpec) -> String {
@@ -2058,6 +2497,9 @@ impl SubagentManager {
             let Some(rec) = records.iter_mut().find(|r| r.id == id) else {
                 return;
             };
+            if rec.status.is_terminal() {
+                return;
+            }
             mutate(rec);
             rec.progress_details(text_delta)
         };
@@ -2158,17 +2600,28 @@ impl SubagentManager {
                 spec.remaining_tree_budget.to_string(),
             );
 
-        if let Some(key) = &spec.inherited_provider.api_key
+        // Explicitly scrub inherited provider credential & custom-endpoint env vars
+        // BEFORE conditionally setting them for same-provider delegation so a nested
+        // provider switch can NEVER inherit an ancestor's key or base URL.
+        cmd.env_remove(ENV_SUBAGENT_API_KEY)
+            .env_remove(ENV_SUBAGENT_CUSTOM_BASE_URL)
+            .env_remove(ENV_SUBAGENT_CUSTOM_PROVIDER)
+            .env_remove(ENV_SUBAGENT_CUSTOM_MODEL)
+            .env_remove(ENV_SUBAGENT_CUSTOM_API);
+        let same_provider = spec.provider == spec.inherited_provider.provider;
+        if same_provider
+            && let Some(key) = &spec.inherited_provider.api_key
             && !key.is_empty()
         {
             cmd.env(ENV_SUBAGENT_API_KEY, key);
         }
-        if let Some(tier) = &spec.service_tier
-            && !tier.is_empty()
-        {
-            cmd.env(ENV_SUBAGENT_SERVICE_TIER, tier);
-        }
-        if let Some(base_url) = &spec.inherited_provider.custom_base_url {
+        // ALWAYS pass explicit service tier ("off" when standard/unset) so the child
+        // never silently falls back to a paid tier persisted in settings.json!
+        cmd.env(
+            ENV_SUBAGENT_SERVICE_TIER,
+            spec.service_tier.as_deref().unwrap_or("off"),
+        );
+        if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
             cmd.env(ENV_SUBAGENT_CUSTOM_BASE_URL, base_url);
             cmd.env(ENV_SUBAGENT_CUSTOM_PROVIDER, &spec.inherited_provider.provider);
             cmd.env(ENV_SUBAGENT_CUSTOM_MODEL, &spec.inherited_provider.model);
@@ -2253,10 +2706,19 @@ impl SubagentManager {
                             }
                             *guard = None;
                         }
-                        terminate_pid_gracefully(pid);
+                        // Give the child process a generous grace window to abort active
+                        // bash process groups, cascade-abort grandchildren, and exit cleanly
+                        // before falling back to SIGTERM/SIGKILL.
+                        let grace_deadline = Instant::now() + Duration::from_millis(1800);
+                        while !wd_done.load(Ordering::Relaxed) && Instant::now() < grace_deadline {
+                            std::thread::sleep(Duration::from_millis(15));
+                        }
+                        if !wd_done.load(Ordering::Relaxed) {
+                            terminate_pid_gracefully(pid);
+                        }
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(25));
+                    std::thread::sleep(Duration::from_millis(15));
                 }
             })
             .ok();
@@ -2282,6 +2744,29 @@ impl SubagentManager {
                 continue;
             };
             match event["type"].as_str() {
+                Some("subagent_update") => {
+                    let sub = &event["subagent"];
+                    if sub.is_object()
+                        && let Some(updated) = self.upsert_descendant_from_details(sub)
+                    {
+                        self.emit_hook(object! {
+                            "type": "subagent_update",
+                            "subagent": updated,
+                        });
+                    }
+                }
+                Some("message_start") if event["message"]["role"] == "assistant" => {
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| {
+                            if !r.transcript.is_empty() && !r.transcript.ends_with('\n') {
+                                r.transcript.push('\n');
+                            }
+                        },
+                        on_update,
+                    );
+                }
                 Some("response") if event["success"] == false => {
                     let err = event["error"]
                         .as_str()
@@ -2493,7 +2978,8 @@ impl SubagentManager {
             .append_system_prompt(Self::build_child_system_prompt(spec))
             .max_subagent_depth(spec.max_depth);
 
-        if let Some(base_url) = &spec.inherited_provider.custom_base_url {
+        let same_provider = spec.provider == spec.inherited_provider.provider;
+        if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
             builder = builder.custom_provider(
                 &spec.provider,
                 base_url,
@@ -2509,7 +2995,7 @@ impl SubagentManager {
             );
         } else {
             builder = builder.provider(&spec.provider).model(&spec.model);
-            if let Some(key) = &spec.inherited_provider.api_key {
+            if same_provider && let Some(key) = &spec.inherited_provider.api_key {
                 builder = builder.api_key(key);
             }
         }
@@ -2533,6 +3019,18 @@ impl SubagentManager {
         let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
             let cb = |d: Value| on_update(d);
             match event["type"].as_str() {
+                Some("message_start") if event["message"]["role"] == "assistant" => {
+                    mgr_ref.update_record_and_emit(
+                        &spec_id,
+                        None,
+                        |r| {
+                            if !r.transcript.is_empty() && !r.transcript.ends_with('\n') {
+                                r.transcript.push('\n');
+                            }
+                        },
+                        &cb,
+                    );
+                }
                 Some("message_update") => {
                     let delta_ev = &event["assistantMessageEvent"];
                     if delta_ev["type"] == "text_delta"
@@ -2649,10 +3147,7 @@ fn summarize_tool_args(name: &str, args: &Value) -> String {
         "send_message" => args["to"].as_str(),
         _ => None,
     };
-    raw.unwrap_or("")
-        .lines()
-        .next()
-        .unwrap_or("")
+    crate::interactive::strip_ansi_and_controls(raw.unwrap_or(""), false)
         .chars()
         .take(48)
         .collect()
@@ -2681,15 +3176,24 @@ fn terminate_pid_gracefully(pid: u32) {
     let Some(pid_t) = rustix::process::Pid::from_raw(raw) else {
         return;
     };
+    if rustix::process::test_kill_process(pid_t).is_err() {
+        return;
+    }
     let _ = rustix::process::kill_process(pid_t, rustix::process::Signal::TERM);
-    std::thread::sleep(Duration::from_millis(120));
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        if rustix::process::test_kill_process(pid_t).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     if rustix::process::test_kill_process(pid_t).is_ok() {
         let _ = rustix::process::kill_process(pid_t, rustix::process::Signal::KILL);
     }
 }
 
 fn reap_child(child: &mut Child) {
-    let deadline = Instant::now() + Duration::from_millis(400);
+    let deadline = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(_)) => return,
@@ -2728,6 +3232,8 @@ mod tests {
             api_key: None,
             custom_base_url: None,
             custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
         };
         let err = mgr
             .execute_subagent(
@@ -2765,6 +3271,8 @@ mod tests {
             api_key: None,
             custom_base_url: None,
             custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
         };
         let err = mgr
             .execute_subagent(

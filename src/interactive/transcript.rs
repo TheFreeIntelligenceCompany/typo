@@ -128,6 +128,261 @@ pub(crate) fn styles() -> &'static regex_lite::Regex {
     &SGR
 }
 
+fn format_compact_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Self-contained single-line launch header for a `subagent` tool call.
+/// Used both during live streaming (`tool_execution_start`) and during saved
+/// transcript replay (`Ctrl+O`, resize, overlay dismissal, `/resume`) so
+/// parallel subagents never interleave unclosed box borders.
+pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
+    let handle = super::strip_ansi_and_controls(
+        args["handle"]
+            .as_str()
+            .or_else(|| args["role"].as_str())
+            .unwrap_or("subagent"),
+        false,
+    );
+    let role = super::strip_ansi_and_controls(args["role"].as_str().unwrap_or(""), false);
+    let mode = args["mode"]
+        .as_str()
+        .or_else(|| (args["read_only"] == true).then_some("read_only"))
+        .unwrap_or("coding");
+    let bg = args["background"] == true;
+    let task = super::strip_ansi_and_controls(
+        args["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
+        false,
+    );
+    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+        format!("{handle} · {role}")
+    } else {
+        handle
+    };
+    let tag = if bg {
+        format!("{mode} · bg")
+    } else {
+        mode.to_owned()
+    };
+    let prefix = format!("● Subagent · {label} [{tag}]");
+    let prefix_w = crate::width::visible_width(&prefix);
+    let max_w = width.max(36);
+    if task.trim().is_empty() || prefix_w + 4 >= max_w {
+        return crate::canvas::accent(&crate::session_picker::clipped(&prefix, max_w));
+    }
+    let task_budget = max_w.saturating_sub(prefix_w + 2);
+    let task_clip = crate::session_picker::clipped(task.trim(), task_budget);
+    format!(
+        "{}  {}",
+        crate::canvas::bold_accent(&prefix),
+        crate::canvas::muted(&task_clip)
+    )
+}
+
+/// Complete, self-contained 4-sided Kimi rounded card for a `subagent` tool
+/// result. Used identically across live fullscreen streaming, regular
+/// scrollback mode, `Ctrl+O` expand/collapse, terminal resize, overlay
+/// dismissal, and `/resume` replay.
+pub(crate) fn render_subagent_card(
+    details: &Value,
+    is_error: bool,
+    result_text: &str,
+    expanded: bool,
+    width: usize,
+) -> String {
+    let box_w = width.clamp(36, 108);
+    let inner_w = box_w.saturating_sub(2);
+    let handle = super::strip_ansi_and_controls(
+        details["handle"].as_str().unwrap_or("subagent"),
+        false,
+    );
+    let role = super::strip_ansi_and_controls(details["role"].as_str().unwrap_or(""), false);
+    let depth = details["depth"].as_u32().unwrap_or(1);
+    let elapsed = details["elapsedMs"].as_u64().unwrap_or(0) as f64 / 1000.0;
+    let tokens = details["usage"]["totalTokens"].as_u64().unwrap_or(0);
+    let messages_count = details["messagesCount"].as_usize().unwrap_or(0);
+    let task = super::strip_ansi_and_controls(
+        details["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
+        false,
+    );
+    let status = details["status"].as_str().unwrap_or(if is_error {
+        "failed"
+    } else {
+        "completed"
+    });
+
+    let (badge_plain, badge_styled) = match status {
+        "completed" => ("✓", crate::canvas::success("✓")),
+        "running" | "queued" => ("▶", crate::canvas::accent("▶")),
+        "launched" => ("◆", crate::canvas::muted("◆")),
+        "aborted" => ("⊘", crate::canvas::warning("⊘")),
+        _ => ("✗", crate::canvas::error("✗")),
+    };
+    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+        format!("{handle} · {role}")
+    } else {
+        handle.clone()
+    };
+    let meta = if matches!(status, "running" | "queued") {
+        format!("d{depth} · bg")
+    } else if status == "launched" {
+        format!("d{depth} · bg (prior session)")
+    } else if tokens > 0 {
+        format!("d{depth} · {elapsed:.1}s · {}t", format_compact_tokens(tokens))
+    } else {
+        format!("d{depth} · {elapsed:.1}s")
+    };
+
+    // Preserve `meta` (depth/time/tokens) on the top border even when handle/role is long.
+    let meta_suffix = format!(" · {meta} ");
+    let meta_w = crate::width::visible_width(&meta_suffix);
+    let top_rest_budget = box_w.saturating_sub(6); // "╭─ " + badge + " " + rest + "╮"
+    let top_rest_clip = if meta_w + 6 <= top_rest_budget {
+        let label_budget = top_rest_budget.saturating_sub(meta_w);
+        let label_clip = crate::footer::truncate(&label, label_budget, "…");
+        format!("{label_clip}{meta_suffix}")
+    } else {
+        crate::footer::truncate(&format!("{label}{meta_suffix}"), top_rest_budget, "…")
+    };
+    let top_used = 3 + crate::width::visible_width(badge_plain) + 1 + crate::width::visible_width(&top_rest_clip);
+    let top_fill = box_w.saturating_sub(top_used + 1);
+    let top_row = format!(
+        "{} {badge_styled} {}{}",
+        crate::canvas::border_accent("╭─"),
+        crate::canvas::bold_accent(&top_rest_clip),
+        crate::canvas::border_accent(&format!("{}╮", "─".repeat(top_fill)))
+    );
+
+    let bar = crate::canvas::border_accent("│");
+    let wrap_row = |content: &str| -> String {
+        let truncated = crate::footer::truncate(content, inner_w, "…");
+        let pad = inner_w.saturating_sub(crate::width::visible_width(&truncated));
+        format!("{bar}{truncated}{}{bar}", " ".repeat(pad))
+    };
+
+    let mut rows = vec![top_row];
+
+    if !task.trim().is_empty() {
+        let task_budget = inner_w.saturating_sub(9);
+        let task_clip = crate::session_picker::clipped(task.trim(), task_budget);
+        rows.push(wrap_row(&format!(
+            "  {} {}",
+            crate::canvas::dim("Task:"),
+            crate::canvas::muted(&task_clip)
+        )));
+    }
+
+    let clean_result = super::strip_ansi_and_controls(result_text, true);
+    let tool_count = details["toolCalls"].len();
+
+    if expanded {
+        for tc in details["toolCalls"].members() {
+            let tname = super::strip_ansi_and_controls(tc["name"].as_str().unwrap_or("tool"), false);
+            let targ = super::strip_ansi_and_controls(tc["summary"].as_str().unwrap_or(""), false);
+            let tstatus = tc["status"].as_str().unwrap_or("ok");
+            let tg = match tstatus {
+                "ok" => "✓",
+                "error" => "✗",
+                _ => "…",
+            };
+            let line = if targ.is_empty() {
+                format!("  ↳ {tg} {tname}")
+            } else {
+                format!("  ↳ {tg} {tname} {targ}")
+            };
+            rows.push(wrap_row(&crate::canvas::muted(&line)));
+        }
+        let body_w = inner_w.saturating_sub(4).max(16);
+        let mut body_lines = Vec::new();
+        for raw_line in clean_result.lines() {
+            let mut cur = String::new();
+            let mut cur_w = 0usize;
+            for ch in raw_line.chars() {
+                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                if cur_w + cw > body_w && !cur.is_empty() {
+                    body_lines.push(std::mem::take(&mut cur));
+                    cur_w = 0;
+                }
+                cur.push(ch);
+                cur_w += cw;
+            }
+            if !cur.is_empty() || raw_line.is_empty() {
+                body_lines.push(cur);
+            }
+        }
+        let limit = 60usize;
+        for line in body_lines.iter().take(limit) {
+            rows.push(wrap_row(&format!("  {line}")));
+        }
+        if body_lines.len() > limit {
+            rows.push(wrap_row(&crate::canvas::dim(&format!(
+                "  … (+{} more lines — inspect full transcript in /tasks)",
+                body_lines.len() - limit
+            ))));
+        }
+    } else if matches!(status, "running" | "queued") {
+        rows.push(wrap_row(&crate::canvas::muted(
+            "  Running in background · live updates in panel below",
+        )));
+    } else if status == "launched" {
+        rows.push(wrap_row(&crate::canvas::muted(
+            "  Background subagent launched in a prior session",
+        )));
+    } else {
+        let mut parts = Vec::new();
+        if tool_count > 0 {
+            let noun = if tool_count == 1 { "tool" } else { "tools" };
+            parts.push(format!("{tool_count} {noun}"));
+        }
+        if messages_count > 0 {
+            let noun = if messages_count == 1 { "msg" } else { "msgs" };
+            parts.push(format!("{messages_count} {noun}"));
+        }
+        let snippet = clean_result
+            .lines()
+            .map(str::trim)
+            .find(|l| {
+                !l.is_empty()
+                    && !l.starts_with("[Subagent ")
+                    && !l.starts_with("Subagent ")
+                    && !l.starts_with("Started background subagent ")
+            })
+            .or_else(|| clean_result.lines().map(str::trim).find(|l| !l.is_empty()))
+            .unwrap_or("");
+        if !snippet.is_empty() {
+            parts.push(snippet.to_owned());
+        }
+        if !parts.is_empty() {
+            let summary_line = format!("  {}", parts.join(" · "));
+            rows.push(wrap_row(&crate::canvas::muted(&summary_line)));
+        }
+    }
+
+    let foot_raw = if matches!(status, "running" | "queued") {
+        " live panel below · /tasks "
+    } else if expanded {
+        " Ctrl+O collapse · /tasks "
+    } else {
+        " Ctrl+O expand · /tasks "
+    };
+    let foot_clip = crate::session_picker::clipped(foot_raw, box_w.saturating_sub(4));
+    let foot_fill = box_w.saturating_sub(2 + crate::width::visible_width(&foot_clip) + 1);
+    let bottom_row = format!(
+        "{}{}{}",
+        crate::canvas::border_accent("╰─"),
+        crate::canvas::dim(&foot_clip),
+        crate::canvas::border_accent(&format!("{}╯", "─".repeat(foot_fill)))
+    );
+    rows.push(bottom_row);
+    rows.join("\n")
+}
+
 fn tool_header(name: &Value, arguments: &Value) -> String {
     let name = printable(name.as_str().unwrap_or("tool"));
     if arguments.is_null() || arguments.is_empty() {
@@ -137,6 +392,21 @@ fn tool_header(name: &Value, arguments: &Value) -> String {
         "[{name}] {}",
         printable(&crate::codemode::preview(&arguments.dump(), 160))
     )
+}
+
+fn raw_tool_text(result: &Value) -> String {
+    if let Some(text) = result["content"].as_str() {
+        return text.to_owned();
+    }
+    result["content"]
+        .members()
+        .filter_map(|part| {
+            (part["type"] == "text")
+                .then(|| part["text"].as_str())
+                .flatten()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn tool_text(result: &Value) -> String {
@@ -373,6 +643,7 @@ pub(super) fn saved(
     markdown: &super::markdown::Markdown,
     images: &Images,
     fullscreen: bool,
+    subagent_records: Option<&[crate::subagent::SubagentRecord]>,
 ) -> Option<(bool, String)> {
     match message["role"].as_str()? {
         "bashExecution" => {
@@ -425,7 +696,13 @@ pub(super) fn saved(
                         .as_str()
                         .or_else(|| call["renderCall"].as_str())
                         .map(renderer_text)
-                        .unwrap_or_else(|| tool_header(&block["name"], &block["arguments"]));
+                        .unwrap_or_else(|| {
+                            if block["name"] == "subagent" {
+                                render_subagent_launch(&block["arguments"], super::terminal_width())
+                            } else {
+                                tool_header(&block["name"], &block["arguments"])
+                            }
+                        });
                     if !header.is_empty() {
                         lines.push(header);
                     }
@@ -454,14 +731,49 @@ pub(super) fn saved(
                     .as_str()
                     .map(renderer_text)
                     .unwrap_or_else(|| {
-                        tool_result(
-                            message,
-                            message["isError"] == true,
-                            display.expanded,
-                            images,
-                            fullscreen,
-                            super::terminal_width(),
-                        )
+                        if message["toolName"] == "subagent" && message["details"].is_object() {
+                            let mut live_details = message["details"].clone();
+                            let mut body_text = raw_tool_text(message);
+                            let mut is_err = message["isError"] == true;
+                            if matches!(
+                                live_details["status"].as_str(),
+                                Some("running" | "queued")
+                            ) && let Some(records) = subagent_records
+                            {
+                                let sid = live_details["subagentId"].as_str().unwrap_or("");
+                                if let Some(rec) = records.iter().find(|r| r.id == sid) {
+                                    live_details = rec.progress_details(None);
+                                    if let Some(out) = &rec.final_output {
+                                        body_text = out.clone();
+                                    } else if !rec.transcript.is_empty() {
+                                        body_text = rec.transcript.clone();
+                                    }
+                                    is_err = matches!(
+                                        rec.status,
+                                        crate::subagent::SubagentStatus::Failed
+                                    );
+                                } else {
+                                    // Prior-session background launch (e.g. `-c` resume): no longer running.
+                                    live_details["status"] = "launched".into();
+                                }
+                            }
+                            render_subagent_card(
+                                &live_details,
+                                is_err,
+                                &body_text,
+                                display.expanded,
+                                super::terminal_width(),
+                            )
+                        } else {
+                            tool_result(
+                                message,
+                                message["isError"] == true,
+                                display.expanded,
+                                images,
+                                fullscreen,
+                                super::terminal_width(),
+                            )
+                        }
                     })
             };
             let output =
@@ -871,74 +1183,41 @@ impl Live {
             }
             "agent_message" => {
                 let m = &event["message"];
-                let from = m["fromHandle"]
-                    .as_str()
-                    .or_else(|| m["fromId"].as_str())
-                    .unwrap_or("peer");
-                let to = m["to"].as_str().unwrap_or("coordinator");
-                let text = m["text"].as_str().unwrap_or("").replace('\n', " ");
+                let from = super::strip_ansi_and_controls(
+                    m["fromHandle"]
+                        .as_str()
+                        .or_else(|| m["fromId"].as_str())
+                        .unwrap_or("peer"),
+                    false,
+                );
+                let to = super::strip_ansi_and_controls(
+                    m["to"].as_str().unwrap_or("coordinator"),
+                    false,
+                );
+                let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
                 let preview: String = text.chars().take(100).collect();
                 let line = format!(
                     "  {} {} → {}: {}",
                     crate::canvas::accent("⇄"),
-                    crate::canvas::bold_accent(from),
-                    crate::canvas::accent(to),
-                    crate::canvas::muted(&printable(&preview))
+                    crate::canvas::bold_accent(&from),
+                    crate::canvas::accent(&to),
+                    crate::canvas::muted(&preview)
                 );
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
             }
             "tool_execution_start" if generic_tool && event["toolName"] == "subagent" => {
-                let handle = event["args"]["handle"]
-                    .as_str()
-                    .or_else(|| event["args"]["role"].as_str())
-                    .unwrap_or("subagent");
-                let role = event["args"]["role"].as_str().unwrap_or("");
-                let mode = event["args"]["mode"]
-                    .as_str()
-                    .or_else(|| {
-                        (event["args"]["read_only"] == true).then_some("read_only")
-                    })
-                    .unwrap_or("coding");
-                let bg = event["args"]["background"] == true;
-                let task = event["args"]["task"]
-                    .as_str()
-                    .unwrap_or("")
-                    .lines()
-                    .next()
-                    .unwrap_or("");
-                let box_w = super::terminal_width().clamp(36, 108);
-                let label = if !role.is_empty() && !role.eq_ignore_ascii_case(handle) {
-                    format!("{handle} · {role}")
-                } else {
-                    handle.to_owned()
-                };
-                let tag = if bg {
-                    format!("{mode} · bg")
-                } else {
-                    mode.to_owned()
-                };
-                let head_plain = format!("╭─ ● Subagent · {label} [{tag}] ");
-                let head_clip = crate::session_picker::clipped(&head_plain, box_w.saturating_sub(2));
-                let fill = box_w.saturating_sub(crate::width::visible_width(&head_clip) + 1);
-                let top = crate::canvas::border_accent(&format!("{head_clip}{}╮", "─".repeat(fill)));
-                let task_clip = crate::session_picker::clipped(
-                    &printable(task),
-                    box_w.saturating_sub(10),
-                );
-                let task_line = format!(
-                    "{}  {} {}",
-                    crate::canvas::border_accent("│"),
-                    crate::canvas::dim("Task:"),
-                    crate::canvas::muted(&task_clip)
-                );
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&top))?;
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&task_line))?;
+                let header = render_subagent_launch(&event["args"], super::terminal_width());
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
             }
             "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {
                 // The docked Kimi panel above the editor animates timers/tokens;
-                // in the transcript log distinct nested tool transitions inside the card.
+                // in the transcript log distinct nested tool transitions cleanly
+                // without open box borders that could interleave with parallel siblings.
                 let d = &event["partialResult"]["details"];
-                let active_tool = d["activeTool"].as_str().unwrap_or("").trim();
+                let active_tool = super::strip_ansi_and_controls(
+                    d["activeTool"].as_str().unwrap_or("").trim(),
+                    false,
+                );
                 if !active_tool.is_empty() && active_tool != "thinking" {
                     let prev = self
                         .subagent_last_tool
@@ -947,98 +1226,27 @@ impl Live {
                         .unwrap_or("");
                     if prev != active_tool {
                         self.subagent_last_tool
-                            .insert(id.to_owned(), active_tool.to_owned());
-                        let handle = d["handle"].as_str().unwrap_or("subagent");
+                            .insert(id.to_owned(), active_tool.clone());
+                        let handle = super::strip_ansi_and_controls(
+                            d["handle"].as_str().unwrap_or("subagent"),
+                            false,
+                        );
                         let depth = d["depth"].as_u32().unwrap_or(1);
                         let raw = format!("  ↳ {handle} (d{depth}) · {active_tool}");
-                        let line = format!(
-                            "{}{}",
-                            crate::canvas::border_accent("│"),
-                            crate::canvas::muted(&printable(&raw))
-                        );
+                        let line = crate::canvas::muted(&raw);
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
                     }
                 }
             }
             "tool_execution_end" if generic_tool && event["toolName"] == "subagent" => {
-                let d = &event["result"]["details"];
-                let handle = d["handle"].as_str().unwrap_or("subagent");
-                let depth = d["depth"].as_u32().unwrap_or(1);
-                let elapsed = d["elapsedMs"].as_u64().unwrap_or(0) as f64 / 1000.0;
-                let tokens = d["usage"]["totalTokens"].as_u64().unwrap_or(0);
-                let status = d["status"].as_str().unwrap_or(if event["isError"] == true {
-                    "failed"
-                } else {
-                    "completed"
-                });
-                let box_w = super::terminal_width().clamp(36, 108);
-                if expanded {
-                    for tc in d["toolCalls"].members() {
-                        let tname = tc["name"].as_str().unwrap_or("tool");
-                        let targ = tc["summary"].as_str().unwrap_or("");
-                        let tstatus = tc["status"].as_str().unwrap_or("ok");
-                        let tg = match tstatus {
-                            "ok" => "✓",
-                            "error" => "✗",
-                            _ => "…",
-                        };
-                        writeln!(
-                            out,
-                            "{}  ↳ {tg} {tname}{}",
-                            crate::canvas::border_accent("│"),
-                            if targ.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" {targ}")
-                            }
-                        )?;
-                    }
-                    let output = tool_result(
-                        &event["result"],
-                        event["isError"] == true,
-                        true,
-                        &self.images,
-                        fullscreen,
-                        super::terminal_width().saturating_sub(4),
-                    );
-                    if !output.is_empty() {
-                        for l in output.lines() {
-                            writeln!(
-                                out,
-                                "{}  {}",
-                                crate::canvas::border_accent("│"),
-                                crate::width::normalize_terminal_text(l)
-                            )?;
-                        }
-                    }
-                }
-                let badge = match status {
-                    "completed" => crate::canvas::success("✓"),
-                    "running" | "queued" => crate::canvas::accent("▶"),
-                    "aborted" => crate::canvas::warning("⊘"),
-                    _ => crate::canvas::error("✗"),
-                };
-                let foot_plain = if matches!(status, "running" | "queued") {
-                    format!(
-                        "╰─ {handle} · d{depth} · running in background · live panel below · /tasks "
-                    )
-                } else if expanded {
-                    format!("╰─ {handle} · d{depth} · {elapsed:.1}s · {tokens}t ")
-                } else {
-                    format!(
-                        "╰─ {handle} · d{depth} · {elapsed:.1}s · {tokens}t · Ctrl+O expand · /tasks "
-                    )
-                };
-                let foot_clip = crate::session_picker::clipped(&foot_plain, box_w.saturating_sub(4));
-                let fill = box_w.saturating_sub(crate::width::visible_width(&foot_clip) + 3);
-                let tail = format!("{}╯", "─".repeat(fill));
-                let summary = format!(
-                    "{} {badge} {}{}",
-                    crate::canvas::border_accent("╰─"),
-                    crate::canvas::bold_accent(foot_clip.strip_prefix("╰─ ").unwrap_or(&foot_clip)),
-                    crate::canvas::border_accent(&tail)
+                let card = render_subagent_card(
+                    &event["result"]["details"],
+                    event["isError"] == true,
+                    &raw_tool_text(&event["result"]),
+                    expanded,
+                    super::terminal_width(),
                 );
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&summary))?;
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
             }
             "tool_execution_start" if generic_tool => writeln!(
                 out,
@@ -1274,6 +1482,7 @@ mod tests {
                     &markdown,
                     &Images::default(),
                     false,
+                    None,
                 )
                 .unwrap()
                 .1;
@@ -1329,5 +1538,62 @@ mod renderer_text_tests {
         assert_eq!(renderer_text(apc), apc);
         // An incomplete ESC introducer is dropped like any other control.
         assert_eq!(renderer_text("a\x1b_rest"), "a_rest");
+    }
+
+    #[test]
+    fn subagent_card_has_exact_box_geometry_and_persists_in_saved_replay() {
+        let details = json::object! {
+            kind: "subagent",
+            handle: "alpha",
+            role: "Code Auditor",
+            depth: 1,
+            elapsedMs: 2400,
+            status: "completed",
+            task: "Audit \x1b[31mred\x1b[0m output",
+            messagesCount: 1,
+            usage: { totalTokens: 1500 },
+            toolCalls: [{ name: "read", summary: "src/main.rs", status: "ok" }],
+        };
+        let result_text = "[Subagent alpha (Code Auditor, depth 1/3, completed · 2.4s · 1500 tokens)]\n\x1b[31mMALICIOUS\x1b[0m \u{009B}31mC1\u{009B}0m clean line";
+        for expanded in [false, true] {
+            for w in [40usize, 56, 80, 120] {
+                let card = super::render_subagent_card(&details, false, result_text, expanded, w);
+                let expected_w = w.clamp(36, 108);
+                assert!(!card.contains("[31m"), "CSI debris leaked at w={w}");
+                assert!(!card.contains("31m"), "C1 CSI debris leaked at w={w}");
+                if !expanded {
+                    assert!(card.contains("MALICIOUS C1"), "collapsed card should show answer snippet, not [Subagent ...] header: {card:?}");
+                    assert!(!card.contains("[Subagent "), "collapsed card must not repeat [Subagent ...] header: {card:?}");
+                }
+                for (i, line) in card.lines().enumerate() {
+                    let vis = crate::width::visible_width(line);
+                    assert_eq!(vis, expected_w, "line {i} width mismatch at w={w} exp={expanded}: {line:?}");
+                }
+            }
+        }
+
+        // Saved transcript replay renders the rounded Kimi card, not raw JSON.
+        let tool_result_msg = json::object! {
+            role: "toolResult",
+            toolName: "subagent",
+            toolCallId: "tc-1",
+            isError: false,
+            content: [{ "type": "text", text: result_text }],
+            details: details,
+        };
+        let (_, replayed) = super::saved(
+            &tool_result_msg,
+            false,
+            &super::Display::default(),
+            &json::JsonValue::Null,
+            &Markdown::default(),
+            &super::Images::default(),
+            true,
+            None,
+        )
+        .expect("saved replay for subagent toolResult");
+        assert!(replayed.contains('╭') && replayed.contains('╰'), "{replayed:?}");
+        assert!(replayed.contains("alpha"), "{replayed:?}");
+        assert!(!replayed.contains("[31m"), "{replayed:?}");
     }
 }

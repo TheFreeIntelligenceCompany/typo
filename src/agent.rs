@@ -8270,6 +8270,7 @@ impl Agent {
         }
         let mut attempts = 0;
         let mut overflow_attempted = false;
+        let mut retried_reasoning_only = false;
         let mut failed_route: Option<(Connection, Value)> = None;
         let mut loadout_prepared = !allow_follow;
         loop {
@@ -8584,7 +8585,11 @@ impl Agent {
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
             }
-            let cut_short = reply["tool_calls"].is_empty()
+            let reasoning_only = stop == "length"
+                && !self.definitions.is_empty()
+                && !assistant["content"].is_empty()
+                && assistant["content"].members().all(|block| block["type"] == "thinking");
+            let cut_short = !reasoning_only && reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
@@ -8635,6 +8640,18 @@ impl Agent {
                 } else {
                     self.drain_subagent_inbox(sink, &mut new_messages)?
                 };
+                if reasoning_only && !retried_reasoning_only && !sink.cancel.aborted()
+                    && pending.is_empty() && !requested && inbox_arrived == 0
+                {
+                    // Preserve the truncated turn in the transcript. Give the model one
+                    // chance to act without replaying a partial answer or tool call.
+                    retried_reasoning_only = true;
+                    pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
+                        customType: "output-limit-recovery",
+                        display: false,
+                        content: "The previous response reached its token limit during reasoning. Continue the original request from the current workspace. Use a tool for the next concrete step or give your answer now."
+                    })));
+                }
                 if pending.is_empty() && !requested && inbox_arrived == 0 {
                     self.end_agent_run(new_messages, false, sink)?;
                     self.check_threshold(sink, true)?;

@@ -10726,3 +10726,32 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         Some("a,b")
     );
 }
+
+#[test]
+fn reasoning_only_length_stop_gets_one_actionable_followup() {
+    let fixture = Fixture::new("length-reasoning", r#"#!/bin/sh
+set -eu
+cat > request
+echo call >> calls
+if grep -q 'previous response reached its token limit' request && test -f finish; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+else
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"reasoning_content":"thinking"},"finish_reason":"length"}]}'
+fi
+printf 'data: [DONE]\n\n'
+"#);
+    for complete in [false, true] {
+        if complete {
+            fs::write(fixture.0.join("finish"), "").unwrap();
+        }
+        fs::write(fixture.0.join("calls"), "").unwrap();
+        let out = fixture.command().output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(fs::read_to_string(fixture.0.join("calls")).unwrap().lines().count(), 2);
+        let end = last_agent_end(out.stdout);
+        let messages = &end["messages"];
+        assert_eq!(messages.members().filter(|m| m["customType"] == "output-limit-recovery").count(), 1);
+        let last = messages.members().last().unwrap();
+        assert_eq!(last["stopReason"], if complete { "stop" } else { "length" });
+    }
+}

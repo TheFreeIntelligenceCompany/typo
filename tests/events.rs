@@ -6452,6 +6452,74 @@ fn invalid_extension_header_is_rejected_before_opening_the_transport() {
 }
 
 #[test]
+fn oversized_read_fits_followup_request_and_preserves_full_session_result() {
+    let fixture = Fixture::new(
+        "bounded-read-context",
+        r#"#!/usr/bin/env python3
+import json,sys
+req=json.loads(json.loads(next(l for l in sys.stdin if l.startswith("data-binary = "))[14:]))
+if req["messages"][-1]["role"] == "tool":
+    tool=req["messages"][-1]
+    assert tool["tool_call_id"]=="read1"
+    assert "shortened for context" in tool["content"]
+    assert "MIDDLE_SENTINEL" not in tool["content"]
+    assert req["max_completion_tokens"]==2048
+    assert len(tool["content"].encode())+req["max_completion_tokens"] < 16384
+    msg={"content":"finished"}
+    reason="stop"
+else:
+    msg={"tool_calls":[{"index":0,"id":"read1","type":"function","function":{"name":"read","arguments":json.dumps({"path":"log.txt"})}}]}
+    reason="tool_calls"
+print("data: "+json.dumps({"choices":[{"delta":msg,"finish_reason":reason}]})+"\n")
+"#,
+    );
+    // Stay below the read tool's normal line/byte caps to isolate model context.
+    let log = format!(
+        "{}MIDDLE_SENTINEL\n{}",
+        "1234567890 ".repeat(2000),
+        "abcdefghij ".repeat(2000)
+    );
+    fs::write(fixture.0.join("log.txt"), &log).unwrap();
+    fs::write(fixture.0.join("models.json"), r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"http://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"small","contextWindow":16384,"maxTokens":2048}]}}}"#).unwrap();
+    fs::write(
+        fixture.0.join("settings.json"),
+        r#"{"retry":{"enabled":false}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &fixture.0)
+        .env("PI_CODING_AGENT_DIR", &fixture.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", fixture.0.display()))
+        .current_dir(&fixture.0)
+        .args([
+            "--model",
+            "local/small",
+            "--tools",
+            "read",
+            "--session",
+            "run.jsonl",
+            "-p",
+            "inspect",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, b"finished\n");
+    let stored = fs::read_to_string(fixture.0.join("run.jsonl")).unwrap();
+    let tool = stored
+        .lines()
+        .map(|l| json::parse(l).unwrap())
+        .find(|e| e["message"]["role"] == "toolResult")
+        .unwrap();
+    assert_eq!(tool["message"]["content"][0]["text"], log.as_str());
+}
+
+#[test]
 fn context_hooks_change_each_outgoing_request_and_preserve_session_history() {
     let f = Fixture::new(
         "context-hooks",

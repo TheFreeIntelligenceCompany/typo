@@ -728,6 +728,9 @@ fn command(
         "/peers" => {
             let _ = tasks::peers_command(agent, arg, fullscreen)?;
         }
+        "/fast" => {
+            fast_command(agent, arg, fullscreen, sink)?;
+        }
         "/resume" if arg.is_empty() => {
             if let Some(path) = crate::session_picker::select(args, Some(agent))? {
                 let path = std::path::absolute(path)?;
@@ -1266,6 +1269,130 @@ fn card_row(inner: usize, content: &str) -> String {
     )
 }
 
+fn fast_command(
+    agent: &mut Agent,
+    arg: &str,
+    fullscreen: bool,
+    sink: &Events,
+) -> Result<(), Error> {
+    let raw = arg.trim().to_ascii_lowercase();
+    let provider = agent
+        .connection
+        .as_ref()
+        .map(|c| c.provider.clone())
+        .unwrap_or_default();
+    let api = agent
+        .connection
+        .as_ref()
+        .and_then(|c| c.descriptor["api"].as_str())
+        .unwrap_or("")
+        .to_owned();
+
+    // `/fast spark` quick-switches directly to gpt-5.3-codex-spark (Codex or OpenAI)
+    if raw == "spark" {
+        let available = crate::catalog::available(&agent.prompt_resources.providers)?;
+        let chosen = available
+            .iter()
+            .find(|m| m["provider"] == "openai-codex" && m["id"] == "gpt-5.3-codex-spark")
+            .or_else(|| {
+                available
+                    .iter()
+                    .find(|m| m["provider"] == "openai" && m["id"] == "gpt-5.3-codex-spark")
+            })
+            .or_else(|| {
+                available.iter().find(|m| {
+                    m["id"]
+                        .as_str()
+                        .is_some_and(|id| id.contains("codex-spark"))
+                })
+            });
+        let Some(model) = chosen else {
+            emit_notice(
+                fullscreen,
+                crate::canvas::warning(
+                    "gpt-5.3-codex-spark is not available in your configured providers. Sign in with `/login` (OpenAI Codex) or add an OpenAI API key via `/provider`.",
+                ),
+            );
+            return Ok(());
+        };
+        for event in agent.switch_model(model, None, "set")? {
+            agent.session_event(event, sink)?;
+        }
+        emit_notice(
+            fullscreen,
+            crate::canvas::success(&format!(
+                "Switched to ultrafast Spark model: {}/{}",
+                model["provider"], model["id"]
+            )),
+        );
+        return Ok(());
+    }
+
+    let next_tier: Option<String> = if raw.is_empty() {
+        let is_openai = matches!(api.as_str(), "openai-responses" | "openai-codex-responses")
+            || matches!(provider.as_str(), "openai" | "openai-codex");
+        match agent.settings.service_tier.as_deref() {
+            None => Some("fast".into()),
+            Some("fast") if is_openai => Some("ultrafast".into()),
+            _ => None,
+        }
+    } else if matches!(raw.as_str(), "off" | "standard" | "auto" | "default" | "none") {
+        None
+    } else if matches!(raw.as_str(), "fast" | "ultrafast" | "priority" | "flex") {
+        Some(raw)
+    } else {
+        emit_notice(
+            fullscreen,
+            crate::canvas::warning(
+                "Usage: /fast [off|fast|ultrafast|priority|flex|spark]  (no args toggles/cycles fast mode)",
+            ),
+        );
+        return Ok(());
+    };
+
+    let stored_value: Value = match &next_tier {
+        Some(t) => t.as_str().into(),
+        None => "off".into(),
+    };
+    let saved = crate::resources::update_global_settings(|settings| {
+        settings["serviceTier"] = stored_value.clone();
+        Ok(())
+    })?;
+    agent.settings.service_tier = next_tier.clone();
+    if let Some(connection) = &mut agent.connection {
+        connection.default_service_tier = next_tier.clone();
+    }
+    agent
+        .extension_commands()
+        .settings_changed(saved, &[&["serviceTier"]])?;
+
+    let summary = match next_tier.as_deref() {
+        None => crate::canvas::muted("Speed mode: standard (off)"),
+        Some(tier) => {
+            let wire_note = if matches!(api.as_str(), "openai-responses" | "openai-codex-responses")
+                || matches!(provider.as_str(), "openai" | "openai-codex")
+            {
+                format!("OpenAI/Codex service_tier=\"{tier}\"")
+            } else if api == "anthropic-messages" || provider == "anthropic" {
+                if matches!(tier, "fast" | "ultrafast" | "priority") {
+                    "Anthropic speed=\"fast\" + beta fast-mode-2026-02-01".to_owned()
+                } else {
+                    format!("saved tier=\"{tier}\" (Anthropic only accelerates fast/priority)")
+                }
+            } else {
+                format!(
+                    "saved tier=\"{tier}\" (applies on OpenAI/Codex & Anthropic models; current provider: {})",
+                    if provider.is_empty() { "none" } else { provider.as_str() }
+                )
+            };
+            let icon = if tier == "ultrafast" { "⚡⚡" } else { "⚡" };
+            crate::canvas::success(&format!("Speed mode: {icon} {tier} ({wire_note})"))
+        }
+    };
+    emit_notice(fullscreen, summary);
+    Ok(())
+}
+
 fn slash_help_text() -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -1295,7 +1422,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
     row(&mut out, "/name, /compact", "Rename session or compact context (/export, /import)");
     row(&mut out, "/tasks, /subagents", "Open Kimi-style 3-pane subagent & peer browser");
-    row(&mut out, "/peers [on|off]", "Manage authenticated same-folder peer sessions");
+    row(&mut out, "/peers [on|off], /fast", "Same-folder peer bus or Codex/Anthropic fast mode");
     section(&mut out, "Shortcuts & Utilities");
     row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
@@ -1607,6 +1734,7 @@ pub fn run(
     } else {
         crate::terminal::Mode::InlineEditor
     })?;
+    editor.set_subagents(agent.subagents.clone());
     editor.query_terminal_colors()?;
     editor.wait_for_terminal_colors()?;
     let theme_markdown = markdown::Markdown::for_agent(&agent);
@@ -2116,6 +2244,7 @@ pub fn run(
                                 } else {
                                     crate::terminal::Mode::InlineEditor
                                 })?;
+                                editor.set_subagents(agent.subagents.clone());
                                 populate_history(&mut editor, &agent);
                                 if fullscreen {
                                     editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;

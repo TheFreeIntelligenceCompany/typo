@@ -36,6 +36,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ("tasks", "Open Kimi-style 3-pane subagent & task browser"),
     ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
+    (
+        "fast",
+        "[off|fast|ultrafast|priority|flex|spark] — Toggle Codex/Anthropic fast mode",
+    ),
     ("changelog", "Show changelog entries"),
     ("hotkeys", "Show all keyboard shortcuts"),
     ("fork", "Create a new fork from a previous user message"),

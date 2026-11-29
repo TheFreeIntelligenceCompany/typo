@@ -1065,9 +1065,7 @@ fn complete_inner(
             Some("openai-responses" | "openai-codex-responses")
         ) {
             stream.responses.requested_service_tier = connection
-                .operation_service_tier
-                .as_ref()
-                .and_then(json::JsonValue::as_str)
+                .effective_service_tier()
                 .map(str::to_owned);
         }
         for msg in messages

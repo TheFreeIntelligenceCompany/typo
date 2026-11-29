@@ -55,6 +55,7 @@ pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
 pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
 pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
 pub const ENV_SUBAGENT_API_KEY: &str = "TYPO_SUBAGENT_API_KEY";
+pub const ENV_SUBAGENT_SERVICE_TIER: &str = "TYPO_SUBAGENT_SERVICE_TIER";
 pub const ENV_SUBAGENT_CUSTOM_BASE_URL: &str = "TYPO_SUBAGENT_CUSTOM_BASE_URL";
 pub const ENV_SUBAGENT_CUSTOM_API: &str = "TYPO_SUBAGENT_CUSTOM_API";
 pub const ENV_SUBAGENT_CUSTOM_PROVIDER: &str = "TYPO_SUBAGENT_CUSTOM_PROVIDER";
@@ -171,6 +172,7 @@ pub struct InheritedProvider {
     pub provider: String,
     pub model: String,
     pub thinking: Option<String>,
+    pub service_tier: Option<String>,
     pub api_key: Option<String>,
     pub custom_base_url: Option<String>,
     pub custom_api: Option<String>,
@@ -255,6 +257,11 @@ fn subagent_definition() -> Value {
                     "thinking": {
                         "type": "string",
                         "description": "Optional reasoning level (off, minimal, low, medium, high, xhigh)."
+                    },
+                    "service_tier": {
+                        "type": "string",
+                        "enum": ["standard", "fast", "ultrafast", "priority", "flex"],
+                        "description": "Optional speed/service tier override (OpenAI/Codex fast/ultrafast/priority/flex; Anthropic fast mode). Inherits parent tier if omitted."
                     },
                     "cwd": {
                         "type": "string",
@@ -650,6 +657,7 @@ pub type SubagentEventHook = Arc<dyn Fn(Value) + Send + Sync>;
 
 pub struct SubagentManager {
     pub config: SubagentConfig,
+    max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
     session_id: String,
     self_address: AgentAddress,
@@ -692,6 +700,7 @@ impl SubagentManager {
         };
 
         let mgr = Arc::new(Self {
+            max_depth_limit: std::sync::atomic::AtomicU32::new(config.max_depth),
             config: config.clone(),
             cwd: cwd.clone(),
             session_id: session_id.clone(),
@@ -759,7 +768,9 @@ impl SubagentManager {
             trust_tier: TrustTier::Subagent,
         };
         let transport = bus.register(self_address.clone(), role, model);
+        let max_depth_limit = std::sync::atomic::AtomicU32::new(config.max_depth);
         Arc::new(Self {
+            max_depth_limit,
             config,
             cwd,
             session_id,
@@ -921,6 +932,14 @@ impl SubagentManager {
         }
     }
 
+    pub fn max_depth(&self) -> u32 {
+        self.max_depth_limit.load(Ordering::Relaxed)
+    }
+
+    pub fn set_max_depth(&self, depth: u32) {
+        self.max_depth_limit.store(depth.clamp(1, 8), Ordering::Relaxed);
+    }
+
     pub fn workspace_hash(&self) -> Option<String> {
         #[cfg(unix)]
         {
@@ -957,6 +976,74 @@ impl SubagentManager {
             .collect()
     }
 
+    /// Records and recent bus messages for the live Kimi graphical subagent panel.
+    /// When `include_recently_finished` is true, completed/failed subagents remain
+    /// visible for 12 seconds after finishing so background completions never vanish silently.
+    pub fn live_panel_records(
+        &self,
+        include_recently_finished: bool,
+    ) -> (Vec<SubagentRecord>, Vec<BusMessageRecord>) {
+        const RECENT_WINDOW: Duration = Duration::from_secs(12);
+        let now = Instant::now();
+        let records: Vec<SubagentRecord> = self
+            .records
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| {
+                matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued)
+                    || (include_recently_finished
+                        && r.finished_at
+                            .is_some_and(|fin| now.saturating_duration_since(fin) < RECENT_WINDOW))
+            })
+            .cloned()
+            .collect();
+        if records.is_empty() {
+            return (records, Vec::new());
+        }
+        let msgs: Vec<BusMessageRecord> = self
+            .bus_messages
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        (records, msgs)
+    }
+
+    /// Lightweight fingerprint `(running, recently_finished, tool_calls, total_tokens)`
+    /// used by the idle prompt loop to animate running background subagents and repaint
+    /// once when they finish or expire.
+    pub fn live_panel_fingerprint(&self) -> (usize, usize, usize, u64) {
+        const RECENT_WINDOW: Duration = Duration::from_secs(12);
+        let now = Instant::now();
+        let guard = self.records.lock().unwrap();
+        let mut running = 0usize;
+        let mut recent_done = 0usize;
+        let mut tools = 0usize;
+        let mut tokens = 0u64;
+        for r in guard.iter() {
+            if matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued) {
+                running += 1;
+                tools += r.tool_calls.len();
+                tokens = tokens.saturating_add(r.usage.total_tokens);
+            } else if r
+                .finished_at
+                .is_some_and(|fin| now.saturating_duration_since(fin) < RECENT_WINDOW)
+            {
+                recent_done += 1;
+                tools += r.tool_calls.len();
+                tokens = tokens.saturating_add(r.usage.total_tokens);
+            }
+        }
+        (running, recent_done, tools, tokens)
+    }
+
     pub fn snapshot(&self) -> SubagentSnapshot {
         let records = self.records.lock().unwrap().clone();
         let messages = self.bus_messages.lock().unwrap().clone();
@@ -968,7 +1055,7 @@ impl SubagentManager {
             peer_bus_enabled: self.peer_bus_enabled(),
             workspace_hash: self.workspace_hash(),
             self_address: self.self_address.clone(),
-            max_depth: self.config.max_depth,
+            max_depth: self.max_depth(),
         }
     }
 
@@ -1336,7 +1423,7 @@ impl SubagentManager {
         let body = object! {
             "self": self.self_address.to_json(),
             "depth": self.config.depth,
-            "maxDepth": self.config.max_depth,
+            "maxDepth": self.max_depth(),
             "peerBusEnabled": self.peer_bus_enabled(),
             "peers": arr,
         };
@@ -1482,10 +1569,10 @@ impl SubagentManager {
         F: Fn(Value) + Send + Sync + 'static,
     {
         // 1. Depth guard
-        if self.config.depth >= self.config.max_depth {
+        if self.config.depth >= self.max_depth() {
             return Err(format!(
                 "Maximum subagent recursion depth ({}) reached at depth {}. Complete the task directly or use send_message to coordinate with peers.",
-                self.config.max_depth, self.config.depth
+                self.max_depth(), self.config.depth
             )
             .into());
         }
@@ -1626,10 +1713,15 @@ impl SubagentManager {
                         p,
                         "anthropic"
                             | "openai"
+                            | "openai-codex"
                             | "openrouter"
                             | "google"
                             | "mistral"
                             | "xai"
+                            | "kimi-code"
+                            | "github-copilot"
+                            | "groq"
+                            | "deepseek"
                             | "bedrock"
                             | "azure"
                             | "local"
@@ -1652,6 +1744,11 @@ impl SubagentManager {
             .as_str()
             .map(str::to_owned)
             .or_else(|| inherited_provider.thinking.clone());
+        let child_service_tier = args["service_tier"]
+            .as_str()
+            .or_else(|| args["speed"].as_str())
+            .map(|s| crate::agent::normalize_service_tier(Some(s)))
+            .unwrap_or_else(|| inherited_provider.service_tier.clone());
 
         let child_depth = self.config.depth + 1;
         let seq_num = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -1676,7 +1773,7 @@ impl SubagentManager {
             role: role.clone(),
             parent_id: self.config.self_id.clone(),
             depth: child_depth,
-            max_depth: self.config.max_depth,
+            max_depth: self.max_depth(),
             task: task.clone(),
             provider: child_provider.clone(),
             model: child_model.clone(),
@@ -1721,12 +1818,13 @@ impl SubagentManager {
             role: role.clone(),
             task,
             depth: child_depth,
-            max_depth: self.config.max_depth,
+            max_depth: self.max_depth(),
             read_only: child_read_only,
             allowed_tools: child_tools,
             provider: child_provider,
             model: child_model,
             thinking: child_thinking,
+            service_tier: child_service_tier,
             cwd: child_cwd,
             timeout_secs,
             max_turns,
@@ -1769,7 +1867,7 @@ impl SubagentManager {
                     "type": "text",
                     "text": format!(
                         "Started background subagent '{}' (id={}, depth={}/{}). Use send_message to communicate or wait_subagent to await completion.",
-                        handle, id, child_depth, self.config.max_depth
+                        handle, id, child_depth, self.max_depth()
                     )
                 }],
                 "details": body,
@@ -2064,6 +2162,11 @@ impl SubagentManager {
             && !key.is_empty()
         {
             cmd.env(ENV_SUBAGENT_API_KEY, key);
+        }
+        if let Some(tier) = &spec.service_tier
+            && !tier.is_empty()
+        {
+            cmd.env(ENV_SUBAGENT_SERVICE_TIER, tier);
         }
         if let Some(base_url) = &spec.inherited_provider.custom_base_url {
             cmd.env(ENV_SUBAGENT_CUSTOM_BASE_URL, base_url);
@@ -2528,6 +2631,7 @@ struct ChildLaunchSpec {
     provider: String,
     model: String,
     thinking: Option<String>,
+    service_tier: Option<String>,
     cwd: PathBuf,
     timeout_secs: u64,
     max_turns: Option<usize>,
@@ -2620,6 +2724,7 @@ mod tests {
             provider: "local".into(),
             model: "mock".into(),
             thinking: None,
+            service_tier: None,
             api_key: None,
             custom_base_url: None,
             custom_api: None,
@@ -2656,6 +2761,7 @@ mod tests {
             provider: "local".into(),
             model: "mock".into(),
             thinking: None,
+            service_tier: None,
             api_key: None,
             custom_base_url: None,
             custom_api: None,

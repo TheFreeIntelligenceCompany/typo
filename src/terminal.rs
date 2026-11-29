@@ -854,7 +854,10 @@ impl Terminal {
         loop {
             let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
             let event = match self.next_input_unit(remaining)? {
-                NextInput::Resize => return Ok(Some(Key::Resize)),
+                NextInput::Resize => {
+                    self.refresh_dimensions();
+                    return Ok(Some(Key::Resize));
+                }
                 NextInput::Idle => return Ok(None),
                 NextInput::Eof => return Ok(Some(Key::Eof)),
                 NextInput::Colors => {

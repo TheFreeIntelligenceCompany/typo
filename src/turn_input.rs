@@ -91,58 +91,15 @@ impl Hooks {
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
         }
-        // Docked live subagent strip (Kimi / agy style) shown only when
-        // subagents are actively running in this turn.
+        // Kimi-style graphical rounded subagent Updates Panel drawn above the prompt
+        // whenever subagents are actively running or recently completed during this turn.
         if let Some(subagents) = &self.subagents {
-            let active = subagents.active_summaries();
-            if !active.is_empty() {
-                const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-                let tick = (crate::bus::now_ms() / 100) as usize;
-                for sa in active.iter().take(6) {
-                    let glyph = FRAMES[tick % FRAMES.len()];
-                    let secs = sa.elapsed_ms as f64 / 1000.0;
-                    let activity = sa
-                        .active_tool
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| (!sa.snippet.is_empty()).then_some(sa.snippet.as_str()))
-                        .unwrap_or("working");
-                    let tok = if sa.total_tokens > 0 {
-                        format!(
-                            " · {}t",
-                            crate::interactive::tasks::format_tokens(sa.total_tokens)
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let msg = if sa.messages_count > 0 {
-                        format!(" · {}m", sa.messages_count)
-                    } else {
-                        String::new()
-                    };
-                    let line = format!(
-                        "  {} {} · d{} · {}  ({:.1}s{tok}{msg})",
-                        crate::canvas::accent(glyph),
-                        crate::canvas::bold_accent(&sa.handle),
-                        sa.depth,
-                        crate::canvas::muted(&one_line(activity)),
-                        secs
-                    );
-                    rows.push(crate::editor_layout::status_line(&line, width));
+            let (records, msgs) = subagents.live_panel_records(false);
+            if !records.is_empty() {
+                for row in crate::interactive::tasks::render_live_panel(&records, &msgs, width, false)
+                {
+                    rows.push(crate::editor_layout::status_line(&row, width));
                 }
-                if active.len() > 6 {
-                    rows.push(crate::editor_layout::status_line(
-                        &crate::canvas::dim(&format!(
-                            "  … +{} more subagents running",
-                            active.len() - 6
-                        )),
-                        width,
-                    ));
-                }
-                rows.push(crate::editor_layout::status_line(
-                    &crate::canvas::dim("  ↳ Ctrl+O expand · /tasks browser · Esc abort"),
-                    width,
-                ));
             }
         }
         let (steering, follow_up) = self

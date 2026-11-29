@@ -90,8 +90,12 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - **Same-Folder Workspace Peer Bus** (`--peer-bus` or `/peers on`): scoped to `ws-<sha256(canonical_cwd)>` with atomic `0600` `workspace.key` and `flock`-locked, stale-PID-pruned `peers.json`. Incoming peer-session messages are forcefully tagged `trust_tier = "workspace_peer"` and wrapped in untrusted-peer framing before LLM injection.
 - **Kimi-inspired Visual TUI**:
   - `/tasks` (alias `/subagents`): 3-pane `TASK BROWSER` (`Tasks [all]`, `Detail`, `Preview Output` with `Tab` filters, `Enter/O` full transcript viewer, `M` live bus messaging, `X` abort, and automatic vertical stacking on narrow `<80`-col terminals).
-  - Live docked subagent status strip above the prompt box during active turns (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
+  - Graphical rounded Kimi Subagent Updates Panel above the prompt box — active during foreground turns **and** persistently ticking while idle whenever background subagents are running or have just finished, plus rounded inline subagent cards in the transcript (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
   - `/peers [on|off|ui]` to inspect or toggle same-folder peer session discovery.
+- **Provider Fast & Ultrafast Modes (`/fast`, `--fast`, `--service-tier`)**:
+  - **OpenAI & Codex (`openai-responses` / `openai-codex-responses`)**: supports `service_tier` values `fast`, `ultrafast`, `priority`, and `flex`, plus `/fast spark` to quick-switch to `gpt-5.3-codex-spark`.
+  - **Anthropic (`anthropic-messages`)**: enables Fast Mode (`"speed": "fast"` + `anthropic-beta: fast-mode-2026-02-01`) when set to `fast`/`priority`/`ultrafast`.
+  - Configurable live via `/fast [off|fast|ultrafast|priority|flex|spark]`, `/settings` (`Service tier / Fast mode`), CLI `--fast` / `--service-tier`, or per-child `subagent` tool `service_tier` parameter, with a live `⚡ fast` / `⚡⚡ ultrafast` status-bar badge.
 
 ```sh
 # Node.js orchestrator driving Typo --mode rpc --subagents with live nested streaming

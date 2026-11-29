@@ -869,6 +869,239 @@ pub(crate) fn format_tokens(n: u64) -> String {
     }
 }
 
+/// Kimi-style graphical rounded Subagent Updates Panel Box drawn above the prompt
+/// during active turns AND while idle at the prompt when background subagents are running
+/// or have just finished.
+pub(crate) fn render_live_panel(
+    records: &[SubagentRecord],
+    messages: &[BusMessageRecord],
+    width: usize,
+    idle_background: bool,
+) -> Vec<String> {
+    if records.is_empty() || width < 28 {
+        return Vec::new();
+    }
+    let box_w = width;
+    let inner_w = box_w.saturating_sub(2);
+    let tick = (crate::bus::now_ms() / 100) as usize;
+    let running_count = records
+        .iter()
+        .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
+        .count();
+    let done_count = records.len().saturating_sub(running_count);
+
+    // Top rounded border with Kimi-style tabbed pills:
+    // ╭─ Subagents (1 running) ─ [⠋ todo-builder d1 · 8.2s] ─╮
+    let mut header_tabs = String::new();
+    let base_title = if running_count > 0 && done_count > 0 {
+        format!("Subagents ({running_count} running · {done_count} done)")
+    } else if running_count > 0 {
+        format!("Subagents ({running_count} running)")
+    } else {
+        format!("Subagents ({done_count} finished)")
+    };
+    let mut prefix = format!("╭─ {base_title} ");
+    let prefix_base_w = UnicodeWidthStr::width(prefix.as_str());
+    let mut tab_budget = box_w.saturating_sub(prefix_base_w + 3);
+    for (idx, rec) in records.iter().take(4).enumerate() {
+        let glyph = match rec.status {
+            SubagentStatus::Running | SubagentStatus::Queued => SPINNER[tick % SPINNER.len()],
+            SubagentStatus::Completed => "✓",
+            SubagentStatus::Failed => "✗",
+            SubagentStatus::Aborted => "⊘",
+        };
+        let tab = format!(
+            "{}[{glyph} {} d{}]",
+            if idx == 0 { "─ " } else { " " },
+            rec.handle,
+            rec.depth
+        );
+        let tw = UnicodeWidthStr::width(tab.as_str());
+        if tw + 1 <= tab_budget {
+            header_tabs.push_str(&tab);
+            tab_budget = tab_budget.saturating_sub(tw);
+        } else {
+            break;
+        }
+    }
+    if !header_tabs.is_empty() {
+        prefix.push_str(&header_tabs);
+        prefix.push(' ');
+    }
+    let clipped_prefix = crate::session_picker::clipped(&prefix, box_w.saturating_sub(2));
+    let used_w = UnicodeWidthStr::width(clipped_prefix.as_str());
+    let fill = box_w.saturating_sub(used_w + 1);
+    let top = crate::canvas::border_accent(&format!("{clipped_prefix}{}╮", "─".repeat(fill)));
+
+    let bar = crate::canvas::border_accent("│");
+    let wrap_row = |styled_inner: String| format!("{bar}{styled_inner}{bar}");
+
+    let mut rows = Vec::new();
+    rows.push(top);
+
+    let max_agents = if box_w >= 64 { 4 } else { 3 };
+    for rec in records.iter().take(max_agents) {
+        let is_running = matches!(rec.status, SubagentStatus::Running | SubagentStatus::Queued);
+        let glyph = match rec.status {
+            SubagentStatus::Running | SubagentStatus::Queued => SPINNER[tick % SPINNER.len()],
+            SubagentStatus::Completed => "✓",
+            SubagentStatus::Failed => "✗",
+            SubagentStatus::Aborted => "⊘",
+        };
+        let secs = rec.elapsed_ms() as f64 / 1000.0;
+        let mut right_meta = format!("{secs:.1}s");
+        if rec.usage.total_tokens > 0 {
+            right_meta.push_str(&format!(" · {}t", format_tokens(rec.usage.total_tokens)));
+        }
+        if rec.messages_count > 0 {
+            right_meta.push_str(&format!(" · {}m", rec.messages_count));
+        }
+        let right_padded = format!(" {right_meta} ");
+        let right_w = UnicodeWidthStr::width(right_padded.as_str());
+
+        let activity = if is_running {
+            rec.active_tool
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let snip = rec.latest_snippet();
+                    if snip.is_empty() {
+                        "working".to_owned()
+                    } else {
+                        snip
+                    }
+                })
+        } else {
+            match rec.status {
+                SubagentStatus::Completed => rec
+                    .final_output
+                    .as_deref()
+                    .and_then(|s| s.lines().find(|l| !l.trim().is_empty()))
+                    .map(|l| l.trim().to_owned())
+                    .unwrap_or_else(|| "completed".to_owned()),
+                SubagentStatus::Failed => rec
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "failed".to_owned()),
+                SubagentStatus::Aborted => "aborted".to_owned(),
+                _ => "done".to_owned(),
+            }
+        };
+        let role_tag = if !rec.role.is_empty()
+            && !rec.role.eq_ignore_ascii_case(&rec.handle)
+            && inner_w >= 66
+        {
+            format!(" ({})", rec.role)
+        } else {
+            String::new()
+        };
+        let left_plain = format!(
+            " {glyph} {}{} · d{} · {}",
+            rec.handle,
+            role_tag,
+            rec.depth,
+            crate::interactive::printable(&activity).replace('\n', " ")
+        );
+        let left_budget = inner_w.saturating_sub(right_w);
+        let left_clipped = pad_or_clip(&left_plain, left_budget);
+        let styled_left = if is_running {
+            crate::canvas::accent(&left_clipped)
+        } else {
+            match rec.status {
+                SubagentStatus::Completed => crate::canvas::success(&left_clipped),
+                SubagentStatus::Failed => crate::canvas::error(&left_clipped),
+                SubagentStatus::Aborted => crate::canvas::warning(&left_clipped),
+                _ => crate::canvas::muted(&left_clipped),
+            }
+        };
+        let styled_right = crate::canvas::dim(&right_padded);
+        rows.push(wrap_row(format!("{styled_left}{styled_right}")));
+
+        // Nested Kimi tool-call breadcrumb trail for running agents (when room permits)
+        if is_running && !rec.tool_calls.is_empty() && inner_w >= 54 {
+            let trail: Vec<String> = rec
+                .tool_calls
+                .iter()
+                .rev()
+                .take(3)
+                .rev()
+                .map(|tc| {
+                    let tg = match tc.status.as_str() {
+                        "ok" => "✓",
+                        "error" => "✗",
+                        _ => "…",
+                    };
+                    if tc.summary.is_empty() {
+                        format!("↳ {tg} {}", tc.name)
+                    } else {
+                        format!(
+                            "↳ {tg} {} {}",
+                            tc.name,
+                            crate::session_picker::clipped(&tc.summary, 22)
+                        )
+                    }
+                })
+                .collect();
+            let trail_line = format!("   {}", trail.join("  "));
+            rows.push(wrap_row(crate::canvas::muted(&pad_or_clip(
+                &trail_line,
+                inner_w,
+            ))));
+        }
+    }
+    if records.len() > max_agents {
+        let more = format!("   … +{} more subagent(s)", records.len() - max_agents);
+        rows.push(wrap_row(crate::canvas::dim(&pad_or_clip(&more, inner_w))));
+    }
+    // Latest bus message preview inside the panel if present
+    if let Some(m) = messages.last()
+        && inner_w >= 50
+    {
+        let topic = m
+            .topic
+            .as_deref()
+            .map(|t| format!(" [{t}]"))
+            .unwrap_or_default();
+        let msg_line = format!(
+            "   ⇄ {} → {}{topic}: {}",
+            m.from_handle,
+            m.to_label,
+            crate::interactive::printable(&m.text).replace('\n', " ")
+        );
+        rows.push(wrap_row(crate::canvas::warning(&pad_or_clip(
+            &msg_line, inner_w,
+        ))));
+    }
+
+    // Bottom rounded border with contextual keyboard hints
+    let footer_hint = if idle_background {
+        if running_count > 0 {
+            if box_w >= 72 {
+                "╰─ /tasks inspect · running in background · send message or wait_subagent "
+            } else {
+                "╰─ /tasks inspect · bg running "
+            }
+        } else if box_w >= 64 {
+            "╰─ Background subagent finished · /tasks inspect "
+        } else {
+            "╰─ /tasks inspect "
+        }
+    } else if box_w >= 60 {
+        "╰─ /tasks browser · Ctrl+O expand · Esc abort "
+    } else {
+        "╰─ /tasks · Esc abort "
+    };
+    let clipped_footer = crate::session_picker::clipped(footer_hint, box_w.saturating_sub(2));
+    let f_w = UnicodeWidthStr::width(clipped_footer.as_str());
+    let f_fill = box_w.saturating_sub(f_w + 1);
+    rows.push(crate::canvas::border_accent(&format!(
+        "{clipped_footer}{}╯",
+        "─".repeat(f_fill)
+    )));
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -968,6 +1201,25 @@ mod tests {
             assert!(screen.contains("Preview Output"), "missing preview pane at {w}x{h}");
             assert!(screen.contains("researcher-1"), "missing subagent at {w}x{h}");
             assert!(screen.contains("leaf-grep"), "missing depth-2 child at {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn kimi_live_subagent_panel_fits_wide_and_narrow_widths() {
+        let snap = sample_snapshot();
+        for idle in [false, true] {
+            for w in [120usize, 80, 72, 50] {
+                let rows = render_live_panel(&snap.records, &snap.messages, w, idle);
+                assert!(rows.len() >= 3, "expected bordered panel at w={w}");
+                assert!(rows[0].contains("Subagents"), "missing title at w={w}");
+                assert!(rows[0].contains('╭') && rows[0].contains('╮'), "missing top border at w={w}");
+                let last = rows.last().unwrap();
+                assert!(last.contains('╰') && last.contains('╯'), "missing bottom border at w={w}");
+                for (i, row) in rows.iter().enumerate() {
+                    let vis = crate::width::visible_width(row);
+                    assert_eq!(vis, w, "row {i} width mismatch at w={w}: got {vis}");
+                }
+            }
         }
     }
 }

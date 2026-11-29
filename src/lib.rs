@@ -627,6 +627,7 @@ pub struct Args {
     pub no_subagents: bool,
     pub max_subagent_depth: Option<u32>,
     pub peer_bus: bool,
+    pub service_tier: Option<String>,
     pub verbose: bool,
     pub offline: bool,
     pub provider: Option<String>,
@@ -772,6 +773,25 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--subagents" => out.subagents = true,
             "--no-subagents" => out.no_subagents = true,
             "--peer-bus" => out.peer_bus = true,
+            "--fast" => out.service_tier = Some("fast".into()),
+            "--service-tier" if next.is_some() => {
+                let raw = it.next().unwrap();
+                let norm = raw.trim().to_ascii_lowercase();
+                match norm.as_str() {
+                    "off" | "standard" | "auto" | "default" => {
+                        out.service_tier = Some("off".into());
+                    }
+                    "fast" | "ultrafast" | "priority" | "flex" => {
+                        out.service_tier = Some(norm);
+                    }
+                    _ => out.error(format!(
+                        "Invalid --service-tier \"{raw}\" (expected off, fast, ultrafast, priority, or flex)"
+                    )),
+                }
+            }
+            "--service-tier" => {
+                out.error("Missing value for --service-tier (expected off, fast, ultrafast, priority, or flex)".to_owned());
+            }
             "--max-subagent-depth" if next.is_some() => {
                 let raw = it.next().unwrap();
                 match raw.parse::<u32>() {

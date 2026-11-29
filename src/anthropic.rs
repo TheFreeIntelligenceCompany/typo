@@ -421,6 +421,9 @@ pub(super) fn betas(
     {
         betas.push("mid-conversation-tool-changes-2026-07-01");
     }
+    if request["speed"] == "fast" {
+        betas.push("fast-mode-2026-02-01");
+    }
     betas.into_iter().map(str::to_owned).collect()
 }
 
@@ -574,6 +577,12 @@ pub fn request(
     let limit = options.output_limit;
     let mut body =
         object! {model:conn.model.as_str(),messages:messages,max_tokens:limit,stream:true};
+    if matches!(
+        conn.effective_service_tier(),
+        Some("fast" | "ultrafast" | "priority")
+    ) {
+        body["speed"] = "fast".into();
+    }
     if !system.is_empty() {
         body["system"] = system.into();
     }
@@ -1139,5 +1148,32 @@ mod tests {
         assert!((msg["usage"]["cost"]["total"].as_f64().unwrap() - 0.000182).abs() < 1e-12);
         assert_eq!(msg["content"][0]["thinkingSignature"], "opaque");
         assert_eq!(msg["responseModel"], "served");
+    }
+
+    #[test]
+    fn anthropic_fast_mode_sets_speed_and_beta_header() {
+        let model = object! {api:"anthropic-messages",provider:"anthropic",id:"claude-opus-4-6",input:["text"]};
+        let history = json::array![object! {role: "user", content: "hi"}];
+        let defs = Value::new_array();
+        let opts = crate::provider::RequestOptions {
+            message_start: None,
+            observer: None,
+            output_limit: 4096,
+            block_images: false,
+            cache_retention: None,
+            cache_session: None,
+            sdk_hooks: None,
+            request_metadata: None,
+        };
+
+        let mut conn = Connection::for_upstream_test(model.clone(), "off", None);
+        let std_body = request(&conn, &history, &defs, &opts, false).unwrap();
+        assert!(!std_body.has_key("speed"));
+        assert!(!betas(&model, &std_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
+
+        conn.default_service_tier = Some("fast".into());
+        let fast_body = request(&conn, &history, &defs, &opts, false).unwrap();
+        assert_eq!(fast_body["speed"], "fast");
+        assert!(betas(&model, &fast_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
     }
 }

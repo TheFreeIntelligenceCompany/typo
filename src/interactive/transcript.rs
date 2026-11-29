@@ -893,30 +893,50 @@ impl Live {
                     .or_else(|| event["args"]["role"].as_str())
                     .unwrap_or("subagent");
                 let role = event["args"]["role"].as_str().unwrap_or("");
+                let mode = event["args"]["mode"]
+                    .as_str()
+                    .or_else(|| {
+                        (event["args"]["read_only"] == true).then_some("read_only")
+                    })
+                    .unwrap_or("coding");
+                let bg = event["args"]["background"] == true;
                 let task = event["args"]["task"]
                     .as_str()
                     .unwrap_or("")
                     .lines()
                     .next()
                     .unwrap_or("");
-                let task_clip: String = task.chars().take(72).collect();
-                let label = if !role.is_empty() && role != handle {
+                let box_w = super::terminal_width().clamp(36, 108);
+                let label = if !role.is_empty() && !role.eq_ignore_ascii_case(handle) {
                     format!("{handle} · {role}")
                 } else {
                     handle.to_owned()
                 };
-                let line = format!(
-                    "{} {} {}",
-                    crate::canvas::accent("●"),
-                    crate::canvas::bold_accent(&format!("subagent({label})")),
-                    crate::canvas::muted(&printable(&task_clip))
+                let tag = if bg {
+                    format!("{mode} · bg")
+                } else {
+                    mode.to_owned()
+                };
+                let head_plain = format!("╭─ ● Subagent · {label} [{tag}] ");
+                let head_clip = crate::session_picker::clipped(&head_plain, box_w.saturating_sub(2));
+                let fill = box_w.saturating_sub(crate::width::visible_width(&head_clip) + 1);
+                let top = crate::canvas::border_accent(&format!("{head_clip}{}╮", "─".repeat(fill)));
+                let task_clip = crate::session_picker::clipped(
+                    &printable(task),
+                    box_w.saturating_sub(10),
                 );
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+                let task_line = format!(
+                    "{}  {} {}",
+                    crate::canvas::border_accent("│"),
+                    crate::canvas::dim("Task:"),
+                    crate::canvas::muted(&task_clip)
+                );
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&top))?;
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&task_line))?;
             }
             "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {
-                // The docked live strip right above the editor already animates
-                // elapsed timers and token counts; in the transcript only log
-                // distinct nested tool transitions so parallel subagents stay crisp.
+                // The docked Kimi panel above the editor animates timers/tokens;
+                // in the transcript log distinct nested tool transitions inside the card.
                 let d = &event["partialResult"]["details"];
                 let active_tool = d["activeTool"].as_str().unwrap_or("").trim();
                 if !active_tool.is_empty() && active_tool != "thinking" {
@@ -931,13 +951,12 @@ impl Live {
                         let handle = d["handle"].as_str().unwrap_or("subagent");
                         let depth = d["depth"].as_u32().unwrap_or(1);
                         let raw = format!("  ↳ {handle} (d{depth}) · {active_tool}");
-                        writeln!(
-                            out,
-                            "{}",
-                            crate::canvas::muted(&crate::width::normalize_terminal_text(
-                                &printable(&raw)
-                            ))
-                        )?;
+                        let line = format!(
+                            "{}{}",
+                            crate::canvas::border_accent("│"),
+                            crate::canvas::muted(&printable(&raw))
+                        );
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
                     }
                 }
             }
@@ -952,39 +971,21 @@ impl Live {
                 } else {
                     "completed"
                 });
-                let badge = match status {
-                    "completed" => crate::canvas::success("✓"),
-                    "running" | "queued" => crate::canvas::accent("▶"),
-                    "aborted" => crate::canvas::warning("⊘"),
-                    _ => crate::canvas::error("✗"),
-                };
-                let hint = if expanded {
-                    ""
-                } else {
-                    "  (Ctrl+O to expand · /tasks)"
-                };
-                let summary = if matches!(status, "running" | "queued") {
-                    format!(
-                        "  {badge} {} · d{depth} · background ({status}){}",
-                        crate::canvas::bold_accent(handle),
-                        crate::canvas::dim("  (use wait_subagent · /tasks)")
-                    )
-                } else {
-                    format!(
-                        "  {badge} {} · d{depth} · {elapsed:.1}s · {tokens}t{}",
-                        crate::canvas::bold_accent(handle),
-                        crate::canvas::dim(hint)
-                    )
-                };
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&summary))?;
+                let box_w = super::terminal_width().clamp(36, 108);
                 if expanded {
                     for tc in d["toolCalls"].members() {
                         let tname = tc["name"].as_str().unwrap_or("tool");
                         let targ = tc["summary"].as_str().unwrap_or("");
                         let tstatus = tc["status"].as_str().unwrap_or("ok");
+                        let tg = match tstatus {
+                            "ok" => "✓",
+                            "error" => "✗",
+                            _ => "…",
+                        };
                         writeln!(
                             out,
-                            "    ↳ [{tstatus}] {tname}{}",
+                            "{}  ↳ {tg} {tname}{}",
+                            crate::canvas::border_accent("│"),
                             if targ.is_empty() {
                                 String::new()
                             } else {
@@ -998,12 +999,46 @@ impl Live {
                         true,
                         &self.images,
                         fullscreen,
-                        super::terminal_width(),
+                        super::terminal_width().saturating_sub(4),
                     );
                     if !output.is_empty() {
-                        writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
+                        for l in output.lines() {
+                            writeln!(
+                                out,
+                                "{}  {}",
+                                crate::canvas::border_accent("│"),
+                                crate::width::normalize_terminal_text(l)
+                            )?;
+                        }
                     }
                 }
+                let badge = match status {
+                    "completed" => crate::canvas::success("✓"),
+                    "running" | "queued" => crate::canvas::accent("▶"),
+                    "aborted" => crate::canvas::warning("⊘"),
+                    _ => crate::canvas::error("✗"),
+                };
+                let foot_plain = if matches!(status, "running" | "queued") {
+                    format!(
+                        "╰─ {handle} · d{depth} · running in background · live panel below · /tasks "
+                    )
+                } else if expanded {
+                    format!("╰─ {handle} · d{depth} · {elapsed:.1}s · {tokens}t ")
+                } else {
+                    format!(
+                        "╰─ {handle} · d{depth} · {elapsed:.1}s · {tokens}t · Ctrl+O expand · /tasks "
+                    )
+                };
+                let foot_clip = crate::session_picker::clipped(&foot_plain, box_w.saturating_sub(4));
+                let fill = box_w.saturating_sub(crate::width::visible_width(&foot_clip) + 3);
+                let tail = format!("{}╯", "─".repeat(fill));
+                let summary = format!(
+                    "{} {badge} {}{}",
+                    crate::canvas::border_accent("╰─"),
+                    crate::canvas::bold_accent(foot_clip.strip_prefix("╰─ ").unwrap_or(&foot_clip)),
+                    crate::canvas::border_accent(&tail)
+                );
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&summary))?;
             }
             "tool_execution_start" if generic_tool => writeln!(
                 out,

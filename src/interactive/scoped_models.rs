@@ -101,15 +101,16 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             .collect();
         rows.sort_by_key(|(score, _)| *score);
         cursor = cursor.min(rows.len().saturating_sub(1));
-        let height = t.height.saturating_sub(8).clamp(1, 8);
+        let height = t.height.saturating_sub(8).clamp(1, 20);
         let start = cursor
             .saturating_sub(height / 2)
             .min(rows.len().saturating_sub(height));
         let save = t.key_label(Key::Sort, "Ctrl+S");
-        let mut screen = format!(
-            "\x1b[H\x1b[2JModel Configuration\r\nSession-only. {save} to save to settings.\r\nSearch: {}\r\n",
+        let mut screen = crate::canvas::clear_screen_seq();
+        screen.push_str(&format!(
+            "Model Configuration\r\nSession-only. {save} to save to settings.\r\nSearch: {}\r\n",
             super::printable(&query)
-        );
+        ));
         for (n, &(_, i)) in rows.iter().enumerate().skip(start).take(height) {
             let mark = if n == cursor { "→ " } else { "  " };
             let check = if i < available && (enabled.is_none() || set.contains(&i)) {
@@ -161,6 +162,23 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 };
                 continue;
             }
+            Key::PageUp if !rows.is_empty() => {
+                cursor = cursor.saturating_sub(height);
+                continue;
+            }
+            Key::PageDown if !rows.is_empty() => {
+                cursor = (cursor + height).min(rows.len().saturating_sub(1));
+                continue;
+            }
+            Key::Home if !rows.is_empty() => {
+                cursor = 0;
+                continue;
+            }
+            Key::End if !rows.is_empty() => {
+                cursor = rows.len().saturating_sub(1);
+                continue;
+            }
+            Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
                 continue;

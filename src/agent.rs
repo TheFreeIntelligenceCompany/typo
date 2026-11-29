@@ -244,6 +244,14 @@ pub struct Agent {
     pub(crate) missing_extensions: Vec<std::path::PathBuf>,
 }
 
+pub(crate) fn normalize_service_tier(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "fast" | "ultrafast" | "priority" | "flex" => Some(s),
+        _ => None,
+    }
+}
+
 pub struct AgentSettings {
     pub shell: crate::shell::Settings,
     #[cfg(any(unix, windows))]
@@ -292,6 +300,7 @@ pub struct AgentSettings {
     pub(crate) theme_preview: Option<String>,
     pub theme_files: crate::export::ThemeFiles,
     pub transport: String,
+    pub service_tier: Option<String>,
     pub(crate) http_timeouts: crate::provider::http_idle::Timeouts,
     pub(crate) provider_retries: crate::provider::RetrySettings,
     pub show_terminal_progress: bool,
@@ -399,6 +408,15 @@ impl AgentSettings {
                 .as_str()
                 .unwrap_or("auto")
                 .into(),
+            service_tier: {
+                let env_tier = std::env::var("TYPO_SUBAGENT_SERVICE_TIER").ok();
+                normalize_service_tier(
+                    args.service_tier
+                        .as_deref()
+                        .or(env_tier.as_deref())
+                        .or_else(|| resources.setting("serviceTier").as_str()),
+                )
+            },
             #[cfg(any(unix, windows))]
             skill_commands: *resources.setting("enableSkillCommands") != false,
             #[cfg(any(unix, windows))]
@@ -1319,6 +1337,7 @@ impl Agent {
             provider: conn.provider.clone(),
             model: conn.model.clone(),
             thinking: Some(conn.thinking.to_owned()),
+            service_tier: self.settings.service_tier.clone(),
             api_key,
             custom_base_url,
             custom_api,
@@ -7686,6 +7705,9 @@ impl Agent {
                 connection.transport.clone_from(&self.settings.transport);
                 connection.http_timeouts = self.settings.http_timeouts;
                 connection.provider_retries = self.settings.provider_retries;
+                connection
+                    .default_service_tier
+                    .clone_from(&self.settings.service_tier);
             }
             let selected = self.selected()?.clone();
             let virtual_model = selected.descriptor["api"] == "pi-virtual";

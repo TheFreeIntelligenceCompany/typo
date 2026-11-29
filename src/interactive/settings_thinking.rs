@@ -137,7 +137,8 @@ fn draw_models(
 ) -> Result<(), Error> {
     write!(
         term.output,
-        "\x1b[H\x1b[2JPer-Model Thinking Level\r\nStep 1/2 · Select a model to configure\r\n> {}\r\n",
+        "{}Per-Model Thinking Level\r\nStep 1/2 · Select a model to configure\r\n> {}\r\n",
+        crate::canvas::clear_screen_seq(),
         clipped(query, term.width.saturating_sub(3))
     )?;
     let height = term.height.saturating_sub(7).max(1);
@@ -181,7 +182,8 @@ fn draw_levels(
     let levels = crate::thinking::available(&choice.model);
     write!(
         term.output,
-        "\x1b[H\x1b[2JThinking Level for {}\r\nStep 2/2 · Select default thinking level for this model\r\n",
+        "{}Thinking Level for {}\r\nStep 2/2 · Select default thinking level for this model\r\n",
+        crate::canvas::clear_screen_seq(),
         choice.label
     )?;
     for (row, level) in levels.iter().enumerate() {
@@ -293,6 +295,16 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
                 Key::Down if !visible.is_empty() => {
                     cursor = (cursor + 1) % visible.len();
                 }
+                Key::PageUp if !visible.is_empty() => {
+                    let page = term.height.saturating_sub(7).max(1);
+                    cursor = cursor.saturating_sub(page);
+                }
+                Key::PageDown if !visible.is_empty() => {
+                    let page = term.height.saturating_sub(7).max(1);
+                    cursor = (cursor + page).min(visible.len().saturating_sub(1));
+                }
+                Key::Home if !visible.is_empty() => cursor = 0,
+                Key::End if !visible.is_empty() => cursor = visible.len().saturating_sub(1),
                 Key::Enter => {
                     if let Some((index, choice)) = visible.get(cursor) {
                         selected = Some(*index);

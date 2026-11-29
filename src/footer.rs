@@ -63,6 +63,7 @@ pub(crate) struct Footer {
     routed: Option<Model>,
     provider_count: usize,
     subscription: bool,
+    service_tier: Option<String>,
 }
 
 fn nonempty_env(name: &str) -> Option<String> {
@@ -355,6 +356,7 @@ impl Footer {
             model: selected,
             routed,
             provider_count: agent.footer_provider_count,
+            service_tier: agent.settings.service_tier.clone(),
         }
     }
 
@@ -474,6 +476,15 @@ impl Footer {
                 && let Some(level) = routed.thinking.as_deref()
             {
                 right.push_str(&format!(" • {level}"));
+            }
+        }
+        if let Some(tier) = self.service_tier.as_deref() {
+            match tier {
+                "ultrafast" => right.push_str(" • ⚡⚡ ultrafast"),
+                "fast" => right.push_str(" • ⚡ fast"),
+                "priority" => right.push_str(" • ⚡ priority"),
+                "flex" => right.push_str(" • flex"),
+                _ => {}
             }
         }
         let right_without_provider = right.clone();
@@ -789,6 +800,7 @@ mod tests {
             routed: None,
             provider_count: 1,
             subscription: false,
+            service_tier: None,
         }
     }
 

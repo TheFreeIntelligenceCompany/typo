@@ -595,7 +595,7 @@ pub fn settings_menu(
             .collect();
         visible.sort_by_key(|(score, _)| *score);
         selected = selected.min(visible.len().saturating_sub(1));
-        let height = term.height.saturating_sub(5).clamp(1, 10);
+        let height = term.height.saturating_sub(5).clamp(1, 24);
         let start = selected
             .saturating_sub(height / 2)
             .min(visible.len().saturating_sub(height));
@@ -604,7 +604,12 @@ pub fn settings_menu(
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
-        push_row(&mut screen, &crate::canvas::bold_accent("Settings"));
+        let header = if visible.is_empty() {
+            "Settings".to_owned()
+        } else {
+            format!("Settings  ({}/{})", selected + 1, visible.len())
+        };
+        push_row(&mut screen, &crate::canvas::bold_accent(&header));
         push_row(
             &mut screen,
             &format!(
@@ -616,8 +621,13 @@ pub fn settings_menu(
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
             let marker = if cursor == selected { ">" } else { " " };
+            let suffix = if matches!(row.choices, SettingChoices::Submenu) {
+                " ›"
+            } else {
+                ""
+            };
             let text = clipped(
-                &format!("{marker} {}    {}", row.label, row.current),
+                &format!("{marker} {}    {}{suffix}", row.label, row.current),
                 term.width,
             );
             let styled = if cursor == selected {
@@ -639,17 +649,47 @@ pub fn settings_menu(
             &crate::canvas::muted(&clipped(description, term.width)),
         );
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-            &term.selection_hint("change", true),
+            &clipped(&term.selection_hint("change", true), term.width),
         )));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         let key = term.key()?;
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
+            Key::Resize => continue,
             Key::Up if !visible.is_empty() => {
                 selected = (selected + visible.len() - 1) % visible.len()
             }
             Key::Down if !visible.is_empty() => selected = (selected + 1) % visible.len(),
+            Key::PageUp if !visible.is_empty() => selected = selected.saturating_sub(height),
+            Key::PageDown if !visible.is_empty() => {
+                selected = (selected + height).min(visible.len().saturating_sub(1))
+            }
+            Key::Home if !visible.is_empty() => selected = 0,
+            Key::End if !visible.is_empty() => selected = visible.len().saturating_sub(1),
+            Key::Left | Key::Right if !visible.is_empty() => {
+                if let Some(i) = active {
+                    let row = &mut rows[i];
+                    if matches!(
+                        row.choices,
+                        SettingChoices::Static(_) | SettingChoices::Dynamic(_)
+                    ) {
+                        let values = &choices[i];
+                        if !values.is_empty() {
+                            let cur = values
+                                .iter()
+                                .position(|v| v == &row.current)
+                                .unwrap_or(0);
+                            let next = if key == Key::Left {
+                                (cur + values.len() - 1) % values.len()
+                            } else {
+                                (cur + 1) % values.len()
+                            };
+                            row.current = handler.change(i, &values[next])?;
+                        }
+                    }
+                }
+            }
             Key::Enter | Key::Text(' ') if key == Key::Enter || query.is_empty() => {
                 if let Some(i) = active {
                     let row = &mut rows[i];
@@ -676,6 +716,10 @@ pub fn settings_menu(
             }
             Key::Paste => {
                 query.push_str(&term.paste()?);
+                selected = 0;
+            }
+            Key::WordErase => {
+                erase_word(&mut query);
                 selected = 0;
             }
             Key::Erase => {
@@ -746,14 +790,22 @@ fn select_preference(
             cursor = rows.iter().position(|(i, _)| *i == selected).unwrap_or(0);
         }
         cursor = cursor.min(rows.len().saturating_sub(1));
-        let height = term.height.saturating_sub(4).max(1);
+        let height = term
+            .height
+            .saturating_sub(if has_scope { 5 } else { 4 })
+            .max(1);
         let start = cursor.saturating_sub(height - 1);
         let mut screen = crate::canvas::clear_screen_seq();
         let push_row = |buf: &mut String, row: &str| {
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
-        push_row(&mut screen, &crate::canvas::bold_accent(title));
+        let title_line = if rows.is_empty() {
+            title.to_owned()
+        } else {
+            format!("{title}  ({}/{})", cursor + 1, rows.len())
+        };
+        push_row(&mut screen, &crate::canvas::bold_accent(&title_line));
         push_row(
             &mut screen,
             &format!(
@@ -812,6 +864,19 @@ fn select_preference(
             }
             Key::Up if !rows.is_empty() => cursor = (cursor + rows.len() - 1) % rows.len(),
             Key::Down if !rows.is_empty() => cursor = (cursor + 1) % rows.len(),
+            Key::PageUp if !rows.is_empty() => cursor = cursor.saturating_sub(height),
+            Key::PageDown if !rows.is_empty() => {
+                cursor = (cursor + height).min(rows.len().saturating_sub(1))
+            }
+            Key::Home if !rows.is_empty() => cursor = 0,
+            Key::End if !rows.is_empty() => cursor = rows.len().saturating_sub(1),
+            Key::WordErase => {
+                if !query.is_empty() {
+                    erase_word(&mut query);
+                    cursor = 0;
+                }
+            }
+            Key::Resize => continue,
             Key::Text(c) => {
                 if thinking {
                     retain_selection = rows.get(cursor).map(|r| r.0);
@@ -976,10 +1041,11 @@ pub fn select(
         let scope = if all { "All folders" } else { "Current folder" };
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
         let named = if filter.named { "Named" } else { "All names" };
-        let mut screen = format!(
-            "\x1b[H\x1b[2JSelect session   {scope}   {order}   {named}\r\nSearch: {}\r\n",
+        let mut screen = crate::canvas::clear_screen_seq();
+        screen.push_str(&format!(
+            "Select session   {scope}   {order}   {named}\r\nSearch: {}\r\n",
             clipped(&filter.query, term.width.saturating_sub(9))
-        );
+        ));
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
             let item = &items[i];
             let title = if filter.paths {

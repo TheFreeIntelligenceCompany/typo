@@ -556,6 +556,7 @@ pub struct Connection {
     pub(crate) credential_env: Value,
     pub(crate) operation_tool_choice: Option<Value>,
     pub(crate) operation_service_tier: Option<Value>,
+    pub(crate) default_service_tier: Option<String>,
     vertex_credentials: Option<crate::vertex_auth::Credentials>,
     headers: Vec<(String, String)>,
     operation_headers: Value,
@@ -572,6 +573,16 @@ impl Connection {
     /// subscription/extra-usage auth (`sk-ant-oat...`).
     pub fn anthropic_subscription_auth(&self) -> bool {
         self.provider == "anthropic" && (self.oauth.is_some() || self.key.starts_with("sk-ant-oat"))
+    }
+
+    /// Effective speed / service tier (`fast`, `ultrafast`, `priority`, `flex`),
+    /// preferring explicit per-operation SDK `serviceTier` over the session default.
+    pub(crate) fn effective_service_tier(&self) -> Option<&str> {
+        self.operation_service_tier
+            .as_ref()
+            .and_then(Value::as_str)
+            .or(self.default_service_tier.as_deref())
+            .filter(|s| !s.is_empty() && !matches!(*s, "off" | "standard" | "auto" | "default"))
     }
 
     pub fn load(
@@ -853,6 +864,7 @@ impl Connection {
             credential_env: stored["env"].clone(),
             operation_tool_choice: None,
             operation_service_tier: None,
+            default_service_tier: None,
             headers: headers.into_values().collect(),
             operation_headers: Value::Null,
         };
@@ -1339,6 +1351,7 @@ impl Connection {
             credential_env: Value::Null,
             operation_tool_choice,
             operation_service_tier: None,
+            default_service_tier: None,
             vertex_credentials: None,
             headers: Vec::new(),
             operation_headers: Value::Null,

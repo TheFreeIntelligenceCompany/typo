@@ -24,6 +24,8 @@ const TREE_FILTER: &[&str] = &["default", "no-tools", "user-only", "labeled-only
 const TUI_MODES: &[&str] = &["regular", "fullscreen"];
 const EXIT_OUTPUT: &[&str] = &["transcript", "resume-hint"];
 const SCROLLBARS: &[&str] = &["auto", "always", "hidden"];
+const SERVICE_TIERS: &[&str] = &["off", "fast", "ultrafast", "priority", "flex"];
+const SUBAGENT_DEPTHS: &[&str] = &["1", "2", "3", "4", "5"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -310,6 +312,30 @@ const SETTINGS: &[Setting] = &[
         choices: Choices::Submenu,
         kind: Kind::Text,
     },
+    Setting {
+        id: "service-tier",
+        path: &["serviceTier"],
+        label: "Service tier / Fast mode",
+        description: "Provider speed tier: fast/ultrafast/priority/flex for OpenAI & Codex; fast mode for Anthropic (/fast)",
+        choices: Choices::Static(SERVICE_TIERS),
+        kind: Kind::Text,
+    },
+    Setting {
+        id: "max-subagent-depth",
+        path: &["maxSubagentDepth"],
+        label: "Max subagent depth",
+        description: "Maximum recursion depth for spawned subagents (default: 3)",
+        choices: Choices::Static(SUBAGENT_DEPTHS),
+        kind: Kind::Int,
+    },
+    Setting {
+        id: "peer-bus",
+        path: &["peerBus"],
+        label: "Workspace peer bus",
+        description: "Allow authenticated same-folder Typo sessions to discover and message each other (/peers)",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
 ];
 
 fn value(agent: &Agent, setting: &Setting) -> String {
@@ -378,6 +404,12 @@ fn value(agent: &Agent, setting: &Setting) -> String {
                     "system".into()
                 }
             }),
+        "service-tier" => settings
+            .service_tier
+            .clone()
+            .unwrap_or_else(|| "off".into()),
+        "max-subagent-depth" => agent.subagents.max_depth().to_string(),
+        "peer-bus" => agent.subagents.peer_bus_enabled().to_string(),
         _ => unreachable!(),
     }
 }
@@ -426,17 +458,39 @@ fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
     let mut enabled = agent.settings.warn_anthropic_extra_usage;
     loop {
         let rule = "─".repeat(term.width);
-        write!(term.output, "\x1b[H\x1b[2J{rule}\r\n")?;
-        for row in [
-            format!("→ Anthropic extra usage  {enabled}"),
-            String::new(),
-            "  Warn when Anthropic subscription auth may use paid extra usage".into(),
-            String::new(),
-            format!("  {}", term.selection_hint("change", false)),
-        ] {
-            writeln!(term.output, "{}\r", clipped(&row, term.width))?;
-        }
-        write!(term.output, "{rule}")?;
+        let mut screen = crate::canvas::clear_screen_seq();
+        let push_row = |buf: &mut String, row: &str| {
+            buf.push_str(&crate::canvas::paint_line(row));
+            buf.push_str("\r\n");
+        };
+        push_row(&mut screen, &crate::canvas::border_accent(&rule));
+        push_row(
+            &mut screen,
+            &crate::canvas::selected_row(&clipped(
+                &format!("→ Anthropic extra usage  {enabled}"),
+                term.width,
+            )),
+        );
+        push_row(&mut screen, "");
+        push_row(
+            &mut screen,
+            &crate::canvas::muted(&clipped(
+                "  Warn when Anthropic subscription auth may use paid extra usage",
+                term.width,
+            )),
+        );
+        push_row(&mut screen, "");
+        push_row(
+            &mut screen,
+            &crate::canvas::dim(&clipped(
+                &format!("  {}", term.selection_hint("change", false)),
+                term.width,
+            )),
+        );
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::border_accent(
+            &rule,
+        )));
+        term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
@@ -581,6 +635,24 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
             agent.settings.theme = Some(next.into());
             agent.settings.theme_preview = None;
             agent.extension_commands().clear_active_theme();
+        }
+        "service-tier" => {
+            let norm = crate::agent::normalize_service_tier(Some(next));
+            agent.settings.service_tier = norm.clone();
+            if let Some(connection) = &mut agent.connection {
+                connection.default_service_tier = norm;
+            }
+        }
+        "max-subagent-depth" => {
+            let depth = next.parse::<u32>().unwrap_or(3).clamp(1, 5);
+            agent.subagents.set_max_depth(depth);
+        }
+        "peer-bus" => {
+            let model = agent
+                .connection
+                .as_ref()
+                .map(|c| format!("{}/{}", c.provider, c.model));
+            let _ = agent.subagents.set_peer_bus_enabled(next == "true", model)?;
         }
         _ => unreachable!(),
     }

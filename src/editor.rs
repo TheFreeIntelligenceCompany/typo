@@ -780,6 +780,9 @@ pub struct Editor {
     border_color: Option<(String, String)>,
     autocomplete_provider:
         Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
+    subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
+    last_subagent_fp: (usize, usize, usize, u64),
+    next_subagent_frame: std::time::Instant,
     #[cfg(test)]
     suite: Option<SuiteState>,
 }
@@ -838,6 +841,9 @@ impl Editor {
             scroll: 0,
             border_color: None,
             autocomplete_provider: None,
+            subagents: None,
+            last_subagent_fp: (0, 0, 0, 0),
+            next_subagent_frame: std::time::Instant::now(),
             #[cfg(test)]
             suite: None,
         })
@@ -884,12 +890,19 @@ impl Editor {
             scroll: 0,
             border_color: None,
             autocomplete_provider: None,
+            subagents: None,
+            last_subagent_fp: (0, 0, 0, 0),
+            next_subagent_frame: std::time::Instant::now(),
             suite: Some(SuiteState::default()),
         }
     }
 
     pub fn set_padding_x(&mut self, padding_x: usize) {
         self.padding_x = padding_x;
+    }
+
+    pub fn set_subagents(&mut self, subagents: std::sync::Arc<crate::subagent::SubagentManager>) {
+        self.subagents = Some(subagents);
     }
 
     /// Install the completion source used by the prompt. Passing a new
@@ -1098,12 +1111,23 @@ impl Editor {
     }
 
     /// Rows the live turn owns above the prompt: the unterminated streamed
-    /// line, the working line, and the pending message queue.
+    /// line, the working line, and the pending message queue. When idle, also
+    /// displays Kimi's graphical subagent panel if background subagents are
+    /// running or have recently completed.
     fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
-        self.turn
-            .as_ref()
-            .map(|turn| turn.rows(width, height))
-            .unwrap_or_default()
+        if let Some(turn) = &self.turn {
+            return turn.rows(width, height);
+        }
+        if let Some(subagents) = &self.subagents {
+            let (records, msgs) = subagents.live_panel_records(true);
+            if !records.is_empty() {
+                return crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
+                    .into_iter()
+                    .map(|row| crate::editor_layout::status_line(&row, width))
+                    .collect();
+            }
+        }
+        Vec::new()
     }
 
     /// Draw the prompt frame, keeping a live turn's rows and streamed output in
@@ -1669,6 +1693,28 @@ impl Editor {
                 if editor.expire_viewport_flashes_if_due() {
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
+                let mut idle_subagent_active = false;
+                if editor.turn.is_none()
+                    && let Some(subagents) = &editor.subagents
+                {
+                    let fp = subagents.live_panel_fingerprint();
+                    let changed = fp != editor.last_subagent_fp;
+                    idle_subagent_active = fp.0 > 0 || fp.1 > 0;
+                    if changed {
+                        editor.last_subagent_fp = fp;
+                        editor.next_subagent_frame =
+                            Instant::now() + Duration::from_millis(120);
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
+                    if fp.0 > 0 && Instant::now() >= editor.next_subagent_frame {
+                        editor.next_subagent_frame =
+                            Instant::now() + Duration::from_millis(120);
+                        if let Some(key) = editor.term.poll_key()? {
+                            return Ok(key);
+                        }
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
+                }
                 if let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();
                     if *display != editor.last_display {
@@ -1707,6 +1753,7 @@ impl Editor {
                 } else if editor.turn.is_some()
                     || editor.widget_host.is_some()
                     || warming
+                    || idle_subagent_active
                     || editor.viewport_hide_pending().is_some()
                     || editor.viewport_flash_pending().is_some()
                 {

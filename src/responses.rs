@@ -445,9 +445,12 @@ pub(super) fn request(
     if matches!(
         model["api"].as_str(),
         Some("openai-responses" | "openai-codex-responses")
-    ) && let Some(tier) = &conn.operation_service_tier
-    {
-        body["service_tier"] = tier.clone();
+    ) {
+        if let Some(tier) = &conn.operation_service_tier {
+            body["service_tier"] = tier.clone();
+        } else if let Some(tier) = conn.effective_service_tier() {
+            body["service_tier"] = tier.into();
+        }
     }
     if model["reasoning"] == true {
         let map = &model["thinkingLevelMap"];
@@ -889,6 +892,7 @@ impl Response {
                         let multiplier = match tier {
                             Some("flex") => 0.5,
                             Some("fast") if !openai => 1.0,
+                            Some("ultrafast") => 2.5,
                             Some("priority" | "fast") if model["id"] == "gpt-5.5" => 2.5,
                             Some("priority" | "fast") => 2.0,
                             _ => 1.0,
@@ -1477,5 +1481,38 @@ mod tests {
         assert_eq!(msg["content"], "part");
         let err=response.event(&object!{"type":"response.failed",response:object!{error:object!{message:"provider failure"}}},&model,&mut events).unwrap_err();
         assert_eq!(err.to_string(), "unknown: provider failure");
+    }
+
+    #[test]
+    fn codex_and_openai_default_service_tiers_serialize_fast_and_ultrafast() {
+        let history = json::array![object! {role: "user", content: "hi"}];
+        let defs = Value::new_array();
+        let opts = crate::provider::RequestOptions {
+            message_start: None,
+            observer: None,
+            output_limit: 4096,
+            block_images: false,
+            cache_retention: None,
+            cache_session: None,
+            sdk_hooks: None,
+            request_metadata: None,
+        };
+        for (api, provider, model_id, tier) in [
+            ("openai-codex-responses", "openai-codex", "gpt-6.1-sol", "ultrafast"),
+            ("openai-codex-responses", "openai-codex", "gpt-5.3-codex-spark", "fast"),
+            ("openai-responses", "openai", "gpt-5.5", "priority"),
+            ("openai-responses", "openai", "gpt-5.5", "flex"),
+        ] {
+            let mut conn = Connection::for_upstream_test(
+                object! {api: api, provider: provider, id: model_id},
+                "off",
+                None,
+            );
+            conn.default_service_tier = Some(tier.into());
+            let body =
+                request(&conn, &history, &defs, &opts, &GrammarTools::default(), "test-key")
+                    .unwrap();
+            assert_eq!(body["service_tier"], tier);
+        }
     }
 }

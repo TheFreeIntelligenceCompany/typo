@@ -65,6 +65,8 @@ Tools and instructions
       --no-subagents          Disable native subagent tools
       --max-subagent-depth N  Maximum subagent recursion depth (default: 3)
       --peer-bus              Enable authenticated same-folder peer session bus
+      --fast                  Enable fast mode (Codex/OpenAI service_tier=fast, Anthropic speed=fast)
+      --service-tier TIER     Speed/service tier: off, fast, ultrafast, priority, flex
       --                      Treat the remaining arguments as messages or @files
 
 Examples

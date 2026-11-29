@@ -220,11 +220,12 @@ fn select(
             let start = index
                 .saturating_sub(count / 2)
                 .min(visible.len().saturating_sub(count));
-            let mut screen = format!(
-                "\x1b[H\x1b[2JSession Tree   {}\r\nSearch: {}\r\n",
+            let mut screen = crate::canvas::clear_screen_seq();
+            screen.push_str(&format!(
+                "Session Tree   {}\r\nSearch: {}\r\n",
                 modes[mode],
                 crate::session_picker::clipped(&query, term.width.saturating_sub(8))
-            );
+            ));
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
                 let active = if entries[row.entry]["id"] == *session.leaf_id() {
                     " *"

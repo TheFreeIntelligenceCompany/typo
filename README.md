@@ -63,10 +63,46 @@ export OPENROUTER_API_KEY="your-key"
 ./target/release/typo --mode json --no-session @README.md "List the main CLI modes"
 
 # Duplex RPC mode (for orchestrators / sandboxes)
-./target/release/typo --mode rpc
+./target/release/typo --mode rpc --subagents --peer-bus
 ```
 
 You can also use `OPENAI_API_KEY` (`--model openai/gpt-5.5`), `ANTHROPIC_API_KEY` (`--model anthropic/claude-opus-4-8`), `GEMINI_API_KEY` (`--model google/gemini-3.1-pro-preview`), `MISTRAL_API_KEY`, or configure any custom OpenAI-compatible endpoint in `~/.typo/agent/models.json`.
+
+---
+
+## Native Subagents & Secure Inter-Agent Messaging
+
+Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and a Kimi-inspired 3-pane `TASK BROWSER` (`/tasks` / `/subagents`).
+
+- **Built-in orchestration tools** (enabled by default in interactive TUI; opt-in via `--subagents` / `--peer-bus` in headless `--mode rpc`, `--mode json`, `-p`, or `AgentBuilder::with_subagents(...)` in the Rust SDK):
+  - `subagent` — spawn focused child agents concurrently in parallel (`parallel_tool_batch`) or asynchronously (`background: true`), with real-time `tool_execution_update` & `subagent_update` streaming.
+  - `send_message` — send authenticated messages to another subagent (`handle` / `id`), `"coordinator"`, `"siblings"`, `"tree"`, `"session:<id>"` (same-folder peer session), or `"workspace"`.
+  - `list_peers` — inspect active/completed subagents in the tree plus discovered same-folder peer sessions.
+  - `wait_subagent` — await, inspect, or abort background subagents.
+- **Dual transports (`SubagentTransportKind`)**:
+  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. Pressing `Esc` or sending RPC `abort` immediately reaps all child processes with zero orphans.
+  - `InProcess`: runs child agents directly in-process over `InProcessBus` via `typo::sdk::AgentBuilder` for ultra-low-latency Rust embedding.
+- **Recursion depth & monotonic safety budgets**:
+  - Enforces `--max-subagent-depth` (default `3`), max concurrency (`6`), and tree-wide spawn caps (`24`) to prevent fork bombs.
+  - Strict monotonic tightening: a `read_only` parent can never spawn a write-enabled (`coding`) child, child tool lists must be a subset of the parent's tools, and leaf workers at `max_depth` omit `subagent` while retaining `send_message` and `list_peers`.
+- **Two local security domains + network-ready seam (`MessageTransport` / `RemoteStreamCodec`)**:
+  - **Tree Bus**: ephemeral `0600` UDS + 256-bit random capability token + RFC 2104 HMAC-SHA256 envelopes + `ReplayGuard` + `RateLimiter` + 256 KiB payload cap + sender-identity binding.
+  - **Same-Folder Workspace Peer Bus** (`--peer-bus` or `/peers on`): scoped to `ws-<sha256(canonical_cwd)>` with atomic `0600` `workspace.key` and `flock`-locked, stale-PID-pruned `peers.json`. Incoming peer-session messages are forcefully tagged `trust_tier = "workspace_peer"` and wrapped in untrusted-peer framing before LLM injection.
+- **Kimi-inspired Visual TUI**:
+  - `/tasks` (alias `/subagents`): 3-pane `TASK BROWSER` (`Tasks [all]`, `Detail`, `Preview Output` with `Tab` filters, `Enter/O` full transcript viewer, `M` live bus messaging, `X` abort, and automatic vertical stacking on narrow `<80`-col terminals).
+  - Live docked subagent status strip above the prompt box during active turns (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
+  - `/peers [on|off|ui]` to inspect or toggle same-folder peer session discovery.
+
+```sh
+# Node.js orchestrator driving Typo --mode rpc --subagents with live nested streaming
+node examples/07_subagents_streaming.mjs
+
+# Two independent Typo sessions in the same folder discovering & messaging each other
+python3 examples/08_same_folder_peers.py
+
+# Embedded Rust SDK with InProcess streaming subagents & bus events
+cargo run --locked --example rust_subagents
+```
 
 ---
 
@@ -98,20 +134,23 @@ Measured on Apple Silicon macOS against the official standalone Pi 1.0.0 binary 
 
 > *Note:* None of the workloads above spawn the optional Node.js extension host. Re-run benchmarks on your hardware with `python3 benchmarks/cli.py /path/to/pi target/release/typo` and `python3 benchmarks/extended.py /path/to/pi target/release/typo`.
 
-### Sandbox Lifecycle Benchmarks (Startup & Close-Out)
+### Sandbox & Subagent Lifecycle Benchmarks (Startup, Messaging & Close-Out)
 
-For ephemeral cloud sandboxes and high-density subagent swarms, both **time-to-ready (startup)** and **clean teardown (close-out)** directly bound how fast harnesses can be spun up and reclaimed. Measured on Apple M1 Pro (macOS, `rustc 1.92.0`, `target/release/typo` with `--no-extensions --offline --no-session`) via `python3 benchmarks/lifecycle.py target/release/typo`:
+For ephemeral cloud sandboxes and high-density subagent swarms, **time-to-ready (startup)**, **inter-agent messaging RTT**, **parallel subagent fan-out**, and **clean teardown (close-out)** directly bound how fast harnesses can be spun up and reclaimed. Measured on Apple M1 Pro (macOS, `rustc 1.92.0`, `target/release/typo` with `--no-extensions --offline --no-session`) via `python3 benchmarks/lifecycle.py target/release/typo`:
 
 | Lifecycle Metric | Runs | Median | p95 | Min | Notes |
 |---|---:|---:|---:|---:|---|
-| CLI cold process (`--version`, spawn → exit) | 20 | **6.43 ms** | 7.39 ms | 5.84 ms | Full process spawn + stdout + exit |
-| Headless RPC startup (spawn → `get_state` ready) | 20 | **8.53 ms** | 17.87 ms | 7.85 ms | Peak RSS **11.91 MiB** |
-| Headless RPC close-out (stdin EOF → clean exit `0`) | 10 | **1.32 ms** | 3.94 ms | 1.30 ms | Runs `session_shutdown` + flush |
-| Headless RPC close-out (`SIGTERM` → clean exit) | 10 | **1.37 ms** | 3.43 ms | 1.12 ms | Graceful signal unwind |
-| **10× parallel RPC swarm** — all 10 ready | 5 | **30.18 ms** | 30.56 ms | 27.04 ms | ~3.0 ms amortized startup / agent |
-| **10× parallel RPC swarm** — all 10 close-out (EOF) | 5 | **2.94 ms** | 3.00 ms | 2.36 ms | Full 10-agent lifecycle: **33.12 ms** |
-| Fullscreen TUI startup (PTY → prompt ready) | 10 | **110.70 ms** | 112.32 ms | 110.21 ms | Includes 100 ms OSC terminal palette probe |
-| Fullscreen TUI close-out (`/exit` → terminal restored) | 10 | **2.08 ms** | 2.73 ms | 1.65 ms | Exits alt-screen, pops Kitty stack, exit `0` |
+| CLI cold process (`--version`, spawn → exit) | 20 | **6.23 ms** | 6.54 ms | 5.68 ms | Full process spawn + stdout + exit |
+| Headless RPC startup (spawn → `get_state` ready) | 20 | **8.40 ms** | 8.88 ms | 8.13 ms | Peak RSS **12.72 MiB** |
+| Headless RPC close-out (stdin EOF → clean exit `0`) | 10 | **1.32 ms** | 1.33 ms | 1.30 ms | Runs `session_shutdown` + flush |
+| Headless RPC close-out (`SIGTERM` → clean exit) | 10 | **1.33 ms** | 1.36 ms | 1.12 ms | Graceful signal unwind |
+| **10× parallel RPC swarm** — all 10 ready | 5 | **28.87 ms** | 29.63 ms | 27.34 ms | ~2.9 ms amortized startup / agent |
+| **10× parallel RPC swarm** — all 10 close-out (EOF) | 5 | **3.45 ms** | 3.49 ms | 2.68 ms | Full 10-agent lifecycle: **32.32 ms** |
+| **Workspace Peer Bus round-trip** (UDS + HMAC-SHA256) | 20 | **13.98 ms** | 15.10 ms | 12.02 ms | Two independent `--peer-bus` RPC sessions |
+| **1× `LocalRpcProcess` subagent** (spawn + turn + reap) | 5 | **72.14 ms** | 78.74 ms | 66.15 ms | Tree Bus auth + loopback turn + clean teardown |
+| **3× parallel `LocalRpcProcess` subagents** (fan-out + reap) | 5 | **94.38 ms** | 95.26 ms | 72.22 ms | +22 ms over 1× for 3 concurrent child processes |
+| Fullscreen TUI startup (PTY → prompt ready) | 10 | **111.28 ms** | 114.37 ms | 110.74 ms | Includes 100 ms OSC terminal palette probe |
+| Fullscreen TUI close-out (`/exit` → terminal restored) | 10 | **1.92 ms** | 2.19 ms | 1.59 ms | Exits alt-screen, pops Kitty stack, exit `0` |
 
 > Re-run on your machine or sandbox image with `python3 benchmarks/lifecycle.py target/release/typo`.
 

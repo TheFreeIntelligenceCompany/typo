@@ -18,6 +18,8 @@ SCRIPTS = [
     "04_sessions_and_export.py",
     "05_custom_provider_and_mcp.py",
     "06_js_extension_tool.py",
+    "07_subagents_streaming.mjs",
+    "08_same_folder_peers.py",
 ]
 
 
@@ -28,9 +30,10 @@ def main() -> int:
     total_start = time.monotonic()
     for name in SCRIPTS:
         script = EXAMPLES_DIR / name
+        runner = ["node", str(script), str(binary)] if name.endswith(".mjs") else [sys.executable, str(script), str(binary)]
         start = time.monotonic()
         res = subprocess.run(
-            [sys.executable, str(script), str(binary)],
+            runner,
             capture_output=True,
             text=True,
             timeout=60,

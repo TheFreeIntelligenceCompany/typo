@@ -5,17 +5,20 @@ Usage:
     python3 benchmarks/lifecycle.py [path/to/typo]
 """
 import fcntl
+import http.server
 import json
 import os
 import pty
 import select
 import signal
+import socketserver
 import statistics
 import struct
 import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 from pathlib import Path
 
@@ -196,7 +199,126 @@ def main():
         results["tui_fullscreen_startup_osc"] = summarize(tui_osc_start)
         results["tui_fullscreen_closeout_exit"] = summarize(tui_exit_close)
 
-        # 5. Peak RSS (macOS /usr/bin/time -l)
+        # 5. Authenticated same-folder Workspace Peer Bus round-trip (UDS + HMAC-SHA256)
+        def rpc_call(proc, cmd):
+            proc.stdin.write((json.dumps(cmd) + "\n").encode())
+            proc.stdin.flush()
+            while True:
+                line = proc.stdout.readline()
+                assert line, "RPC EOF"
+                ev = json.loads(line.decode())
+                if ev.get("type") == "response" and ev.get("id") == cmd["id"]:
+                    return ev
+
+        ws_dir = Path(tmp) / "peer-bench"
+        ws_dir.mkdir()
+        pa = subprocess.Popen(
+            [BIN, "--mode", "rpc", "--peer-bus", "--session-id", "bench-a", "--no-extensions", "--offline", "--no-session"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=ws_dir,
+        )
+        pb = subprocess.Popen(
+            [BIN, "--mode", "rpc", "--peer-bus", "--session-id", "bench-b", "--no-extensions", "--offline", "--no-session"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=ws_dir,
+        )
+        try:
+            assert rpc_call(pa, {"id": "a0", "type": "get_state"})["success"]
+            assert rpc_call(pb, {"id": "b0", "type": "get_state"})["success"]
+            bus_rtt = []
+            for i in range(RUNS):
+                t0 = time.perf_counter()
+                r1 = rpc_call(pa, {"id": f"m{i}", "type": "send_bus_message", "to": "session:bench-b", "message": f"ping-{i}"})
+                assert r1["success"], r1
+                r2 = rpc_call(pb, {"id": f"p{i}", "type": "poll_bus_inbox"})
+                assert r2["success"] and len(r2["data"]["messages"]) == 1, r2
+                bus_rtt.append((time.perf_counter() - t0) * 1000.0)
+            results["ws_peer_bus_roundtrip"] = summarize(bus_rtt)
+        finally:
+            for p in (pa, pb):
+                p.stdin.close()
+                p.wait(timeout=5)
+                p.stdout.close()
+                p.stderr.close()
+
+        # 6. LocalRpcProcess subagent fan-out (1x and 3x parallel spawn + Tree Bus + teardown)
+        class FastSubagentHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}")
+                msgs = body.get("messages", [])
+                sys_txt = msgs[0].get("content", "") if msgs else ""
+                last = msgs[-1] if msgs else {}
+                is_child = "You are subagent '" in sys_txt
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                if not is_child and last.get("role") == "user":
+                    n = 3 if "THREE" in str(last.get("content", "")) else 1
+                    tcalls = [
+                        {
+                            "index": idx,
+                            "id": f"c_{idx}",
+                            "type": "function",
+                            "function": {
+                                "name": "subagent",
+                                "arguments": json.dumps({"handle": f"w-{idx}", "mode": "read_only", "task": "Say OK"}),
+                            },
+                        }
+                        for idx in range(n)
+                    ]
+                    c1 = {"id": "1", "object": "chat.completion.chunk", "model": "fast", "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": tcalls}, "finish_reason": None}]}
+                    c2 = {"id": "1", "object": "chat.completion.chunk", "model": "fast", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+                    payload = f"data: {json.dumps(c1)}\n\ndata: {json.dumps(c2)}\n\ndata: [DONE]\n\n"
+                else:
+                    c1 = {"id": "2", "object": "chat.completion.chunk", "model": "fast", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}
+                    payload = f"data: {json.dumps(c1)}\n\ndata: [DONE]\n\n"
+                self.wfile.write(payload.encode())
+                self.wfile.flush()
+
+        class ThreadedTCP(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+
+        httpd = ThreadedTCP(("127.0.0.1", 0), FastSubagentHandler)
+        t_srv = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t_srv.start()
+        (agent_dir / "models.json").write_text(json.dumps({
+            "providers": {
+                "fastmock": {
+                    "baseUrl": f"http://127.0.0.1:{httpd.server_address[1]}/v1",
+                    "api": "openai-completions",
+                    "apiKey": "k",
+                    "models": [{"id": "fast", "name": "fast", "contextWindow": 32000, "maxTokens": 1024}],
+                }
+            }
+        }))
+        try:
+            for key, prompt_txt in [("subagent_1x_local_rpc", "ONE"), ("subagent_3x_parallel_local_rpc", "THREE")]:
+                samples = []
+                for _ in range(5):
+                    p = subprocess.Popen(
+                        [BIN, "--mode", "rpc", "--subagents", "--no-extensions", "--offline", "--no-session", "--provider", "fastmock", "--model", "fast"],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp,
+                    )
+                    assert rpc_call(p, {"id": "s", "type": "get_state"})["success"]
+                    t0 = time.perf_counter()
+                    p.stdin.write((json.dumps({"id": "p", "type": "prompt", "message": prompt_txt}) + "\n").encode())
+                    p.stdin.flush()
+                    while True:
+                        ev = json.loads(p.stdout.readline().decode())
+                        if ev.get("type") == "agent_end":
+                            break
+                    samples.append((time.perf_counter() - t0) * 1000.0)
+                    p.stdin.close()
+                    p.wait(timeout=5)
+                    p.stdout.close()
+                    p.stderr.close()
+                results[key] = summarize(samples)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        # 7. Peak RSS (macOS /usr/bin/time -l)
         if Path("/usr/bin/time").exists():
             t_out = subprocess.run(
                 ["/usr/bin/time", "-l", BIN, "--mode", "rpc", "--no-extensions", "--offline", "--no-session"],

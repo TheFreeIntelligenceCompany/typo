@@ -768,6 +768,7 @@ pub struct Editor {
     search_styles: crate::editor_viewport::SearchStyles,
     history: std::collections::VecDeque<String>,
     padding_x: usize,
+    bottom_margin: usize,
     show_hardware_cursor: bool,
     copy_on_select: bool,
     wheel: crate::wheel_scroll::WheelScrollAccelerator,
@@ -859,6 +860,7 @@ impl Editor {
             search_styles: Default::default(),
             history: Default::default(),
             padding_x: 0,
+            bottom_margin: 0,
             show_hardware_cursor: false,
             copy_on_select: true,
             wheel: crate::wheel_scroll::WheelScrollAccelerator::new(Default::default()),
@@ -908,6 +910,7 @@ impl Editor {
             search_styles: Default::default(),
             history: Default::default(),
             padding_x: 0,
+            bottom_margin: 0,
             show_hardware_cursor: false,
             copy_on_select: true,
             wheel: crate::wheel_scroll::WheelScrollAccelerator::new(Default::default()),
@@ -925,7 +928,20 @@ impl Editor {
     }
 
     pub fn set_padding_x(&mut self, padding_x: usize) {
-        self.padding_x = padding_x;
+        if self.padding_x != padding_x {
+            self.padding_x = padding_x;
+            self.rebuild_widgets();
+        }
+    }
+
+    pub fn set_bottom_margin(&mut self, bottom_margin: usize) {
+        if self.bottom_margin != bottom_margin {
+            self.bottom_margin = bottom_margin;
+            self.rebuild_widgets();
+            if self.term.is_fullscreen() {
+                self.viewport_pending = true;
+            }
+        }
     }
 
     pub fn set_subagents(&mut self, subagents: std::sync::Arc<crate::subagent::SubagentManager>) {
@@ -1522,17 +1538,24 @@ impl Editor {
 
     fn default_footer(&self) -> Vec<String> {
         match (&self.footer, &self.markdown) {
-            (Some(footer), Some(theme)) => {
-                footer.render(self.term.width, theme, self.widget_data["status"].as_str())
-            }
+            (Some(footer), Some(theme)) => footer.render_padded(
+                self.term.width,
+                self.padding_x,
+                theme,
+                self.widget_data["status"].as_str(),
+            ),
             _ => Vec::new(),
         }
     }
 
     fn rebuild_widgets(&mut self) {
         let footer = self.default_footer();
-        self.widgets =
+        let mut widgets =
             crate::editor_layout::Widgets::new(&self.widget_data, self.term.width, &footer);
+        if self.term.is_fullscreen() && self.bottom_margin > 0 && self.term.height >= 12 {
+            widgets.append_below_margin(self.bottom_margin.min(2));
+        }
+        self.widgets = widgets;
     }
 
     fn refresh_widgets(&mut self) -> bool {

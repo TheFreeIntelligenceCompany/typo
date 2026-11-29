@@ -11,7 +11,12 @@ modes.
   selected and routed models, provider count, subscription status, and
   auto-compaction.
 - `Editor` rebuilds its widget rows from that snapshot before each read and
-  after editor commands. Inside a Git checkout it checks `.git/HEAD` up to once
+  after editor commands. By default, Typo aligns the built-in footer horizontally
+  with `editorPaddingX` (default `1`, matching `outputPad: 1`) via
+  `Footer::render_padded` and adds `fullscreenBottomMargin` (default `1`,
+  configurable `0..=2` in `/settings`) blank breathing row(s) below the footer
+  in fullscreen mode. Setting `editorPaddingX: 0` and `fullscreenBottomMargin: 0`
+  restores flush edge-to-edge layout. Inside a Git checkout it checks `.git/HEAD` up to once
   per second while idle. Outside a checkout the footer can wait for keyboard input.
   Available providers are counted when the session, scope or credentials change.
 - `Widgets::new` inserts the built-in footer ahead of extension statuses. An

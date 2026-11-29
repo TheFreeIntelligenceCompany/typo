@@ -2846,7 +2846,7 @@ export class SettingsManager {
         this.#markModified("showHardwareCursor");
         this.#save();
     }
-    getEditorPaddingX() { return this.#settings.editorPaddingX ?? 0; }
+    getEditorPaddingX() { return this.#settings.editorPaddingX ?? 1; }
     setEditorPaddingX(padding) {
         this.#globalSettings.editorPaddingX = Math.max(0, Math.min(3, Math.floor(padding)));
         this.#markModified("editorPaddingX");

@@ -72,6 +72,11 @@ impl Widgets {
             below,
         }
     }
+    pub fn append_below_margin(&mut self, rows: usize) {
+        for _ in 0..rows {
+            self.below.push(String::new());
+        }
+    }
     pub fn is_empty(&self) -> bool {
         self.editor.is_none()
             && self.suggestions.is_empty()
@@ -612,5 +617,27 @@ mod tests {
                 assert_eq!(cursor, expected);
             }
         }
+    }
+
+    #[test]
+    fn append_below_margin_reserves_breathing_rows_and_cursor_return() {
+        let layout = Layout::new("", 0, 78, &Pastes::default());
+        let mut widgets = Widgets::new(
+            &json::JsonValue::Null,
+            80,
+            &[" ~/repo".to_owned(), " $0.000".to_owned()],
+        );
+        widgets.append_below_margin(1);
+        assert_eq!(widgets.height(24), 3);
+
+        let mut out = Vec::new();
+        let mut frame = Frame::default();
+        let mut scroll = 0;
+        layout
+            .draw("", 0, 80, 24, &widgets, 1, &mut frame, &mut scroll, None, &mut out)
+            .unwrap();
+        let rendered = String::from_utf8(out).unwrap();
+        // 1 bottom border + 2 footer lines + 1 breathing row = 4 rows up, 1 column right
+        assert!(rendered.contains("\x1b[4A\r\x1b[1C"), "{rendered:?}");
     }
 }

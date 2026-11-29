@@ -623,6 +623,7 @@ pub(crate) fn run(
     );
     editor.set_search_styles(markdown.search_styles());
     editor.set_padding_x(agent.settings.editor_padding_x);
+    editor.set_bottom_margin(agent.settings.fullscreen_bottom_margin);
     editor.markdown = Some(markdown);
     editor.commands = crate::editor_completion::Catalog::load(agent);
     editor.set_shortcuts(&agent.extension_commands().shortcuts);

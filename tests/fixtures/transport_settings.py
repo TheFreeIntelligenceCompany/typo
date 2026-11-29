@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as folder:
                     ("Steering mode", "one-at-a-time", "all"),
                     ("Follow-up mode", "one-at-a-time", "all"),
                     ("Terminal progress", "false", "true"),
-                    ("Editor padding", "0", "1"),
+                    ("Editor padding", "1", "2"),
                 ]:
                     send("/settings")
                     expect(b"Search:")
@@ -77,9 +77,9 @@ with tempfile.TemporaryDirectory() as folder:
                     os.write(master,b"\x1b")
                     expect(b"\x1b[7m \x1b[0m")
                 # From below the border and the two footer lines, return to the padded input cell.
-                expect(b"\x1b[3A\r\x1b[1C")
+                expect(b"\x1b[3A\r\x1b[2C")
                 saved=json.loads(settings.read_text())
-                assert saved["editorPaddingX"] == 1
+                assert saved["editorPaddingX"] == 2
                 assert saved["httpIdleTimeoutMs"] == 0
                 assert saved["compaction"]["enabled"] is False
                 assert saved["images"] == {"extra":"keep","autoResize":False,"blockImages":True}

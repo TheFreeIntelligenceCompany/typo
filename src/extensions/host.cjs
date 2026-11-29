@@ -71,7 +71,7 @@ function replaceEditor(factory,data) {
         component.onChange=()=>scheduleWidgets();
         component.setText(text);
         if(component.borderColor!==undefined)component.borderColor=editorTheme.borderColor;
-        component.setPaddingX?.(runtimeState?.settings?.editorPaddingX ?? 0);
+        component.setPaddingX?.(runtimeState?.settings?.editorPaddingX ?? 1);
         component.setAutocompleteMaxVisible?.(runtimeState?.settings?.autocompleteMaxVisible ?? 5);
         component.setAutocompleteProvider?.(completionProvider ?? baseCompletion);
         if(component.actionHandlers instanceof Map){

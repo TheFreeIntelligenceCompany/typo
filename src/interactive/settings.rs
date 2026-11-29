@@ -15,6 +15,7 @@ const MODEL_THINKING_DESCRIPTION: &str = "Override the default thinking level fo
 const BOOLEANS: &[&str] = &["true", "false"];
 const QUEUE: &[&str] = &["one-at-a-time", "all"];
 const EDITOR_PADDING: &[&str] = &["0", "1", "2", "3"];
+const BOTTOM_MARGIN: &[&str] = &["0", "1", "2"];
 const IMAGE_WIDTH: &[&str] = &["60", "80", "120"];
 const OUTPUT_PADDING: &[&str] = &["0", "1"];
 const AUTOCOMPLETE: &[&str] = &["3", "5", "7", "10", "15", "20"];
@@ -109,7 +110,7 @@ const SETTINGS: &[Setting] = &[
         id: "editor-padding",
         path: &["editorPaddingX"],
         label: "Editor padding",
-        description: "Horizontal padding for input editor (0-3)",
+        description: "Horizontal padding for input editor and footer (0-3)",
         choices: Choices::Static(EDITOR_PADDING),
         kind: Kind::Int,
     },
@@ -353,6 +354,14 @@ const SETTINGS: &[Setting] = &[
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },
+    Setting {
+        id: "fullscreen-bottom-margin",
+        path: &["fullscreenBottomMargin"],
+        label: "Fullscreen bottom margin",
+        description: "Blank breathing rows below the footer in fullscreen mode (0-2)",
+        choices: Choices::Static(BOTTOM_MARGIN),
+        kind: Kind::Int,
+    },
 ];
 
 fn value(agent: &Agent, setting: &Setting) -> String {
@@ -410,6 +419,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         .into(),
         "fullscreen-copy-on-select" => settings.fullscreen_copy_on_select.to_string(),
         "fullscreen-wheel-scroll-lines" => settings.fullscreen_wheel_scroll_lines.label(),
+        "fullscreen-bottom-margin" => settings.fullscreen_bottom_margin.to_string(),
         "theme" => agent
             .extension_commands()
             .active_theme()
@@ -584,7 +594,10 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
             agent.settings.fullscreen_wheel_scroll_lines = crate::wheel_scroll::WheelScrollLines::parse_label(next);
         }
         "editor-padding" => {
-            agent.settings.editor_padding_x = next.parse().unwrap_or(0);
+            agent.settings.editor_padding_x = next.parse().unwrap_or(1);
+        }
+        "fullscreen-bottom-margin" => {
+            agent.settings.fullscreen_bottom_margin = next.parse::<usize>().unwrap_or(1).min(2);
         }
         "output-padding" => {
             agent.settings.output_pad = usize::from(next == "1");

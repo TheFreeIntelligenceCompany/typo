@@ -283,6 +283,7 @@ pub struct AgentSettings {
     pub autocomplete_max_visible: usize,
     #[cfg(any(unix, windows))]
     pub editor_padding_x: usize,
+    pub fullscreen_bottom_margin: usize,
     pub hide_thinking: bool,
     pub show_cache_miss_notices: bool,
     cache_miss_notices_project: Option<bool>,
@@ -444,9 +445,14 @@ impl AgentSettings {
             editor_padding_x: resources
                 .setting("editorPaddingX")
                 .as_u64()
-                .unwrap_or(0)
+                .unwrap_or(1)
                 .try_into()
                 .unwrap_or(usize::MAX),
+            fullscreen_bottom_margin: resources
+                .setting("fullscreenBottomMargin")
+                .as_u64()
+                .unwrap_or(1)
+                .min(2) as usize,
             fullscreen: *resources.setting("tuiMode") != "regular",
             fullscreen_scrollbar: crate::editor_viewport::Scrollbar::from_setting(
                 resources

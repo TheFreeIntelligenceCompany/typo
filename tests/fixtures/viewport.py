@@ -16,7 +16,7 @@ import time
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    (root / "settings.json").write_text(json.dumps({"quietStartup": "header"}))
+    (root / "settings.json").write_text(json.dumps({"quietStartup": "header", "fullscreenBottomMargin": 0}))
     # Keep the saved model available so the transcript starts below the header.
     (root / "models.json").write_text(json.dumps({"providers": {"fake": {
         "api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",

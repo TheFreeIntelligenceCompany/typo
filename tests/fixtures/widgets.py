@@ -81,7 +81,7 @@ export default pi=>{
             (root/"advance").touch()
             update=until(b"Below width 68 phase B")
             assert b"dra\x1b[7mf\x1b[0mt" in update and b"Static above widget" in update,update
-            until(b"\r\x1b[3C")
+            until(b"\r\x1b[4C")
             size(24,56)
             until(b"Below width 56 phase B")
             os.write(master,b"\x1b[17~")
@@ -100,7 +100,7 @@ export default pi=>{
             until(b"Footer 62 second providers=1")
             assert (root/"branches").read_text()=="second\n"
             os.write(master,b"\x1b[20~")
-            until(b"\r\nUpdated status")
+            until(b"\r\n Updated status")
             assert (root/"footers").read_text()=="disposed\n"
             os.write(master,b"!")
             until(b"dra!\x1b[7mf\x1b[0mt")

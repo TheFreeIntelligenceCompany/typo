@@ -71,7 +71,7 @@ sys.exit(int(text == "retain"))
                           enabledModels=["fixture/production", "fixture/staging:low", "fixture/preview:high"])
         if not fullscreen and flag:
             config["enabledModels"] = ["fixture/production"]
-        config = {"lastChangelogVersion": version, **config}
+        config = {"lastChangelogVersion": version, "editorPaddingX": 0, "fullscreenBottomMargin": 0, **config}
         (root / "settings.json").write_text(json.dumps(config))
         bindings = root / "keybindings.json"
         key_config = {"tui.editor.historyPrevious": ["alt+p", "ctrl+o"],

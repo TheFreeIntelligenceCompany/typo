@@ -551,6 +551,27 @@ impl Footer {
         }
         lines
     }
+
+    /// Render the footer inset by `padding_x` columns on both the left and right
+    /// edges so it aligns vertically with the padded input editor and transcript.
+    pub(crate) fn render_padded(
+        &self,
+        width: usize,
+        padding_x: usize,
+        theme: &Markdown,
+        status: Option<&str>,
+    ) -> Vec<String> {
+        let pad = padding_x.min(width.saturating_sub(1) / 2);
+        if pad == 0 {
+            return self.render(width, theme, status);
+        }
+        let inner = width.saturating_sub(pad * 2).max(1);
+        let margin = " ".repeat(pad);
+        self.render(inner, theme, status)
+            .into_iter()
+            .map(|line| format!("{margin}{line}{margin}"))
+            .collect()
+    }
 }
 
 /// ANSI-aware `truncateToWidth` from `packages/tui/src/utils.ts`. Footer
@@ -1005,5 +1026,23 @@ mod tests {
         let paths = find_git_paths(&root).unwrap();
         assert_eq!(read_branch(Some(&paths)).as_deref(), Some("wt"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn render_padded_insets_both_edges_and_preserves_width() {
+        let footer = sample();
+        let theme = Markdown::with_styles(false);
+        let unpadded = footer.render_padded(80, 0, &theme, None);
+        assert_eq!(unpadded, footer.render(80, &theme, None));
+
+        let padded = footer.render_padded(80, 1, &theme, None);
+        assert_eq!(padded.len(), 2);
+        assert!(padded[0].starts_with(' ') && padded[0].ends_with(' '));
+        assert!(padded[1].starts_with(' ') && padded[1].ends_with(' '));
+        assert_eq!(crate::width::visible_width(&padded[1]), 80);
+
+        let padded2 = footer.render_padded(80, 2, &theme, None);
+        assert!(padded2[0].starts_with("  ") && padded2[0].ends_with("  "));
+        assert_eq!(crate::width::visible_width(&padded2[1]), 80);
     }
 }

@@ -5,7 +5,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const DEFAULT_PREAMBLE: &str = "You are an expert coding assistant operating inside Typo, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.";
+pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
+    "You are an expert coding assistant operating inside Typo, a coding agent harness. ",
+    "You help users by reading files, executing commands, editing code, and writing new files. ",
+    "When implementing a request, identify the required interface and examples, then make the change in the workspace. ",
+    "For large or unfamiliar inputs, inspect a small sample and process the full data on disk. ",
+    "Check the actual artifact against a representative case and a boundary case. ",
+    "Fix discrepancies and stop once the requested behavior is verified.",
+);
 
 fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')

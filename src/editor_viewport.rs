@@ -455,6 +455,25 @@ impl Viewport {
         self.push(false, text);
     }
 
+    /// Replace the trailing non-user status message if its plain text contains
+    /// `marker`, otherwise append `text`. Prevents repeated shortcuts like
+    /// `Shift+Tab` from stacking duplicate status lines in the transcript.
+    pub fn replace_or_append_status(&mut self, marker: &str, text: &str) {
+        if let Some((false, last)) = self.messages.last_mut()
+            && last.contains(marker)
+        {
+            *last = text.to_owned();
+            let width = self.layout_width.max(1);
+            self.reflow(width);
+            if self.follow {
+                self.top = self.rows.len().saturating_sub(self.height);
+            }
+            self.dirty = true;
+            return;
+        }
+        self.push(false, text);
+    }
+
     /// Remove earlier rows belonging to a multiline partial tool result.
     pub fn rewind_output(&mut self, mut count: usize) {
         let mut changed = self.messages.len();

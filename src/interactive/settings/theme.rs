@@ -421,7 +421,26 @@ pub(super) fn select(
         None => {
             let preferred = (!original.contains('/')).then_some(original.as_str());
             let name = preferred_theme(&available, preferred);
-            (name.clone(), name)
+            if name == "system" {
+                (name.clone(), name)
+            } else {
+                let is_light = matches!(name.as_str(), "paper" | "light");
+                let light = if is_light {
+                    name.clone()
+                } else if available.iter().any(|t| t == "paper") {
+                    "paper".to_owned()
+                } else {
+                    name.clone()
+                };
+                let dark = if !is_light {
+                    name
+                } else if available.iter().any(|t| t == "obsidian") {
+                    "obsidian".to_owned()
+                } else {
+                    name
+                };
+                (light, dark)
+            }
         }
     };
     let single = match &pair {

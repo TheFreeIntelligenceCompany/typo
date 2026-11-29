@@ -1059,6 +1059,24 @@ impl Editor {
         self.viewport_pending = true;
     }
 
+    /// Like `show_status`, but replaces the trailing status line in-place when
+    /// it already matches `marker` (e.g. repeated `Shift+Tab` thinking cycles).
+    pub(crate) fn show_status_replacing(&mut self, marker: &str, text: &str) {
+        let Some(viewport) = &mut self.viewport else {
+            println!("{text}");
+            return;
+        };
+        let line = if text.contains('\x1b') {
+            text.to_owned()
+        } else {
+            self.markdown
+                .as_ref()
+                .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
+        };
+        viewport.replace_or_append_status(marker, &format!("\n {line}\n"));
+        self.viewport_pending = true;
+    }
+
     /// Move the turn's pending lines above the prompt frame. Returns whether the
     /// transcript view received them and needs to be drawn.
     fn absorb_turn_output(

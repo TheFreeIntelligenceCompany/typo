@@ -519,7 +519,10 @@ fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
     while let Some(at) = rest.iter().position(|&b| b == b'\r') {
         stream.extend_from_slice(&rest[..at]);
         rest = &rest[at + 1..];
-        let rows = if let Some(next) = rest.strip_prefix(b"\x1b[2K") {
+        let rows = if let Some(next) = rest
+            .strip_prefix(b"\x1b[2K")
+            .or_else(|| rest.strip_prefix(b"\x1b[J"))
+        {
             rest = next;
             0
         } else if let Some(csi) = rest.strip_prefix(b"\x1b[")
@@ -818,6 +821,10 @@ mod progress_rewrite_tests {
         let mut single = b"first\r\x1b[2Ksecond\r\x1b[2Kdone\n".to_vec();
         assert_eq!(apply_progress_rewrites(&mut single), 0);
         assert_eq!(single, b"done\n");
+
+        let mut same_line_md = b"hello **bo\r\x1b[Jhello \x1b[1mbold\x1b[22m world\n".to_vec();
+        assert_eq!(apply_progress_rewrites(&mut same_line_md), 0);
+        assert_eq!(same_line_md, b"hello \x1b[1mbold\x1b[22m world\n");
 
         let mut same_chunk = b"untouched\na\nb\nc\r\x1b[2A\x1b[Jfinal\n".to_vec();
         assert_eq!(apply_progress_rewrites(&mut same_chunk), 0);

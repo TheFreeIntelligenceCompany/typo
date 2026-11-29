@@ -244,22 +244,28 @@ fn select(
                         }
                     )
                 };
-                let text = format!(
-                    "{}{}{}{}{}",
+                let prefix = format!(
+                    "{}{}{}",
                     if j == index { "› " } else { "  " },
                     "  ".repeat(row.depth.min(12)),
-                    format_args!(
-                        "{}{}",
-                        if folded.contains(&row.entry) {
-                            "⊞ "
-                        } else {
-                            ""
-                        },
-                        row.text
-                    ),
-                    label,
-                    active
+                    if folded.contains(&row.entry) {
+                        "⊞ "
+                    } else {
+                        ""
+                    }
                 );
+                let suffix = format!("{label}{active}");
+                let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
+                let suffix_w = unicode_width::UnicodeWidthStr::width(suffix.as_str());
+                let body_budget = term.width.saturating_sub(prefix_w + suffix_w);
+                let text = if body_budget > 0 {
+                    format!(
+                        "{prefix}{}{suffix}",
+                        crate::session_picker::clipped(&row.text, body_budget)
+                    )
+                } else {
+                    format!("{prefix}{}{suffix}", row.text)
+                };
                 screen.push_str(&crate::session_picker::clipped(&text, term.width));
                 screen.push_str("\r\n");
             }

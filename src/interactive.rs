@@ -43,7 +43,7 @@ thread_local! {
 /// mode it queues the notice so the main loop renders it via
 /// `editor.show_status(...)` *after* redrawing the fullscreen transcript,
 /// preventing repaints from wiping confirmation banners.
-pub(super) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
+pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
     let text = text.into();
     if fullscreen {
         PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
@@ -822,7 +822,7 @@ fn command(
         "/help" | "/?"
             if arg.trim().is_empty() && agent.extension_commands().resolve(line).is_none() =>
         {
-            print_slash_help();
+            emit_notice(fullscreen, slash_help_text());
         }
         #[cfg(any(unix, windows))]
         "/login" => {
@@ -1246,39 +1246,50 @@ fn card_row(inner: usize, content: &str) -> String {
     )
 }
 
-fn print_slash_help() {
-    let section = |title: &str| println!("\n{}", crate::canvas::bold_accent(title));
-    let row = |cmd: &str, desc: &str| {
-        println!(
+fn slash_help_text() -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let section = |out: &mut String, title: &str| {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = writeln!(out, "{}", crate::canvas::bold_accent(title));
+    };
+    let row = |out: &mut String, cmd: &str, desc: &str| {
+        let _ = writeln!(
+            out,
             "  {}  {}",
             crate::canvas::accent(&format!("{cmd:<16}")),
             crate::canvas::muted(desc)
         );
     };
-    section("Setup & Appearance");
-    row("/provider", "Add API key, OAuth login, custom provider, or model");
-    row("/setup", "Alias for /provider");
-    row("/login [name]", "Sign in with OAuth or API key");
-    row("/logout", "Remove stored provider credentials");
-    row("/model [ref|add]", "Select active model or add a model ID");
-    row("/theme [name]", "Switch color mode (obsidian, ember, nord, paper, system)");
-    row("/settings", "Open full settings menu");
-    section("Session & Navigation");
-    row("/new, /clear", "Start a fresh session");
-    row("/resume", "Resume a previous session");
-    row("/session", "Show session stats and token usage");
-    row("/name <title>", "Set session display name");
-    row("/tree", "Navigate session branches");
-    row("/fork, /clone", "Fork from a message or clone current session");
-    row("/compact [hint]", "Compact conversation context");
-    row("/export, /import", "Export HTML/JSONL or import a session");
-    section("Utilities");
-    row("/thinking [lvl]", "Set reasoning effort level");
-    row("/copy", "Copy last assistant message to clipboard");
-    row("/hotkeys", "Show keyboard shortcuts");
-    row("/reload", "Reload config, skills, prompts, themes, extensions");
-    row("/exit, /quit, /q", "Exit typo");
-    println!();
+    section(&mut out, "Quick Start & Appearance");
+    row(&mut out, "/provider", "Guided setup: API key, OAuth, custom provider, or model");
+    row(&mut out, "/setup", "Alias for /provider");
+    row(&mut out, "/login [name]", "Sign in with OAuth or API key");
+    row(&mut out, "/logout", "Remove stored provider credentials");
+    row(&mut out, "/model [ref|add]", "Select active model or add a custom model ID");
+    row(&mut out, "/scoped-models", "Choose models cycled by Ctrl+P / Shift+Ctrl+P");
+    row(&mut out, "/theme [name]", "Switch colors (obsidian, ember, nord, paper, system, automatic)");
+    row(&mut out, "/settings", "Open full settings menu");
+    section(&mut out, "Session & Navigation");
+    row(&mut out, "/new, /clear", "Start a fresh session");
+    row(&mut out, "/resume", "Resume, search, rename, or delete saved sessions");
+    row(&mut out, "/session", "Show session info, token counts, and cost");
+    row(&mut out, "/name <title>", "Set session display name");
+    row(&mut out, "/tree", "Browse & switch conversation branches (Shift+L label)");
+    row(&mut out, "/fork, /clone", "Fork from a previous message or clone current session");
+    row(&mut out, "/compact [hint]", "Compact conversation context (optional focus hint)");
+    row(&mut out, "/export, /import", "Export HTML/JSONL or import a session");
+    section(&mut out, "Shortcuts & Utilities");
+    row(&mut out, "@<file>", "Attach workspace files with fuzzy search");
+    row(&mut out, "!<cmd>, !!<cmd>", "Run shell command (! adds to context, !! hides it)");
+    row(&mut out, "/thinking [lvl]", "Set reasoning effort level (or press Shift+Tab)");
+    row(&mut out, "/copy", "Copy last assistant message to clipboard (or Ctrl+X)");
+    row(&mut out, "/hotkeys", "Show all keyboard shortcuts");
+    row(&mut out, "/reload", "Reload config, skills, prompts, themes, extensions");
+    row(&mut out, "/exit, /quit, /q", "Exit typo (or press Ctrl+D on empty prompt)");
+    out.trim_end().to_owned()
 }
 
 fn builtin_header(agent: &Agent) -> String {
@@ -1348,13 +1359,15 @@ fn builtin_header(agent: &Agent) -> String {
         card_row(inner, &format!(" {} {theme_value}", key("Theme:"))),
         bottom,
         format!(
-            " {} {}  {} {}  {} {}  {} {}  {} {}",
+            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
             crate::canvas::accent("/provider"),
             md.paint("dim", "setup"),
             crate::canvas::accent("/model"),
             md.paint("dim", "switch/add"),
             crate::canvas::accent("/theme"),
             md.paint("dim", "colors"),
+            crate::canvas::accent("/help"),
+            md.paint("dim", "commands"),
             crate::canvas::accent("@"),
             md.paint("dim", "files"),
             crate::canvas::accent("!"),
@@ -1972,9 +1985,26 @@ pub fn run(
                                     .and_then(|c| crate::thinking::next(&c.descriptor, c.thinking));
                                 if let Some(level) = level {
                                     match select_thinking_level(&mut agent, level, &sink) {
-                                        Ok(_) => println!("Thinking level: {level}"),
-                                        Err(e) => eprintln!("{}", printable(&e.to_string())),
+                                        Ok(_) => {
+                                            if fullscreen {
+                                                editor.show_status_replacing(
+                                                    "Thinking level: ",
+                                                    &format!("Thinking level: {level}"),
+                                                );
+                                            } else {
+                                                println!("Thinking level: {level}");
+                                            }
+                                        }
+                                        Err(e) => {
+                                            if fullscreen {
+                                                editor.show_status(&crate::canvas::error(&printable(&e.to_string())));
+                                            } else {
+                                                eprintln!("{}", printable(&e.to_string()));
+                                            }
+                                        }
                                     }
+                                } else if fullscreen {
+                                    editor.show_status("Current model does not support thinking");
                                 } else {
                                     println!("Current model does not support thinking");
                                 }
@@ -2188,20 +2218,67 @@ pub fn run(
                         let trimmed = line.trim();
                         let cmd_word = trimmed.split_whitespace().next().unwrap_or(trimmed);
                         let bare = cmd_word.strip_prefix('/').unwrap_or("");
-                        let known_command = bare == "mcp"
+                        let is_builtin_name = matches!(
+                            bare,
+                            "mcp"
+                                | "llama"
+                                | "help"
+                                | "provider"
+                                | "setup"
+                                | "login"
+                                | "logout"
+                                | "model"
+                                | "scoped-models"
+                                | "settings"
+                                | "theme"
+                                | "thinking"
+                                | "new"
+                                | "clear"
+                                | "resume"
+                                | "session"
+                                | "name"
+                                | "tree"
+                                | "fork"
+                                | "clone"
+                                | "compact"
+                                | "export"
+                                | "import"
+                                | "copy"
+                                | "changelog"
+                                | "hotkeys"
+                                | "reload"
+                                | "share"
+                                | "trust"
+                                | "bug"
+                                | "exit"
+                                | "quit"
+                                | "q"
+                        );
+                        let known_command = is_builtin_name
                             || agent
                                 .commands()
                                 .iter()
                                 .any(|c| c["name"].as_str() == Some(bare));
-                        if agent.connection.is_none()
+                        let bare_single_slash = !trimmed.contains('\n')
+                            && trimmed == cmd_word
+                            && !bare.is_empty()
+                            && !bare.contains('/');
+                        if (agent.connection.is_none() || bare_single_slash)
                             && trimmed.starts_with('/')
                             && !trimmed.starts_with("//")
                             && !known_command
                             && agent.extension_commands().resolve(trimmed).is_none()
                         {
-                            let warning = crate::canvas::warning(&format!(
-                                "Unknown command \"{cmd_word}\". Type /help to see commands, /provider to add a model, or /exit to quit."
-                            ));
+                            let msg = if agent.connection.is_none() {
+                                format!(
+                                    "Unknown command \"{cmd_word}\". Type /help to see commands, /provider to add a model, or /exit to quit."
+                                )
+                            } else {
+                                format!(
+                                    "Unknown command \"{cmd_word}\". Type /help to see available commands."
+                                )
+                            };
+                            let warning = crate::canvas::warning(&msg);
                             #[cfg(any(unix, windows))]
                             if fullscreen {
                                 editor.show_status(&warning);
@@ -2259,11 +2336,34 @@ pub fn run(
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;
             let error = e.to_string();
+            let auth_hint = {
+                let lower = error.to_ascii_lowercase();
+                (lower.contains("401")
+                    || lower.contains("unauthorized")
+                    || lower.contains("invalid_api_key")
+                    || lower.contains("authentication_error")
+                    || lower.contains("user not found"))
+                    && !lower.contains("/provider")
+                    && !lower.contains("/login")
+            };
             if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
                 #[cfg(any(unix, windows))]
                 editor.show_turn_error(&printable(&error));
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{}", printable(&error));
+            }
+            if crate::terminal::process_signal() == 0 && auth_hint {
+                let tip = crate::canvas::warning(
+                    "Tip: Authentication failed — check or update your API key with /provider or /login.",
+                );
+                #[cfg(any(unix, windows))]
+                if fullscreen {
+                    editor.show_status(&tip);
+                } else {
+                    eprintln!("{tip}");
+                }
+                #[cfg(not(any(unix, windows)))]
+                eprintln!("{tip}");
             }
         }
         if sink.cancel.aborted() {

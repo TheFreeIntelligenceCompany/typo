@@ -98,6 +98,23 @@ Measured on Apple Silicon macOS against the official standalone Pi 1.0.0 binary 
 
 > *Note:* None of the workloads above spawn the optional Node.js extension host. Re-run benchmarks on your hardware with `python3 benchmarks/cli.py /path/to/pi target/release/typo` and `python3 benchmarks/extended.py /path/to/pi target/release/typo`.
 
+### Sandbox Lifecycle Benchmarks (Startup & Close-Out)
+
+For ephemeral cloud sandboxes and high-density subagent swarms, both **time-to-ready (startup)** and **clean teardown (close-out)** directly bound how fast harnesses can be spun up and reclaimed. Measured on Apple M1 Pro (macOS, `rustc 1.92.0`, `target/release/typo` with `--no-extensions --offline --no-session`) via `python3 benchmarks/lifecycle.py target/release/typo`:
+
+| Lifecycle Metric | Runs | Median | p95 | Min | Notes |
+|---|---:|---:|---:|---:|---|
+| CLI cold process (`--version`, spawn → exit) | 20 | **6.43 ms** | 7.39 ms | 5.84 ms | Full process spawn + stdout + exit |
+| Headless RPC startup (spawn → `get_state` ready) | 20 | **8.53 ms** | 17.87 ms | 7.85 ms | Peak RSS **11.91 MiB** |
+| Headless RPC close-out (stdin EOF → clean exit `0`) | 10 | **1.32 ms** | 3.94 ms | 1.30 ms | Runs `session_shutdown` + flush |
+| Headless RPC close-out (`SIGTERM` → clean exit) | 10 | **1.37 ms** | 3.43 ms | 1.12 ms | Graceful signal unwind |
+| **10× parallel RPC swarm** — all 10 ready | 5 | **30.18 ms** | 30.56 ms | 27.04 ms | ~3.0 ms amortized startup / agent |
+| **10× parallel RPC swarm** — all 10 close-out (EOF) | 5 | **2.94 ms** | 3.00 ms | 2.36 ms | Full 10-agent lifecycle: **33.12 ms** |
+| Fullscreen TUI startup (PTY → prompt ready) | 10 | **110.70 ms** | 112.32 ms | 110.21 ms | Includes 100 ms OSC terminal palette probe |
+| Fullscreen TUI close-out (`/exit` → terminal restored) | 10 | **2.08 ms** | 2.73 ms | 1.65 ms | Exits alt-screen, pops Kitty stack, exit `0` |
+
+> Re-run on your machine or sandbox image with `python3 benchmarks/lifecycle.py target/release/typo`.
+
 ---
 
 ## Testing & Verification

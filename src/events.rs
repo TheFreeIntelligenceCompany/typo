@@ -604,6 +604,17 @@ impl Events {
                     .show_cache_miss_notices
                     .load(std::sync::atomic::Ordering::Relaxed);
             if !skip {
+                if self.fullscreen
+                    && self.queue.is_none()
+                    && v["type"] == "extension_ui_request"
+                    && v["method"] == "notify"
+                    && let Some(msg) = v["message"].as_str().filter(|s| !s.is_empty())
+                {
+                    crate::interactive::emit_notice(
+                        true,
+                        crate::width::normalize_terminal_text(&crate::interactive::printable(msg)),
+                    );
+                }
                 if let Some(renderer) = &self.transcript {
                     let display = self.transcript_display.lock().unwrap().clone();
                     renderer.lock().unwrap().render(

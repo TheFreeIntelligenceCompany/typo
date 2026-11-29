@@ -561,6 +561,7 @@ pub(crate) struct Live {
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
     partial: Option<(String, usize)>,
+    seen_user_prompt: bool,
     pub(crate) shown_error: Option<String>,
 }
 
@@ -657,7 +658,26 @@ impl Live {
             self.partial = None;
         }
         match kind {
-            "agent_start" => self.shown_error = None,
+            "agent_start" => {
+                self.shown_error = None;
+                self.seen_user_prompt = false;
+            }
+            "message_start" if event["message"]["role"] == "user" => {
+                if !self.seen_user_prompt {
+                    self.seen_user_prompt = true;
+                } else if fullscreen {
+                    let text = crate::session_message::user_text(&event["message"]);
+                    if !text.trim().is_empty() {
+                        let rendered = self.markdown.render(
+                            &text,
+                            super::terminal_width(),
+                            "user",
+                            false,
+                        );
+                        writeln!(out, "\n{}", crate::width::normalize_terminal_text(&rendered))?;
+                    }
+                }
+            }
             "message_start" if event["message"]["role"] == "assistant" => {
                 self.stream = StreamText::default();
                 self.seen.clear();

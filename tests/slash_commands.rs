@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # /help
         buf.clear()
         os.write(m, b"/help\r")
-        wait_for(b"Setup & Appearance")
+        wait_for(b"Quick Start & Appearance")
         wait_for(b"/exit, /quit, /q")
 
         # Unknown slash command without a model gives helpful error (not "No API key found")

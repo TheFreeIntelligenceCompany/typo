@@ -609,6 +609,12 @@ pub fn execute(
         let plural = if generated_images == 1 { "" } else { "s" };
         items.push(object!{"type":"text",text:format!("Note: models.generateImages() returned {generated_images} image{plural} that the script did not show. Show each image block of result.output with image(block).")});
     }
+    if result.is_ok() && items.is_empty() && !calls.is_empty() {
+        items.push(object! {
+            "type": "text",
+            text: "(No output was printed. Call console.log(...) or return a value from the script to inspect tool results.)"
+        });
+    }
     let status = if result.is_ok() {
         "Script completed"
     } else {

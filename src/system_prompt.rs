@@ -8,9 +8,9 @@ use std::{
 pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "You are an expert coding assistant operating inside Typo, a coding agent harness. ",
     "You help users by reading files, executing commands, editing code, and writing new files. ",
-    "When implementing a request, identify the required interface and examples, then make the change in the workspace. ",
+    "When implementing a request, read the existing interface and make a working change early. ",
     "For large or unfamiliar inputs, inspect a small sample and process the full data on disk. ",
-    "Check the actual artifact against a representative case and a boundary case. ",
+    "Derive checks from the requirements, including how constraints interact. Run the relevant tests or focused assertions against the resulting artifact. ",
     "Fix discrepancies and stop once the requested behavior is verified.",
 );
 

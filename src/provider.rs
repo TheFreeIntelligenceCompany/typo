@@ -1541,7 +1541,7 @@ impl TempBody {
         let mut random = [0u8; 16];
         getrandom::getrandom(&mut random).map_err(|e| std::io::Error::other(e.to_string()))?;
         let path = std::env::temp_dir().join(format!(
-            "pi-codex-body-{:032x}.zst",
+            "typo-request-body-{:032x}.tmp",
             u128::from_ne_bytes(random)
         ));
         let mut options = std::fs::OpenOptions::new();
@@ -1587,23 +1587,22 @@ fn post_with_headers<T>(
     for h in headers {
         config.push_str(&format!("header = {}\n", config_value(&h)))
     }
-    let mut compressed_body = None;
-    if connection.descriptor["api"] == "openai-codex-responses" {
+    // curl 7.x limits a single --config line. JSON escaping can double its length.
+    // Keep larger bodies in a private file until curl finishes reading them.
+    let file_body = if connection.descriptor["api"] == "openai-codex-responses" {
         let compressed = zstd::bulk::compress(payload.as_bytes(), 3)?;
-        let temp = TempBody::write(&compressed)?;
-        config.push_str(&format!(
-            "header = {}\n",
-            config_value("content-encoding: zstd")
-        ));
-        config.push_str(&format!(
-            "data-binary = {}\n",
-            config_value(&format!("@{}", temp.0.display()))
-        ));
-        compressed_body = Some(temp);
+        config.push_str("header = \"content-encoding: zstd\"\n");
+        Some(TempBody::write(&compressed)?)
+    } else if payload.len() > 32 * 1024 {
+        Some(TempBody::write(payload.as_bytes())?)
     } else {
-        config.push_str(&format!("data-binary = {}\n", config_value(&payload)));
-    }
-    let _keep_compressed_body = compressed_body;
+        None
+    };
+    let body_argument = match &file_body {
+        Some(temp) => config_value(&format!("@{}", temp.0.display())),
+        None => config_value(&payload),
+    };
+    config.push_str(&format!("data-binary = {body_argument}\n"));
     let mut command = crate::process_env::command("curl");
     command.arg("--disable");
     if include_headers {

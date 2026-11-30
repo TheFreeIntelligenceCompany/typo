@@ -71,6 +71,29 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn large_provider_request_is_available_to_curl_and_removed_afterward() {
+    let fixture = Fixture::new(
+        "large-request",
+        r#"#!/usr/bin/env python3
+import json, pathlib, sys
+line = next(l for l in sys.stdin if l.startswith("data-binary = "))
+argument = json.loads(line.partition(" = ")[2])
+assert argument.startswith("@")
+path = pathlib.Path(argument[1:])
+request = json.loads(path.read_bytes())
+assert "x" * 40000 in json.dumps(request)
+pathlib.Path("body-path").write_text(str(path))
+print('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n')
+print('data: [DONE]\n')
+"#,
+    );
+    let output = fixture.command().arg("x".repeat(40000)).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let path = fs::read_to_string(fixture.0.join("body-path")).unwrap();
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+#[test]
 fn json_deltas_are_delivered_before_provider_finishes() {
     let fixture = Fixture::new(
         "live",

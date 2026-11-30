@@ -1,0 +1,49 @@
+{
+  "arm": "claude",
+  "width": 4,
+  "timeout_s": 240,
+  "wall_s": 1.019,
+  "peak_bytes": 567214080,
+  "peak_anon_bytes": 517476352,
+  "cpu_s": 3.174,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 1,
+      "queue_s": 0.003,
+      "finish_s": 0.885,
+      "accepted": false,
+      "test_summary": "1 failed, 122 passed in 2.70s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 1,
+      "queue_s": 0.003,
+      "finish_s": 0.928,
+      "accepted": false,
+      "test_summary": "1 failed, 5 passed, 192 deselected in 0.50s"
+    },
+    {
+      "case": "imports",
+      "exit": 1,
+      "queue_s": 0.006,
+      "finish_s": 0.855,
+      "accepted": false,
+      "test_summary": "1 failed, 4 passed, 97 deselected in 0.15s"
+    },
+    {
+      "case": "approx",
+      "exit": 1,
+      "queue_s": 0.007,
+      "finish_s": 0.886,
+      "accepted": false,
+      "test_summary": "1 failed, 13 passed, 72 deselected in 0.20s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:0b7819d06ac50407b55981bb775c6dc60817b4d543eab7555302f117ec2d4c82",
+  "worker": "Local Linux ARM64 / four-vCPU no-swap container",
+  "calibration": "Gateway calibration: rejected the query suffix on the native Messages endpoint before inference."
+}

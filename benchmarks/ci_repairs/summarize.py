@@ -62,7 +62,9 @@ def main():
         "Each accepted patch passed every selected upstream check in a fresh container. Clean passes also require the CLI to exit successfully before the deadline. Median finish counts from queue submission and includes unsuccessful sessions. Model active is the fraction of the batch during which at least one model request was in flight, counting overlapping intervals once. Other agents can execute tools during those intervals. A dash means tracing was unavailable.\n"
     )
     for heading, prefix in [
-        ("Eight-job mixed queues", "mixed-"),
+        ("Hosted 6 GiB mixed queues", "hosted-roomy-"),
+        ("Hosted 1,536 MiB queues, including OOM probes", "hosted-pressure-"),
+        ("Hosted recent Click repairs", "hosted-recent-"),
         ("Recent Click issues", "recent-"),
         ("Four-job pytest queues and calibration", "high"),
     ]:

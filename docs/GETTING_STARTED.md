@@ -2,7 +2,25 @@
 
 Typo is a standalone Rust coding-agent CLI and RPC harness originally ported from [Pi 1.0.0](https://github.com/earendil-works/pi/tree/v1.0.0).
 
-## 1. Build or Install
+## 1. Install or Build
+
+### Prebuilt Installers (Recommended)
+
+- **macOS & Linux** (installs managed `releases-v1` layout with built-in `typo update --self`):
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.sh | sh
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.ps1 | iex
+  ```
+- **Homebrew**:
+  ```sh
+  brew install TheFreeIntelligenceCompany/tap/typo
+  ```
+- **Cargo Binstall**: `cargo binstall typo`
+
+### Build from Source
 
 Requires **Rust 1.89+** and **`curl`** on `PATH`.
 

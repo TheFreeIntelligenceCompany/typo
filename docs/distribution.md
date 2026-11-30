@@ -20,17 +20,22 @@ editor to open. The install telemetry preference is stored locally.
 
 ## Supported matrix and artifacts
 
-| Target | Runner (native) | Archive |
-| --- | --- | --- |
-| `aarch64-apple-darwin` | `macos-15` (ARM64) | `pi-port-<version>-aarch64-apple-darwin.tar.gz` |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` (ARM64) | `pi-port-<version>-aarch64-unknown-linux-gnu.tar.gz` |
-| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` (X64) | `pi-port-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| `x86_64-pc-windows-msvc` | `windows-2025` (X64) | `pi-port-<version>-x86_64-pc-windows-msvc.zip` |
+| Target | Runner (native) | Archive | Notes |
+| --- | --- | --- | --- |
+| `aarch64-apple-darwin` | `macos-15` (ARM64) | `typo-<version>-aarch64-apple-darwin.tar.gz` | Native macOS Apple Silicon |
+| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` (X64) | `typo-<version>-x86_64-unknown-linux-gnu.tar.gz` | Portable glibc ≥ 2.35 (Ubuntu 22.04+/Debian bookworm+) |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-gnu.tar.gz` | Native Linux ARM64 glibc |
+| `x86_64-unknown-linux-musl` | `ubuntu-24.04` (X64) | `typo-<version>-x86_64-unknown-linux-musl.tar.gz` | Static Linux X64 (Alpine & minimal containers) |
+| `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-musl.tar.gz` | Static Linux ARM64 (Alpine & minimal containers) |
+| `x86_64-pc-windows-msvc` | `windows-2025` (X64) | `typo-<version>-x86_64-pc-windows-msvc.zip` | Native Windows X64 |
 
-Every archive is built on its native runner — no cross-build or emulation
-is claimed as native evidence. `.github/workflows/distribution.yml`
-(dispatch-only, coordinator-run) builds, packages, clean-install-verifies,
-and uploads each archive with its `.sha256` and `.manifest.json`.
+Every archive is built on its native runner architecture — no emulation is claimed as native evidence. `.github/workflows/distribution.yml` runs on `v*` tag pushes and manual `workflow_dispatch`:
+
+1. Builds, tests, packages, and clean-install-verifies each target archive with `.sha256` and `.manifest.json`.
+2. Runs `scripts/assemble_release_manifest.py` to generate the aggregate `manifest.json` (`kind: "typo-managed-release"`, consumed by `install.sh`, `install.ps1`, and `typo update --self`) plus `SHA256SUMS.txt`.
+3. Runs `scripts/render_homebrew_formula.py` to generate `typo.rb` from the verified digests (template in `packaging/homebrew/typo.rb`).
+4. Publishes the GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `typo.rb`, and all target archives), and pushes `Formula/typo.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
+5. `[package.metadata.binstall]` in `Cargo.toml` enables `cargo binstall typo` directly from GitHub Releases.
 
 Staged layout (the layout `src/package_docs.rs` discovers, `bin/` form):
 

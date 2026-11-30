@@ -44,7 +44,7 @@ fall back to Cargo after a managed root has been positively identified.
 1. Reject `--force` before any fetch:
    `Managed pi installations do not support --force; rerun the installer to repair this installation.`
 2. Read the latest version from `PI_LATEST_VERSION_URL` (default
-   `https://api.github.com/repos/dennisonbertram/pi-port/releases/latest`), retrying up to three times. The JSON
+   `https://api.github.com/repos/TheFreeIntelligenceCompany/typo/releases/latest`), retrying up to three times. The JSON
    response accepts a GitHub release `tag_name` of `v<semver>` or a custom installer’s `version` field.
 3. If the latest version is not newer, print
    `pi-port is already up to date (v<current>)` and stop.
@@ -76,7 +76,7 @@ fall back to Cargo after a managed root has been positively identified.
    active.
 10. Print `Updated pi-port from <current> to <latest>`.
 
-By default the updater looks for release assets at `https://github.com/dennisonbertram/pi-port/releases/download/v<version>/`. A self-hosted `PI_INSTALLER_API_BASE` uses the existing `<api-base>/<version>/` layout.
+By default the updater looks for release assets at `https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v<version>/` (populated automatically by `.github/workflows/distribution.yml` and installed by `install.sh` / `install.ps1`). A self-hosted `PI_INSTALLER_API_BASE` uses the existing `<api-base>/<version>/` layout.
 `PI_LATEST_VERSION_URL` is the corresponding override for the latest-version
 endpoint.
 

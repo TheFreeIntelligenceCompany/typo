@@ -40,12 +40,35 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 
 ## Quick Start
 
-### Prerequisites
-- **Rust 1.89+**
-- **`curl`** on `PATH` for HTTPS transport
-- *(Optional)* **Node.js 24+** only if running JS/TS extensions or Code Mode scripts
+### Install (Prebuilt Binary)
 
-### Build & Run
+**macOS & Linux** (managed `releases-v1` install with built-in `typo update --self`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.sh | sh
+```
+
+**Windows (PowerShell)**:
+
+```powershell
+irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.ps1 | iex
+```
+
+**Homebrew (macOS & Linux)**:
+
+```sh
+brew install TheFreeIntelligenceCompany/tap/typo
+```
+
+**Cargo Binstall**:
+
+```sh
+cargo binstall typo
+```
+
+### Build from Source
+
+Prerequisites: **Rust 1.89+**, **`curl`** on `PATH`, and *(optional)* **Node.js 24+** only if running JS/TS extensions or Code Mode scripts.
 
 ```sh
 cargo build --locked --release

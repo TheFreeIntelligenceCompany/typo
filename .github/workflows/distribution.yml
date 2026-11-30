@@ -1,12 +1,26 @@
 name: distribution
 
-# Installable artifacts for the supported matrix. Each native runner builds
-# its own release binary (no cross/emulation claims), stages the pinned
-# Pi 1.0.0 docs/examples payload, archives reproducibly, and verifies a
-# clean install from the archive alone. Dispatch-only; the coordinator
-# runs it. See docs/distribution.md.
+# Build, test, package, verify, and publish release artifacts for Typo.
+#
+# - Tag pushes (`v*`) build all supported targets on native runners, verify
+#   clean installs from each archive alone, assemble the aggregate managed-update
+#   `manifest.json` + `SHA256SUMS.txt` + Homebrew formula, and publish a GitHub
+#   Release.
+# - Manual `workflow_dispatch` builds and verifies every target and optionally
+#   publishes a GitHub Release when `publish_release` is true.
+#
+# See docs/distribution.md.
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a GitHub Release for Cargo.toml version'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,25 +45,55 @@ jobs:
             arch: ARM64
             target: aarch64-apple-darwin
             binary: typo
-          - label: linux-arm64
+            cross_target: false
+            run_tests: true
+          - label: linux-x86-64-gnu
+            os: ubuntu-22.04
+            arch: X64
+            target: x86_64-unknown-linux-gnu
+            binary: typo
+            cross_target: false
+            run_tests: true
+          - label: linux-arm64-gnu
             os: ubuntu-24.04-arm
             arch: ARM64
             target: aarch64-unknown-linux-gnu
             binary: typo
-          - label: linux-x86-64
+            cross_target: false
+            run_tests: true
+          - label: linux-x86-64-musl
             os: ubuntu-24.04
             arch: X64
-            target: x86_64-unknown-linux-gnu
+            target: x86_64-unknown-linux-musl
             binary: typo
+            cross_target: true
+            run_tests: false
+          - label: linux-arm64-musl
+            os: ubuntu-24.04-arm
+            arch: ARM64
+            target: aarch64-unknown-linux-musl
+            binary: typo
+            cross_target: true
+            run_tests: false
           - label: windows-x86-64
             os: windows-2025
             arch: X64
             target: x86_64-pc-windows-msvc
             binary: typo.exe
+            cross_target: false
+            run_tests: true
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          CARGO_VER="$(python3 -c 'import pathlib; lines=pathlib.Path("Cargo.toml").read_text().splitlines(); print(next(l.split("=",1)[1].strip().strip("\"") for l in lines if l.strip().startswith("version") and "=" in l))')"
+          echo "tag=$TAG_VER cargo=$CARGO_VER"
+          test "$TAG_VER" = "$CARGO_VER"
       - name: Check runner architecture
         shell: bash
         env:
@@ -64,26 +108,48 @@ jobs:
           git -C pinned-pi checkout --detach FETCH_HEAD
           test "$(git -C pinned-pi rev-parse HEAD)" = "$PINNED_PI_SHA"
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.cross_target && matrix.target || '' }}
+      - name: Install musl toolchain (Linux musl)
+        if: matrix.cross_target
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
       - name: Install fixture prerequisites (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.run_tests
         run: |
           sudo apt-get update
           sudo apt-get install -y fd-find ripgrep
       - name: Install fixture prerequisites (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.run_tests
         run: brew install fd ripgrep
       - uses: actions/setup-node@v4
+        if: matrix.run_tests
         with:
           node-version: '24'
       - name: Cargo test (full suite)
+        if: matrix.run_tests
         run: cargo test --locked --no-fail-fast
-      - name: Release build
+      - name: Release build (native)
+        if: ${{ !matrix.cross_target }}
         run: cargo build --locked --release
+      - name: Release build (musl static)
+        if: matrix.cross_target
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --locked --release --target "${{ matrix.target }}"
       - name: Package distribution artifact
         shell: bash
         run: |
+          if [ "${{ matrix.cross_target }}" = "true" ]; then
+            BIN_PATH="target/${{ matrix.target }}/release/${{ matrix.binary }}"
+          else
+            BIN_PATH="target/release/${{ matrix.binary }}"
+          fi
           python3 scripts/package_distribution.py \
-            --binary "target/release/${{ matrix.binary }}" \
+            --binary "$BIN_PATH" \
             --target "${{ matrix.target }}" \
             --pinned-coding-agent pinned-pi/packages/coding-agent \
             --pinned-root pinned-pi \
@@ -106,3 +172,69 @@ jobs:
             dist/*.sha256
             dist/*.manifest.json
           if-no-files-found: error
+
+  publish:
+    name: Assemble manifest & publish GitHub Release
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: typo-*
+          merge-multiple: true
+          path: dist
+      - name: Assemble aggregate manifest.json and SHA256SUMS.txt
+        shell: bash
+        run: |
+          python3 scripts/assemble_release_manifest.py --dist-dir dist
+          python3 scripts/render_homebrew_formula.py \
+            --manifest dist/manifest.json \
+            --out dist/typo.rb
+          cp install.sh dist/install.sh
+          cp install.ps1 dist/install.ps1
+          ls -la dist/
+      - name: Upload assembled release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: typo-release-bundle
+          path: dist/
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          VERSION="$(python3 -c 'import json,pathlib; print(json.loads(pathlib.Path("dist/manifest.json").read_text())["version"])')"
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "Typo ${TAG}" \
+              --notes-file CHANGELOG.md
+          fi
+      - name: Update Homebrew tap (optional when HOMEBREW_TAP_TOKEN is set)
+        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) && secrets.HOMEBREW_TAP_TOKEN != ''
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        shell: bash
+        run: |
+          VERSION="$(python3 -c 'import json,pathlib; print(json.loads(pathlib.Path("dist/manifest.json").read_text())["version"])')"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/TheFreeIntelligenceCompany/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp dist/typo.rb tap/Formula/typo.rb
+          cd tap
+          git config user.name "typo-release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git add Formula/typo.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "typo ${VERSION}"
+            git push origin HEAD
+          fi

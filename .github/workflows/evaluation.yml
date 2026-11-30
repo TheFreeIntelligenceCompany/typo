@@ -20,7 +20,9 @@ jobs:
         run: |
           git clone --quiet --depth=450 --branch 8.3.5 https://github.com/pytest-dev/pytest.git "$RUNNER_TEMP/pytest"
           git clone --quiet --depth=300 --branch 3.1.4 https://github.com/pallets/jinja.git "$RUNNER_TEMP/jinja"
-          python3 benchmarks/ci_repairs/prepare.py "$RUNNER_TEMP/pytest" "$RUNNER_TEMP/fixtures" --jinja "$RUNNER_TEMP/jinja"
+          git init --quiet "$RUNNER_TEMP/click"
+          git -C "$RUNNER_TEMP/click" fetch --quiet --depth=64 https://github.com/pallets/click.git 08b803cf32ceb2ae6a772c62d5da42757a897d44
+          python3 benchmarks/ci_repairs/prepare.py "$RUNNER_TEMP/pytest" "$RUNNER_TEMP/fixtures" --jinja "$RUNNER_TEMP/jinja" --click "$RUNNER_TEMP/click"
       - name: Build Python 3.11 grader
         run: docker build --target grader -t repair-grader benchmarks/ci_repairs
       - name: Check both controls and replay every candidate

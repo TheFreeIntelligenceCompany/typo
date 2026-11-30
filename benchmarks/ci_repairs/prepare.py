@@ -68,6 +68,31 @@ JINJA_CASES = [
 ]
 
 
+CLICK_CASES = [
+    (
+        "wrapping",
+        "a46a95c733d0ed72f63cd2915f2bc4a09a7179f9",
+        "tests/test_formatting.py",
+        "",
+        "Help text must keep hyphenated option names and long words intact when wrapping narrow lines. Retain ANSI-aware display widths, indentation, and paragraph preservation.",
+    ),
+    (
+        "inputecho",
+        "ac0e297ec2d7d78455a7d18ce306996e668c4a85",
+        "tests/test_testing.py",
+        "echo_stdin or file_stdin",
+        "With echo_stdin=True, CliRunner must echo input bytes 0x04 and 0x1a as ^D and ^Z without passing the control byte to the invoked command. Preserve the underlying stream semantics across read, readline and iteration, and preserve existing behavior when echo is disabled.",
+    ),
+    (
+        "invocation",
+        "fdb65f4809719580436acb067410cec64433e5de",
+        "tests/test_testing.py",
+        "context_settings or color",
+        "Add context_settings to CliRunner.invoke. Let callers set context-level settings like color independently of runner options. Per-invocation settings override command defaults without mutating the command, and duplicate keywords should raise the normal argument error.",
+    ),
+]
+
+
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args])
 
@@ -112,7 +137,11 @@ if __name__ == "__main__":
     parser.add_argument("repo")
     parser.add_argument("out", type=Path)
     parser.add_argument("--jinja")
+    parser.add_argument("--click")
     args = parser.parse_args()
     prepare(args.repo, args.out)
     if args.jinja:
         prepare(args.jinja, args.out, JINJA_CASES)
+
+    if args.click:
+        prepare(args.click, args.out, CLICK_CASES)

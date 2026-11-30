@@ -212,6 +212,16 @@ for binary in ("python", "python3", "pytest"):
 out = Path("/evidence")
 out.mkdir(mode=0o700)
 items = [prepare(case) for case in sys.argv[4:]]
+
+
+def pressure_usec():
+    line = (cg / "memory.pressure").read_text().splitlines()[0]
+    return int(dict(field.split("=") for field in line.split()[1:])["total"])
+
+
+baseline = int((cg / "memory.current").read_text())
+pressure = pressure_usec()
+cap_hits = stat("memory.events", "max")
 cpu = stat("cpu.stat", "usage_usec")
 oom = stat("memory.events", "oom_kill")
 peak = 0
@@ -231,6 +241,9 @@ metrics = dict(
     started_at=wall_start,
     timeout_s=timeout,
     wall_s=round(time.monotonic() - start, 3),
+    baseline_bytes=baseline,
+    memory_cap_events=stat("memory.events", "max") - cap_hits,
+    memory_pressure_s=round((pressure_usec() - pressure) / 1e6, 3),
     peak_bytes=peak,
     peak_anon_bytes=anon,
     cpu_s=round((stat("cpu.stat", "usage_usec") - cpu) / 1e6, 3),

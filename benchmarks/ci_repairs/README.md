@@ -5,8 +5,10 @@ The scripts require Python 3 and Linux Docker with cgroup v2. On Apple silicon u
 ```sh
 git clone --depth=450 --branch 8.3.5 https://github.com/pytest-dev/pytest.git /tmp/repair-pytest
 git clone --depth=300 --branch 3.1.4 https://github.com/pallets/jinja.git /tmp/repair-jinja
+git init -q /tmp/repair-click
+git -C /tmp/repair-click fetch --depth=64 https://github.com/pallets/click.git 08b803cf32ceb2ae6a772c62d5da42757a897d44
 suite=benchmarks/ci_repairs
-python3 "$suite/prepare.py" /tmp/repair-pytest /tmp/repair-fixtures --jinja /tmp/repair-jinja
+python3 "$suite/prepare.py" /tmp/repair-pytest /tmp/repair-fixtures --jinja /tmp/repair-jinja --click /tmp/repair-click
 docker build --target grader -t repair-grader "$suite"
 python3 "$suite/replay.py" /tmp/repair-fixtures --image repair-grader --results docs/evaluation/ci-repairs
 ```

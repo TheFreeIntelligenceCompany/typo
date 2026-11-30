@@ -191,6 +191,9 @@ class DistributionPipelineTests(unittest.TestCase):
         self.assertIn("render_homebrew_formula.py", wf_text)
         self.assertIn("x86_64-unknown-linux-musl", wf_text)
         self.assertIn("aarch64-unknown-linux-musl", wf_text)
+        for line in wf_text.splitlines():
+            if line.lstrip().startswith("if:"):
+                self.assertNotIn("secrets.", line, "GitHub Actions forbids secrets.* in step if: expressions")
         try:
             import yaml  # type: ignore
             parsed = yaml.safe_load(wf_text)

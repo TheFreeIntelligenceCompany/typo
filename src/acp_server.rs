@@ -1,0 +1,1259 @@
+//! Inbound Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) server (`typo acp` / `--mode acp`).
+//!
+//! Allows ACP-compliant editors and orchestrators (Zed, JetBrains, Neovim ACP
+//! plugins, or another Typo instance via `src/harness/acp.rs`) to drive Typo
+//! over newline-delimited JSON-RPC 2.0 on stdin/stdout.
+//!
+//! Supported ACP methods:
+//! - `initialize` (protocolVersion 1, capabilities: loadSession, image, embeddedContext, mcp http)
+//! - `authenticate`
+//! - `session/new` (including inline `mcpServers` stdio/HTTP attachment)
+//! - `session/load` (replays persisted Pi v3 history via `session/update`)
+//! - `session/list`
+//! - `session/prompt` (streaming `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`)
+//! - `session/cancel` (immediate mid-turn abort & subagent reaping)
+//! - `session/set_model`
+//! - `session/set_mode` (maps Typo's 3-layer permission modes: `unrestricted`, `ask`, `auto`, `read-only`)
+//! - `session/set_config_option`
+//! - Bidirectional server→client `session/request_permission` wired into Typo's 3-layer `PermissionPolicy`.
+//!
+//! Stdout is reserved strictly for JSON-RPC 2.0 frames; all diagnostics go to stderr.
+
+use crate::{
+    Args, Error,
+    agent::{Agent, PermissionPrompter},
+    catalog,
+    events::Events,
+    permissions::{PermissionMode, PromptChoice, describe_tool_call},
+    provider::Cancellation,
+    session::Session,
+};
+use json::{JsonValue as Value, array, object};
+use std::{
+    collections::HashMap,
+    io::{self, BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+const ACP_PROTOCOL_VERSION: u64 = 1;
+
+const HELP: &str = r#"Usage:
+  typo acp [options]
+  typo --mode acp [options]
+
+Run Typo as an inbound Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) server
+for ACP editors (Zed, JetBrains, Neovim) and orchestrators.
+
+Standard Typo flags are accepted (--provider, --model, --thinking, --tools,
+--subagents, --peer-bus, --no-session, --no-extensions, --offline, --approve).
+
+Supported ACP methods:
+  initialize, authenticate, session/new, session/load, session/list,
+  session/prompt, session/cancel, session/set_model, session/set_mode,
+  session/set_config_option
+
+Stdout carries newline-delimited JSON-RPC 2.0 frames only; diagnostics go to stderr."#;
+
+pub fn run_cli(raw_args: &[String]) -> Result<ExitCode, Error> {
+    if raw_args
+        .iter()
+        .any(|a| matches!(a.as_str(), "-h" | "--help"))
+    {
+        println!("{HELP}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let args = crate::parse_args(raw_args.iter().cloned());
+    if !args.errors.is_empty() {
+        let msg = args
+            .diagnostics()
+            .map(|(lvl, m)| format!("{lvl}: {m}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(msg.into());
+    }
+    run(args)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run(base_args: Args) -> Result<(), Error> {
+    let stdin = io::stdin();
+    let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
+    serve_stdio(base_args, BufReader::new(stdin.lock()), stdout)
+}
+
+/// Core testable ACP server loop reading JSON-RPC 2.0 lines from `reader` and
+/// writing serialized frames to `writer`.
+pub(crate) fn serve_stdio<R: BufRead>(
+    base_args: Args,
+    mut reader: R,
+    writer: Box<dyn Write + Send>,
+) -> Result<(), Error> {
+    let out = Arc::new(Mutex::new(writer));
+    let pending_client_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let next_server_req_id = Arc::new(AtomicU64::new(1));
+
+    let mut sessions: HashMap<String, AcpSession> = HashMap::new();
+    let active_turns: Arc<Mutex<HashMap<String, Cancellation>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
+
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(msg) = json::parse(trimmed) else {
+            let _ = write_frame(&out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
+            continue;
+        };
+        if !msg.is_object() {
+            let _ = write_frame(
+                &out,
+                &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
+            );
+            continue;
+        }
+
+        // 1) Incoming response to a server->client request (e.g. `session/request_permission`)
+        if !msg.has_key("method") && !msg["id"].is_null() {
+            let key = id_key(&msg["id"]);
+            if let Some(tx) = pending_client_replies.lock().unwrap().remove(&key) {
+                let _ = tx.send(msg);
+            }
+            continue;
+        }
+
+        let Some(method) = msg["method"].as_str() else {
+            let _ = write_frame(
+                &out,
+                &jsonrpc_error(msg["id"].clone(), -32600, "Invalid Request: missing method"),
+            );
+            continue;
+        };
+        let id = msg["id"].clone();
+        let is_notification = id.is_null();
+        let params = &msg["params"];
+
+        // Prune finished worker handles periodically
+        workers.retain(|h| !h.is_finished());
+
+        match method {
+            "initialize" => {
+                let requested_ver = params["protocolVersion"].as_u64().unwrap_or(ACP_PROTOCOL_VERSION);
+                let negotiated = requested_ver.min(ACP_PROTOCOL_VERSION).max(1);
+                let res = object! {
+                    protocolVersion: negotiated,
+                    agentInfo: {
+                        name: "typo",
+                        title: "Typo Coding Agent",
+                        version: env!("CARGO_PKG_VERSION"),
+                    },
+                    agentCapabilities: {
+                        loadSession: true,
+                        promptCapabilities: {
+                            image: true,
+                            audio: false,
+                            embeddedContext: true,
+                        },
+                        mcpCapabilities: {
+                            http: true,
+                            sse: false,
+                        },
+                        sessionCapabilities: {
+                            list: true,
+                        }
+                    },
+                    authMethods: []
+                };
+                if !is_notification {
+                    let _ = write_frame(&out, &jsonrpc_result(id, res));
+                }
+            }
+            "authenticate" => {
+                if !is_notification {
+                    let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
+                }
+            }
+            "session/new" => {
+                match create_session(
+                    &base_args,
+                    params,
+                    None,
+                    &out,
+                    &pending_client_replies,
+                    &next_server_req_id,
+                ) {
+                    Ok((sid, session_entry, response_payload)) => {
+                        sessions.insert(sid, session_entry);
+                        if !is_notification {
+                            let _ = write_frame(&out, &jsonrpc_result(id, response_payload));
+                        }
+                    }
+                    Err(e) => {
+                        if !is_notification {
+                            let _ = write_frame(
+                                &out,
+                                &jsonrpc_error(id, -32603, &format!("session/new failed: {e}")),
+                            );
+                        }
+                    }
+                }
+            }
+            "session/load" => {
+                let Some(sid) = params["sessionId"].as_str().map(str::trim).filter(|s| !s.is_empty())
+                else {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(id, -32602, "session/load requires `sessionId`"),
+                        );
+                    }
+                    continue;
+                };
+                if let Some(existing) = sessions.get(sid) {
+                    let payload = {
+                        let agent = existing.agent.lock().unwrap();
+                        session_metadata_payload(sid, &agent)
+                    };
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_result(id, payload));
+                    }
+                    continue;
+                }
+                match create_session(
+                    &base_args,
+                    params,
+                    Some(sid),
+                    &out,
+                    &pending_client_replies,
+                    &next_server_req_id,
+                ) {
+                    Ok((loaded_sid, session_entry, response_payload)) => {
+                        // Replay persisted conversation messages as ACP session/update notifications
+                        {
+                            let agent = session_entry.agent.lock().unwrap();
+                            replay_history(&loaded_sid, &agent, &out);
+                        }
+                        sessions.insert(loaded_sid, session_entry);
+                        if !is_notification {
+                            let _ = write_frame(&out, &jsonrpc_result(id, response_payload));
+                        }
+                    }
+                    Err(e) => {
+                        if !is_notification {
+                            let _ = write_frame(
+                                &out,
+                                &jsonrpc_error(id, -32602, &format!("session/load failed: {e}")),
+                            );
+                        }
+                    }
+                }
+            }
+            "session/list" => {
+                let list_payload = list_sessions(&base_args, &sessions, params);
+                if !is_notification {
+                    let _ = write_frame(&out, &jsonrpc_result(id, list_payload));
+                }
+            }
+            "session/set_model" => {
+                let sid = params["sessionId"].as_str().unwrap_or("");
+                let model_id = params["modelId"].as_str().unwrap_or("").trim();
+                let Some(entry) = sessions.get(sid) else {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(id, -32602, &format!("Unknown session `{sid}`")),
+                        );
+                    }
+                    continue;
+                };
+                let outcome = {
+                    let mut agent = entry.agent.lock().unwrap();
+                    switch_session_model(&mut agent, model_id)
+                };
+                if !is_notification {
+                    match outcome {
+                        Ok(()) => {
+                            let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
+                        }
+                        Err(e) => {
+                            let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
+                        }
+                    }
+                }
+            }
+            "session/set_mode" => {
+                let sid = params["sessionId"].as_str().unwrap_or("");
+                let mode_raw = params["modeId"].as_str().unwrap_or("").trim();
+                let Some(entry) = sessions.get(sid) else {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(id, -32602, &format!("Unknown session `{sid}`")),
+                        );
+                    }
+                    continue;
+                };
+                let Some(mode) = PermissionMode::parse(mode_raw) else {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(
+                                id,
+                                -32602,
+                                &format!("Unknown mode `{mode_raw}` (expected unrestricted, ask, auto, or read-only)"),
+                            ),
+                        );
+                    }
+                    continue;
+                };
+                {
+                    let mut agent = entry.agent.lock().unwrap();
+                    agent.permissions.mode = mode;
+                }
+                emit_session_update(
+                    &out,
+                    sid,
+                    object! {
+                        sessionUpdate: "current_mode_update",
+                        currentModeId: mode.as_str(),
+                    },
+                );
+                if !is_notification {
+                    let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
+                }
+            }
+            "session/set_config_option" => {
+                let sid = params["sessionId"].as_str().unwrap_or("");
+                let config_id = params["configId"].as_str().unwrap_or("");
+                let val = params["value"].as_str().unwrap_or("");
+                let Some(entry) = sessions.get(sid) else {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(id, -32602, &format!("Unknown session `{sid}`")),
+                        );
+                    }
+                    continue;
+                };
+                let res: Result<(), Error> = {
+                    let mut agent = entry.agent.lock().unwrap();
+                    match config_id {
+                        "model" => switch_session_model(&mut agent, val),
+                        "mode" => PermissionMode::parse(val)
+                            .map(|m| {
+                                agent.permissions.mode = m;
+                            })
+                            .ok_or_else(|| format!("Invalid permission mode `{val}`").into()),
+                        "thinking" => agent.set_thinking(val).map(|_| ()),
+                        other => Err(format!("Unsupported configId `{other}`").into()),
+                    }
+                };
+                if !is_notification {
+                    match res {
+                        Ok(()) => {
+                            let _ = write_frame(&out, &jsonrpc_result(id, object! { configOptions: [] }));
+                        }
+                        Err(e) => {
+                            let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
+                        }
+                    }
+                }
+            }
+            "session/cancel" => {
+                let target_sid = params["sessionId"].as_str();
+                {
+                    let turns = active_turns.lock().unwrap();
+                    match target_sid {
+                        Some(sid) if !sid.is_empty() => {
+                            if let Some(cancel) = turns.get(sid) {
+                                cancel.abort();
+                            }
+                        }
+                        _ => {
+                            for cancel in turns.values() {
+                                cancel.abort();
+                            }
+                        }
+                    }
+                }
+                if !is_notification {
+                    let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
+                }
+            }
+            "session/prompt" => {
+                let sid = params["sessionId"].as_str().unwrap_or("").to_owned();
+                let Some(entry) = sessions.get(&sid) else {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(id, -32602, &format!("Unknown session `{sid}`")),
+                        );
+                    }
+                    continue;
+                };
+                let (prompt_text, images) = extract_prompt_blocks(&params["prompt"]);
+                if prompt_text.trim().is_empty() && images.is_empty() {
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(id, -32602, "session/prompt requires non-empty `prompt`"),
+                        );
+                    }
+                    continue;
+                }
+                // Guard against overlapping prompts on the same session
+                {
+                    let mut turns = active_turns.lock().unwrap();
+                    if turns.contains_key(&sid) {
+                        if !is_notification {
+                            let _ = write_frame(
+                                &out,
+                                &jsonrpc_error(
+                                    id,
+                                    -32000,
+                                    "A prompt is already running for this session; send session/cancel first",
+                                ),
+                            );
+                        }
+                        continue;
+                    }
+                    turns.insert(sid.clone(), Cancellation::default());
+                }
+
+                let cancel = active_turns.lock().unwrap().get(&sid).unwrap().clone();
+                let agent_arc = entry.agent.clone();
+                let out_w = out.clone();
+                let turns_w = active_turns.clone();
+                let req_id = id;
+                let sid_w = sid.clone();
+                let handle = thread::Builder::new()
+                    .name(format!("typo-acp-prompt-{sid}"))
+                    .spawn(move || {
+                        let outcome = run_prompt_turn(
+                            &sid_w,
+                            agent_arc,
+                            prompt_text,
+                            images,
+                            cancel.clone(),
+                            &out_w,
+                        );
+                        turns_w.lock().unwrap().remove(&sid_w);
+                        if !req_id.is_null() {
+                            match outcome {
+                                Ok(stop_reason) => {
+                                    let _ = write_frame(
+                                        &out_w,
+                                        &jsonrpc_result(
+                                            req_id,
+                                            object! { stopReason: stop_reason },
+                                        ),
+                                    );
+                                }
+                                Err(e) => {
+                                    if cancel.aborted() {
+                                        let _ = write_frame(
+                                            &out_w,
+                                            &jsonrpc_result(
+                                                req_id,
+                                                object! { stopReason: "cancelled" },
+                                            ),
+                                        );
+                                    } else {
+                                        let _ = write_frame(
+                                            &out_w,
+                                            &jsonrpc_error(req_id, -32603, &e.to_string()),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    });
+                if let Ok(h) = handle {
+                    workers.push(h);
+                } else {
+                    active_turns.lock().unwrap().remove(&sid);
+                    if !is_notification {
+                        let _ = write_frame(
+                            &out,
+                            &jsonrpc_error(Value::Null, -32603, "Failed to spawn prompt worker"),
+                        );
+                    }
+                }
+            }
+            other => {
+                if !is_notification {
+                    let _ = write_frame(
+                        &out,
+                        &jsonrpc_error(id, -32601, &format!("Method not found: {other}")),
+                    );
+                }
+            }
+        }
+    }
+
+    // Stdin EOF: abort any active turns and cleanly join workers
+    {
+        let turns = active_turns.lock().unwrap();
+        for cancel in turns.values() {
+            cancel.abort();
+        }
+    }
+    for handle in workers {
+        let _ = handle.join();
+    }
+    for (_, sess) in sessions {
+        if let Ok(mut agent) = sess.agent.lock() {
+            agent.subagents.abort_all();
+            agent.shutdown_mcp();
+        }
+    }
+    Ok(())
+}
+
+struct AcpSession {
+    cwd: PathBuf,
+    agent: Arc<Mutex<Agent>>,
+}
+
+fn create_session(
+    base_args: &Args,
+    params: &Value,
+    load_session_id: Option<&str>,
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    pending_replies: &Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
+    next_req_id: &Arc<AtomicU64>,
+) -> Result<(String, AcpSession, Value), Error> {
+    let cwd = if let Some(raw) = params["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(raw);
+        if !p.is_dir() {
+            return Err(format!("ACP session cwd does not exist: {raw}").into());
+        }
+        p
+    } else {
+        std::env::current_dir()?
+    };
+
+    let mut args = base_args.clone();
+    args.mode = Some("rpc".into());
+    if let Some(sid) = load_session_id {
+        args.session = Some(sid.to_owned());
+        args.no_session = false;
+    }
+
+    let session = if args.no_session {
+        Some(Session::memory(args.session_id.as_deref())?)
+    } else if let Some(sid) = load_session_id {
+        if Path::new(sid).is_file() {
+            Some(Session::load(PathBuf::from(sid))?)
+        } else if let Some((path, _)) = Session::resolve_selector(&args, &cwd, sid)? {
+            Some(Session::load(path)?)
+        } else {
+            return Err(format!("No saved session found matching `{sid}`").into());
+        }
+    } else {
+        let dir = Session::directory(&args, &cwd.to_string_lossy())?;
+        Some(Session::fresh(None, &cwd, Some(&dir), None)?)
+    };
+
+    let mut agent = Agent::load_in(&args, session, &cwd)?;
+    if params["mcpServers"].is_array() && !params["mcpServers"].is_empty() {
+        agent.attach_inline_mcp_servers(&params["mcpServers"]);
+    }
+
+    let session_id = agent
+        .session
+        .as_ref()
+        .and_then(|s| s.header["id"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("acp-{}", crate::session::millis()));
+
+    // Wire bidirectional ACP `session/request_permission` callback
+    let prompter = make_acp_permission_prompter(
+        session_id.clone(),
+        out.clone(),
+        pending_replies.clone(),
+        next_req_id.clone(),
+    );
+    agent.set_permission_prompter(Some(prompter));
+
+    let payload = session_metadata_payload(&session_id, &agent);
+    let entry = AcpSession {
+        cwd,
+        agent: Arc::new(Mutex::new(agent)),
+    };
+    Ok((session_id, entry, payload))
+}
+
+fn make_acp_permission_prompter(
+    session_id: String,
+    out: Arc<Mutex<Box<dyn Write + Send>>>,
+    pending_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
+    next_req_id: Arc<AtomicU64>,
+) -> PermissionPrompter {
+    Arc::new(move |tool_name, arguments, reason, cancel| {
+        if cancel.aborted() {
+            return Ok(PromptChoice::Deny);
+        }
+        let req_num = next_req_id.fetch_add(1, Ordering::Relaxed);
+        let req_id_str = format!("perm-{req_num}");
+        let (tx, rx) = mpsc::channel();
+        pending_replies
+            .lock()
+            .unwrap()
+            .insert(id_key(&Value::from(req_id_str.as_str())), tx);
+
+        let title = describe_tool_call(tool_name, arguments);
+        let req = object! {
+            jsonrpc: "2.0",
+            id: req_id_str.as_str(),
+            method: "session/request_permission",
+            params: {
+                sessionId: session_id.as_str(),
+                toolCall: {
+                    toolCallId: format!("perm-tc-{req_num}"),
+                    title: title.as_str(),
+                    name: tool_name,
+                    kind: acp_tool_kind(tool_name),
+                    status: "pending",
+                    rawInput: arguments.clone(),
+                },
+                options: [
+                    {
+                        optionId: "allow_once",
+                        name: format!("Allow once ({reason})"),
+                        kind: "allow_once",
+                    },
+                    {
+                        optionId: "allow_always",
+                        name: format!("Allow `{tool_name}` for this session"),
+                        kind: "allow_always",
+                    },
+                    {
+                        optionId: "reject_once",
+                        name: "Deny",
+                        kind: "reject_once",
+                    }
+                ]
+            }
+        };
+        if write_frame(&out, &req).is_err() {
+            pending_replies
+                .lock()
+                .unwrap()
+                .remove(&id_key(&Value::from(req_id_str.as_str())));
+            return Ok(PromptChoice::Deny);
+        }
+
+        // Wait for ACP client reply while honoring `session/cancel`
+        loop {
+            if cancel.aborted() {
+                pending_replies
+                    .lock()
+                    .unwrap()
+                    .remove(&id_key(&Value::from(req_id_str.as_str())));
+                return Ok(PromptChoice::Deny);
+            }
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(reply) => {
+                    return Ok(parse_acp_permission_reply(&reply));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(PromptChoice::Deny),
+            }
+        }
+    })
+}
+
+pub(crate) fn parse_acp_permission_reply(reply: &Value) -> PromptChoice {
+    if !reply["error"].is_null() {
+        return PromptChoice::Deny;
+    }
+    let outcome = &reply["result"]["outcome"];
+    if outcome["outcome"].as_str() != Some("selected") {
+        return PromptChoice::Deny;
+    }
+    match outcome["optionId"].as_str().unwrap_or("") {
+        "allow_once" => PromptChoice::AllowOnce,
+        "allow_always" => PromptChoice::AllowSession,
+        _ => PromptChoice::Deny,
+    }
+}
+
+fn run_prompt_turn(
+    session_id: &str,
+    agent_arc: Arc<Mutex<Agent>>,
+    prompt_text: String,
+    images: Vec<Value>,
+    cancel: Cancellation,
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+) -> Result<&'static str, Error> {
+    let mut agent = agent_arc.lock().unwrap();
+    let sid_cb = session_id.to_owned();
+    let out_cb = out.clone();
+    let todos_cb = agent.todos.clone();
+
+    let mut sink = Events::with_callback(move |ev| {
+        forward_event_as_acp_update(&sid_cb, &ev, &todos_cb, &out_cb);
+    });
+    sink.cancel = cancel.clone();
+
+    let res = agent.prompt(prompt_text, images, &mut sink);
+    if cancel.aborted() {
+        return Ok("cancelled");
+    }
+    if let Err(err) = res {
+        if !err.is::<crate::agent::AssistantFailure>() {
+            return Err(err);
+        }
+    }
+
+    let last_stop = agent
+        .session
+        .as_ref()
+        .and_then(|s| s.projected_messages().ok())
+        .and_then(|msgs| {
+            msgs.into_iter()
+                .rev()
+                .find(|m| m["role"] == "assistant")
+                .and_then(|m| m["stopReason"].as_str().map(str::to_owned))
+        });
+
+    match last_stop.as_deref() {
+        Some("length") => Ok("max_tokens"),
+        Some("aborted") => Ok("cancelled"),
+        Some("error") => {
+            let err_msg = agent
+                .session
+                .as_ref()
+                .and_then(|s| s.projected_messages().ok())
+                .and_then(|msgs| {
+                    msgs.into_iter()
+                        .rev()
+                        .find(|m| m["role"] == "assistant")
+                        .and_then(|m| m["errorMessage"].as_str().map(str::to_owned))
+                })
+                .unwrap_or_else(|| "Assistant request failed".into());
+            Err(err_msg.into())
+        }
+        _ => Ok("end_turn"),
+    }
+}
+
+fn forward_event_as_acp_update(
+    session_id: &str,
+    ev: &Value,
+    todos: &Arc<Mutex<crate::tasks_loop::TodoList>>,
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+) {
+    match ev["type"].as_str() {
+        Some("message_update") => {
+            let delta = &ev["assistantMessageEvent"];
+            match delta["type"].as_str() {
+                Some("text_delta") => {
+                    if let Some(text) = delta["delta"].as_str()
+                        && !text.is_empty()
+                    {
+                        emit_session_update(
+                            out,
+                            session_id,
+                            object! {
+                                sessionUpdate: "agent_message_chunk",
+                                content: { "type": "text", text: text },
+                            },
+                        );
+                    }
+                }
+                Some("thinking_delta") => {
+                    if let Some(text) = delta["delta"].as_str()
+                        && !text.is_empty()
+                    {
+                        emit_session_update(
+                            out,
+                            session_id,
+                            object! {
+                                sessionUpdate: "agent_thought_chunk",
+                                content: { "type": "text", text: text },
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some("tool_execution_start") => {
+            let name = ev["toolName"].as_str().unwrap_or("tool");
+            let call_id = ev["toolCallId"].as_str().unwrap_or("");
+            emit_session_update(
+                out,
+                session_id,
+                object! {
+                    sessionUpdate: "tool_call",
+                    toolCallId: call_id,
+                    title: describe_tool_call(name, &ev["args"]),
+                    name: name,
+                    kind: acp_tool_kind(name),
+                    status: "in_progress",
+                    rawInput: ev["args"].clone(),
+                },
+            );
+        }
+        Some("tool_execution_update") => {
+            let call_id = ev["toolCallId"].as_str().unwrap_or("");
+            let text = tool_result_text(&ev["partialResult"]);
+            emit_session_update(
+                out,
+                session_id,
+                object! {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: call_id,
+                    status: "in_progress",
+                    content: if text.is_empty() { array![] } else { array![object! { "type": "content", content: { "type": "text", text: text.as_str() } }] },
+                },
+            );
+        }
+        Some("tool_execution_end") => {
+            let name = ev["toolName"].as_str().unwrap_or("tool");
+            let call_id = ev["toolCallId"].as_str().unwrap_or("");
+            let is_err = ev["isError"] == true;
+            let text = tool_result_text(&ev["result"]);
+            emit_session_update(
+                out,
+                session_id,
+                object! {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: call_id,
+                    title: name,
+                    status: if is_err { "failed" } else { "completed" },
+                    content: if text.is_empty() { array![] } else { array![object! { "type": "content", content: { "type": "text", text: text.as_str() } }] },
+                    rawOutput: ev["result"].clone(),
+                },
+            );
+            // Emit native ACP `plan` update whenever the `todo` tool finishes
+            if name == "todo" {
+                let entries = {
+                    let list = todos.lock().unwrap();
+                    let mut arr = array![];
+                    for item in &list.items {
+                        let status = match item.status {
+                            crate::tasks_loop::TodoStatus::Pending => "pending",
+                            crate::tasks_loop::TodoStatus::InProgress => "in_progress",
+                            crate::tasks_loop::TodoStatus::Done => "completed",
+                            crate::tasks_loop::TodoStatus::Blocked => "pending",
+                        };
+                        let _ = arr.push(object! {
+                            content: item.title.as_str(),
+                            priority: "medium",
+                            status: status,
+                        });
+                    }
+                    arr
+                };
+                emit_session_update(
+                    out,
+                    session_id,
+                    object! {
+                        sessionUpdate: "plan",
+                        entries: entries,
+                    },
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn replay_history(
+    session_id: &str,
+    agent: &Agent,
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+) {
+    let Some(session) = &agent.session else {
+        return;
+    };
+    let Ok(messages) = session.projected_messages() else {
+        return;
+    };
+    for msg in messages {
+        match msg["role"].as_str() {
+            Some("user") => {
+                let text = crate::session_message::user_text(&msg);
+                if !text.is_empty() {
+                    emit_session_update(
+                        out,
+                        session_id,
+                        object! {
+                            sessionUpdate: "user_message_chunk",
+                            content: { "type": "text", text: text.as_str() },
+                        },
+                    );
+                }
+            }
+            Some("assistant") => {
+                let mut combined = String::new();
+                for block in msg["content"].members() {
+                    if block["type"] == "text"
+                        && let Some(t) = block["text"].as_str()
+                    {
+                        combined.push_str(t);
+                    }
+                }
+                if !combined.is_empty() {
+                    emit_session_update(
+                        out,
+                        session_id,
+                        object! {
+                            sessionUpdate: "agent_message_chunk",
+                            content: { "type": "text", text: combined.as_str() },
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
+    let current_model = agent
+        .connection
+        .as_ref()
+        .map(|c| format!("{}/{}", c.provider, c.model))
+        .unwrap_or_default();
+    let mut available_models = array![];
+    if let Ok(models) = catalog::available(&agent.prompt_resources.providers) {
+        for m in models {
+            if let (Some(prov), Some(id)) = (m["provider"].as_str(), m["id"].as_str()) {
+                let full_id = format!("{prov}/{id}");
+                let name = m["name"].as_str().unwrap_or(id);
+                let _ = available_models.push(object! {
+                    modelId: full_id.as_str(),
+                    name: name,
+                });
+            }
+        }
+    }
+    let available_modes = array![
+        object! { id: "unrestricted", name: "Unrestricted", description: "Allow all tools except explicit deny rules" },
+        object! { id: "ask", name: "Ask", description: "Allow read-only tools; request permission for writes and shell" },
+        object! { id: "auto", name: "Auto (System-1)", description: "Deterministic rules + System-1 classifier auto-approve (fail-closed)" },
+        object! { id: "read-only", name: "Read-Only", description: "Block all mutating and shell tools" }
+    ];
+    object! {
+        sessionId: session_id,
+        models: {
+            currentModelId: current_model.as_str(),
+            availableModels: available_models,
+        },
+        modes: {
+            currentModeId: agent.permissions.mode.as_str(),
+            availableModes: available_modes,
+        }
+    }
+}
+
+fn list_sessions(
+    base_args: &Args,
+    live: &HashMap<String, AcpSession>,
+    params: &Value,
+) -> Value {
+    let filter_cwd = params["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    let mut sessions = array![];
+    for (sid, sess) in live {
+        let cwd_str = sess.cwd.to_string_lossy().into_owned();
+        if let Some(want) = filter_cwd
+            && cwd_str != want
+        {
+            continue;
+        }
+        seen.insert(sid.clone());
+        let title = sess
+            .agent
+            .lock()
+            .ok()
+            .and_then(|a| a.session.as_ref().and_then(|s| s.name().map(str::to_owned)));
+        let _ = sessions.push(object! {
+            sessionId: sid.as_str(),
+            cwd: cwd_str.as_str(),
+            title: title.as_deref(),
+        });
+    }
+    if let Ok(saved) = crate::session_list::scan(base_args, filter_cwd.is_none()) {
+        for item in saved {
+            if let Some(want) = filter_cwd
+                && item.cwd != want
+            {
+                continue;
+            }
+            if seen.insert(item.id.clone()) {
+                let title = if !item.name.is_empty() {
+                    item.name.as_str()
+                } else {
+                    item.first.as_str()
+                };
+                let _ = sessions.push(object! {
+                    sessionId: item.id.as_str(),
+                    cwd: item.cwd.as_str(),
+                    title: title,
+                });
+            }
+        }
+    }
+    object! { sessions: sessions }
+}
+
+fn switch_session_model(agent: &mut Agent, model_id: &str) -> Result<(), Error> {
+    if model_id.is_empty() {
+        return Err("modelId cannot be empty".into());
+    }
+    let available = catalog::available(&agent.prompt_resources.providers)?;
+    let found = if let Some((prov, id)) = model_id.split_once('/') {
+        available
+            .iter()
+            .find(|m| m["provider"] == prov && m["id"] == id)
+    } else {
+        available.iter().find(|m| m["id"] == model_id)
+    }
+    .cloned()
+    .ok_or_else(|| format!("Model `{model_id}` not found in available catalog"))?;
+    let _ = agent.switch_model(&found, None, "acp")?;
+    Ok(())
+}
+
+pub(crate) fn extract_prompt_blocks(prompt: &Value) -> (String, Vec<Value>) {
+    if let Some(s) = prompt.as_str() {
+        return (s.to_owned(), Vec::new());
+    }
+    let mut parts = Vec::new();
+    let mut images = Vec::new();
+    for block in prompt.members() {
+        match block["type"].as_str() {
+            Some("text") => {
+                if let Some(t) = block["text"].as_str()
+                    && !t.is_empty()
+                {
+                    parts.push(t.to_owned());
+                }
+            }
+            Some("image") => {
+                if let (Some(data), Some(mime)) = (
+                    block["data"].as_str().filter(|s| !s.is_empty()),
+                    block["mimeType"].as_str().filter(|s| !s.is_empty()),
+                ) {
+                    images.push(object! {
+                        "type": "image",
+                        data: data,
+                        mimeType: mime,
+                    });
+                }
+            }
+            Some("resource") => {
+                let res = &block["resource"];
+                let uri = res["uri"].as_str().unwrap_or("");
+                if let Some(text) = res["text"].as_str() {
+                    if uri.is_empty() {
+                        parts.push(text.to_owned());
+                    } else {
+                        parts.push(format!("<resource uri=\"{uri}\">\n{text}\n</resource>"));
+                    }
+                }
+            }
+            Some("resource_link") => {
+                if let Some(uri) = block["uri"].as_str() {
+                    let name = block["name"].as_str().unwrap_or(uri);
+                    parts.push(format!("[Resource: {name} ({uri})]"));
+                }
+            }
+            _ => {}
+        }
+    }
+    (parts.join("\n"), images)
+}
+
+pub(crate) fn acp_tool_kind(tool_name: &str) -> &'static str {
+    match tool_name {
+        "read" => "read",
+        "write" | "edit" => "edit",
+        "grep" | "find" | "ls" | "tool_search" | "list_peers" | "list_subagents" => "search",
+        "bash" | "powershell" => "execute",
+        "todo" | "classify" => "think",
+        _ => "other",
+    }
+}
+
+fn tool_result_text(result: &Value) -> String {
+    let mut chunks = Vec::new();
+    for item in result["content"].members() {
+        if item["type"] == "text"
+            && let Some(t) = item["text"].as_str()
+        {
+            chunks.push(t);
+        }
+    }
+    chunks.join("\n")
+}
+
+fn emit_session_update(
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    session_id: &str,
+    update: Value,
+) {
+    let note = object! {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+            sessionId: session_id,
+            update: update,
+        }
+    };
+    let _ = write_frame(out, &note);
+}
+
+fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Result<()> {
+    let mut guard = out.lock().unwrap();
+    guard.write_all(frame.dump().as_bytes())?;
+    guard.write_all(b"\n")?;
+    guard.flush()
+}
+
+fn jsonrpc_result(id: Value, result: Value) -> Value {
+    object! {
+        jsonrpc: "2.0",
+        id: id,
+        result: result,
+    }
+}
+
+fn jsonrpc_error(id: Value, code: i32, message: &str) -> Value {
+    object! {
+        jsonrpc: "2.0",
+        id: id,
+        error: {
+            code: code,
+            message: message,
+        }
+    }
+}
+
+fn id_key(id: &Value) -> String {
+    id.dump()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_prompt_blocks_handles_text_images_and_embedded_resources() {
+        let prompt = array![
+            object! { "type": "text", text: "Fix this bug" },
+            object! { "type": "resource", resource: { uri: "file:///src/lib.rs", text: "fn main() {}" } },
+            object! { "type": "image", data: "AAAA", mimeType: "image/png" },
+            object! { "type": "resource_link", uri: "https://example.com", name: "Spec" }
+        ];
+        let (text, images) = extract_prompt_blocks(&prompt);
+        assert!(text.contains("Fix this bug"));
+        assert!(text.contains("file:///src/lib.rs"));
+        assert!(text.contains("fn main() {}"));
+        assert!(text.contains("Spec"));
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0]["mimeType"], "image/png");
+    }
+
+    #[test]
+    fn parse_acp_permission_reply_is_strictly_fail_closed() {
+        assert_eq!(
+            parse_acp_permission_reply(&object! {
+                jsonrpc: "2.0", id: "perm-1",
+                result: { outcome: { outcome: "selected", optionId: "allow_once" } }
+            }),
+            PromptChoice::AllowOnce
+        );
+        assert_eq!(
+            parse_acp_permission_reply(&object! {
+                jsonrpc: "2.0", id: "perm-2",
+                result: { outcome: { outcome: "selected", optionId: "allow_always" } }
+            }),
+            PromptChoice::AllowSession
+        );
+        assert_eq!(
+            parse_acp_permission_reply(&object! {
+                jsonrpc: "2.0", id: "perm-3",
+                result: { outcome: { outcome: "selected", optionId: "reject_once" } }
+            }),
+            PromptChoice::Deny
+        );
+        assert_eq!(
+            parse_acp_permission_reply(&object! {
+                jsonrpc: "2.0", id: "perm-4",
+                result: { outcome: { outcome: "cancelled" } }
+            }),
+            PromptChoice::Deny
+        );
+        assert_eq!(
+            parse_acp_permission_reply(&object! {
+                jsonrpc: "2.0", id: "perm-5",
+                error: { code: -32603, message: "boom" }
+            }),
+            PromptChoice::Deny
+        );
+    }
+
+    #[test]
+    fn acp_initialize_and_error_handling_work_in_memory() {
+        struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+        impl Write for SharedBuf {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}\n",
+            "{invalid json\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"unknown/method\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"missing\",\"prompt\":\"hi\"}}\n"
+        );
+        let mut args = Args::default();
+        args.no_session = true;
+        args.no_extensions = true;
+        args.offline = true;
+        serve_stdio(
+            args,
+            BufReader::new(input.as_bytes()),
+            Box::new(SharedBuf(buf.clone())),
+        )
+        .unwrap();
+
+        let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+        let frames: Vec<Value> = out.lines().map(|l| json::parse(l).unwrap()).collect();
+        assert_eq!(frames.len(), 4);
+        assert_eq!(frames[0]["id"], 1);
+        assert_eq!(frames[0]["result"]["protocolVersion"], 1);
+        assert_eq!(frames[0]["result"]["agentInfo"]["name"], "typo");
+        assert_eq!(frames[0]["result"]["agentCapabilities"]["loadSession"], true);
+        assert_eq!(frames[1]["error"]["code"], -32700);
+        assert_eq!(frames[2]["error"]["code"], -32601);
+        assert_eq!(frames[3]["error"]["code"], -32602);
+    }
+}

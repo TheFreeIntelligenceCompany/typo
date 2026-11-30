@@ -4,8 +4,10 @@ typo — Fast, standalone Rust coding-agent harness by dennisonbertram
 Usage: typo [options] [@file ...] [message ...]
        typo --describe
        typo --export session.jsonl [output.html]
+       typo acp [options]
        typo auth --help
        typo mcp --help
+       typo classify --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
 
@@ -109,8 +111,10 @@ Examples
   typo -p --provider openrouter --model deepseek/deepseek-chat 'Explain this repo'
   typo --mode json --no-session --subagents @README.md 'Summarize with 2 subagents'
   typo --mode rpc --no-session --subagents --peer-bus
+  typo acp --provider openrouter --model deepseek/deepseek-chat
   typo auth check --provider openrouter --json
   typo mcp list --json
+  typo mcp serve --read-only
   typo harnesses list --json
   typo classify --list --json
   typo --continue -p 'What changed?'

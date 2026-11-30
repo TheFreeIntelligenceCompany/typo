@@ -264,7 +264,15 @@ pub struct Agent {
     pub(crate) pending_goal_prompt: Option<String>,
     /// 3-layer tool permissions policy (deterministic rules + System-1 classifier auto-approve).
     pub(crate) permissions: crate::permissions::PermissionPolicy,
+    /// Optional programmatic approval hook (e.g. inbound ACP `session/request_permission`).
+    pub(crate) permission_prompter: Option<PermissionPrompter>,
 }
+
+pub(crate) type PermissionPrompter = std::sync::Arc<
+    dyn Fn(&str, &Value, &str, &provider::Cancellation) -> Result<crate::permissions::PromptChoice, Error>
+        + Send
+        + Sync,
+>;
 
 pub(crate) fn normalize_service_tier(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim().to_ascii_lowercase();
@@ -1336,6 +1344,7 @@ impl Agent {
                     resources.setting("permissionClassifierThreshold").as_f64(),
                 )
             },
+            permission_prompter: None,
         };
         if let Some(session) = &agent.session {
             // `branch_entries()` walks leaf -> root (newest first); reverse to chronological order.
@@ -1436,6 +1445,19 @@ impl Agent {
 
     pub fn set_interactive_prompt_available(&mut self, available: bool) {
         self.interactive_prompt_available = available;
+    }
+
+    pub(crate) fn set_permission_prompter(&mut self, prompter: Option<PermissionPrompter>) {
+        self.permission_prompter = prompter;
+    }
+
+    pub(crate) fn attach_inline_mcp_servers(&mut self, mcp_servers: &Value) {
+        self.mcp
+            .attach_inline_servers(mcp_servers, &mut self.definitions);
+    }
+
+    pub(crate) fn shutdown_mcp(&mut self) {
+        self.mcp.shutdown();
     }
 
     pub fn take_pending_hot_reload(&mut self) -> Option<crate::hot_reload::HotReloadRequest> {
@@ -5645,12 +5667,16 @@ impl Agent {
                 }
             }
         };
-        if !self.interactive_prompt_available {
+        let choice = if let Some(prompter) = self.permission_prompter.clone() {
+            prompter(tool_name, arguments, &escalation_reason, cancel)?
+        } else if self.interactive_prompt_available {
+            crate::permissions::prompt_user_approval(tool_name, arguments, &escalation_reason)?
+        } else {
             return Ok(Some(format!(
                 "Tool `{tool_name}` blocked in non-interactive mode: {escalation_reason}. Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it."
             )));
-        }
-        match crate::permissions::prompt_user_approval(tool_name, arguments, &escalation_reason)? {
+        };
+        match choice {
             PromptChoice::AllowOnce => Ok(None),
             PromptChoice::AllowSession => {
                 self.permissions

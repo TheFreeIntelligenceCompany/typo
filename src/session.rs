@@ -732,7 +732,7 @@ impl Session {
             self.ids.extend(outgoing.ids.iter().cloned());
         }
     }
-    fn fresh(
+    pub(crate) fn fresh(
         id: Option<&str>,
         cwd: &Path,
         directory: Option<&Path>,

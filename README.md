@@ -28,7 +28,7 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 ## Key Capabilities
 
 - **Single native binary, zero async runtime bloat:** Written in Rust (`unsafe_code = "forbid"` in the root crate) with ~8 ms cold start and ~7–14 MiB RSS on small/RPC workloads.
-- **Four execution modes:** Fullscreen & regular interactive TUI, single-shot `-p` print mode, `--mode json` event stream, and `--mode rpc` duplex JSONL server for embedding in orchestrators and sandboxes.
+- **Five execution modes + MCP server:** Fullscreen & regular interactive TUI, single-shot `-p` print mode, `--mode json` event stream, `--mode rpc` duplex JSONL server, **`typo acp` / `--mode acp`** (inbound Agent Client Protocol JSON-RPC 2.0 server for Zed/JetBrains/Neovim), and **`typo mcp serve`** (general-purpose inbound stdio MCP server).
 - **Multi-provider out of the box:** OpenAI Responses & Codex WebSocket, OpenAI-compatible Chat Completions, Anthropic Messages, Google Gemini & Vertex AI, Amazon Bedrock ConverseStream, Azure OpenAI Responses, Mistral, OpenRouter, Cloudflare Workers AI, OpenCode, GitHub Copilot, Kimi, xAI, Meta, and Radius.
 - **Built-in coding tools + MCP + Code Mode:** `read`, `write`, `edit` (jsdiff-aligned), `bash`/`powershell`, `grep`/`find`/`ls`, stdio & Streamable HTTP MCP with OAuth and `tool_search`, plus sandboxed QuickJS WASM Code Mode.
 - **Response stats & live account model discovery:** Displays tokens/sec (`tok/s`), elapsed duration, and local finish timestamp under completed responses (`showResponseStats`), and queries authenticated provider endpoints via `/model refresh [provider]` or `typo update --models` so your picker reflects exact account entitlements.

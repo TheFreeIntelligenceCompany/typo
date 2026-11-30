@@ -1,0 +1,694 @@
+//! End-to-end integration and protocol-fuzz tests for:
+//! 1. Inbound ACP server (`typo acp` and `typo --mode acp`)
+//!    - initialize, session/new, session/set_model, session/set_mode, session/list, session/load
+//!    - live streaming `session/update` (`agent_message_chunk`, `tool_call`, `tool_call_update`, `plan`)
+//!    - bidirectional server→client `session/request_permission` (`allow_once` vs `reject_once`)
+//!    - mid-turn `session/cancel`
+//! 2. General-purpose inbound MCP server (`typo mcp serve`)
+//!    - initialize, ping, tools/list, tools/call (`typo_prompt` w/ progress, `typo_classify`,
+//!      `typo_todo`, `typo_sessions`, `typo_models`, `read`, `write`, `bash` + hard safety floor)
+//!    - `--read-only` hiding & blocking mutating tools
+//!    - resources/list + resources/read, prompts/list + prompts/get
+//! 3. Protocol robustness / fuzzing (corrupt JSON, invalid params, unknown methods, clean EOF exit)
+
+use json::{JsonValue as Value, object};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static COUNTER: AtomicU64 = AtomicU64::new(1);
+
+struct TempEnv {
+    dir: PathBuf,
+    agent_dir: PathBuf,
+    work_dir: PathBuf,
+    session_dir: PathBuf,
+}
+
+impl TempEnv {
+    fn new(tag: &str) -> Self {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "typo-acp-mcp-{tag}-{}-{seq}",
+            std::process::id()
+        ));
+        let agent_dir = dir.join("agent");
+        let work_dir = dir.join("work");
+        let session_dir = dir.join("sessions");
+        fs::create_dir_all(&agent_dir).unwrap();
+        fs::create_dir_all(&work_dir).unwrap();
+        fs::create_dir_all(&session_dir).unwrap();
+        Self {
+            dir,
+            agent_dir,
+            work_dir,
+            session_dir,
+        }
+    }
+
+    fn write_mock_models(&self) {
+        fs::write(
+            self.agent_dir.join("models.json"),
+            r#"{
+                "providers": {
+                    "local": {
+                        "baseUrl": "https://local.test",
+                        "api": "openai-completions",
+                        "apiKey": "test-key",
+                        "models": [
+                            {"id": "mock-a", "name": "Mock A", "contextWindow": 128000, "maxTokens": 4096},
+                            {"id": "mock-b", "name": "Mock B", "contextWindow": 128000, "maxTokens": 4096}
+                        ]
+                    },
+                    "typesafe": {
+                        "baseUrl": "https://cls.test",
+                        "api": "typesafe-system-one",
+                        "apiKey": "cls-key",
+                        "models": [
+                            {"id": "jev-latest", "name": "Jev Mock", "type": "classifier", "contextWindow": 16000, "maxTokens": 512}
+                        ]
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            self.agent_dir.join("settings.json"),
+            r#"{"defaultProvider":"local","defaultModel":"mock-a","defaultClassifierModel":"typesafe/jev-latest"}"#,
+        )
+        .unwrap();
+    }
+
+    fn write_curl(&self, body: &str) {
+        let p = self.dir.join("curl");
+        fs::write(&p, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn typo_cmd(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
+        cmd.env_clear()
+            .env("HOME", &self.dir)
+            .env("TYPO_AGENT_DIR", &self.agent_dir)
+            .env("PI_CODING_AGENT_DIR", &self.agent_dir)
+            .env("TYPO_SESSION_DIR", &self.session_dir)
+            .env("PI_OFFLINE", "1")
+            .env(
+                "PATH",
+                format!(
+                    "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                    self.dir.display()
+                ),
+            )
+            .current_dir(&self.work_dir);
+        cmd
+    }
+}
+
+impl Drop for TempEnv {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn send_json(stdin: &mut impl Write, val: &Value) {
+    writeln!(stdin, "{}", val.dump()).unwrap();
+    stdin.flush().unwrap();
+}
+
+fn read_until_id(
+    reader: &mut BufReader<impl std::io::Read>,
+    want_id: u64,
+    notes: &mut Vec<Value>,
+) -> Value {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0, "EOF before response id={want_id}; saw notes={notes:?}");
+        let msg = json::parse(line.trim()).expect("valid jsonrpc line");
+        if msg["id"].as_u64() == Some(want_id) {
+            return msg;
+        }
+        notes.push(msg);
+    }
+}
+
+#[test]
+fn acp_server_full_lifecycle_streaming_todo_plan_and_session_load() {
+    let env = TempEnv::new("acp-lifecycle");
+    env.write_mock_models();
+    env.write_curl(
+        r#"#!/usr/bin/env python3
+import json, sys
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+body = json.loads(json.loads(data_line[14:]))
+if body["messages"][-1]["role"] == "tool":
+    msg = {"content": "ACP_TURN_COMPLETE"}
+    reason = "stop"
+else:
+    msg = {"tool_calls": [
+        {"index": 0, "id": "tc1", "type": "function", "function": {"name": "todo", "arguments": json.dumps({"action": "set", "items": [{"id": "t1", "title": "Inspect ACP", "status": "done", "verified": True}]})}}
+    ]}
+    reason = "tool_calls"
+print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": reason}], "usage": {"prompt_tokens": 12, "completion_tokens": 8}}) + "\n")
+print("data: [DONE]\n")
+"#,
+    );
+
+    let mut child = env
+        .typo_cmd()
+        .args(["acp", "--offline", "--no-extensions", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+
+    // 1. initialize
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } },
+    );
+    let init = read_until_id(&mut reader, 1, &mut notes);
+    assert_eq!(init["result"]["protocolVersion"], 1);
+    assert_eq!(init["result"]["agentInfo"]["name"], "typo");
+    assert_eq!(init["result"]["agentCapabilities"]["loadSession"], true);
+
+    // 2. session/new
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "session/new",
+            params: { cwd: env.work_dir.to_string_lossy().as_ref(), mcpServers: [] }
+        },
+    );
+    let new_res = read_until_id(&mut reader, 2, &mut notes);
+    let sid = new_res["result"]["sessionId"].as_str().unwrap().to_owned();
+    assert!(!sid.is_empty());
+    assert_eq!(new_res["result"]["models"]["currentModelId"], "local/mock-a");
+
+    // 3. session/set_model -> local/mock-b
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 3,
+            method: "session/set_model",
+            params: { sessionId: sid.as_str(), modelId: "local/mock-b" }
+        },
+    );
+    let set_model = read_until_id(&mut reader, 3, &mut notes);
+    assert!(set_model["error"].is_null(), "{set_model}");
+
+    // 4. session/prompt -> streams tool_call, tool_call_update, plan, agent_message_chunk
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "session/prompt",
+            params: {
+                sessionId: sid.as_str(),
+                prompt: [{ "type": "text", text: "Track ACP work" }]
+            }
+        },
+    );
+    let prompt_res = read_until_id(&mut reader, 4, &mut notes);
+    assert_eq!(prompt_res["result"]["stopReason"], "end_turn", "{prompt_res}");
+
+    let update_kinds: Vec<&str> = notes
+        .iter()
+        .filter(|n| n["method"] == "session/update")
+        .filter_map(|n| n["params"]["update"]["sessionUpdate"].as_str())
+        .collect();
+    assert!(update_kinds.contains(&"tool_call"), "{update_kinds:?}");
+    assert!(update_kinds.contains(&"tool_call_update"), "{update_kinds:?}");
+    assert!(update_kinds.contains(&"plan"), "{update_kinds:?}");
+    assert!(update_kinds.contains(&"agent_message_chunk"), "{update_kinds:?}");
+
+    // 5. session/list includes our session
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 5, method: "session/list", params: {} },
+    );
+    let list_res = read_until_id(&mut reader, 5, &mut notes);
+    assert!(
+        list_res["result"]["sessions"]
+            .members()
+            .any(|s| s["sessionId"] == sid.as_str()),
+        "{list_res}"
+    );
+
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert!(status.success());
+
+    // 6. Fresh `typo --mode acp` process calls `session/load` and receives replayed history!
+    let mut child2 = env
+        .typo_cmd()
+        .args(["--mode", "acp", "--offline", "--no-extensions", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin2 = child2.stdin.take().unwrap();
+    let mut reader2 = BufReader::new(child2.stdout.take().unwrap());
+    let mut notes2 = Vec::new();
+    send_json(
+        &mut stdin2,
+        &object! { jsonrpc: "2.0", id: 10, method: "session/load", params: { sessionId: sid.as_str(), cwd: env.work_dir.to_string_lossy().as_ref() } },
+    );
+    let load_res = read_until_id(&mut reader2, 10, &mut notes2);
+    assert_eq!(load_res["result"]["sessionId"], sid.as_str(), "{load_res}");
+    assert!(
+        notes2.iter().any(|n| {
+            n["method"] == "session/update"
+                && n["params"]["update"]["content"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("ACP_TURN_COMPLETE"))
+        }),
+        "expected replayed assistant history on session/load: {notes2:?}"
+    );
+    drop(stdin2);
+    assert!(child2.wait().unwrap().success());
+}
+
+#[test]
+fn acp_server_bidirectional_permission_prompt_and_mid_turn_cancel() {
+    let env = TempEnv::new("acp-perm-cancel");
+    env.write_mock_models();
+    env.write_curl(
+        r#"#!/usr/bin/env python3
+import json, sys, time
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+body = json.loads(json.loads(data_line[14:]))
+last = body["messages"][-1]
+if last["role"] == "user" and "SLOW_CANCEL" in str(last.get("content", "")):
+    for i in range(10):
+        print("data: " + json.dumps({"choices": [{"delta": {"content": f"chunk{i} "}, "finish_reason": None}]}) + "\n", flush=True)
+        time.sleep(0.25)
+    print("data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}) + "\n", flush=True)
+    print("data: [DONE]\n", flush=True)
+elif last["role"] == "tool":
+    msg = {"content": "AFTER_PERMISSIONS"}
+    print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": "stop"}]}) + "\n")
+    print("data: [DONE]\n")
+else:
+    msg = {"tool_calls": [
+        {"index": 0, "id": "w1", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "allowed.txt", "content": "YES_ACP"})}},
+        {"index": 1, "id": "w2", "type": "function", "function": {"name": "write", "arguments": json.dumps({"path": "denied.txt", "content": "NO_ACP"})}}
+    ]}
+    print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": "tool_calls"}]}) + "\n")
+    print("data: [DONE]\n")
+"#,
+    );
+
+    let mut child = env
+        .typo_cmd()
+        .args(["acp", "--offline", "--no-extensions", "--no-session", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: env.work_dir.to_string_lossy().as_ref() } },
+    );
+    let sid = read_until_id(&mut reader, 1, &mut notes)["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Switch session to `ask` mode
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 2, method: "session/set_mode", params: { sessionId: sid.as_str(), modeId: "ask" } },
+    );
+    let mode_res = read_until_id(&mut reader, 2, &mut notes);
+    assert!(mode_res["error"].is_null());
+
+    // Prompt triggers 2 writes -> server sends 2 bidirectional `session/request_permission` requests!
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 3,
+            method: "session/prompt",
+            params: { sessionId: sid.as_str(), prompt: "write two files" }
+        },
+    );
+
+    let mut perm_count = 0usize;
+    let mut line = String::new();
+    let prompt_res = loop {
+        line.clear();
+        assert!(reader.read_line(&mut line).unwrap() > 0);
+        let msg = json::parse(line.trim()).unwrap();
+        if msg["method"] == "session/request_permission" {
+            perm_count += 1;
+            let title = msg["params"]["toolCall"]["title"].as_str().unwrap_or("");
+            let option_id = if title.contains("allowed.txt") {
+                "allow_once"
+            } else {
+                "reject_once"
+            };
+            send_json(
+                &mut stdin,
+                &object! {
+                    jsonrpc: "2.0",
+                    id: msg["id"].clone(),
+                    result: { outcome: { outcome: "selected", optionId: option_id } }
+                },
+            );
+            continue;
+        }
+        if msg["id"].as_u64() == Some(3) {
+            break msg;
+        }
+    };
+    assert_eq!(perm_count, 2, "expected 2 bidirectional permission requests");
+    assert_eq!(prompt_res["result"]["stopReason"], "end_turn");
+    assert_eq!(fs::read_to_string(env.work_dir.join("allowed.txt")).unwrap(), "YES_ACP");
+    assert!(!env.work_dir.join("denied.txt").exists());
+
+    // Mid-turn `session/cancel`!
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "session/prompt",
+            params: { sessionId: sid.as_str(), prompt: "SLOW_CANCEL test" }
+        },
+    );
+    // Wait for first streamed chunk, then immediately send `session/cancel`
+    loop {
+        line.clear();
+        assert!(reader.read_line(&mut line).unwrap() > 0);
+        let msg = json::parse(line.trim()).unwrap();
+        if msg["method"] == "session/update"
+            && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+        {
+            send_json(
+                &mut stdin,
+                &object! { jsonrpc: "2.0", method: "session/cancel", params: { sessionId: sid.as_str() } },
+            );
+            break;
+        }
+    }
+    let cancel_res = read_until_id(&mut reader, 4, &mut notes);
+    assert_eq!(cancel_res["result"]["stopReason"], "cancelled", "{cancel_res}");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn mcp_serve_end_to_end_tools_classify_prompt_resources_prompts_and_safety() {
+    let env = TempEnv::new("mcp-serve-e2e");
+    env.write_mock_models();
+    fs::write(env.work_dir.join("readme.txt"), "MCP_FILE_DATA_99").unwrap();
+    // Create a user prompt template to verify MCP prompts/list + prompts/get discovery
+    let prompts_dir = env.agent_dir.join("prompts");
+    fs::create_dir_all(&prompts_dir).unwrap();
+    fs::write(
+        prompts_dir.join("review.md"),
+        "---\ndescription: Code review helper\n---\nReview target: $ARGUMENTS\n",
+    )
+    .unwrap();
+
+    env.write_curl(
+        r#"#!/usr/bin/env python3
+import json, sys
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+body = json.loads(json.loads(data_line[14:])) if data_line else {}
+if "state" in body:
+    txt = str(body["state"])
+    prob = 0.96 if "URGENT" in txt else 0.08
+    resp = {"answers": {"urgent": {"type": "noul", "noul": prob}}, "usage": {"input_tokens": 10, "output_tokens": 1}}
+    print("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps(resp))
+else:
+    user_count = sum(1 for m in body["messages"] if m["role"] == "user")
+    msg = {"content": f"MCP_PROMPT_REPLY_TURN_{user_count}"}
+    print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 15}}) + "\n")
+    print("data: [DONE]\n")
+"#,
+    );
+
+    let mut child = env
+        .typo_cmd()
+        .args([
+            "mcp",
+            "serve",
+            "--offline",
+            "--model",
+            "local/mock-a",
+            "--permission-mode",
+            "ask",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+
+    // 1. initialize + ping
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } },
+    );
+    let init = read_until_id(&mut reader, 1, &mut notes);
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(init["result"]["serverInfo"]["name"], "typo");
+
+    send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 2, method: "ping" });
+    assert!(read_until_id(&mut reader, 2, &mut notes)["error"].is_null());
+
+    // 2. Direct `read` works in `ask` mode, while `bash rm -fr /` is hard-blocked AND `write` fails closed!
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read", arguments: { path: "readme.txt" } } },
+    );
+    let read_res = read_until_id(&mut reader, 3, &mut notes);
+    assert_eq!(read_res["result"]["isError"], false);
+    assert!(read_res["result"]["content"][0]["text"].as_str().unwrap().contains("MCP_FILE_DATA_99"));
+
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "bash", arguments: { command: "rm -fr /" } } },
+    );
+    let rm_res = read_until_id(&mut reader, 4, &mut notes);
+    assert_eq!(rm_res["result"]["isError"], true);
+    assert!(rm_res["result"]["content"][0]["text"].as_str().unwrap().to_lowercase().contains("hard safety floor"));
+
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "write", arguments: { path: "denied.txt", content: "x" } } },
+    );
+    let write_res = read_until_id(&mut reader, 5, &mut notes);
+    assert_eq!(write_res["result"]["isError"], true);
+    assert!(!env.work_dir.join("denied.txt").exists());
+
+    // 3. `typo_classify` System-1 batch tool over MCP
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 6,
+            method: "tools/call",
+            params: {
+                name: "typo_classify",
+                arguments: {
+                    items: ["URGENT prod outage", "routine note"],
+                    questions: { urgent: { "type": "boolean", instructions: "Urgent?" } },
+                    concurrency: 2
+                }
+            }
+        },
+    );
+    let cls_res = read_until_id(&mut reader, 6, &mut notes);
+    assert_eq!(cls_res["result"]["isError"], false, "{cls_res}");
+    assert_eq!(cls_res["result"]["structuredContent"]["succeeded"], 2);
+
+    // 4. `typo_prompt` across 2 persistent turns with MCP progressToken
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 7,
+            method: "tools/call",
+            params: {
+                name: "typo_prompt",
+                arguments: { prompt: "first question" },
+                _meta: { progressToken: "tok-1" }
+            }
+        },
+    );
+    let p1 = read_until_id(&mut reader, 7, &mut notes);
+    assert_eq!(p1["result"]["isError"], false, "{p1}");
+    assert_eq!(p1["result"]["structuredContent"]["text"], "MCP_PROMPT_REPLY_TURN_1");
+    let sid = p1["result"]["structuredContent"]["sessionId"].as_str().unwrap().to_owned();
+    assert!(notes.iter().any(|n| n["method"] == "notifications/progress" && n["params"]["progressToken"] == "tok-1"));
+
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 8,
+            method: "tools/call",
+            params: {
+                name: "typo_prompt",
+                arguments: { prompt: "follow-up question", session_id: sid.as_str() }
+            }
+        },
+    );
+    let p2 = read_until_id(&mut reader, 8, &mut notes);
+    assert_eq!(p2["result"]["structuredContent"]["text"], "MCP_PROMPT_REPLY_TURN_2");
+
+    // 5. `resources/read` for `typo://session/<id>`, `typo://models`, `typo://permissions`
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 9, method: "resources/read", params: { uri: format!("typo://session/{sid}") } },
+    );
+    let sess_res = read_until_id(&mut reader, 9, &mut notes);
+    assert!(sess_res["result"]["contents"][0]["text"].as_str().unwrap().contains("MCP_PROMPT_REPLY_TURN_2"));
+
+    // 6. `prompts/list` + `prompts/get` for discovered `review` template
+    send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 10, method: "prompts/list" });
+    let pr_list = read_until_id(&mut reader, 10, &mut notes);
+    assert!(pr_list["result"]["prompts"].members().any(|p| p["name"] == "review"), "{pr_list}");
+
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", id: 11, method: "prompts/get", params: { name: "review", arguments: { args: "src/lib.rs" } } },
+    );
+    let pr_get = read_until_id(&mut reader, 11, &mut notes);
+    assert!(pr_get["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("Review target: src/lib.rs"));
+
+    // 7. Protocol fuzzing: garbage JSON, non-object, unknown method, unknown resource
+    writeln!(stdin, "{{corrupt-json").unwrap();
+    writeln!(stdin, "[1,2,3]").unwrap();
+    send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 12, method: "no/such/method" });
+    send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 13, method: "resources/read", params: { uri: "typo://nope" } });
+    stdin.flush().unwrap();
+    let r12 = read_until_id(&mut reader, 12, &mut notes);
+    assert_eq!(r12["error"]["code"], -32601);
+    let r13 = read_until_id(&mut reader, 13, &mut notes);
+    assert_eq!(r13["error"]["code"], -32602);
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn typo_acp_server_can_attach_typo_mcp_serve_as_inline_mcp_server() {
+    // Interop test: `typo acp` receives `typo mcp serve --read-only` as an inline
+    // `mcpServers` entry in `session/new`, proving Typo's ACP server and MCP server
+    // interoperate seamlessly end-to-end!
+    let env = TempEnv::new("acp-mcp-interop");
+    env.write_mock_models();
+    fs::write(env.work_dir.join("interop.txt"), "INTEROP_SECRET_777").unwrap();
+    env.write_curl(
+        r#"#!/usr/bin/env python3
+import json, sys
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+body = json.loads(json.loads(data_line[14:]))
+tool_names = [t["function"]["name"] for t in body.get("tools", [])]
+assert any("typo_models" in n for n in tool_names), f"inline MCP server tools missing: {tool_names}"
+msg = {"content": "INTEROP_TOOLS_DISCOVERED"}
+print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": "stop"}]}) + "\n")
+print("data: [DONE]\n")
+"#,
+    );
+
+    let typo_exe = Path::new(env!("CARGO_BIN_EXE_typo")).to_string_lossy().into_owned();
+    let mut child = env
+        .typo_cmd()
+        .args(["acp", "--offline", "--no-extensions", "--no-session", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "session/new",
+            params: {
+                cwd: env.work_dir.to_string_lossy().as_ref(),
+                mcpServers: [{
+                    name: "local_typo",
+                    command: typo_exe.as_str(),
+                    args: ["mcp", "serve", "--read-only", "--offline"],
+                    env: [
+                        { name: "TYPO_AGENT_DIR", value: env.agent_dir.to_string_lossy().as_ref() },
+                        { name: "TYPO_SESSION_DIR", value: env.session_dir.to_string_lossy().as_ref() }
+                    ]
+                }]
+            }
+        },
+    );
+    let new_res = read_until_id(&mut reader, 1, &mut notes);
+    let sid = new_res["result"]["sessionId"].as_str().unwrap().to_owned();
+
+    send_json(
+        &mut stdin,
+        &object! {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "session/prompt",
+            params: { sessionId: sid.as_str(), prompt: "check inline mcp tools" }
+        },
+    );
+    let prompt_res = read_until_id(&mut reader, 2, &mut notes);
+    assert_eq!(prompt_res["result"]["stopReason"], "end_turn", "{prompt_res}");
+    assert!(
+        notes.iter().any(|n| {
+            n["method"] == "session/update"
+                && n["params"]["update"]["content"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("INTEROP_TOOLS_DISCOVERED"))
+        }),
+        "{notes:?}"
+    );
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

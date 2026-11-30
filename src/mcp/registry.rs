@@ -1541,6 +1541,78 @@ impl Registry {
         self.section_changed = true;
     }
 
+    /// Dynamically attach inline MCP servers supplied by an inbound ACP
+    /// `session/new` or `session/load` request (`mcpServers: [...]`).
+    pub(crate) fn attach_inline_servers(&mut self, mcp_servers: &Value, definitions: &mut Value) {
+        if !mcp_servers.is_array() || mcp_servers.is_empty() {
+            return;
+        }
+        let base_order = self.status_entries.len();
+        let mut added = Vec::new();
+        for (idx, item) in mcp_servers.members().enumerate() {
+            let Some(name) = item["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let mut config = Value::new_object();
+            config["exposure"] = "direct".into();
+            if let Some(cmd) = item["command"].as_str().filter(|s| !s.trim().is_empty()) {
+                config["command"] = cmd.into();
+                if item["args"].is_array() {
+                    config["args"] = item["args"].clone();
+                }
+                if item["env"].is_array() {
+                    let mut env_obj = Value::new_object();
+                    for pair in item["env"].members() {
+                        if let (Some(k), Some(v)) =
+                            (pair["name"].as_str(), pair["value"].as_str())
+                        {
+                            env_obj[k] = v.into();
+                        }
+                    }
+                    config["env"] = env_obj;
+                } else if item["env"].is_object() {
+                    config["env"] = item["env"].clone();
+                }
+            } else if let Some(url) = item["url"].as_str().filter(|s| !s.trim().is_empty()) {
+                config["url"] = url.into();
+                if item["headers"].is_array() {
+                    let mut hdr_obj = Value::new_object();
+                    for pair in item["headers"].members() {
+                        if let (Some(k), Some(v)) =
+                            (pair["name"].as_str(), pair["value"].as_str())
+                        {
+                            hdr_obj[k] = v.into();
+                        }
+                    }
+                    config["headers"] = hdr_obj;
+                } else if item["headers"].is_object() {
+                    config["headers"] = item["headers"].clone();
+                }
+            } else {
+                continue;
+            }
+            let entry = object! { name: name, config: config };
+            match list::Server::registered(&entry) {
+                Ok(server) => added.push((base_order + idx, server)),
+                Err(e) => eprintln!("Warning: ACP inline MCP server `{name}` skipped: {e}"),
+            }
+        }
+        if added.is_empty() {
+            return;
+        }
+        let mut errors = Vec::new();
+        self.connect_servers(added, definitions, &mut errors, true);
+        for e in errors {
+            eprintln!("Warning: ACP inline MCP server error: {e}");
+        }
+        let cancel = Cancellation::with_timeout(Duration::from_secs(5));
+        if let Some(updated) = self.wait_for_all(definitions, &cancel) {
+            *definitions = updated;
+        }
+        self.register_resources(definitions);
+        self.section_changed = true;
+    }
+
     fn activate_discovery<'a>(
         &mut self,
         servers: impl Iterator<Item = &'a list::Server>,

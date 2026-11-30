@@ -105,6 +105,7 @@ mod resource_paths;
 mod resources;
 mod responses;
 mod retry;
+pub mod acp_server;
 mod rpc;
 pub mod sdk;
 mod search;
@@ -465,6 +466,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     } else {
         Vec::new()
     };
+    if args.mode.as_deref() == Some("acp") {
+        resources::initialize_auth_storage();
+        return acp_server::run(args);
+    }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
     };
@@ -602,6 +607,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "classify") {
         args.next();
         decision::run_cli(&args.collect::<Vec<_>>())
+    } else if args.peek().is_some_and(|arg| arg == "acp") {
+        args.next();
+        acp_server::run_cli(&args.collect::<Vec<_>>())
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -954,7 +962,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                     out.error(format!("{arg} requires {desc}"))
                 } else {
                     let v = it.next().unwrap();
-                    if choices.is_empty() || choices.contains(&v.as_str()) {
+                    if choices.is_empty()
+                        || choices.contains(&v.as_str())
+                        || (arg == "--mode" && v == "acp")
+                    {
                         *slot = Some(v)
                     } else {
                         out.error(format!(
@@ -1115,11 +1126,18 @@ pub fn describe_cli() -> JsonValue {
                 "subagentsEnabledByDefault": false,
                 "note": "@file positional arguments are rejected in rpc mode.",
                 "example": "typo --mode rpc --no-session --subagents --peer-bus"
+            },
+            "acp": {
+                "flags": ["acp", "--mode", "acp"],
+                "description": "Inbound Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) server for editors (Zed, JetBrains, Neovim) and orchestrators.",
+                "subagentsEnabledByDefault": false,
+                "example": "typo acp --provider openrouter --model openai/gpt-4o-mini"
             }
         },
         "subcommands": [
+            { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
-            { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|bus-bridge [--json]", "help": "typo mcp --help" },
+            { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },

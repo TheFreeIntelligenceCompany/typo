@@ -16,6 +16,7 @@ mod registry;
 mod resources;
 mod result;
 pub(crate) mod search;
+pub(crate) mod server;
 pub(crate) use registry::CatalogPublisher;
 pub use registry::Registry;
 mod stdio;
@@ -76,6 +77,7 @@ const HELP: &str = r#"Usage:
   typo mcp list [--json]
   typo mcp login <server> [--timeout <seconds>]
   typo mcp logout <server>
+  typo mcp serve [options]
   typo mcp bus-bridge
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
@@ -87,6 +89,7 @@ Commands:
   list                    Show state, tools, and errors (exits 1 on failure)
   login <server>          Sign in through the browser
   logout <server>         Delete the stored OAuth credentials
+  serve [options]         Run Typo as a general-purpose inbound stdio MCP server
   bus-bridge              Run authenticated stdio MCP server bridging external harnesses to Typo's Tree Bus
 
 Options for add and remove:
@@ -179,6 +182,12 @@ impl<'a> Options<'a> {
 
 pub fn run(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
     use std::process::ExitCode;
+    if let Some(first) = args.first()
+        && first == "serve"
+    {
+        server::run(&args[1..])?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if args.is_empty()
         || args[0] == "help"
         || args.iter().any(|s| matches!(s.as_str(), "-h" | "--help"))

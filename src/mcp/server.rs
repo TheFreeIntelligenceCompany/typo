@@ -1,0 +1,1139 @@
+//! General-purpose inbound stdio MCP server (`typo mcp serve`).
+//!
+//! Exposes Typo itself as a Model Context Protocol (MCP, JSON-RPC 2.0 over
+//! stdio) server so external MCP clients (Claude Desktop, Cursor, Claude Code,
+//! Codex, custom orchestrators) can invoke:
+//! - Agentic turns (`typo_prompt`, with persistent sessions & verified `/goal` mode)
+//! - First-class System-1 decision models (`typo_classify`)
+//! - Session checklists (`typo_todo`), saved session inspection (`typo_sessions`),
+//!   and model discovery (`typo_models`)
+//! - Workspace coding tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`),
+//!   all strictly enforced by Typo's 3-layer `PermissionPolicy` + hard safety floor
+//! - MCP Resources (`typo://sessions`, `typo://models`, `typo://permissions`, `typo://session/<id>`)
+//! - MCP Prompts (`typo_goal` + discovered Typo prompt templates)
+//!
+//! Stdout carries newline-delimited JSON-RPC 2.0 MCP frames exclusively; all
+//! diagnostics go to stderr.
+
+use crate::{
+    Args, Error,
+    agent::Agent,
+    catalog,
+    decision,
+    events::Events,
+    permissions::{ClassifierVerdict, PermissionMode, PermissionPolicy, PolicyVerdict},
+    provider::Cancellation,
+    resources::Resources,
+    session::Session,
+    tasks_loop::{GoalState, TodoList},
+    tools,
+};
+use json::{JsonValue as Value, array, object};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{self, BufRead, BufReader, Write},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+const SUPPORTED_VERSIONS: &[&str] = &[
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
+
+const SERVE_HELP: &str = r#"Usage:
+  typo mcp serve [options]
+
+Expose Typo as a general-purpose Model Context Protocol (MCP) server over stdio
+(newline-delimited JSON-RPC 2.0).
+
+Options:
+  --cwd <dir>               Workspace root directory (default: current directory)
+  --provider <name>         Default LLM provider for `typo_prompt`
+  --model <id>              Default LLM model for `typo_prompt`
+  --thinking <level>        Default reasoning level (off|minimal|low|medium|high|xhigh|max)
+  --permission-mode <mode>  Permission layer: unrestricted, ask, auto, or read-only
+  --read-only               Shorthand for --permission-mode read-only (hides write/edit/bash)
+  --subagents               Enable native Typo subagents inside `typo_prompt`
+  --tools <list>            Comma-separated allowlist of MCP tools to expose
+  --no-extensions           Disable JS/TS extensions for lower memory/startup
+  --offline                 Skip background catalog network refreshes
+  --approve                 Trust project-local .pi/ resources
+  --no-approve              Do not trust project-local .pi/ resources"#;
+
+#[derive(Clone)]
+pub(crate) struct ServeConfig {
+    pub cwd: PathBuf,
+    pub base_args: Args,
+    pub permission_override: Option<PermissionMode>,
+    pub exposed_allowlist: Option<HashSet<String>>,
+}
+
+impl ServeConfig {
+    pub fn parse(args: &[String]) -> Result<Option<Self>, Error> {
+        if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+            println!("{SERVE_HELP}");
+            return Ok(None);
+        }
+        let mut cwd = std::env::current_dir()?;
+        let mut base_args = Args::default();
+        base_args.mode = Some("rpc".into());
+        base_args.no_extensions = true;
+        let mut permission_override: Option<PermissionMode> = None;
+        let mut exposed_allowlist: Option<HashSet<String>> = None;
+
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--cwd" => {
+                    i += 1;
+                    let raw = args.get(i).ok_or("--cwd requires a directory path")?;
+                    let p = PathBuf::from(raw);
+                    if !p.is_dir() {
+                        return Err(format!("--cwd directory does not exist: {raw}").into());
+                    }
+                    cwd = p;
+                }
+                "--provider" => {
+                    i += 1;
+                    base_args.provider = Some(args.get(i).ok_or("--provider requires a value")?.clone());
+                }
+                "--model" => {
+                    i += 1;
+                    base_args.model = Some(args.get(i).ok_or("--model requires a value")?.clone());
+                }
+                "--thinking" => {
+                    i += 1;
+                    base_args.thinking = Some(args.get(i).ok_or("--thinking requires a value")?.clone());
+                }
+                "--permission-mode" => {
+                    i += 1;
+                    let raw = args.get(i).ok_or("--permission-mode requires unrestricted, ask, auto, or read-only")?;
+                    permission_override = Some(
+                        PermissionMode::parse(raw)
+                            .ok_or_else(|| format!("Invalid --permission-mode `{raw}`"))?,
+                    );
+                }
+                "--read-only" => {
+                    permission_override = Some(PermissionMode::ReadOnly);
+                }
+                "--subagents" => {
+                    base_args.subagents = true;
+                    base_args.no_subagents = false;
+                }
+                "--tools" => {
+                    i += 1;
+                    let raw = args.get(i).ok_or("--tools requires a comma-separated list")?;
+                    let set: HashSet<String> = raw
+                        .split(',')
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    exposed_allowlist = Some(set);
+                }
+                "--no-extensions" => base_args.no_extensions = true,
+                "--extensions" => base_args.no_extensions = false,
+                "--offline" => base_args.offline = true,
+                "--no-session" => base_args.no_session = true,
+                "--approve" | "-a" => base_args.project_trust_override = Some(true),
+                "--no-approve" | "-na" => base_args.project_trust_override = Some(false),
+                other => {
+                    return Err(format!(
+                        "Unknown option `{other}` for `typo mcp serve`. Run `typo mcp serve --help`."
+                    )
+                    .into());
+                }
+            }
+            i += 1;
+        }
+        Ok(Some(Self {
+            cwd,
+            base_args,
+            permission_override,
+            exposed_allowlist,
+        }))
+    }
+}
+
+pub fn run(args: &[String]) -> Result<(), Error> {
+    let Some(cfg) = ServeConfig::parse(args)? else {
+        return Ok(());
+    };
+    let stdin = io::stdin();
+    let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
+    serve_stdio(cfg, BufReader::new(stdin.lock()), stdout)
+}
+
+pub(crate) fn serve_stdio<R: BufRead>(
+    cfg: ServeConfig,
+    mut reader: R,
+    writer: Box<dyn Write + Send>,
+) -> Result<(), Error> {
+    let out = Arc::new(Mutex::new(writer));
+    let mut state = McpServerState::new(cfg)?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = json::parse(trimmed) else {
+            let _ = write_frame(&out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
+            continue;
+        };
+        if !req.is_object() {
+            let _ = write_frame(
+                &out,
+                &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
+            );
+            continue;
+        }
+        if let Some(reply) = state.handle_request(&req, &out) {
+            let _ = write_frame(&out, &reply);
+        }
+    }
+    state.shutdown();
+    Ok(())
+}
+
+struct McpServerState {
+    cfg: ServeConfig,
+    resources: Resources,
+    templates: crate::templates::Templates,
+    policy: PermissionPolicy,
+    shell: crate::shell::Settings,
+    sessions: HashMap<String, Agent>,
+    todos: TodoList,
+}
+
+impl McpServerState {
+    fn new(cfg: ServeConfig) -> Result<Self, Error> {
+        let resources = Resources::for_session(&cfg.cwd, &cfg.base_args)?;
+        let templates = crate::templates::Templates::load(
+            &resources,
+            cfg.base_args.no_prompt_templates,
+            &cfg.base_args.prompt_template,
+        );
+        let agent_dir = crate::resources::agent_dir().unwrap_or_default();
+        let mut policy = PermissionPolicy::load(
+            &agent_dir,
+            &cfg.cwd,
+            resources.trusted,
+            resources.setting("permissionMode").as_str(),
+            resources.setting("permissionClassifierModel").as_str(),
+            resources.setting("permissionClassifierThreshold").as_f64(),
+        );
+        if let Some(m) = cfg.permission_override {
+            policy.mode = m;
+        }
+        let mut shell = crate::shell::Settings::load(&resources);
+        shell.cwd = cfg.cwd.clone();
+        Ok(Self {
+            cfg,
+            resources,
+            templates,
+            policy,
+            shell,
+            sessions: HashMap::new(),
+            todos: TodoList::default(),
+        })
+    }
+
+    fn shutdown(&mut self) {
+        for (_, mut agent) in self.sessions.drain() {
+            agent.subagents.abort_all();
+            agent.shutdown_mcp();
+        }
+    }
+
+    fn is_tool_exposed(&self, name: &str) -> bool {
+        if self.policy.mode == PermissionMode::ReadOnly
+            && matches!(name, "write" | "edit" | "bash")
+        {
+            return false;
+        }
+        match &self.cfg.exposed_allowlist {
+            Some(allow) => allow.contains(name),
+            None => true,
+        }
+    }
+
+    fn handle_request(
+        &mut self,
+        req: &Value,
+        out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    ) -> Option<Value> {
+        let method = req["method"].as_str()?;
+        let id = req["id"].clone();
+        let is_notification = id.is_null();
+
+        if method == "notifications/initialized" || method == "notifications/cancelled" {
+            return None;
+        }
+
+        let response = match method {
+            "initialize" => {
+                let requested = req["params"]["protocolVersion"].as_str().unwrap_or("");
+                let negotiated = if SUPPORTED_VERSIONS.contains(&requested) {
+                    requested
+                } else {
+                    SUPPORTED_VERSIONS[0]
+                };
+                jsonrpc_result(
+                    id,
+                    object! {
+                        protocolVersion: negotiated,
+                        capabilities: {
+                            tools: { listChanged: false },
+                            resources: { subscribe: false, listChanged: false },
+                            prompts: { listChanged: false },
+                        },
+                        serverInfo: {
+                            name: "typo",
+                            version: env!("CARGO_PKG_VERSION"),
+                        },
+                        instructions: "Typo coding-agent MCP server. Use `typo_prompt` for multi-turn agentic coding/research tasks, `typo_classify` for fast System-1 decision classification, `typo_todo` for task checklists, and `read`/`grep`/`find`/`ls`/`write`/`edit`/`bash` for direct workspace operations (governed by Typo's 3-layer permission policy)."
+                    },
+                )
+            }
+            "ping" => jsonrpc_result(id, object! {}),
+            "tools/list" => jsonrpc_result(id, object! { tools: self.tool_definitions() }),
+            "tools/call" => {
+                let name = req["params"]["name"].as_str().unwrap_or("");
+                let args = if req["params"]["arguments"].is_object() {
+                    &req["params"]["arguments"]
+                } else {
+                    &Value::Null
+                };
+                let progress_token = req["params"]["_meta"]["progressToken"].clone();
+                if !self.is_tool_exposed(name) {
+                    jsonrpc_result(
+                        id,
+                        tool_err(&format!(
+                            "Tool `{name}` is not enabled on this Typo MCP server (permission mode: {}).",
+                            self.policy.mode.as_str()
+                        )),
+                    )
+                } else {
+                    let result = self.call_tool(name, args, &progress_token, out);
+                    jsonrpc_result(id, result)
+                }
+            }
+            "resources/list" => jsonrpc_result(id, object! { resources: self.list_resources() }),
+            "resources/read" => {
+                let uri = req["params"]["uri"].as_str().unwrap_or("");
+                match self.read_resource(uri) {
+                    Ok(contents) => jsonrpc_result(id, object! { contents: contents }),
+                    Err(e) => jsonrpc_error(id, -32602, &e.to_string()),
+                }
+            }
+            "prompts/list" => jsonrpc_result(id, object! { prompts: self.list_prompts() }),
+            "prompts/get" => {
+                let name = req["params"]["name"].as_str().unwrap_or("");
+                let args = &req["params"]["arguments"];
+                match self.get_prompt(name, args) {
+                    Ok(payload) => jsonrpc_result(id, payload),
+                    Err(e) => jsonrpc_error(id, -32602, &e.to_string()),
+                }
+            }
+            other => {
+                if is_notification {
+                    return None;
+                }
+                jsonrpc_error(id, -32601, &format!("Method not found: {other}"))
+            }
+        };
+        if is_notification {
+            None
+        } else {
+            Some(response)
+        }
+    }
+
+    fn tool_definitions(&self) -> Value {
+        let mut all = vec![
+            object! {
+                name: "typo_prompt",
+                description: "Run an autonomous Typo coding-agent turn in the configured workspace. Supports persistent multi-turn conversations via `session_id`, model overrides, read-only mode, and verified goal-completion loops (`goal_max_continuations`).",
+                inputSchema: {
+                    "type": "object",
+                    properties: {
+                        prompt: { "type": "string", description: "Instruction or question for Typo." },
+                        session_id: { "type": "string", description: "Optional session ID to continue an existing conversation." },
+                        model: { "type": "string", description: "Optional model override (`provider/id` or model id)." },
+                        thinking: { "type": "string", description: "Optional reasoning level (`off`, `low`, `medium`, `high`, `xhigh`, `max`)." },
+                        read_only: { "type": "boolean", description: "Restrict this turn to read-only tools." },
+                        goal_max_continuations: { "type": "integer", description: "Optional verified `/goal` continuation cap (1..=20)." }
+                    },
+                    required: ["prompt"]
+                }
+            },
+            object! {
+                name: "typo_classify",
+                description: "Run Typo's first-class System-1 decision/classifier model (`typesafe/jev-latest`, Cloudflare System One, or local `llama-cpp`) on a single `state` object or a parallel batch of `items`.",
+                inputSchema: {
+                    "type": "object",
+                    properties: {
+                        model: { "type": "string", description: "Optional classifier `provider/id`." },
+                        state: { "type": "object", description: "Single JSON state object to classify." },
+                        items: { "type": "array", description: "Batch of items (objects or strings) to classify in parallel.", items: {} },
+                        questions: { "type": "object", description: "Map of question_id -> { type: \"bool\"|\"choice\"|\"score\", instructions: \"...\", criteria?: ... }." },
+                        concurrency: { "type": "integer", description: "Parallel worker count (1..=16, default 4)." },
+                        timeout_ms: { "type": "integer", description: "Optional per-item timeout in milliseconds." }
+                    },
+                    required: ["questions"]
+                }
+            },
+            object! {
+                name: "typo_todo",
+                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `remove`, `clear`), optionally scoped to a live `session_id`.",
+                inputSchema: {
+                    "type": "object",
+                    properties: {
+                        action: { "type": "string", "enum": ["list", "set", "add", "update", "remove", "clear"] },
+                        session_id: { "type": "string", description: "Optional live Typo session ID." },
+                        items: { "type": "array", items: { "type": "object" } },
+                        id: { "type": "string" },
+                        title: { "type": "string" },
+                        status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
+                        note: { "type": "string" },
+                        verified: { "type": "boolean" }
+                    },
+                    required: ["action"]
+                }
+            },
+            object! {
+                name: "typo_sessions",
+                description: "List saved Pi v3 sessions for this workspace or read the projected messages of a specific session.",
+                inputSchema: {
+                    "type": "object",
+                    properties: {
+                        action: { "type": "string", "enum": ["list", "read"], description: "Operation (default: list)." },
+                        session_id: { "type": "string", description: "Session ID or path (required for `read`)." },
+                        all_workspaces: { "type": "boolean", description: "Include sessions from all directories when listing." }
+                    }
+                }
+            },
+            object! {
+                name: "typo_models",
+                description: "List available authenticated LLM and System-1 classifier models configured in Typo.",
+                inputSchema: {
+                    "type": "object",
+                    properties: {
+                        kind: { "type": "string", "enum": ["all", "chat", "classifier"], description: "Model category filter (default: all)." }
+                    }
+                }
+            },
+        ];
+
+        // Append Typo's native workspace coding tools directly as MCP tools
+        for def in tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members() {
+            let func = &def["function"];
+            if let Some(name) = func["name"].as_str() {
+                all.push(object! {
+                    name: name,
+                    description: func["description"].as_str().unwrap_or(""),
+                    inputSchema: func["parameters"].clone(),
+                });
+            }
+        }
+
+        let mut filtered = array![];
+        for tool in all {
+            if let Some(name) = tool["name"].as_str()
+                && self.is_tool_exposed(name)
+            {
+                let _ = filtered.push(tool);
+            }
+        }
+        filtered
+    }
+
+    fn check_direct_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
+        let cancel = Cancellation::default();
+        match self.policy.evaluate_static(tool_name, args) {
+            PolicyVerdict::Allow { .. } => Ok(()),
+            PolicyVerdict::Deny { reason } => Err(reason),
+            PolicyVerdict::Ask { reason } => Err(format!(
+                "Tool `{tool_name}` blocked in headless MCP mode: {reason}"
+            )),
+            PolicyVerdict::NeedsClassifier => {
+                let default_cls = self
+                    .resources
+                    .setting("defaultClassifierModel")
+                    .as_str();
+                match crate::permissions::classify_tool_call(
+                    &self.policy,
+                    default_cls,
+                    tool_name,
+                    args,
+                    &self.cfg.cwd,
+                    Some("MCP client tool call"),
+                    &self.resources.providers(),
+                    &cancel,
+                ) {
+                    ClassifierVerdict::AutoApprove { .. } => Ok(()),
+                    ClassifierVerdict::EscalateToAsk { reason } => Err(format!(
+                        "Tool `{tool_name}` blocked in headless MCP mode (fail-closed): {reason}"
+                    )),
+                }
+            }
+        }
+    }
+
+    fn call_tool(
+        &mut self,
+        name: &str,
+        args: &Value,
+        progress_token: &Value,
+        out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    ) -> Value {
+        match name {
+            "typo_prompt" => self.tool_typo_prompt(args, progress_token, out),
+            "typo_classify" => self.tool_typo_classify(args),
+            "typo_todo" => self.tool_typo_todo(args),
+            "typo_sessions" => self.tool_typo_sessions(args),
+            "typo_models" => self.tool_typo_models(args),
+            "read" | "grep" | "find" | "ls" | "write" | "edit" | "bash" => {
+                if let Err(reason) = self.check_direct_tool_permission(name, args) {
+                    return tool_err(&reason);
+                }
+                let cancel = Cancellation::default();
+                let model = Value::new_object();
+                match tools::execute(name, args.clone(), &cancel, &model, false, &self.shell) {
+                    Ok(res) => {
+                        let is_err = res["isError"] == true;
+                        let mut text_parts = Vec::new();
+                        for block in res["content"].members() {
+                            if block["type"] == "text"
+                                && let Some(t) = block["text"].as_str()
+                            {
+                                text_parts.push(t);
+                            }
+                        }
+                        let text = text_parts.join("\n");
+                        if is_err {
+                            tool_err(&text)
+                        } else {
+                            tool_ok(&text, res["details"].clone())
+                        }
+                    }
+                    Err(e) => tool_err(&e.to_string()),
+                }
+            }
+            other => tool_err(&format!("Unknown MCP tool `{other}`")),
+        }
+    }
+
+    fn tool_typo_prompt(
+        &mut self,
+        args: &Value,
+        progress_token: &Value,
+        out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    ) -> Value {
+        let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            return tool_err("typo_prompt requires a non-empty `prompt` string");
+        };
+        let requested_sid = args["session_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let sid = if let Some(existing_id) = requested_sid {
+            if !self.sessions.contains_key(existing_id) {
+                match self.open_or_create_agent(Some(existing_id), args) {
+                    Ok((actual_id, agent)) => {
+                        self.sessions.insert(actual_id.clone(), agent);
+                        actual_id
+                    }
+                    Err(e) => return tool_err(&format!("Failed to initialize Typo session: {e}")),
+                }
+            } else {
+                existing_id.to_owned()
+            }
+        } else {
+            match self.open_or_create_agent(None, args) {
+                Ok((actual_id, agent)) => {
+                    self.sessions.insert(actual_id.clone(), agent);
+                    actual_id
+                }
+                Err(e) => return tool_err(&format!("Failed to initialize Typo session: {e}")),
+            }
+        };
+
+        let agent = self.sessions.get_mut(&sid).unwrap();
+
+        // Apply optional per-call overrides (only tightening allowed for read_only)
+        if args["read_only"] == true {
+            agent.permissions.mode = PermissionMode::ReadOnly;
+        }
+        if let Some(model_spec) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(avail) = catalog::available(&agent.prompt_resources.providers) {
+                let found = if let Some((prov, id)) = model_spec.split_once('/') {
+                    avail.iter().find(|m| m["provider"] == prov && m["id"] == id)
+                } else {
+                    avail.iter().find(|m| m["id"] == model_spec)
+                };
+                if let Some(m) = found {
+                    let _ = agent.switch_model(m, None, "mcp");
+                }
+            }
+        }
+        if let Some(thinking) = args["thinking"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            let _ = agent.set_thinking(thinking);
+        }
+
+        let effective_prompt = if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {
+            let goal = GoalState::new(prompt.to_owned(), max_c.min(20));
+            let initial = goal.initial_prompt();
+            *agent.goal.lock().unwrap() = Some(goal);
+            initial
+        } else {
+            prompt.to_owned()
+        };
+
+        let token_clone = progress_token.clone();
+        let out_cb = out.clone();
+        let progress_step = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut sink = Events::with_callback(move |ev| {
+            if token_clone.is_null() {
+                return;
+            }
+            if matches!(
+                ev["type"].as_str(),
+                Some("tool_execution_start" | "tool_execution_end" | "turn_end")
+            ) {
+                let step = progress_step.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                let msg = match ev["type"].as_str() {
+                    Some("tool_execution_start") => {
+                        format!("Running tool {}", ev["toolName"].as_str().unwrap_or("tool"))
+                    }
+                    Some("tool_execution_end") => {
+                        format!("Completed tool {}", ev["toolName"].as_str().unwrap_or("tool"))
+                    }
+                    _ => "Turn completed".to_owned(),
+                };
+                let note = object! {
+                    jsonrpc: "2.0",
+                    method: "notifications/progress",
+                    params: {
+                        progressToken: token_clone.clone(),
+                        progress: step,
+                        message: msg.as_str(),
+                    }
+                };
+                let _ = write_frame(&out_cb, &note);
+            }
+        });
+
+        let outcome = agent.prompt(effective_prompt, Vec::new(), &mut sink);
+        if let Err(err) = outcome
+            && !err.is::<crate::agent::AssistantFailure>()
+        {
+            return tool_err(&err.to_string());
+        }
+
+        let last = agent
+            .session
+            .as_ref()
+            .and_then(|s| s.projected_messages().ok())
+            .and_then(|msgs| msgs.into_iter().rev().find(|m| m["role"] == "assistant"))
+            .unwrap_or(Value::Null);
+
+        let stop_reason = last["stopReason"].as_str().unwrap_or("stop");
+        if matches!(stop_reason, "error" | "aborted") {
+            let err_msg = last["errorMessage"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Assistant request failed");
+            return tool_err(err_msg);
+        }
+
+        let mut reply_text = String::new();
+        for block in last["content"].members().filter(|b| b["type"] == "text") {
+            if let Some(chunk) = block["text"].as_str() {
+                reply_text.push_str(&crate::unicode::replace_lone(chunk));
+            }
+        }
+        let structured = object! {
+            sessionId: sid.as_str(),
+            text: reply_text.as_str(),
+            stopReason: stop_reason,
+            durationMs: last["durationMs"].clone(),
+            finishedAt: last["finishedAt"].clone(),
+            usage: last["usage"].clone(),
+        };
+        tool_ok(&reply_text, structured)
+    }
+
+    fn open_or_create_agent(
+        &self,
+        requested_sid: Option<&str>,
+        call_args: &Value,
+    ) -> Result<(String, Agent), Error> {
+        let mut args = self.cfg.base_args.clone();
+        if let Some(sid) = requested_sid {
+            args.session = Some(sid.to_owned());
+        }
+        let session = if args.no_session {
+            Some(Session::memory(requested_sid)?)
+        } else if let Some(sid) = requested_sid {
+            if let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? {
+                Some(Session::load(path)?)
+            } else {
+                let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
+                Some(Session::fresh(Some(sid), &self.cfg.cwd, Some(&dir), None)?)
+            }
+        } else {
+            let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
+            Some(Session::fresh(None, &self.cfg.cwd, Some(&dir), None)?)
+        };
+
+        let mut agent = Agent::load_in(&args, session, &self.cfg.cwd)?;
+        agent.permissions.mode = if call_args["read_only"] == true {
+            PermissionMode::ReadOnly
+        } else {
+            self.policy.mode
+        };
+        let actual_id = agent
+            .session
+            .as_ref()
+            .and_then(|s| s.header["id"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("mcp-{}", crate::session::millis()));
+        Ok((actual_id, agent))
+    }
+
+    fn tool_typo_classify(&self, args: &Value) -> Value {
+        let providers = self.resources.providers();
+        let default_cls = self.resources.setting("defaultClassifierModel").as_str();
+        let cancel = Cancellation::default();
+        match decision::execute_tool(args, default_cls, &providers, &cancel) {
+            Ok(res) => {
+                let text = res["content"][0]["text"].as_str().unwrap_or("");
+                if res["isError"] == true {
+                    tool_err(text)
+                } else {
+                    tool_ok(text, res["details"].clone())
+                }
+            }
+            Err(e) => tool_err(&e.to_string()),
+        }
+    }
+
+    fn tool_typo_todo(&mut self, args: &Value) -> Value {
+        if let Some(sid) = args["session_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && let Some(agent) = self.sessions.get_mut(sid)
+        {
+            let outcome = {
+                let mut list = agent.todos.lock().unwrap();
+                list.execute(args).map(|(s, m)| (s, m, list.to_json()))
+            };
+            return match outcome {
+                Ok((summary, mutated, snapshot)) => {
+                    if mutated && let Some(session) = agent.session.as_mut() {
+                        let _ = session.append_custom(
+                            crate::tasks_loop::TODO_CUSTOM_TYPE,
+                            snapshot.clone(),
+                        );
+                    }
+                    tool_ok(&summary, snapshot)
+                }
+                Err(e) => tool_err(&e.to_string()),
+            };
+        }
+        match self.todos.execute(args) {
+            Ok((summary, _)) => tool_ok(&summary, self.todos.to_json()),
+            Err(e) => tool_err(&e.to_string()),
+        }
+    }
+
+    fn tool_typo_sessions(&self, args: &Value) -> Value {
+        let action = args["action"].as_str().unwrap_or("list");
+        match action {
+            "read" => {
+                let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty())
+                else {
+                    return tool_err("typo_sessions(action=\"read\") requires `session_id`");
+                };
+                match self.read_session_messages(sid) {
+                    Ok(payload) => tool_ok(&payload.dump(), payload),
+                    Err(e) => tool_err(&e.to_string()),
+                }
+            }
+            _ => {
+                let all_ws = args["all_workspaces"] == true;
+                let payload = self.sessions_index(all_ws);
+                tool_ok(&payload.dump(), payload)
+            }
+        }
+    }
+
+    fn tool_typo_models(&self, args: &Value) -> Value {
+        let kind = args["kind"].as_str().unwrap_or("all");
+        let providers = self.resources.providers();
+        let mut chat_arr = array![];
+        let mut cls_arr = array![];
+        if matches!(kind, "all" | "chat")
+            && let Ok(models) = catalog::available(&providers)
+        {
+            for m in models {
+                let _ = chat_arr.push(object! {
+                    provider: m["provider"].clone(),
+                    id: m["id"].clone(),
+                    name: m["name"].clone(),
+                    contextWindow: m["contextWindow"].clone(),
+                    reasoning: m["reasoning"].clone(),
+                });
+            }
+        }
+        if matches!(kind, "all" | "classifier")
+            && let Ok(classifiers) = decision::list_classifiers(false, &providers)
+        {
+            let authed: HashSet<String> = decision::list_classifiers(true, &providers)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| format!("{}/{}", m["provider"], m["id"]))
+                .collect();
+            for m in classifiers {
+                let key = format!("{}/{}", m["provider"], m["id"]);
+                let _ = cls_arr.push(object! {
+                    provider: m["provider"].clone(),
+                    id: m["id"].clone(),
+                    api: m["api"].clone(),
+                    available: authed.contains(&key),
+                });
+            }
+        }
+        let payload = object! {
+            chat: chat_arr,
+            classifiers: cls_arr,
+        };
+        tool_ok(&payload.dump(), payload)
+    }
+
+    fn sessions_index(&self, all_workspaces: bool) -> Value {
+        let mut items = array![];
+        let mut seen = HashSet::new();
+        for (sid, agent) in &self.sessions {
+            seen.insert(sid.clone());
+            let name = agent
+                .session
+                .as_ref()
+                .and_then(|s| s.name())
+                .unwrap_or("");
+            let _ = items.push(object! {
+                id: sid.as_str(),
+                cwd: self.cfg.cwd.to_string_lossy().as_ref(),
+                name: name,
+                active: true,
+            });
+        }
+        if let Ok(saved) = crate::session_list::scan(&self.cfg.base_args, all_workspaces) {
+            for s in saved {
+                if seen.insert(s.id.clone()) {
+                    let _ = items.push(object! {
+                        id: s.id.as_str(),
+                        cwd: s.cwd.as_str(),
+                        name: s.name.as_str(),
+                        firstMessage: s.first.as_str(),
+                        path: s.path.to_string_lossy().as_ref(),
+                        active: false,
+                    });
+                }
+            }
+        }
+        object! { sessions: items }
+    }
+
+    fn read_session_messages(&self, sid: &str) -> Result<Value, Error> {
+        if let Some(agent) = self.sessions.get(sid)
+            && let Some(session) = &agent.session
+        {
+            let msgs = session.projected_messages()?;
+            return Ok(object! { sessionId: sid, messages: msgs });
+        }
+        let path = if std::path::Path::new(sid).is_file() {
+            PathBuf::from(sid)
+        } else if let Some((p, _)) =
+            Session::resolve_selector(&self.cfg.base_args, &self.cfg.cwd, sid)?
+        {
+            p
+        } else {
+            return Err(format!("Session `{sid}` not found").into());
+        };
+        let session = Session::load(path)?;
+        let msgs = session.projected_messages()?;
+        Ok(object! {
+            sessionId: session.header["id"].clone(),
+            messages: msgs,
+        })
+    }
+
+    fn list_resources(&self) -> Value {
+        let mut out = array![
+            object! {
+                uri: "typo://sessions",
+                name: "Workspace Sessions",
+                description: "Index of live and saved Pi v3 sessions for the current workspace",
+                mimeType: "application/json",
+            },
+            object! {
+                uri: "typo://models",
+                name: "Available Models",
+                description: "Authenticated LLM and System-1 classifier models configured in Typo",
+                mimeType: "application/json",
+            },
+            object! {
+                uri: "typo://permissions",
+                name: "Permissions Policy",
+                description: "Effective 3-layer permissions mode and rule summary",
+                mimeType: "text/plain",
+            }
+        ];
+        for sid in self.sessions.keys() {
+            let _ = out.push(object! {
+                uri: format!("typo://session/{sid}"),
+                name: format!("Session {sid}"),
+                description: "Projected conversation transcript for this live Typo session",
+                mimeType: "application/json",
+            });
+        }
+        out
+    }
+
+    fn read_resource(&self, uri: &str) -> Result<Value, Error> {
+        match uri {
+            "typo://sessions" => {
+                let text = self.sessions_index(false).dump();
+                Ok(array![object! {
+                    uri: uri,
+                    mimeType: "application/json",
+                    text: text.as_str(),
+                }])
+            }
+            "typo://models" => {
+                let text = self.tool_typo_models(&object! { kind: "all" })["structuredContent"].dump();
+                Ok(array![object! {
+                    uri: uri,
+                    mimeType: "application/json",
+                    text: text.as_str(),
+                }])
+            }
+            "typo://permissions" => {
+                let text = self.policy.format_summary();
+                Ok(array![object! {
+                    uri: uri,
+                    mimeType: "text/plain",
+                    text: text.as_str(),
+                }])
+            }
+            other if other.starts_with("typo://session/") => {
+                let sid = other.trim_start_matches("typo://session/");
+                let text = self.read_session_messages(sid)?.dump();
+                Ok(array![object! {
+                    uri: uri,
+                    mimeType: "application/json",
+                    text: text.as_str(),
+                }])
+            }
+            _ => Err(format!("Unknown Typo MCP resource URI: `{uri}`").into()),
+        }
+    }
+
+    fn list_prompts(&self) -> Value {
+        let mut prompts = array![object! {
+            name: "typo_goal",
+            description: "Run an autonomous, verified goal-completion loop with task tracking",
+            arguments: [{
+                name: "objective",
+                description: "Concrete goal to achieve and verify",
+                required: true,
+            }]
+        }];
+        for cmd in &self.templates.commands {
+            if let Some(name) = cmd["name"].as_str() {
+                let desc = cmd["description"].as_str().unwrap_or("");
+                let _ = prompts.push(object! {
+                    name: name,
+                    description: desc,
+                    arguments: [{
+                        name: "args",
+                        description: "Optional template arguments",
+                        required: false,
+                    }]
+                });
+            }
+        }
+        prompts
+    }
+
+    fn get_prompt(&self, name: &str, args: &Value) -> Result<Value, Error> {
+        if name == "typo_goal" {
+            let obj = args["objective"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("Prompt `typo_goal` requires an `objective` argument")?;
+            let text = GoalState::new(obj.to_owned(), 8).initial_prompt();
+            return Ok(object! {
+                description: "Verified goal-completion workflow",
+                messages: [{
+                    role: "user",
+                    content: { "type": "text", text: text.as_str() }
+                }]
+            });
+        }
+        if let Some(cmd) = self
+            .templates
+            .commands
+            .iter()
+            .find(|c| c["name"].as_str() == Some(name))
+        {
+            let arg_str = args["args"].as_str().unwrap_or("").trim();
+            let raw = if arg_str.is_empty() {
+                format!("/{name}")
+            } else {
+                format!("/{name} {arg_str}")
+            };
+            let rendered = self.templates.expand(raw);
+            return Ok(object! {
+                description: cmd["description"].as_str().unwrap_or(""),
+                messages: [{
+                    role: "user",
+                    content: { "type": "text", text: rendered.as_str() }
+                }]
+            });
+        }
+        Err(format!("Unknown MCP prompt `{name}`").into())
+    }
+}
+
+fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Result<()> {
+    let mut g = out.lock().unwrap();
+    g.write_all(frame.dump().as_bytes())?;
+    g.write_all(b"\n")?;
+    g.flush()
+}
+
+fn jsonrpc_result(id: Value, result: Value) -> Value {
+    object! { jsonrpc: "2.0", id: id, result: result }
+}
+
+fn jsonrpc_error(id: Value, code: i32, message: &str) -> Value {
+    object! { jsonrpc: "2.0", id: id, error: { code: code, message: message } }
+}
+
+fn tool_ok(text: &str, structured: Value) -> Value {
+    object! {
+        content: [{ "type": "text", text: text }],
+        structuredContent: structured,
+        isError: false,
+    }
+}
+
+fn tool_err(text: &str) -> Value {
+    object! {
+        content: [{ "type": "text", text: text }],
+        isError: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+    impl Write for SharedBuf {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn mcp_serve_initialize_lists_tools_resources_prompts_and_respects_read_only() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-serve-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hello.txt"), "hello from mcp serve").unwrap();
+
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let cfg = ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: Some(PermissionMode::ReadOnly),
+            exposed_allowlist: None,
+        };
+
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"path\":\"hello.txt\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"write\",\"arguments\":{\"path\":\"blocked.txt\",\"content\":\"nope\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"typo_todo\",\"arguments\":{\"action\":\"add\",\"title\":\"Check MCP\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/list\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/read\",\"params\":{\"uri\":\"typo://permissions\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"prompts/list\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"prompts/get\",\"params\":{\"name\":\"typo_goal\",\"arguments\":{\"objective\":\"Ship MCP\"}}}\n"
+        );
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone()))).unwrap();
+
+        let raw = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+        let frames: Vec<Value> = raw.lines().map(|l| json::parse(l).unwrap()).collect();
+        assert_eq!(frames.len(), 9, "{raw}");
+        assert_eq!(frames[0]["result"]["protocolVersion"], "2025-11-25");
+        assert_eq!(frames[0]["result"]["serverInfo"]["name"], "typo");
+
+        // In read-only mode, write/edit/bash must NOT be advertised and calling write must fail!
+        let tool_names: Vec<&str> = frames[1]["result"]["tools"]
+            .members()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(tool_names.contains(&"typo_prompt"));
+        assert!(tool_names.contains(&"typo_classify"));
+        assert!(tool_names.contains(&"read"));
+        assert!(!tool_names.contains(&"write"));
+        assert!(!tool_names.contains(&"bash"));
+
+        // `read` succeeds
+        assert_eq!(frames[2]["result"]["isError"], false);
+        assert!(frames[2]["result"]["content"][0]["text"].as_str().unwrap().contains("hello from mcp serve"));
+
+        // `write` is rejected
+        assert_eq!(frames[3]["result"]["isError"], true);
+        assert!(!dir.join("blocked.txt").exists());
+
+        // `typo_todo` works
+        assert_eq!(frames[4]["result"]["isError"], false);
+        assert!(frames[4]["result"]["content"][0]["text"].as_str().unwrap().contains("Check MCP"));
+
+        // `resources/list` + `resources/read`
+        assert!(frames[5]["result"]["resources"].len() >= 3);
+        assert!(frames[6]["result"]["contents"][0]["text"].as_str().unwrap().contains("read-only"));
+
+        // `prompts/list` + `prompts/get`
+        assert!(frames[7]["result"]["prompts"].members().any(|p| p["name"] == "typo_goal"));
+        assert!(frames[8]["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("Ship MCP"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

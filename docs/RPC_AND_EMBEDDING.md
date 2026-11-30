@@ -1,9 +1,11 @@
 # RPC & Embedding Guide
 
-Typo supports **two** embedding models depending on your host language and latency/isolation needs:
+Typo supports **four** embedding & protocol models depending on your host editor, client, or orchestrator:
 
 1. **In-Process Rust Library SDK (`use typo::...`)** — embed Typo directly inside any Rust application with zero subprocess overhead, typed streaming events (`StreamEvent`), and native in-process Rust tools (`CustomTool`).
 2. **Out-of-Process JSONL (`typo --mode rpc` & `--mode json`)** — drive Typo from any language (TypeScript/JavaScript, Python, Go, Rust) over stdin/stdout (~11 ms startup, ~13–14 MiB RSS).
+3. **Agent Client Protocol (`typo acp` / `typo --mode acp`)** — standard ACP JSON-RPC 2.0 over stdio for ACP editors (Zed, JetBrains, Neovim) and ACP orchestrators, with live `session/update` streaming, `session/cancel`, inline `mcpServers`, and bidirectional `session/request_permission`.
+4. **Model Context Protocol Server (`typo mcp serve`)** — expose Typo's agentic turns (`typo_prompt`), System-1 decision models (`typo_classify`), task checklists (`typo_todo`), workspace tools (gated by `PermissionPolicy`), resources, and prompts to any MCP client (Claude Desktop, Cursor, Claude Code, Codex).
 
 ---
 
@@ -132,6 +134,38 @@ proc.wait()
 ```
 
 See [examples/03_rpc_client.py](../examples/03_rpc_client.py) for a full runnable multi-turn RPC demo with tool execution and message inspection.
+
+---
+
+## Mode 3: Inbound ACP Server (`typo acp` / `typo --mode acp`)
+
+Start Typo as an Agent Client Protocol (JSON-RPC 2.0 over stdio, `protocolVersion: 1`) server:
+
+```sh
+typo acp --provider openrouter --model openai/gpt-4o-mini
+```
+
+- **Supported methods:** `initialize`, `authenticate`, `session/new` (including inline `mcpServers`), `session/load` (replays Pi v3 history via `session/update`), `session/list`, `session/prompt`, `session/cancel`, `session/set_model`, `session/set_mode` (`unrestricted` | `ask` | `auto` | `read-only`), and `session/set_config_option`.
+- **Streaming `session/update` events:** `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan` (from `todo` updates), and `current_mode_update`.
+- **Bidirectional permissions:** When Typo's 3-layer `PermissionPolicy` escalates a tool call (e.g. in `ask` mode or on uncertain `auto` classifier scores), Typo sends a server→client `session/request_permission` request (`allow_once`, `allow_always`, `reject_once`) and fails closed on cancel/error.
+
+---
+
+## Mode 4: Inbound MCP Server (`typo mcp serve`)
+
+Expose Typo directly to Claude Desktop, Cursor, Claude Code, Codex, or any stdio MCP client:
+
+```sh
+# Full workspace server (respects ~/.typo/agent/permissions.json)
+typo mcp serve --cwd /path/to/repo --provider openrouter --model openai/gpt-4o-mini
+
+# Read-only MCP server (hides write/edit/bash and enforces read-only policy)
+typo mcp serve --read-only
+```
+
+- **Tools:** `typo_prompt` (multi-turn agent with persistent `session_id` and optional verified `goal_max_continuations` + `notifications/progress`), `typo_classify` (System-1 batch/single classifier), `typo_todo`, `typo_sessions`, `typo_models`, and permission-gated workspace tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`).
+- **Resources:** `typo://sessions`, `typo://models`, `typo://permissions`, `typo://session/<id>`.
+- **Prompts:** `typo_goal` plus discovered prompt templates from `~/.typo/agent/prompts` and trusted `.pi/prompts`.
 
 ---
 

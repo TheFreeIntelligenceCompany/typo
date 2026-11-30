@@ -38,3 +38,8 @@ docker network rm typo-eval-private
 ```
 
 Use `--arm typo|pi|opencode|claude|codex` to choose the CLI. Each agent can use its ordinary tools, edit its own source tree, and run local tests. No candidate receives the gold snapshot, upstream test overlay or source history. Only source changes are exported. Host-side graders overlay the untouched upstream tests on a fresh checkout. Raw model transcripts stay local. The timing log stores the route, request interval and HTTP status without recording prompts or keys.
+
+
+### Attribute worker memory
+
+Add `--profile` to sample Linux proportional set size (PSS) about four times a second during execution. The harness category contains only the launched CLI processes. Other processes under each job's private UID are grouped by their Linux process name. PSS apportions shared resident pages across processes. The same sample records total cgroup memory and its anonymous, file and kernel categories. Process PSS overlaps with the cgroup categories; adding these two accounting views double-counts memory. Profiling enables SYS_PTRACE for the root observer to read other UIDs' `smaps_rollup`; the measured CLI processes run unprivileged. Short-lived processes can disappear between reads.

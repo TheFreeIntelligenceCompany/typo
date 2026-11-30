@@ -18,6 +18,8 @@ On a four-vCPU GitHub Actions ARM64 runner with a 1,536 MiB container limit, Typ
 
 At 6 GiB all five could launch eight simultaneous repairs. Typo produced 2.05 accepted patches/minute across both repetitions versus OpenCode's 1.62, a 26% advantage. Most batches reached the four-minute limit; this comparison largely measures how many valid fixes existed by the deadline. Typo used 678 CPU-seconds across these two batches versus OpenCode's 294. Codex used the least peak memory in both repetitions. All fifteen recent Click sessions reached the deadline; the last column grades the saved patch at cutoff. Fully unattended pipelines that require a successful CLI exit should use the clean-pass column in the raw results.
 
+For a direct measurement of the executable processes, see the [Typo and Pi process-memory profile](process-memory.md).
+
 ![Hosted CI memory and verified throughput by harness](worker-density.png)
 
 The [original hosted run](https://github.com/TheFreeIntelligenceCompany/typo/actions/runs/46342421080) completed both roomy blocks and the Click holdout. Its first pressure block stopped after collecting the Codex batch because simultaneous gateway timing records shared one line. The interrupted result is preserved separately. The [completed pressure sweep](https://github.com/TheFreeIntelligenceCompany/typo/actions/runs/46343390657) used synchronized logging and the same model, tasks, CLI revisions and deadlines.

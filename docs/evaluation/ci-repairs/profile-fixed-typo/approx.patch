@@ -1,0 +1,41 @@
+diff --git a/src/_pytest/python_api.py b/src/_pytest/python_api.py
+index 4174a55..39d920e 100644
+--- a/src/_pytest/python_api.py
++++ b/src/_pytest/python_api.py
+@@ -398,8 +398,10 @@ class ApproxScalar(ApproxBase):
+         # Don't show a tolerance for values that aren't compared using
+         # tolerances, i.e. non-numerics and infinities. Need to call abs to
+         # handle complex numbers, e.g. (inf + 1j).
+-        if (not isinstance(self.expected, (Complex, Decimal))) or math.isinf(
+-            abs(self.expected)
++        if (
++            isinstance(self.expected, bool)
++            or (not isinstance(self.expected, (Complex, Decimal)))
++            or math.isinf(abs(self.expected))
+         ):
+             return str(self.expected)
+ 
+@@ -427,14 +429,19 @@ class ApproxScalar(ApproxBase):
+             # numpy<1.13.  See #3748.
+             return all(self.__eq__(a) for a in asarray.flat)
+ 
+-        # Short-circuit exact equality.
+-        if actual == self.expected:
++        # Short-circuit exact equality, except for bool: if a bool is
++        # expected, only another bool may compare equal to it (rather than
++        # e.g. 1 or 0, which bool is a subclass of).
++        if isinstance(self.expected, bool) and not isinstance(actual, bool):
++            return False
++        elif actual == self.expected:
+             return True
+ 
+         # If either type is non-numeric, fall back to strict equality.
+         # NB: we need Complex, rather than just Number, to ensure that __abs__,
+-        # __sub__, and __float__ are defined.
+-        if not (
++        # __sub__, and __float__ are defined. Also, consider bool to be
++        # nonnumeric, even though it has the required arithmetic.
++        if isinstance(self.expected, bool) or not (
+             isinstance(self.expected, (Complex, Decimal))
+             and isinstance(actual, (Complex, Decimal))
+         ):

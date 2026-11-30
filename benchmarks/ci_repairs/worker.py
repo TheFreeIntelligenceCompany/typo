@@ -178,6 +178,40 @@ def prepare(case):
     return case, options, prompt
 
 
+cli_pids = set()
+
+
+def memory_snapshot():
+    # Each assignment owns a private UID. Only the CLI PID itself is counted
+    # as harness memory; its children are grouped by Linux process name.
+    groups = {}
+    disappeared = 0
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if not 12000 <= proc.stat().st_uid < 12000 + len(items):
+                continue
+            label = (
+                "harness"
+                if int(proc.name) in cli_pids
+                else (proc / "comm").read_text().strip()
+            )
+            rollup = (proc / "smaps_rollup").read_text().splitlines()
+            kib = int(
+                next(line.split()[1] for line in rollup if line.startswith("Pss:"))
+            )
+            groups[label] = groups.get(label, 0) + 1024 * kib
+        except (FileNotFoundError, ProcessLookupError):
+            disappeared += 1
+    mem = dict(line.split() for line in (cg / "memory.stat").read_text().splitlines())
+    return dict(
+        seconds=round(time.monotonic() - start, 3),
+        process_pss_bytes=groups,
+        current_bytes=int((cg / "memory.current").read_text()),
+        disappeared=disappeared,
+        cgroup_bytes={k: int(mem[k]) for k in ("anon", "file", "kernel")},
+    )
+
+
 def run(item):
     case, options, prompt = item
     started = time.monotonic()
@@ -189,6 +223,7 @@ def run(item):
             start_new_session=True,
             **options,
         )
+        cli_pids.add(proc.pid)
         try:
             status = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -228,9 +263,15 @@ peak = 0
 anon = 0
 wall_start = time.time()
 start = time.monotonic()
+profile = os.environ.get("BENCH_PROFILE") == "1"
+samples = []
+next_sample = start
 with concurrent.futures.ThreadPoolExecutor(max_workers=width) as pool:
     futures = [pool.submit(run, item) for item in items]
     while not all(f.done() for f in futures):
+        if profile and time.monotonic() >= next_sample:
+            samples.append(memory_snapshot())
+            next_sample = time.monotonic() + 0.25
         peak = max(peak, int((cg / "memory.current").read_text()))
         anon = max(anon, stat("memory.stat", "anon"))
         time.sleep(0.1)
@@ -250,6 +291,10 @@ metrics = dict(
     oom_kills=stat("memory.events", "oom_kill") - oom,
     jobs=rows,
 )
+if samples:
+    (out / "memory-samples.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in samples)
+    )
 (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
 for case, options, _ in items:
     # Include new source files as well as edits to the baseline.

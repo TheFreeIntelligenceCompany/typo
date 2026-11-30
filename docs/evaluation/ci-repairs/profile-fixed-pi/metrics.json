@@ -1,0 +1,84 @@
+{
+  "arm": "pi",
+  "width": 8,
+  "started_at": 1796052225.7285044,
+  "timeout_s": 240,
+  "wall_s": 240.05,
+  "baseline_bytes": 60788736,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 1155604480,
+  "peak_anon_bytes": 674729984,
+  "cpu_s": 184.045,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.005,
+      "finish_s": 72.911,
+      "accepted": true,
+      "test_summary": "123 passed in 2.84s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.006,
+      "finish_s": 100.055,
+      "accepted": true,
+      "test_summary": "26 passed in 0.03s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.007,
+      "finish_s": 45.257,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.28s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.011,
+      "finish_s": 79.326,
+      "accepted": true,
+      "test_summary": "58 passed in 0.11s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.011,
+      "finish_s": 240.033,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.12s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.013,
+      "finish_s": 27.186,
+      "accepted": true,
+      "test_summary": "22 passed in 0.04s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.016,
+      "finish_s": 75.945,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.17s"
+    },
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 0.018,
+      "finish_s": 121.178,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:821bae703c544ab344f4100fbf70a054902d44502c18f5d1a5363a97186143e2",
+  "malformed_timing_records": 0
+}

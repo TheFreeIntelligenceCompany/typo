@@ -40,6 +40,7 @@ def run(a):
         "--memory-swap",
         a.memory,
         "--pids-limit=1536",
+        *(["--cap-add=SYS_PTRACE", "-e", "BENCH_PROFILE=1"] if a.profile else []),
         *mounts,
         a.image,
         "sleep",
@@ -145,4 +146,9 @@ if __name__ == "__main__":
     p.add_argument("--memory", default="6g")
     p.add_argument("--width", type=int, default=4)
     p.add_argument("--timeout", type=int, default=240)
+    p.add_argument(
+        "--profile",
+        action="store_true",
+        help="Record process PSS and cgroup categories at sampled peaks",
+    )
     run(p.parse_args())

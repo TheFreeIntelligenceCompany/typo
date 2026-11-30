@@ -431,6 +431,7 @@ print("data: [DONE]\n")
     let mut stdin = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
 
+    // Waits on `agent_settled`: `agent_end` arrives before the agent is idle.
     let read_until = |reader: &mut BufReader<_>, pred: &dyn Fn(&Value) -> bool| -> Vec<Value> {
         let mut seen = Vec::new();
         loop {
@@ -449,7 +450,7 @@ print("data: [DONE]\n")
     // Prompt 1 on local/small-16k
     writeln!(stdin, "{}", object! { id: "p1", "type": "prompt", message: "first" }.dump()).unwrap();
     stdin.flush().unwrap();
-    let ev1 = read_until(&mut reader, &|v| v["type"] == "agent_end");
+    let ev1 = read_until(&mut reader, &|v| v["type"] == "agent_settled");
     let b1 = ev1.iter().find(|v| v["type"] == "context_budget").expect("budget event 1");
     assert_eq!(b1["endpointClass"], "small");
     assert_eq!(b1["contextWindow"], 16384);
@@ -468,7 +469,7 @@ print("data: [DONE]\n")
     // Prompt 2 on local/large-128k -> policy must recompute to medium / 131072 / fallback!
     writeln!(stdin, "{}", object! { id: "p2", "type": "prompt", message: "second" }.dump()).unwrap();
     stdin.flush().unwrap();
-    let ev2 = read_until(&mut reader, &|v| v["type"] == "agent_end");
+    let ev2 = read_until(&mut reader, &|v| v["type"] == "agent_settled");
     let b2 = ev2.iter().find(|v| v["type"] == "context_budget").expect("budget event 2");
     assert_eq!(b2["endpointClass"], "medium");
     assert_eq!(b2["contextWindow"], 131072);
@@ -561,10 +562,10 @@ print("data: [DONE]\n")
         .unwrap();
         stdin.flush().unwrap();
         let evs = read_until(&mut reader, &|v| {
-            v["type"] == "agent_end" || (v["type"] == "response" && v["success"] == false)
+            v["type"] == "agent_settled" || (v["type"] == "response" && v["success"] == false)
         });
         assert!(
-            evs.iter().any(|v| v["type"] == "agent_end"),
+            evs.iter().any(|v| v["type"] == "agent_settled"),
             "prompt {i} failed: {evs:?}"
         );
     }

@@ -120,7 +120,17 @@ jobs:
         if: runner.os == 'Linux' && matrix.run_tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y fd-find ripgrep
+          sudo apt-get install -y ripgrep
+          # Ubuntu 22.04 packages fd 8.3, which lacks `--no-require-git`.
+          if [ "$RUNNER_ARCH" = "X64" ]; then
+            FD=fd-v10.5.2-x86_64-unknown-linux-musl
+            curl -fsSLO "https://github.com/sharkdp/fd/releases/download/v10.5.2/$FD.tar.gz"
+            echo "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694  $FD.tar.gz" | sha256sum -c -
+            tar -xzf "$FD.tar.gz"
+            sudo install -m 0755 "$FD/fd" /usr/local/bin/fd
+          else
+            sudo apt-get install -y fd-find
+          fi
       - name: Install fixture prerequisites (macOS)
         if: runner.os == 'macOS' && matrix.run_tests
         run: brew install fd ripgrep

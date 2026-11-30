@@ -122,9 +122,13 @@ impl HandoffState {
         })
     }
 
-    /// Write handoff state atomically (`0600`) under `bus::runtime_root()`.
+    /// Write handoff state atomically (`0600`) under the private runtime directory.
     pub fn write_secure(&self) -> Result<PathBuf, Error> {
+        #[cfg(unix)]
         let dir = crate::bus::runtime_root()?;
+        // The Windows temp directory is already private to the current user.
+        #[cfg(not(unix))]
+        let dir = std::env::temp_dir();
         let pid = std::process::id();
         let now = now_ms();
         let path = dir.join(format!("reload-{pid}-{now}.json"));

@@ -1099,6 +1099,7 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn release_asset_sha256_parsing_and_verification() {
         let dir = temporary_bin("pi-tools-sha256");

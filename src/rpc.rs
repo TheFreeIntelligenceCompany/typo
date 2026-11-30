@@ -2961,7 +2961,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 }
             }
             Input::Eof => {
-                let got_signal = output::EXIT_SIGNAL.load(Ordering::Relaxed) != 0;
+                let got_signal = output::shutting_down();
                 if detached_subagent
                     && !got_signal
                     && (s.active.is_some()

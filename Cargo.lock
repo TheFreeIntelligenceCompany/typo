@@ -1016,47 +1016,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "typo"
-version = "0.1.0"
-dependencies = [
- "base64",
- "chrono",
- "getrandom 0.2.17",
- "glob",
- "icu_collator",
- "icu_properties",
- "icu_segmenter",
- "image",
- "json",
- "jsonschema",
- "miniz_oxide 0.8.9",
- "node-semver",
- "percent-encoding",
- "popol",
- "pulldown-cmark",
- "regex",
- "regex-lite",
- "rustix",
- "rustls",
- "rustls-native-certs",
- "serde_json",
- "sha2",
- "signal-hook",
- "similar",
- "terminal_size",
- "tungstenite",
- "unicode-normalization",
- "unicode-segmentation",
- "unicode-width 0.2.2",
- "url",
- "winapi-util",
- "windows-pipe",
- "windows-shell-job",
- "yaml-rust",
- "zstd",
-]
-
-[[package]]
 name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1624,6 +1583,47 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "typo-code"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "getrandom 0.2.17",
+ "glob",
+ "icu_collator",
+ "icu_properties",
+ "icu_segmenter",
+ "image",
+ "json",
+ "jsonschema",
+ "miniz_oxide 0.8.9",
+ "node-semver",
+ "percent-encoding",
+ "popol",
+ "pulldown-cmark",
+ "regex",
+ "regex-lite",
+ "rustix",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "similar",
+ "terminal_size",
+ "tungstenite",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unicode-width 0.2.2",
+ "url",
+ "winapi-util",
+ "windows-pipe",
+ "windows-shell-job",
+ "yaml-rust",
+ "zstd",
+]
 
 [[package]]
 name = "unicase"

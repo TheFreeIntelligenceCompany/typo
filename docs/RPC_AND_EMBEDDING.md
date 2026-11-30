@@ -11,7 +11,7 @@ Typo supports **four** embedding & protocol models depending on your host editor
 
 ## Mode 0: In-Process Rust Library SDK
 
-Add `typo` to your `Cargo.toml` and create an `AgentSession` via `AgentBuilder`:
+Add the package to your `Cargo.toml` (`typo = { package = "typo-code", git = "https://github.com/TheFreeIntelligenceCompany/typo" }`) and create an `AgentSession` via `AgentBuilder`:
 
 ```rust
 use typo::{AgentBuilder, CustomTool, StreamEvent, object};

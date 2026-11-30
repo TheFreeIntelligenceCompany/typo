@@ -1,6 +1,9 @@
 # Typo (`pi-port`) Changelog
 
-## 0.1.0 (release candidate)
+## 0.1.0
+
+- **Fix:** print mode exits successfully again when an extension replaces a failed turn with its own message.
+- **Install:** prebuilt archives on GitHub Releases, `install.sh` / `install.ps1`, and `brew install TheFreeIntelligenceCompany/tap/typo-code`. The package is named `typo-code`; the command is `typo`.
 
 Typo is an independent, `tokio`-free, memory-safe (`#![forbid(unsafe_code)]`) Rust coding-agent harness targeting Pi 1.0.0 parity plus native multi-harness, decision-model, permission, and server capabilities.
 

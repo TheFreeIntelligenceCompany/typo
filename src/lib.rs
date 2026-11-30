@@ -564,7 +564,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                             )
                         );
                     }
-                } else if let Some(err) = last_assistant_failure {
+                } else if let Some(err) = last_assistant_failure
+                    // An extension that answers a failed turn with its own
+                    // message has the last word, as in Pi.
+                    && history.last().is_none_or(|m| m["role"] != "custom")
+                {
                     return Err(err.into());
                 }
             } else if let Some(err) = last_assistant_failure {

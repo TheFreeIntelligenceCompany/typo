@@ -57,14 +57,18 @@ irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/insta
 **Homebrew (macOS & Linux)**:
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo
+brew install TheFreeIntelligenceCompany/tap/typo-code
 ```
 
-**Cargo Binstall**:
+**Cargo** (builds from source; not yet published to crates.io):
 
 ```sh
-cargo binstall typo
+cargo install --locked --git https://github.com/TheFreeIntelligenceCompany/typo typo-code
 ```
+
+The package is named `typo-code` and installs the `typo` command. Prebuilt
+Homebrew builds cover Apple Silicon macOS and Linux (x86-64 and ARM64). Intel
+Macs need to build from source.
 
 ### Build from Source
 

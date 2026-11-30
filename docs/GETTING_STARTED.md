@@ -16,9 +16,11 @@ Typo is a standalone Rust coding-agent CLI and RPC harness originally ported fro
   ```
 - **Homebrew**:
   ```sh
-  brew install TheFreeIntelligenceCompany/tap/typo
+  brew install TheFreeIntelligenceCompany/tap/typo-code
   ```
-- **Cargo Binstall**: `cargo binstall typo`
+- **Cargo** (builds from source; not yet on crates.io): `cargo install --locked --git https://github.com/TheFreeIntelligenceCompany/typo typo-code`
+
+The package is named `typo-code`; the command is `typo`. There is no prebuilt Intel macOS binary yet.
 
 ### Build from Source
 

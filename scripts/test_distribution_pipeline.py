@@ -147,7 +147,7 @@ class DistributionPipelineTests(unittest.TestCase):
             self.assertIn("typo-0.1.0-aarch64-apple-darwin.tar.gz", sums)
 
             # Render Homebrew formula
-            formula_path = dist / "typo.rb"
+            formula_path = dist / "typo-code.rb"
             subprocess.run(
                 [
                     "python3",
@@ -162,7 +162,7 @@ class DistributionPipelineTests(unittest.TestCase):
                 text=True,
             )
             rb = formula_path.read_text(encoding="utf-8")
-            self.assertIn("class Typo < Formula", rb)
+            self.assertIn("class TypoCode < Formula", rb)
             self.assertIn('version "0.1.0"', rb)
             self.assertIn("typo-0.1.0-aarch64-apple-darwin.tar.gz", rb)
             self.assertIn("typo-0.1.0-x86_64-unknown-linux-gnu.tar.gz", rb)

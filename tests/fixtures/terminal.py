@@ -16,9 +16,10 @@ with tempfile.TemporaryDirectory() as temp:
     root = pathlib.Path(temp)
     (root / "settings.json").write_text(json.dumps({"terminal":{"showTerminalProgress":True}}))
     curl = root / "curl"
+    inline = f'"{sys.executable}" "{pathlib.Path(__file__).with_name("inline_body.py")}"'
     curl.write_text("""#!/bin/sh
 [ -f requests ] || sleep 1.3
-cat >> requests
+""" + inline + """ >> requests
 printf 'data: %s\n\n' '{"model":"physical-model","id":"chat-id","choices":[{"delta":{"content":"terminal answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":4}}}'
 """)
     curl.chmod(0o700)

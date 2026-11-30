@@ -1,5 +1,5 @@
 [package]
-name = "typo"
+name = "typo-code"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
@@ -8,6 +8,15 @@ description = "Fast, standalone Rust coding-agent harness (originally based on P
 license = "MIT"
 repository = "https://github.com/TheFreeIntelligenceCompany/typo"
 homepage = "https://github.com/TheFreeIntelligenceCompany/typo"
+
+# Published as `typo-code` (the `typo` name is taken on crates.io and npm).
+# The command and the Rust library stay `typo`.
+[lib]
+name = "typo"
+
+[[bin]]
+name = "typo"
+path = "src/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

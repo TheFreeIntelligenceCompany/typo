@@ -33,9 +33,11 @@ Every archive is built on its native runner architecture — no emulation is cla
 
 1. Builds, tests, packages, and clean-install-verifies each target archive with `.sha256` and `.manifest.json`.
 2. Runs `scripts/assemble_release_manifest.py` to generate the aggregate `manifest.json` (`kind: "typo-managed-release"`, consumed by `install.sh`, `install.ps1`, and `typo update --self`) plus `SHA256SUMS.txt`.
-3. Runs `scripts/render_homebrew_formula.py` to generate `typo.rb` from the verified digests (template in `packaging/homebrew/typo.rb`).
-4. Publishes the GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `typo.rb`, and all target archives), and pushes `Formula/typo.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
-5. `[package.metadata.binstall]` in `Cargo.toml` enables `cargo binstall typo` directly from GitHub Releases.
+3. Runs `scripts/render_homebrew_formula.py` to generate `typo-code.rb` from the verified digests (template in `packaging/homebrew/typo-code.rb`).
+4. Publishes the GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `typo-code.rb`, and all target archives), and pushes `Formula/typo-code.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
+5. `[package.metadata.binstall]` in `Cargo.toml` describes the release archives for `cargo binstall`. `cargo binstall typo-code` works only after the crate is published to crates.io, which has not happened.
+
+**Naming:** the Cargo package and Homebrew formula are `typo-code`, because `typo` belongs to unrelated projects on crates.io and npm. The command, the Rust library crate, and release archive names stay `typo`.
 
 Staged layout (the layout `src/package_docs.rs` discovers, `bin/` form):
 

@@ -194,7 +194,7 @@ jobs:
           python3 scripts/assemble_release_manifest.py --dist-dir dist
           python3 scripts/render_homebrew_formula.py \
             --manifest dist/manifest.json \
-            --out dist/typo.rb
+            --out dist/typo-code.rb
           cp install.sh dist/install.sh
           cp install.ps1 dist/install.ps1
           ls -la dist/
@@ -233,12 +233,12 @@ jobs:
           VERSION="$(python3 -c 'import json,pathlib; print(json.loads(pathlib.Path("dist/manifest.json").read_text())["version"])')"
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/TheFreeIntelligenceCompany/homebrew-tap.git" tap
           mkdir -p tap/Formula
-          cp dist/typo.rb tap/Formula/typo.rb
+          cp dist/typo-code.rb tap/Formula/typo-code.rb
           cd tap
           git config user.name "typo-release-bot"
           git config user.email "release-bot@users.noreply.github.com"
-          git add Formula/typo.rb
+          git add Formula/typo-code.rb
           if ! git diff --cached --quiet; then
-            git commit -m "typo ${VERSION}"
+            git commit -m "typo-code ${VERSION}"
             git push origin HEAD
           fi

@@ -182,7 +182,7 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
         );
     }
 
-    let name = env!("CARGO_PKG_NAME");
+    let name = env!("CARGO_CRATE_NAME");
     let current = env!("CARGO_PKG_VERSION");
     let latest = latest_version()?;
     if !is_newer(&latest, current)? {

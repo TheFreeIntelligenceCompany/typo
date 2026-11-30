@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Render a Homebrew Formula (`Formula/typo.rb`) from an assembled release `manifest.json`.
+"""Render a Homebrew Formula (`Formula/typo-code.rb`) from an assembled release `manifest.json`.
 
 Usage:
   python3 scripts/render_homebrew_formula.py \
     --manifest dist/manifest.json \
-    --out dist/typo.rb
+    --out dist/typo-code.rb
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def render_formula(manifest: dict, repo_url: str = DEFAULT_REPO) -> str:
         raise SystemExit("manifest.json has no macOS or Linux artifacts for Homebrew")
 
     lines = [
-        "class Typo < Formula",
+        "class TypoCode < Formula",
         '  desc "Fast, standalone Rust coding-agent harness (Pi 1.0.0 compatible)"',
         f'  homepage "{repo_url}"',
         f'  version "{version}"',
@@ -104,7 +104,7 @@ def render_formula(manifest: dict, repo_url: str = DEFAULT_REPO) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--manifest", type=Path, required=True, help="Path to aggregate manifest.json")
-    ap.add_argument("--out", type=Path, required=True, help="Output Ruby formula path (e.g. Formula/typo.rb)")
+    ap.add_argument("--out", type=Path, required=True, help="Output Ruby formula path (e.g. Formula/typo-code.rb)")
     ap.add_argument("--repo-url", default=DEFAULT_REPO, help="GitHub repository URL")
     args = ap.parse_args()
 

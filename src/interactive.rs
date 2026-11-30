@@ -385,7 +385,7 @@ fn window_title(title: &str, out: &mut impl Write) -> io::Result<()> {
 
 pub fn session_title(session: &Session, cwd: &std::path::Path) -> io::Result<()> {
     let directory = cwd.file_name().unwrap_or_default().to_string_lossy();
-    let project = env!("CARGO_PKG_NAME");
+    let project = env!("CARGO_CRATE_NAME");
     let title = match session.name().filter(|name| !name.is_empty()) {
         Some(name) => format!("{project} - {name} - {directory}"),
         None => format!("{project} - {directory}"),

@@ -1,15 +1,15 @@
 # Template Homebrew formula for `TheFreeIntelligenceCompany/homebrew-tap`.
 #
 # During a tagged release (`v*`), `.github/workflows/distribution.yml` runs
-# `scripts/render_homebrew_formula.py --manifest dist/manifest.json --out dist/typo.rb`
+# `scripts/render_homebrew_formula.py --manifest dist/manifest.json --out dist/typo-code.rb`
 # to generate the exact versioned formula with verified SHA-256 digests and
 # optionally pushes it to `TheFreeIntelligenceCompany/homebrew-tap` when
 # `HOMEBREW_TAP_TOKEN` is configured.
 #
 # Users install via:
-#   brew install TheFreeIntelligenceCompany/tap/typo
+#   brew install TheFreeIntelligenceCompany/tap/typo-code
 
-class Typo < Formula
+class TypoCode < Formula
   desc "Fast, standalone Rust coding-agent harness (Pi 1.0.0 compatible)"
   homepage "https://github.com/TheFreeIntelligenceCompany/typo"
   version "0.1.0"

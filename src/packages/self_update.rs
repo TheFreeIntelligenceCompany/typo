@@ -13,7 +13,9 @@ pub(super) fn run(force: bool) -> Result<(), Error> {
 }
 
 fn run_cargo(executable: std::path::PathBuf, force: bool) -> Result<(), Error> {
-    let name = env!("CARGO_PKG_NAME");
+    // Cargo receipts are keyed by package name, which differs from the command name.
+    let package = env!("CARGO_PKG_NAME");
+    let name = env!("CARGO_CRATE_NAME");
     let current = env!("CARGO_PKG_VERSION");
     let unavailable = || {
         format!(
@@ -28,7 +30,7 @@ fn run_cargo(executable: std::path::PathBuf, force: bool) -> Result<(), Error> {
     let root = bin.parent().ok_or_else(unavailable)?;
     let receipt = fs::read_to_string(root.join(".crates2.json")).map_err(|_| unavailable())?;
     let receipt = json::parse(&receipt)?;
-    let prefix = format!("{name} {current} (path+");
+    let prefix = format!("{package} {current} (path+");
     let filename = executable
         .file_name()
         .and_then(|s| s.to_str())
@@ -69,7 +71,7 @@ fn run_cargo(executable: std::path::PathBuf, force: bool) -> Result<(), Error> {
     let package = metadata["packages"]
         .members()
         .find(|p| {
-            p["name"].as_str() == Some(name)
+            p["name"].as_str() == Some(package)
                 && p["manifest_path"]
                     .as_str()
                     .is_some_and(|v| Path::new(v) == manifest)

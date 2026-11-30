@@ -25,8 +25,9 @@ answer_count = 0
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     curl = root / "curl"
+    inline = f'"{sys.executable}" "{pathlib.Path(__file__).with_name("inline_body.py")}"'
     curl.write_text("""#!/bin/sh
-cat > request
+""" + inline + """ > request
 count=0
 if test -f request-count; then read -r count < request-count; fi
 count=$((count + 1))

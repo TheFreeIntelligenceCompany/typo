@@ -8,6 +8,8 @@ permissions:
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[live-repair-run]')
+    outputs:
+      blocks: ${{ steps.select.outputs.blocks }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     steps:
@@ -15,6 +17,19 @@ jobs:
         with:
           persist-credentials: false
           ref: 7b3c0520eb1809fd1bb0d42aa6801c6ac639ef13
+      - name: Select evaluation blocks
+        id: select
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PYBLOCK'
+          import json, os
+          choices = ["roomy-a", "roomy-b", "pressure", "recent"]
+          selection = next((s.removeprefix("Evaluation blocks: ").split() for s in os.environ["COMMIT_MESSAGE"].splitlines() if s.startswith("Evaluation blocks: ")), choices)
+          assert selection and set(selection).issubset(choices)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              print("blocks="+json.dumps(selection), file=f)
+          PYBLOCK
       - name: Build measured Typo revision on Debian bookworm
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -33,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        block: [roomy-a, roomy-b, pressure, recent]
+        block: ${{ fromJSON(needs.build.outputs.blocks) }}
     steps:
       - uses: actions/checkout@v4
         with:

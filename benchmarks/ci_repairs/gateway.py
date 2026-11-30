@@ -5,12 +5,21 @@ import http.client
 import json
 import sys
 import time
+import threading
 from urllib.parse import urlsplit
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 KEY = sys.stdin.readline().strip()
 if not KEY:
     raise SystemExit("Missing OpenRouter key")
+
+
+LOG_LOCK = threading.Lock()
+
+
+def record(entry):
+    with LOG_LOCK:
+        print(json.dumps(entry), flush=True)
 
 
 class Gateway(BaseHTTPRequestHandler):
@@ -25,7 +34,7 @@ class Gateway(BaseHTTPRequestHandler):
             "/v1/chat/completions",
             "/v1/messages/count_tokens",
         ):
-            print(json.dumps({"unsupported": route}), flush=True)
+            record({"unsupported": route})
             return self.send_error(404)
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         data.update(
@@ -57,24 +66,21 @@ class Gateway(BaseHTTPRequestHandler):
             else:
                 self.wfile.write(response.read())
         except (OSError, http.client.HTTPException) as error:
-            print(json.dumps({"transport_error": type(error).__name__}), flush=True)
+            record({"transport_error": type(error).__name__})
         finally:
             connection.close()
-            print(
-                json.dumps(
-                    dict(
-                        route=route,
-                        client=self.client_address[0],
-                        start=started,
-                        end=time.time(),
-                        status=status,
-                    )
-                ),
-                flush=True,
+            record(
+                dict(
+                    route=route,
+                    client=self.client_address[0],
+                    start=started,
+                    end=time.time(),
+                    status=status,
+                )
             )
 
     def do_GET(self):
-        print(json.dumps({"GET": urlsplit(self.path).path}), flush=True)
+        record({"GET": urlsplit(self.path).path})
         self.send_error(404)
 
 

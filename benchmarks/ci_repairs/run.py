@@ -104,9 +104,21 @@ def run(a):
                 ["docker", "logs", "--since", str(since), a.gateway_container],
                 text=True,
             )
-            events = [
-                json.loads(line) for line in logs.splitlines() if line.startswith("{")
-            ]
+            events = []
+            malformed = 0
+            for line in logs.splitlines():
+                if not line.startswith("{"):
+                    continue
+                # Accommodate gateways whose concurrent writers joined two records.
+                while line:
+                    try:
+                        event, used = json.JSONDecoder().raw_decode(line)
+                    except ValueError:
+                        malformed += 1
+                        break
+                    events.append(event)
+                    line = line[used:].lstrip()
+            metrics["malformed_timing_records"] = malformed
             calls = [
                 e
                 for e in events

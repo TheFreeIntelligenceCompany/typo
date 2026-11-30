@@ -1,0 +1,49 @@
+{
+  "arm": "opencode",
+  "width": 4,
+  "started_at": 1796006045.9363394,
+  "timeout_s": 240,
+  "wall_s": 240.075,
+  "peak_bytes": 1542582272,
+  "peak_anon_bytes": 1199947776,
+  "cpu_s": 244.936,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 72.384,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.28s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.003,
+      "finish_s": 240.031,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.13s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.005,
+      "finish_s": 62.731,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.30s"
+    },
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.008,
+      "finish_s": 231.189,
+      "accepted": true,
+      "test_summary": "123 passed in 2.80s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:0b7819d06ac50407b55981bb775c6dc60817b4d543eab7555302f117ec2d4c82",
+  "worker": "Local Linux ARM64 / four-vCPU no-swap container"
+}

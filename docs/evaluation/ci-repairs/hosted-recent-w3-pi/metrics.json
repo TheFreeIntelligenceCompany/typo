@@ -1,0 +1,45 @@
+{
+  "arm": "pi",
+  "width": 3,
+  "started_at": 1796007213.2995858,
+  "timeout_s": 240,
+  "wall_s": 240.096,
+  "baseline_bytes": 18837504,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 870178816,
+  "peak_anon_bytes": 829366272,
+  "cpu_s": 534.318,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "wrapping",
+      "exit": 124,
+      "queue_s": 0.002,
+      "finish_s": 240.02,
+      "accepted": false,
+      "test_summary": "10 failed, 37 passed in 7.66s"
+    },
+    {
+      "case": "inputecho",
+      "exit": 124,
+      "queue_s": 0.003,
+      "finish_s": 240.02,
+      "accepted": false,
+      "test_summary": "7 failed, 4 passed, 42 deselected in 0.08s"
+    },
+    {
+      "case": "invocation",
+      "exit": 124,
+      "queue_s": 0.004,
+      "finish_s": 240.023,
+      "accepted": true,
+      "test_summary": "16 passed, 50 deselected in 0.08s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:7cbd187da3d6d23883411ffac7806d602aceab16cd9852028a943709f7edbf20",
+  "actions_run_id": 46342421080,
+  "worker": "GitHub-hosted ubuntu-24.04-arm"
+}

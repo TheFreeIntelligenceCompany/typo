@@ -1,0 +1,22 @@
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..6b4a648 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -81,11 +81,17 @@ class NativeCodeGenerator(CodeGenerator):
+         if finalize.src is not None:
+             self.write(")")
+ 
++    def return_buffer_contents(
++        self, frame: Frame, force_unescaped: bool = False
++    ) -> None:
++        self.writeline(f"return environment.concat({frame.buffer})")
++
+ 
+ class NativeEnvironment(Environment):
+     """An environment that renders templates to native Python types."""
+ 
+     code_generator_class = NativeCodeGenerator
++    concat = staticmethod(native_concat)  # type: ignore
+ 
+ 
+ class NativeTemplate(Template):

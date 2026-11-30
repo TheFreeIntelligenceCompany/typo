@@ -1,0 +1,69 @@
+diff --git a/src/_pytest/python_api.py b/src/_pytest/python_api.py
+index 4174a55..8fc0be0 100644
+--- a/src/_pytest/python_api.py
++++ b/src/_pytest/python_api.py
+@@ -396,10 +396,12 @@ class ApproxScalar(ApproxBase):
+         For example, ``1.0 ± 1e-6``, ``(3+4j) ± 5e-6 ∠ ±180°``.
+         """
+         # Don't show a tolerance for values that aren't compared using
+-        # tolerances, i.e. non-numerics and infinities. Need to call abs to
+-        # handle complex numbers, e.g. (inf + 1j).
+-        if (not isinstance(self.expected, (Complex, Decimal))) or math.isinf(
+-            abs(self.expected)
++        # tolerances, i.e. non-numerics, booleans and infinities. Need to call
++        # abs to handle complex numbers, e.g. (inf + 1j).
++        if (
++            not isinstance(self.expected, (Complex, Decimal))
++            or _is_bool(self.expected)
++            or math.isinf(abs(self.expected))
+         ):
+             return str(self.expected)
+ 
+@@ -427,6 +429,14 @@ class ApproxScalar(ApproxBase):
+             # numpy<1.13.  See #3748.
+             return all(self.__eq__(a) for a in asarray.flat)
+ 
++        # Booleans are compared strictly, never approximately. In Python
++        # ``True == 1``, but boolean values should only be considered equal to
++        # booleans (and numbers only equal to numbers).
++        actual_is_bool = _is_bool(actual)
++        expected_is_bool = _is_bool(self.expected)
++        if actual_is_bool or expected_is_bool:
++            return actual_is_bool and expected_is_bool and bool(actual == self.expected)
++
+         # Short-circuit exact equality.
+         if actual == self.expected:
+             return True
+@@ -629,6 +639,15 @@ def approx(expected, rel=None, abs=None, nan_ok: bool = False) -> ApproxBase:
+         >>> ["foo", 1.0000005] == approx([None,1])
+         False
+ 
++    Booleans are always compared strictly, without any tolerance. In
++    particular, ``True`` is only approximately equal to ``True`` and not to
++    ``1``::
++
++        >>> True == approx(True)
++        True
++        >>> True == approx(1)
++        False
++
+     If you're thinking about using ``approx``, then you might want to know how
+     it compares to other good ways of comparing floating-point numbers.  All of
+     these algorithms are based on relative and absolute tolerances and should
+@@ -769,6 +788,16 @@ def _as_numpy_array(obj: object) -> ndarray | None:
+     return None
+ 
+ 
++def _is_bool(obj: object) -> bool:
++    """Return true if the given object is a boolean (including numpy booleans)."""
++    import sys
++
++    if isinstance(obj, bool):
++        return True
++    np: Any = sys.modules.get("numpy")
++    return np is not None and isinstance(obj, np.bool_)
++
++
+ # builtin pytest.raises helper
+ 
+ E = TypeVar("E", bound=BaseException)

@@ -1,0 +1,54 @@
+{
+  "arm": "typo",
+  "width": 4,
+  "started_at": 1796007722.867559,
+  "timeout_s": 240,
+  "wall_s": 172.469,
+  "baseline_bytes": 51576832,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 261832704,
+  "peak_anon_bytes": 124829696,
+  "cpu_s": 81.989,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 73.219,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.24s"
+    },
+    {
+      "case": "imports",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 172.396,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.12s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.004,
+      "finish_s": 38.814,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.42s"
+    },
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.006,
+      "finish_s": 43.773,
+      "accepted": true,
+      "test_summary": "123 passed in 2.90s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:821bae703c544ab344f4100fbf70a054902d44502c18f5d1a5363a97186143e2",
+  "malformed_timing_records": 0,
+  "worker": "Local Linux ARM64 / four-vCPU no-swap container",
+  "typo_revision": "7b3c0520eb1809fd1bb0d42aa6801c6ac639ef13"
+}

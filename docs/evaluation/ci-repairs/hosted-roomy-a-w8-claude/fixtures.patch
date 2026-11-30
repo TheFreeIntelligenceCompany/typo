@@ -1,0 +1,44 @@
+diff --git a/src/_pytest/fixtures.py b/src/_pytest/fixtures.py
+index 0151a4d..0c132cf 100644
+--- a/src/_pytest/fixtures.py
++++ b/src/_pytest/fixtures.py
+@@ -111,6 +111,22 @@ _FixtureCachedResult = Union[
+ ]
+ 
+ 
++def _cache_keys_equal(first: object, second: object) -> bool:
++    """Compare two fixture cache keys for equality.
++
++    Equality is used so that distinct objects which compare equal reuse the
++    same cached fixture. Some objects, such as numpy arrays, return a result
++    from ``==`` which cannot be interpreted as a boolean; those are considered
++    unequal, falling back to the previous identity-based behavior.
++    """
++    try:
++        return bool(first == second)
++    except Exception:
++        # ``__eq__`` may raise, or the result may not be interpretable as a
++        # boolean (e.g. ``ValueError`` for arrays with more than one element).
++        return False
++
++
+ @dataclasses.dataclass(frozen=True)
+ class PseudoFixtureDef(Generic[FixtureValue]):
+     cached_result: _FixtureCachedResult[FixtureValue]
+@@ -1056,9 +1072,13 @@ class FixtureDef(Generic[FixtureValue]):
+         my_cache_key = self.cache_key(request)
+         if self.cached_result is not None:
+             cache_key = self.cached_result[1]
+-            # note: comparison with `==` can fail (or be expensive) for e.g.
+-            # numpy arrays (#6497).
+-            if my_cache_key is cache_key:
++            # Compare by equality, so that distinct but equal parameter objects
++            # reuse the cached value instead of being recomputed. Comparison
++            # with `==` can fail (or be expensive) for e.g. numpy arrays
++            # (#6497); in that case fall back to identity.
++            if my_cache_key is cache_key or _cache_keys_equal(
++                my_cache_key, cache_key
++            ):
+                 if self.cached_result[2] is not None:
+                     exc, exc_tb = self.cached_result[2]
+                     raise exc.with_traceback(exc_tb)

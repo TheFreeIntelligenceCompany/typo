@@ -1,0 +1,22 @@
+diff --git a/src/jinja2/compiler.py b/src/jinja2/compiler.py
+index dfea00a..3a39828 100644
+--- a/src/jinja2/compiler.py
++++ b/src/jinja2/compiler.py
+@@ -1723,7 +1723,17 @@ class CodeGenerator(NodeVisitor):
+     def visit_Getitem(self, node: nodes.Getitem, frame: Frame) -> None:
+         # slices bypass the environment getitem method.
+         if isinstance(node.arg, nodes.Slice):
++            # In async mode the node may be an await expression, which has
++            # lower precedence than subscripting. Parenthesize it so the
++            # slice is applied to the awaited value, not the awaitable.
++            if self.environment.is_async:
++                self.write("(")
++
+             self.visit(node.node, frame)
++
++            if self.environment.is_async:
++                self.write(")")
++
+             self.write("[")
+             self.visit(node.arg, frame)
+             self.write("]")

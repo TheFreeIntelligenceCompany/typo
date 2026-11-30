@@ -1,0 +1,114 @@
+diff --git a/src/click/testing.py b/src/click/testing.py
+index cc123d4..275f5f5 100644
+--- a/src/click/testing.py
++++ b/src/click/testing.py
+@@ -43,25 +43,100 @@ class EchoingStdin:
+         return getattr(self._input, x)
+ 
+     def _echo(self, rv: bytes) -> bytes:
++        """Echo *rv* and return the bytes the caller should receive.
++
++        Control bytes that a terminal would interpret instead of passing
++        them on (``^D`` / ``^Z``) are echoed in caret notation, and are
++        removed from the returned data.
++        """
+         if not self._paused:
+-            self._output.write(rv)
++            self._output.write(rv.replace(b"\x04", b"^D").replace(b"\x1a", b"^Z"))
+ 
+-        return rv
++        return rv.replace(b"\x04", b"").replace(b"\x1a", b"")
+ 
+     def read(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.read(n))
++        rv = bytearray()
++
++        while True:
++            chunk = self._input.read(n if n < 0 else n - len(rv))
++
++            if not chunk:
++                break
++
++            rv += self._echo(chunk)
++
++            if n >= 0 and len(rv) >= n:
++                break
++
++        return bytes(rv)
+ 
+     def read1(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.read1(n))  # type: ignore
++        while True:
++            chunk = self._input.read1(n)
++
++            if not chunk:
++                return b""
++
++            rv = self._echo(chunk)
++
++            # A chunk consisting only of control bytes was fully removed.
++            # Keep reading so an empty result is not mistaken for EOF.
++            if rv or n == 0:
++                return rv
++
++    def readline(self, size: int = -1) -> bytes:
++        rv = bytearray()
++
++        while True:
++            chunk = self._input.readline(size if size < 0 else size - len(rv))
++
++            if not chunk:
++                break
+ 
+-    def readline(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.readline(n))
++            rv += self._echo(chunk)
+ 
+-    def readlines(self) -> list[bytes]:
+-        return [self._echo(x) for x in self._input.readlines()]
++            if chunk.endswith(b"\n") or (size >= 0 and len(rv) >= size):
++                break
++
++            if size < 0:
++                break
++
++        return bytes(rv)
++
++    def readlines(self, hint: int = -1) -> list[bytes]:
++        rv: list[bytes] = []
++        total = 0
++
++        while True:
++            line = self.readline()
++
++            if not line:
++                break
++
++            rv.append(line)
++            total += len(line)
++
++            if hint > 0 and total >= hint:
++                break
++
++        return rv
+ 
+     def __iter__(self) -> cabc.Iterator[bytes]:
+-        return iter(self._echo(x) for x in self._input)
++        while True:
++            line = self.readline()
++
++            if not line:
++                break
++
++            yield line
++
++    def __next__(self) -> bytes:
++        line = self.readline()
++
++        if not line:
++            raise StopIteration
++
++        return line
+ 
+     def __repr__(self) -> str:
+         return repr(self._input)

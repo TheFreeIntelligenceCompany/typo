@@ -1,0 +1,23 @@
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..71d78b5 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -81,6 +81,18 @@ class NativeCodeGenerator(CodeGenerator):
+         if finalize.src is not None:
+             self.write(")")
+ 
++    def return_buffer_contents(
++        self, frame: Frame, force_unescaped: bool = False
++    ) -> None:
++        # A buffer that contains a single value must return that value as
++        # is. Converting it to a string would lose the native Python value,
++        # and it might not be parsable back to the original value. Only
++        # multiple values are concatenated to a string.
++        self.writeline(
++            f"return {frame.buffer}[0] if len({frame.buffer}) == 1"
++            f" else str_join({frame.buffer})"
++        )
++
+ 
+ class NativeEnvironment(Environment):
+     """An environment that renders templates to native Python types."""

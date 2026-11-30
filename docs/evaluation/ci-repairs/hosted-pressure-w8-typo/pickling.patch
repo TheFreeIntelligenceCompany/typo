@@ -1,0 +1,94 @@
+diff --git a/src/jinja2/async_utils.py b/src/jinja2/async_utils.py
+index 35e6cb1..9598075 100644
+--- a/src/jinja2/async_utils.py
++++ b/src/jinja2/async_utils.py
+@@ -1,6 +1,6 @@
+ import inspect
+ import typing as t
+-from functools import wraps
++from functools import update_wrapper
+ 
+ from .utils import _PassArg
+ from .utils import pass_eval_context
+@@ -8,34 +8,63 @@ from .utils import pass_eval_context
+ V = t.TypeVar("V")
+ 
+ 
+-def async_variant(normal_func):  # type: ignore
+-    def decorator(async_func):  # type: ignore
+-        pass_arg = _PassArg.from_obj(normal_func)
+-        need_eval_context = pass_arg is None
++def _load_async_variant(module_name: str, qualname: str) -> t.Any:
++    """Load a decorated async variant by its canonical module name.
++
++    Async variant wrappers are stored in the module under the name of the
++    async function they replace. Referring to that name lets pickling restore
++    the same wrapper instead of trying to pickle the wrapper's closure.
++    """
++    obj = __import__(module_name, fromlist=["__name__"])
++
++    for part in qualname.split("."):
++        obj = getattr(obj, part)
++
++    return obj
+ 
+-        if pass_arg is _PassArg.environment:
+ 
+-            def is_async(args: t.Any) -> bool:
+-                return t.cast(bool, args[0].is_async)
++class _AsyncVariant:
++    """Callable wrapper that dispatches to a sync or async filter variant.
+ 
++    This is a class rather than a closure so that it can implement
++    ``__reduce__``. The wrapper remains identifiable by the sync function's
++    metadata (name, qualname, doc, and pass argument), while pickling resolves
++    it through the async function's module-level name.
++    """
++
++    def __init__(self, normal_func, async_func, pass_arg):
++        self.normal_func = normal_func
++        self.async_func = async_func
++        self.pass_arg = pass_arg
++        update_wrapper(self, normal_func)
++
++    def __call__(self, *args, **kwargs):
++        if self.pass_arg is _PassArg.environment:
++            b = args[0].is_async
+         else:
++            b = args[0].environment.is_async
++
++        if self.pass_arg is None:
++            args = args[1:]
+ 
+-            def is_async(args: t.Any) -> bool:
+-                return t.cast(bool, args[0].environment.is_async)
++        if b:
++            return self.async_func(*args, **kwargs)
+ 
+-        @wraps(normal_func)
+-        def wrapper(*args, **kwargs):  # type: ignore
+-            b = is_async(args)
++        return self.normal_func(*args, **kwargs)
+ 
+-            if need_eval_context:
+-                args = args[1:]
++    def __reduce__(self):
++        return (
++            _load_async_variant,
++            (self.async_func.__module__, self.async_func.__qualname__),
++        )
+ 
+-            if b:
+-                return async_func(*args, **kwargs)
+ 
+-            return normal_func(*args, **kwargs)
++def async_variant(normal_func):  # type: ignore
++    def decorator(async_func):  # type: ignore
++        pass_arg = _PassArg.from_obj(normal_func)
++        wrapper = _AsyncVariant(normal_func, async_func, pass_arg)
+ 
+-        if need_eval_context:
++        if pass_arg is None:
+             wrapper = pass_eval_context(wrapper)
+ 
+         wrapper.jinja_async_variant = True

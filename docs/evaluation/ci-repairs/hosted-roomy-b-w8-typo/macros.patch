@@ -1,0 +1,36 @@
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..18291cc 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -21,6 +21,7 @@ def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+ 
+     :param values: Iterable of outputs to concatenate.
+     """
++    values = iter(values)
+     head = list(islice(values, 2))
+ 
+     if not head:
+@@ -81,11 +82,23 @@ class NativeCodeGenerator(CodeGenerator):
+         if finalize.src is not None:
+             self.write(")")
+ 
++    def return_buffer_contents(
++        self, frame: Frame, force_unescaped: bool = False
++    ) -> None:
++        if force_unescaped:
++            # Macros return the buffer's native value. If the macro has a
++            # single output, this preserves its type, even if it can't be
++            # round-tripped through a Python literal.
++            self.writeline(f"return environment.concat({frame.buffer})")
++        else:
++            super().return_buffer_contents(frame, force_unescaped)
++
+ 
+ class NativeEnvironment(Environment):
+     """An environment that renders templates to native Python types."""
+ 
+     code_generator_class = NativeCodeGenerator
++    concat = staticmethod(native_concat)
+ 
+ 
+ class NativeTemplate(Template):

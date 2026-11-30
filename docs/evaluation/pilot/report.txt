@@ -1,0 +1,34 @@
+Worker density on matched, independently graded engineering tasks
+Native Linux ARM64, four CPUs, fresh CLI sessions, hosted DeepSeek V4.1 Flash 1017 routed through OpenRouter to Baseten. Typo commit 043501f with the 20-second shell profile, OpenCode 2.2.7 standalone.
+
+Ten-job queues on a 768 MiB worker
+SQLite reconciliation: 9.22× as many correct jobs per minute. Typo 10/10 in 17.322 s at concurrency 10. OpenCode 10/10 in 159.748 s at concurrency 1.
+Python scheduling repair: 2.39× as many correct jobs per minute. Typo 10/10 in 90.483 s at concurrency 10. OpenCode 10/10 in 215.919 s at concurrency 1.
+Git recovery: 8.31× as many correct jobs per minute. Typo 8/10 in 18.006 s at concurrency 10. OpenCode 10/10 in 187.135 s at concurrency 1.
+The two-OpenCode cold-launch probes hit a kernel OOM on all three workloads. Both arms got all ten upstream Git file hashes correct in the constrained queue. Two Typo outputs failed the additional history-preservation requirement. These widths are observed operating points, not measured maxima.
+
+Ten simultaneous sessions within 6 GiB, two fresh batches per arm and workload
+sql   Typo      20/20, 28.57 correct/min, 165.0–172.0 MiB peak, 22.98 CPU-s across the batches, USD 0.0797 recorded model usage.
+sql   OpenCode  20/20, 26.65 correct/min, 4715.4–4795.6 MiB peak, 66.02 CPU-s across the batches, USD 0.0894 recorded model usage.
+code  Typo      20/20, 25.19 correct/min, 65.3–69.3 MiB peak, 4.19 CPU-s across the batches, USD 0.1005 recorded model usage.
+code  OpenCode  20/20, 16.85 correct/min, 4667.2–4672.0 MiB peak, 70.22 CPU-s across the batches, USD 0.1337 recorded model usage.
+git   Typo      20/20, 16.53 correct/min, 798.1–801.6 MiB peak, 8.90 CPU-s across the batches, USD 0.0812 recorded model usage.
+git   OpenCode  19/20, 18.44 correct/min, 5370.1–5448.1 MiB peak, 79.89 CPU-s across the batches, USD 0.1115 recorded model usage.
+
+32-assignment Python queue on a 2 GiB worker
+OpenCode capacity probe at width 3: 3/3 accepted, 0 OOM kills.
+OpenCode capacity probe at width 4: 4/4 accepted, 0 OOM kills.
+OpenCode capacity probe at width 5: 3/5 accepted, 2 OOM kills.
+Typo at width 32: 32/32 accepted, 92.88 s makespan, 20.67 correct/min, 159.5 MiB peak, 15.79 CPU-s, 0 OOM kills. Median completion from queue submission 19.6 s.
+OpenCode at width 4: 31/32 accepted, 234.59 s makespan, 7.93 correct/min, 2048.0 MiB peak, 137.35 CPU-s, 0 OOM kills. Median completion from queue submission 136.9 s.
+Typo at width 4: 32/32 accepted, 157.17 s makespan, 12.22 correct/min, 54.5 MiB peak, 9.93 CPU-s, 0 OOM kills. Median completion from queue submission 76.0 s.
+At the observed launch widths, Typo delivered 2.61× the accepted repairs per minute. Within 30 seconds of submission, 29 Typo sessions and 4 OpenCode sessions had finished.
+oc assignment 5 hit the 180-second session timeout. Failed grading checks: regression_tests_detect_original_bug.
+
+Work and grading
+SQLite workers wrote parameterized settlement-report queries. Each had a different 100,000-row event table. The grader compared full, hidden and empty-period results against a separate Python calculation and checked that the source database was unchanged.
+Python workers fixed overnight-shift logic in four variants of a small service. The grader compared results against an independently calculated calendar and verified that added regression tests failed on the original bug and passed on the repair.
+Git workers recovered changes in fresh copies of the public Terminal-Bench fix-git fixture. The scored fleet criterion required the upstream file hashes plus a clean master containing both original histories.
+
+Interpretation
+Memory means peak local cgroup usage, including tools and file cache. Inference ran remotely. Reported burst timings include cold CLI startup, model calls, tool execution and queueing. Fixture preparation and offline grading are excluded. The 768 MiB and 2 GiB configurations were measured once per operating point. At 6 GiB the launch order was reversed for the second round. Check measurements.csv and model-usage.jsonl for resource, correctness and provider outcomes; batches.jsonl contains per-worker grades. These are workload-specific results rather than a general model-quality or cost multiplier.

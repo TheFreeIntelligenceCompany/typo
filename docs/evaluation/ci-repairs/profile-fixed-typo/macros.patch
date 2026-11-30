@@ -1,0 +1,27 @@
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..4fbb8e7 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -81,6 +81,22 @@ class NativeCodeGenerator(CodeGenerator):
+         if finalize.src is not None:
+             self.write(")")
+ 
++    def return_buffer_contents(
++        self, frame: Frame, force_unescaped: bool = False
++    ) -> None:
++        if not force_unescaped:
++            super().return_buffer_contents(frame, force_unescaped)
++            return
++
++        # A macro body is buffered then concatenated. If it rendered a
++        # single value, return that value unchanged so it is not converted
++        # to a string and does not need to be parsed back into a native
++        # value. Otherwise, concatenate the rendered values as strings.
++        self.writeline(
++            f"return {frame.buffer}[0] if len({frame.buffer}) == 1"
++            f" else concat(map(str, {frame.buffer}))"
++        )
++
+ 
+ class NativeEnvironment(Environment):
+     """An environment that renders templates to native Python types."""

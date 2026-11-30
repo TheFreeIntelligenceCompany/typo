@@ -1,0 +1,36 @@
+diff --git a/src/jinja2/async_utils.py b/src/jinja2/async_utils.py
+index 35e6cb1..b42c652 100644
+--- a/src/jinja2/async_utils.py
++++ b/src/jinja2/async_utils.py
+@@ -1,6 +1,6 @@
+ import inspect
+ import typing as t
+-from functools import wraps
++from functools import update_wrapper
+ 
+ from .utils import _PassArg
+ from .utils import pass_eval_context
+@@ -23,7 +23,6 @@ def async_variant(normal_func):  # type: ignore
+             def is_async(args: t.Any) -> bool:
+                 return t.cast(bool, args[0].environment.is_async)
+ 
+-        @wraps(normal_func)
+         def wrapper(*args, **kwargs):  # type: ignore
+             b = is_async(args)
+ 
+@@ -35,6 +34,15 @@ def async_variant(normal_func):  # type: ignore
+ 
+             return normal_func(*args, **kwargs)
+ 
++        # Take the doc and annotations from the sync function, but the name
++        # from the async function. The async function is rebound to the
++        # wrapper in its module, so using its name lets pickle find the
++        # wrapper by reference.
++        update_wrapper(wrapper, normal_func)
++        wrapper.__module__ = async_func.__module__
++        wrapper.__name__ = async_func.__name__
++        wrapper.__qualname__ = async_func.__qualname__
++
+         if need_eval_context:
+             wrapper = pass_eval_context(wrapper)
+ 

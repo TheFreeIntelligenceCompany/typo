@@ -1,0 +1,25 @@
+diff --git a/src/_pytest/pathlib.py b/src/_pytest/pathlib.py
+index 81e52ea..ead7345 100644
+--- a/src/_pytest/pathlib.py
++++ b/src/_pytest/pathlib.py
+@@ -10,6 +10,7 @@ from errno import ENOTDIR
+ import fnmatch
+ from functools import partial
+ from importlib.machinery import ModuleSpec
++from importlib.machinery import PathFinder
+ import importlib.util
+ import itertools
+ import os
+@@ -37,6 +38,12 @@ from _pytest.outcomes import skip
+ from _pytest.warning_types import PytestWarning
+ 
+ 
++if sys.version_info < (3, 11):
++    from importlib._bootstrap_external import _NamespaceLoader as NamespaceLoader
++else:
++    from importlib.machinery import NamespaceLoader
++
++
+ LOCK_TIMEOUT = 60 * 60 * 24 * 3
+ 
+ 

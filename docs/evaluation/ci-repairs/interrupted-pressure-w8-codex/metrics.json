@@ -1,0 +1,84 @@
+{
+  "arm": "codex",
+  "width": 8,
+  "started_at": 1796006730.592109,
+  "timeout_s": 240,
+  "wall_s": 240.055,
+  "baseline_bytes": 65908736,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 610340864,
+  "peak_anon_bytes": 363192320,
+  "cpu_s": 122.688,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 207.253,
+      "accepted": true,
+      "test_summary": "123 passed in 2.84s"
+    },
+    {
+      "case": "macros",
+      "exit": 124,
+      "queue_s": 0.002,
+      "finish_s": 240.026,
+      "accepted": false,
+      "test_summary": "1 failed, 25 passed in 0.03s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 159.909,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.22s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 124,
+      "queue_s": 0.004,
+      "finish_s": 240.029,
+      "accepted": true,
+      "test_summary": "58 passed in 0.10s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.009,
+      "finish_s": 240.03,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.12s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.011,
+      "finish_s": 149.087,
+      "accepted": true,
+      "test_summary": "22 passed in 0.04s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.013,
+      "finish_s": 150.897,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.16s"
+    },
+    {
+      "case": "pickling",
+      "exit": 124,
+      "queue_s": 0.015,
+      "finish_s": 240.029,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "1536m",
+  "cpus": 4,
+  "actions_run_id": 46342421080,
+  "calibration": "The job ended after this batch because timing records overlapped in the gateway log. Retained independently from the completed pressure sweep."
+}

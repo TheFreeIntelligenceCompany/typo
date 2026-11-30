@@ -1,0 +1,87 @@
+{
+  "arm": "typo",
+  "width": 8,
+  "started_at": 1796007563.092167,
+  "timeout_s": 240,
+  "wall_s": 240.09,
+  "baseline_bytes": 62377984,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 704659456,
+  "peak_anon_bytes": 502165504,
+  "cpu_s": 156.153,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 95.83,
+      "accepted": true,
+      "test_summary": "123 passed in 4.20s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 112.763,
+      "accepted": true,
+      "test_summary": "26 passed in 0.05s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.004,
+      "finish_s": 38.105,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.32s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.005,
+      "finish_s": 132.405,
+      "accepted": true,
+      "test_summary": "58 passed in 0.17s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.006,
+      "finish_s": 240.014,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.16s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.007,
+      "finish_s": 36.05,
+      "accepted": true,
+      "test_summary": "22 passed in 0.07s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.008,
+      "finish_s": 60.955,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.24s"
+    },
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 0.01,
+      "finish_s": 145.735,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "1536m",
+  "cpus": 4,
+  "image_id": "sha256:758301d31821497866cfaf92719b81085fbbab590804ca28c6167bafc6c0e08f",
+  "malformed_timing_records": 0,
+  "actions_run_id": 46343390657,
+  "worker": "GitHub-hosted ubuntu-24.04-arm",
+  "typo_revision": "7b3c0520eb1809fd1bb0d42aa6801c6ac639ef13"
+}

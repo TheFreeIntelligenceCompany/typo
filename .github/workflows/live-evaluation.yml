@@ -1,0 +1,109 @@
+name: Live agent worker evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [eval/ci-worker-throughput]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[live-repair-run]')
+    outputs:
+      blocks: ${{ steps.select.outputs.blocks }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 7b3c0520eb1809fd1bb0d42aa6801c6ac639ef13
+      - name: Select evaluation blocks
+        id: select
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PYBLOCK'
+          import json, os
+          choices = ["roomy-a", "roomy-b", "pressure", "recent"]
+          selection = next((s.removeprefix("Evaluation blocks: ").split() for s in os.environ["COMMIT_MESSAGE"].splitlines() if s.startswith("Evaluation blocks: ")), choices)
+          assert selection and set(selection).issubset(choices)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              print("blocks="+json.dumps(selection), file=f)
+          PYBLOCK
+      - name: Build measured Typo revision on Debian bookworm
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/bin:/out" rust:1.94-bookworm bash -ec 'cd /src && CARGO_TARGET_DIR=/tmp/build cargo build --locked --release && cp /tmp/build/release/typo /out/typo'
+          tar -czf "$RUNNER_TEMP/typo.tgz" -C "$RUNNER_TEMP/bin" typo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measured-typo
+          path: ${{ runner.temp }}/typo.tgz
+          retention-days: 3
+  block:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    environment: ci-repair-evaluation
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        block: ${{ fromJSON(needs.build.outputs.blocks) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: measured-typo
+          path: ${{ runner.temp }}
+      - name: Prepare pinned workloads and ARM64 binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/repair"
+          mkdir -p "$base/bin" "$base/results"
+          tar xzf "$RUNNER_TEMP/typo.tgz" -C "$base/bin"
+          gh release download v1.7.0 --repo earendil-works/pi -D "$base" -p pi-linux-arm64.tar.gz
+          (cd "$base" && echo 'cd209cfc90fb94fb4b00ccd785a8d64a4a154f924e52f88febeb6cf36d5c9a24  pi-linux-arm64.tar.gz' | sha256sum -c - && tar xzf pi-linux-arm64.tar.gz -C bin)
+          curl --fail -sSL https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.2.7.tgz | tar xz -C "$base/bin" --strip-components=2 package/bin/opencode
+          (cd "$base/bin" && echo 'c577783eacf7d1e66661fc7fd904b7646761497b687ff8f8f82ebe4f2f3ea425  opencode' | sha256sum -c -)
+          git clone --quiet --depth=450 -b 8.3.5 https://github.com/pytest-dev/pytest.git "$base/pytest"
+          git clone --quiet --depth=300 -b 3.1.4 https://github.com/pallets/jinja.git "$base/jinja"
+          git init -q "$base/click"
+          git -C "$base/click" fetch -q --depth=64 https://github.com/pallets/click.git 08b803cf32ceb2ae6a772c62d5da42757a897d44
+          python3 benchmarks/ci_repairs/prepare.py "$base/pytest" "$base/fixtures" --jinja "$base/jinja" --click "$base/click"
+          docker build -t typo-ci-repair:2 benchmarks/ci_repairs
+          { uname -a; lscpu; free -b; docker info --format '{{.KernelVersion}} {{.NCPU}} {{.MemTotal}}'; sha256sum "$base/bin/typo" "$base/bin/pi/pi" "$base/bin/opencode"; } > "$base/host.txt"
+      - name: Start model gateway on isolated worker network
+        env:
+          BENCH_KEY: ${{ secrets.BENCHMARK_OPENROUTER_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$BENCH_KEY"
+          docker network create --internal typo-eval-private
+          docker run -d --name repair-model -v "$PWD/benchmarks/ci_repairs/gateway.py:/gateway.py:ro" typo-ci-repair:2 sleep infinity
+          docker network connect --alias inference typo-eval-private repair-model
+          printf '%s\n' "$BENCH_KEY" | docker exec -i repair-model sh -c 'umask 077; cat > /dev/shm/router-key'
+          docker exec -d repair-model sh -c 'exec 3</dev/shm/router-key; rm /dev/shm/router-key; exec python -u /gateway.py <&3 >/proc/1/fd/1 2>&1'
+      - name: Run live queue and replay candidates offline
+        run: |
+          base="$RUNNER_TEMP/repair"
+          python3 benchmarks/ci_repairs/hosted.py "${{ matrix.block }}" "$base"
+          python3 benchmarks/ci_repairs/replay.py "$base/fixtures" --results "$base/results" --image typo-ci-repair:2 --record
+      - name: Package source patches and measurements
+        if: always()
+        run: |
+          base="$RUNNER_TEMP/repair"
+          if test -d "$base/results"; then
+            cd "$base"
+            tar czf "$RUNNER_TEMP/evidence.tgz" --exclude='*.log' results host.txt
+          fi
+          docker rm -f repair-model || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.block }}
+          path: ${{ runner.temp }}/evidence.tgz
+          retention-days: 7

@@ -1,0 +1,37 @@
+diff --git a/src/_pytest/fixtures.py b/src/_pytest/fixtures.py
+index 0151a4d..2d3bd6e 100644
+--- a/src/_pytest/fixtures.py
++++ b/src/_pytest/fixtures.py
+@@ -939,6 +939,21 @@ def _eval_scope_callable(
+     return result
+ 
+ 
++def _is_same_cache_key(key1: object, key2: object) -> bool:
++    """Return whether two fixture cache keys should be considered the same.
++
++    Compare by identity first to avoid invoking ``__eq__`` needlessly. Otherwise
++    use equality, treating comparisons which raise or whose result cannot be
++    interpreted as a boolean (for example NumPy arrays) as unequal.
++    """
++    if key1 is key2:
++        return True
++    try:
++        return bool(key1 == key2)
++    except Exception:
++        return False
++
++
+ @final
+ class FixtureDef(Generic[FixtureValue]):
+     """A container for a fixture definition.
+@@ -1056,9 +1071,7 @@ class FixtureDef(Generic[FixtureValue]):
+         my_cache_key = self.cache_key(request)
+         if self.cached_result is not None:
+             cache_key = self.cached_result[1]
+-            # note: comparison with `==` can fail (or be expensive) for e.g.
+-            # numpy arrays (#6497).
+-            if my_cache_key is cache_key:
++            if _is_same_cache_key(my_cache_key, cache_key):
+                 if self.cached_result[2] is not None:
+                     exc, exc_tb = self.cached_result[2]
+                     raise exc.with_traceback(exc_tb)

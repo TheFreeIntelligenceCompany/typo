@@ -1,0 +1,102 @@
+diff --git a/src/jinja2/compiler.py b/src/jinja2/compiler.py
+index cc25c3e..b75f4b6 100644
+--- a/src/jinja2/compiler.py
++++ b/src/jinja2/compiler.py
+@@ -399,17 +399,17 @@ class CodeGenerator(NodeVisitor):
+             if frame.eval_ctx.volatile:
+                 self.writeline("if context.eval_ctx.autoescape:")
+                 self.indent()
+-                self.writeline(f"return Markup(concat({frame.buffer}))")
++                self.writeline(f"return Markup(environment.concat({frame.buffer}))")
+                 self.outdent()
+                 self.writeline("else:")
+                 self.indent()
+-                self.writeline(f"return concat({frame.buffer})")
++                self.writeline(f"return environment.concat({frame.buffer})")
+                 self.outdent()
+                 return
+             elif frame.eval_ctx.autoescape:
+-                self.writeline(f"return Markup(concat({frame.buffer}))")
++                self.writeline(f"return Markup(environment.concat({frame.buffer}))")
+                 return
+-        self.writeline(f"return concat({frame.buffer})")
++        self.writeline(f"return environment.concat({frame.buffer})")
+ 
+     def indent(self) -> None:
+         """Indent by one."""
+@@ -1579,7 +1579,7 @@ class CodeGenerator(NodeVisitor):
+         if node.filter is not None:
+             self.visit_Filter(node.filter, block_frame)
+         else:
+-            self.write(f"concat({block_frame.buffer})")
++            self.write(f"environment.concat({block_frame.buffer})")
+         self.write(")")
+         self.pop_assign_tracking(frame)
+         self.leave_frame(block_frame)
+@@ -1800,13 +1800,13 @@ class CodeGenerator(NodeVisitor):
+                 self.visit(node.node, frame)
+             elif frame.eval_ctx.volatile:
+                 self.write(
+-                    f"(Markup(concat({frame.buffer}))"
+-                    f" if context.eval_ctx.autoescape else concat({frame.buffer}))"
++                    f"(Markup(environment.concat({frame.buffer}))"
++                    f" if context.eval_ctx.autoescape else environment.concat({frame.buffer}))"
+                 )
+             elif frame.eval_ctx.autoescape:
+-                self.write(f"Markup(concat({frame.buffer}))")
++                self.write(f"Markup(environment.concat({frame.buffer}))")
+             else:
+-                self.write(f"concat({frame.buffer})")
++                self.write(f"environment.concat({frame.buffer})")
+ 
+     @optimizeconst
+     def visit_Test(self, node: nodes.Test, frame: Frame) -> None:
+diff --git a/src/jinja2/environment.py b/src/jinja2/environment.py
+index a94b5d8..607b190 100644
+--- a/src/jinja2/environment.py
++++ b/src/jinja2/environment.py
+@@ -285,6 +285,11 @@ class Environment:
+     #: :class:`~jinja2.runtime.Context` for more information.
+     context_class: t.Type[Context] = Context
+ 
++    #: the function used to join the output of buffered blocks such as
++    #: macros.  This is overridden by the native environment to preserve
++    #: native Python values.
++    concat = staticmethod(concat)  # type: ignore
++
+     template_class: t.Type["Template"]
+ 
+     def __init__(
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..cfc79c8 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -21,7 +21,10 @@ def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+ 
+     :param values: Iterable of outputs to concatenate.
+     """
+-    head = list(islice(values, 2))
++    # Consume from a single iterator so it works for both generators and
++    # reusable iterables such as the buffers used by macros.
++    iterator = iter(values)
++    head = list(islice(iterator, 2))
+ 
+     if not head:
+         return None
+@@ -31,7 +34,7 @@ def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+         if not isinstance(raw, str):
+             return raw
+     else:
+-        raw = "".join([str(v) for v in chain(head, values)])
++        raw = "".join([str(v) for v in chain(head, iterator)])
+ 
+     try:
+         return literal_eval(
+@@ -86,6 +89,7 @@ class NativeEnvironment(Environment):
+     """An environment that renders templates to native Python types."""
+ 
+     code_generator_class = NativeCodeGenerator
++    concat = staticmethod(native_concat)  # type: ignore
+ 
+ 
+ class NativeTemplate(Template):

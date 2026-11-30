@@ -1,0 +1,40 @@
+diff --git a/src/_pytest/fixtures.py b/src/_pytest/fixtures.py
+index 0151a4d..62f4b4f 100644
+--- a/src/_pytest/fixtures.py
++++ b/src/_pytest/fixtures.py
+@@ -939,6 +939,24 @@ def _eval_scope_callable(
+     return result
+ 
+ 
++def _is_cache_key_equal(a: object, b: object) -> bool:
++    """Whether two parametrization cache keys refer to the same parameter.
++
++    Identity is checked first, which also supports parameter objects whose
++    equality cannot be interpreted as a boolean (for example numpy arrays, see
++    #6497).
++    """
++    if a is b:
++        return True
++    try:
++        return bool(a == b)
++    except Exception:
++        # The comparison raised, or produced a value whose truth value cannot
++        # be determined (numpy arrays are the common case). Treat the
++        # parameters as different and recompute the fixture.
++        return False
++
++
+ @final
+ class FixtureDef(Generic[FixtureValue]):
+     """A container for a fixture definition.
+@@ -1056,9 +1074,7 @@ class FixtureDef(Generic[FixtureValue]):
+         my_cache_key = self.cache_key(request)
+         if self.cached_result is not None:
+             cache_key = self.cached_result[1]
+-            # note: comparison with `==` can fail (or be expensive) for e.g.
+-            # numpy arrays (#6497).
+-            if my_cache_key is cache_key:
++            if _is_cache_key_equal(my_cache_key, cache_key):
+                 if self.cached_result[2] is not None:
+                     exc, exc_tb = self.cached_result[2]
+                     raise exc.with_traceback(exc_tb)

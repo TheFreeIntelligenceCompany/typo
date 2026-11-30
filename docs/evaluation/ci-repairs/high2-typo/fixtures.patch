@@ -1,0 +1,40 @@
+diff --git a/src/_pytest/fixtures.py b/src/_pytest/fixtures.py
+index 0151a4d..1233fe7 100644
+--- a/src/_pytest/fixtures.py
++++ b/src/_pytest/fixtures.py
+@@ -117,6 +117,24 @@ class PseudoFixtureDef(Generic[FixtureValue]):
+     _scope: Scope
+ 
+ 
++def _cache_keys_equal(first: object, second: object) -> bool:
++    """Return whether two fixture cache keys should be considered equal.
++
++    Identity is always sufficient. Otherwise use equality, but gracefully
++    handle parameter objects whose equality cannot be converted to a boolean
++    (for example, NumPy arrays) or which raise when compared (#6497).
++    """
++    if first is second:
++        return True
++    try:
++        result = first == second
++        if result is NotImplemented:
++            return False
++        return bool(result)
++    except Exception:
++        return False
++
++
+ def pytest_sessionstart(session: Session) -> None:
+     session._fixturemanager = FixtureManager(session)
+ 
+@@ -1057,8 +1075,8 @@ class FixtureDef(Generic[FixtureValue]):
+         if self.cached_result is not None:
+             cache_key = self.cached_result[1]
+             # note: comparison with `==` can fail (or be expensive) for e.g.
+-            # numpy arrays (#6497).
+-            if my_cache_key is cache_key:
++            # numpy arrays (#6497), so use a safe equality check.
++            if _cache_keys_equal(my_cache_key, cache_key):
+                 if self.cached_result[2] is not None:
+                     exc, exc_tb = self.cached_result[2]
+                     raise exc.with_traceback(exc_tb)

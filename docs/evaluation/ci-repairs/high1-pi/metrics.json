@@ -1,0 +1,49 @@
+{
+  "arm": "pi",
+  "width": 4,
+  "timeout_s": 240,
+  "wall_s": 139.947,
+  "peak_bytes": 536711168,
+  "peak_anon_bytes": 347885568,
+  "cpu_s": 58.737,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 58.984,
+      "accepted": true,
+      "test_summary": "123 passed in 3.15s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 125.644,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.29s"
+    },
+    {
+      "case": "imports",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 139.859,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.13s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.004,
+      "finish_s": 33.074,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.25s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:0b7819d06ac50407b55981bb775c6dc60817b4d543eab7555302f117ec2d4c82",
+  "worker": "Local Linux ARM64 / four-vCPU no-swap container",
+  "calibration": "Calibration before login-shell Python path correction."
+}

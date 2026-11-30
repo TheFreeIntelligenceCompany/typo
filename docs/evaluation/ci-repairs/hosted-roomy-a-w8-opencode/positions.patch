@@ -1,0 +1,16 @@
+diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py
+index a7a92c0..b6c1249 100644
+--- a/src/_pytest/assertion/rewrite.py
++++ b/src/_pytest/assertion/rewrite.py
+@@ -975,7 +975,10 @@ class AssertionRewriter(ast.NodeVisitor):
+         # Fix locations (line numbers/column offsets).
+         for stmt in self.statements:
+             for node in traverse_node(stmt):
+-                ast.copy_location(node, assert_)
++                # Preserve the locations of the original expression nodes so
++                # that AST-aware debuggers can map them back to the source.
++                if not hasattr(node, "lineno"):
++                    ast.copy_location(node, assert_)
+         return self.statements
+ 
+     def visit_NamedExpr(self, name: ast.NamedExpr) -> tuple[ast.NamedExpr, str]:

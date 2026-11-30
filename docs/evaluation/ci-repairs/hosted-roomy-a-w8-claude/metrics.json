@@ -1,0 +1,85 @@
+{
+  "arm": "claude",
+  "width": 8,
+  "started_at": 1796006970.3530722,
+  "timeout_s": 240,
+  "wall_s": 240.073,
+  "baseline_bytes": 62062592,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 1347477504,
+  "peak_anon_bytes": 1241018368,
+  "cpu_s": 165.12,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.001,
+      "finish_s": 56.179,
+      "accepted": true,
+      "test_summary": "123 passed in 4.04s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 112.7,
+      "accepted": false,
+      "test_summary": "1 failed, 25 passed in 0.05s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 85.07,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.33s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.004,
+      "finish_s": 71.116,
+      "accepted": true,
+      "test_summary": "58 passed in 0.16s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.007,
+      "finish_s": 240.034,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.15s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.018,
+      "finish_s": 86.751,
+      "accepted": true,
+      "test_summary": "22 passed in 0.07s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.02,
+      "finish_s": 127.527,
+      "accepted": false,
+      "test_summary": "1 failed, 13 passed, 72 deselected in 0.25s"
+    },
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 0.028,
+      "finish_s": 160.339,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:22ce94712cbca030f917943f13966c826c40aa5d903709490f714418622f019c",
+  "actions_run_id": 46342421080,
+  "worker": "GitHub-hosted ubuntu-24.04-arm"
+}

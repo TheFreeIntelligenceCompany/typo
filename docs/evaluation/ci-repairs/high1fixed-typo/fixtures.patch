@@ -1,0 +1,40 @@
+diff --git a/src/_pytest/fixtures.py b/src/_pytest/fixtures.py
+index 0151a4d..ad78583 100644
+--- a/src/_pytest/fixtures.py
++++ b/src/_pytest/fixtures.py
+@@ -117,6 +117,22 @@ class PseudoFixtureDef(Generic[FixtureValue]):
+     _scope: Scope
+ 
+ 
++def _is_same_or_equal(a: object, b: object) -> bool:
++    """Return whether two cache keys identify the same fixture parameter.
++
++    Identity is checked first as a fast path. Otherwise use equality, but be
++    careful with objects whose comparison does not produce a plain boolean
++    (for example numpy arrays), or whose comparison raises. In those cases the
++    parameters cannot be considered equal.
++    """
++    if a is b:
++        return True
++    try:
++        return bool(a == b)
++    except Exception:
++        return False
++
++
+ def pytest_sessionstart(session: Session) -> None:
+     session._fixturemanager = FixtureManager(session)
+ 
+@@ -1056,9 +1072,9 @@ class FixtureDef(Generic[FixtureValue]):
+         my_cache_key = self.cache_key(request)
+         if self.cached_result is not None:
+             cache_key = self.cached_result[1]
+-            # note: comparison with `==` can fail (or be expensive) for e.g.
+-            # numpy arrays (#6497).
+-            if my_cache_key is cache_key:
++            # Note: comparison with `==` can fail (or be expensive) for e.g.
++            # numpy arrays (#6497), so fall back to treating them as different.
++            if _is_same_or_equal(my_cache_key, cache_key):
+                 if self.cached_result[2] is not None:
+                     exc, exc_tb = self.cached_result[2]
+                     raise exc.with_traceback(exc_tb)

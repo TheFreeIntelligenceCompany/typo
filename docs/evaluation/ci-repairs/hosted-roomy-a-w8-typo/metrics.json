@@ -1,0 +1,86 @@
+{
+  "arm": "typo",
+  "width": 8,
+  "started_at": 1796007456.3826072,
+  "timeout_s": 240,
+  "wall_s": 240.093,
+  "baseline_bytes": 61358080,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 1244192768,
+  "peak_anon_bytes": 896274432,
+  "cpu_s": 360.842,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 78.161,
+      "accepted": true,
+      "test_summary": "123 passed in 4.06s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 159.692,
+      "accepted": true,
+      "test_summary": "26 passed in 0.05s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 124,
+      "queue_s": 0.004,
+      "finish_s": 240.008,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.35s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.004,
+      "finish_s": 69.747,
+      "accepted": true,
+      "test_summary": "58 passed in 0.16s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.006,
+      "finish_s": 240.016,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.16s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.007,
+      "finish_s": 18.455,
+      "accepted": true,
+      "test_summary": "22 passed in 0.07s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.007,
+      "finish_s": 52.66,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.19s"
+    },
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 0.007,
+      "finish_s": 47.463,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:22ce94712cbca030f917943f13966c826c40aa5d903709490f714418622f019c",
+  "actions_run_id": 46342421080,
+  "worker": "GitHub-hosted ubuntu-24.04-arm",
+  "typo_revision": "7b3c0520eb1809fd1bb0d42aa6801c6ac639ef13"
+}

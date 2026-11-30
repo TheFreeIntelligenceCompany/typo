@@ -1,0 +1,97 @@
+diff --git a/src/click/testing.py b/src/click/testing.py
+index cc123d4..739b046 100644
+--- a/src/click/testing.py
++++ b/src/click/testing.py
+@@ -44,24 +44,85 @@ class EchoingStdin:
+ 
+     def _echo(self, rv: bytes) -> bytes:
+         if not self._paused:
+-            self._output.write(rv)
++            # Control characters are not sent to the command, but they are
++            # still shown as the terminal would show them.
++            self._output.write(
++                rv.replace(b"\x04", b"^D").replace(b"\x1a", b"^Z")
++            )
+ 
+-        return rv
++        return rv.replace(b"\x04", b"").replace(b"\x1a", b"")
+ 
+     def read(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.read(n))
++        if n < 0:
++            return self._echo(self._input.read(n))
++
++        rv = bytearray()
++
++        while len(rv) < n:
++            chunk = self._input.read(n - len(rv))
++
++            if not chunk:
++                break
++
++            rv.extend(self._echo(chunk))
++
++        return bytes(rv)
+ 
+     def read1(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.read1(n))  # type: ignore
++        while True:
++            rv = self._input.read1(n)  # type: ignore
++
++            if not rv:
++                return rv
++
++            visible = self._echo(rv)
++
++            if visible:
++                return visible
+ 
+     def readline(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.readline(n))
++        if n == 0:
++            return b""
++
++        rv = bytearray()
++        remaining = n
++
++        while True:
++            chunk = self._input.readline(remaining)
++
++            if not chunk:
++                break
++
++            rv.extend(self._echo(chunk))
++
++            if b"\n" in chunk:
++                break
++
++            if n >= 0:
++                remaining = n - len(rv)
++
++                if remaining <= 0:
++                    break
++
++        return bytes(rv)
+ 
+     def readlines(self) -> list[bytes]:
+-        return [self._echo(x) for x in self._input.readlines()]
++        rv = []
++
++        for line in self._input.readlines():
++            line = self._echo(line)
++
++            if line:
++                rv.append(line)
++
++        return rv
+ 
+     def __iter__(self) -> cabc.Iterator[bytes]:
+-        return iter(self._echo(x) for x in self._input)
++        for line in self._input:
++            line = self._echo(line)
++
++            if line:
++                yield line
+ 
+     def __repr__(self) -> str:
+         return repr(self._input)

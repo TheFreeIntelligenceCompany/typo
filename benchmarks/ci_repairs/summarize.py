@@ -65,6 +65,7 @@ def main():
         ("Hosted 6 GiB mixed queues", "hosted-roomy-"),
         ("Hosted 1,536 MiB queues, including OOM probes", "hosted-pressure-"),
         ("Hosted recent Click repairs", "hosted-recent-"),
+        ("Interrupted hosted runs", "interrupted-"),
         ("Recent Click issues", "recent-"),
         ("Four-job pytest queues and calibration", "high"),
     ]:

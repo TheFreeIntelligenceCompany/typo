@@ -1,0 +1,681 @@
+[
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006846.8852518,
+    "end": 1796006847.6661386,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006846.8825123,
+    "end": 1796006847.6831694,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006846.8811355,
+    "end": 1796006847.6854858,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006846.8813314,
+    "end": 1796006847.73532,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006847.7407644,
+    "end": 1796006848.7131922,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006847.7684824,
+    "end": 1796006848.9770935,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006847.7411416,
+    "end": 1796006849.0659688,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006847.7044582,
+    "end": 1796006849.2857974,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006849.0896478,
+    "end": 1796006849.7633562,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006849.003117,
+    "end": 1796006849.9621115,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006849.3095064,
+    "end": 1796006850.1068902,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006848.7455904,
+    "end": 1796006851.4214568,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006850.1274142,
+    "end": 1796006851.8736637,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006849.9832656,
+    "end": 1796006851.925638,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006851.9482908,
+    "end": 1796006852.6955428,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006851.5998087,
+    "end": 1796006852.7265556,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006849.801137,
+    "end": 1796006852.7610662,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006852.7630925,
+    "end": 1796006853.4346073,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006852.965834,
+    "end": 1796006854.0780997,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006852.721942,
+    "end": 1796006854.7181711,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006853.4762635,
+    "end": 1796006855.0634303,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006851.9200277,
+    "end": 1796006855.6716511,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006855.0615273,
+    "end": 1796006856.0974479,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006855.2100914,
+    "end": 1796006856.1764982,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006856.3844426,
+    "end": 1796006857.3934207,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006854.3365388,
+    "end": 1796006857.4059753,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006855.708578,
+    "end": 1796006858.1535997,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006857.423299,
+    "end": 1796006858.3797379,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006856.199314,
+    "end": 1796006859.2321725,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006858.1930947,
+    "end": 1796006859.2778432,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006857.6757388,
+    "end": 1796006860.5720947,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006859.4470537,
+    "end": 1796006861.3034763,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006858.424467,
+    "end": 1796006862.5841932,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006859.2702668,
+    "end": 1796006862.8717332,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006860.6153753,
+    "end": 1796006862.8771956,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006861.6853127,
+    "end": 1796006863.1271753,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006862.626149,
+    "end": 1796006864.2407916,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006862.9198956,
+    "end": 1796006864.3442936,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006863.1715443,
+    "end": 1796006864.8188717,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006864.856819,
+    "end": 1796006867.0674486,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006864.371636,
+    "end": 1796006867.2995691,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006864.2820485,
+    "end": 1796006867.8174107,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006867.8627243,
+    "end": 1796006869.1626644,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006867.3286011,
+    "end": 1796006869.2343452,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006867.4574249,
+    "end": 1796006869.5407228,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006869.9968107,
+    "end": 1796006871.2740877,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006862.934611,
+    "end": 1796006871.5791128,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006869.7736883,
+    "end": 1796006872.5434465,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006871.605425,
+    "end": 1796006873.3883307,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006872.5674894,
+    "end": 1796006874.1888027,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006871.4563792,
+    "end": 1796006874.5157187,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006873.4463265,
+    "end": 1796006875.256888,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006874.2316275,
+    "end": 1796006875.5415025,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006872.3644094,
+    "end": 1796006876.1398306,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006874.5423353,
+    "end": 1796006876.211201,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006876.198802,
+    "end": 1796006877.1286178,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006875.6252892,
+    "end": 1796006877.36342,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006876.2480967,
+    "end": 1796006877.7157228,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006875.594649,
+    "end": 1796006879.8522136,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006877.7527373,
+    "end": 1796006881.2216077,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006879.8975756,
+    "end": 1796006881.5459979,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006877.9578798,
+    "end": 1796006882.1051095,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006881.5968943,
+    "end": 1796006883.1165822,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006884.9508135,
+    "end": 1796006886.1518097,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006881.30443,
+    "end": 1796006888.7541316,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006883.0994532,
+    "end": 1796006888.8946328,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006888.8139036,
+    "end": 1796006890.3362184,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006886.193735,
+    "end": 1796006890.6573284,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006889.280249,
+    "end": 1796006891.3241074,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006890.546873,
+    "end": 1796006892.394271,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006892.4356008,
+    "end": 1796006893.2814567,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006890.7435956,
+    "end": 1796006893.6485426,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006891.3656487,
+    "end": 1796006893.880546,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006893.3219485,
+    "end": 1796006894.3288348,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006893.6914353,
+    "end": 1796006894.571477,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006894.6114297,
+    "end": 1796006895.7546794,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006895.800965,
+    "end": 1796006897.065775,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006897.1040537,
+    "end": 1796006899.6095455,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006894.3686316,
+    "end": 1796006899.8418105,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006899.881524,
+    "end": 1796006901.2451444,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006901.2889838,
+    "end": 1796006902.717823,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006902.7643552,
+    "end": 1796006907.133816,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006907.180305,
+    "end": 1796006908.3313713,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006911.366208,
+    "end": 1796006914.5248418,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006914.57547,
+    "end": 1796006916.063686,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006916.8597748,
+    "end": 1796006919.0629237,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006919.1467516,
+    "end": 1796006922.9147558,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006926.5221367,
+    "end": 1796006927.1907222,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006927.2355232,
+    "end": 1796006929.6826763,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006931.1444285,
+    "end": 1796006934.98864,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006935.0789363,
+    "end": 1796006937.633112,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006937.9928274,
+    "end": 1796006939.98291,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006940.8884459,
+    "end": 1796006943.7079434,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006944.6575851,
+    "end": 1796006946.633533,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006947.4948611,
+    "end": 1796006950.528204,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006963.0240264,
+    "end": 1796006967.0976527,
+    "status": 200
+  },
+  {
+    "route": "/v1/chat/completions",
+    "client": "172.20.0.3",
+    "start": 1796006967.1504996,
+    "end": 1796006969.580162,
+    "status": 200
+  }
+]

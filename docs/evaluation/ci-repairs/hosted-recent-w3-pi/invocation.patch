@@ -1,0 +1,54 @@
+diff --git a/src/click/testing.py b/src/click/testing.py
+index 49c9b4c..2292af8 100644
+--- a/src/click/testing.py
++++ b/src/click/testing.py
+@@ -630,6 +630,7 @@ class CliRunner:
+         env: cabc.Mapping[str, str | None] | None = None,
+         catch_exceptions: bool | None = None,
+         color: bool = False,
++        context_settings: cabc.Mapping[str, t.Any] | None = None,
+         **extra: t.Any,
+     ) -> Result:
+         """Invokes a command in an isolated environment.  The arguments are
+@@ -652,6 +653,13 @@ class CliRunner:
+         :param extra: the keyword arguments to pass to :meth:`main`.
+         :param color: whether the output should contain color codes. The
+                       application can still override this explicitly.
++        :param context_settings: a dictionary of context settings to use for
++                                 this invocation. These override the command's
++                                 own context settings without modifying the
++                                 command.
++
++        .. versionadded:: 8.6.0
++            Added the ``context_settings`` parameter.
+ 
+         .. versionadded:: 8.2
+             The result object has the ``output_bytes`` attribute with
+@@ -712,8 +720,26 @@ class CliRunner:
+             except KeyError:
+                 prog_name = self.get_default_prog_name(cli)
+ 
++            if context_settings is not None:
++                # Detect duplicate keyword arguments before invoking the
++                # command, so this programming error is raised rather than
++                # returned as a Result. This is the same error that calling
++                # ``Command.main`` with duplicate keyword arguments raises.
++                for key in context_settings:
++                    if key in extra:
++                        main = cli.main
++                        raise TypeError(
++                            f"{main.__module__}.{main.__qualname__}() got multiple "
++                            f"values for keyword argument {key!r}"
++                        )
++
+             try:
+-                return_value = cli.main(args=args or (), prog_name=prog_name, **extra)
++                return_value = cli.main(
++                    args=args or (),
++                    prog_name=prog_name,
++                    **(context_settings or {}),
++                    **extra,
++                )
+             except SystemExit as e:
+                 exc_info = sys.exc_info()
+                 e_code = t.cast("int | t.Any | None", e.code)

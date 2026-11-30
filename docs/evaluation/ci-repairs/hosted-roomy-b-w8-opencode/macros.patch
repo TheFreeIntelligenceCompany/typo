@@ -1,0 +1,127 @@
+diff --git a/src/jinja2/compiler.py b/src/jinja2/compiler.py
+index cc25c3e..f7f08c7 100644
+--- a/src/jinja2/compiler.py
++++ b/src/jinja2/compiler.py
+@@ -399,17 +399,17 @@ class CodeGenerator(NodeVisitor):
+             if frame.eval_ctx.volatile:
+                 self.writeline("if context.eval_ctx.autoescape:")
+                 self.indent()
+-                self.writeline(f"return Markup(concat({frame.buffer}))")
++                self.writeline(f"return Markup(environment.concat({frame.buffer}))")
+                 self.outdent()
+                 self.writeline("else:")
+                 self.indent()
+-                self.writeline(f"return concat({frame.buffer})")
++                self.writeline(f"return environment.concat({frame.buffer})")
+                 self.outdent()
+                 return
+             elif frame.eval_ctx.autoescape:
+-                self.writeline(f"return Markup(concat({frame.buffer}))")
++                self.writeline(f"return Markup(environment.concat({frame.buffer}))")
+                 return
+-        self.writeline(f"return concat({frame.buffer})")
++        self.writeline(f"return environment.concat({frame.buffer})")
+ 
+     def indent(self) -> None:
+         """Indent by one."""
+@@ -1579,7 +1579,7 @@ class CodeGenerator(NodeVisitor):
+         if node.filter is not None:
+             self.visit_Filter(node.filter, block_frame)
+         else:
+-            self.write(f"concat({block_frame.buffer})")
++            self.write(f"environment.concat({block_frame.buffer})")
+         self.write(")")
+         self.pop_assign_tracking(frame)
+         self.leave_frame(block_frame)
+@@ -1800,13 +1800,14 @@ class CodeGenerator(NodeVisitor):
+                 self.visit(node.node, frame)
+             elif frame.eval_ctx.volatile:
+                 self.write(
+-                    f"(Markup(concat({frame.buffer}))"
+-                    f" if context.eval_ctx.autoescape else concat({frame.buffer}))"
++                    f"(Markup(environment.concat({frame.buffer}))"
++                    f" if context.eval_ctx.autoescape else"
++                    f" environment.concat({frame.buffer}))"
+                 )
+             elif frame.eval_ctx.autoescape:
+-                self.write(f"Markup(concat({frame.buffer}))")
++                self.write(f"Markup(environment.concat({frame.buffer}))")
+             else:
+-                self.write(f"concat({frame.buffer})")
++                self.write(f"environment.concat({frame.buffer})")
+ 
+     @optimizeconst
+     def visit_Test(self, node: nodes.Test, frame: Frame) -> None:
+diff --git a/src/jinja2/environment.py b/src/jinja2/environment.py
+index a94b5d8..6afc4c4 100644
+--- a/src/jinja2/environment.py
++++ b/src/jinja2/environment.py
+@@ -281,6 +281,10 @@ class Environment:
+     #: :class:`~jinja2.compiler.CodeGenerator` for more information.
+     code_generator_class: t.Type["CodeGenerator"] = CodeGenerator
+ 
++    #: The function used to concatenate output when rendering. It can be
++    #: replaced to customize how buffered output is combined.
++    concat = staticmethod(concat)
++
+     #: the context class that is used for templates.  See
+     #: :class:`~jinja2.runtime.Context` for more information.
+     context_class: t.Type[Context] = Context
+@@ -1282,7 +1286,7 @@ class Template:
+         ctx = self.new_context(dict(*args, **kwargs))
+ 
+         try:
+-            return concat(self.root_render_func(ctx))  # type: ignore
++            return self.environment.concat(self.root_render_func(ctx))  # type: ignore
+         except Exception:
+             self.environment.handle_exception()
+ 
+@@ -1303,7 +1307,9 @@ class Template:
+         ctx = self.new_context(dict(*args, **kwargs))
+ 
+         try:
+-            return concat([n async for n in self.root_render_func(ctx)])  # type: ignore
++            return self.environment.concat(  # type: ignore
++                [n async for n in self.root_render_func(ctx)]  # type: ignore
++            )
+         except Exception:
+             return self.environment.handle_exception()
+ 
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..365b1e9 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -21,6 +21,7 @@ def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+ 
+     :param values: Iterable of outputs to concatenate.
+     """
++    values = iter(values)
+     head = list(islice(values, 2))
+ 
+     if not head:
+@@ -86,6 +87,7 @@ class NativeEnvironment(Environment):
+     """An environment that renders templates to native Python types."""
+ 
+     code_generator_class = NativeCodeGenerator
++    concat = staticmethod(native_concat)  # type: ignore
+ 
+ 
+ class NativeTemplate(Template):
+@@ -101,7 +103,7 @@ class NativeTemplate(Template):
+         ctx = self.new_context(dict(*args, **kwargs))
+ 
+         try:
+-            return native_concat(self.root_render_func(ctx))  # type: ignore
++            return self.environment.concat(self.root_render_func(ctx))  # type: ignore
+         except Exception:
+             return self.environment.handle_exception()
+ 
+@@ -114,7 +116,7 @@ class NativeTemplate(Template):
+         ctx = self.new_context(dict(*args, **kwargs))
+ 
+         try:
+-            return native_concat(
++            return self.environment.concat(  # type: ignore
+                 [n async for n in self.root_render_func(ctx)]  # type: ignore
+             )
+         except Exception:

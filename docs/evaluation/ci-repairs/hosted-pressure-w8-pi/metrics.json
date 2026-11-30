@@ -1,0 +1,86 @@
+{
+  "arm": "pi",
+  "width": 8,
+  "started_at": 1796008711.580929,
+  "timeout_s": 240,
+  "wall_s": 240.052,
+  "baseline_bytes": 60993536,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 885612544,
+  "peak_anon_bytes": 561389568,
+  "cpu_s": 273.677,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 124,
+      "queue_s": 0.002,
+      "finish_s": 240.015,
+      "accepted": true,
+      "test_summary": "123 passed in 4.20s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 155.539,
+      "accepted": true,
+      "test_summary": "26 passed in 0.05s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.005,
+      "finish_s": 60.134,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.31s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.008,
+      "finish_s": 100.769,
+      "accepted": true,
+      "test_summary": "58 passed in 0.17s"
+    },
+    {
+      "case": "imports",
+      "exit": 0,
+      "queue_s": 0.011,
+      "finish_s": 233.615,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.16s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.013,
+      "finish_s": 29.107,
+      "accepted": true,
+      "test_summary": "22 passed in 0.07s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.016,
+      "finish_s": 59.373,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.20s"
+    },
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 0.024,
+      "finish_s": 41.668,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "1536m",
+  "cpus": 4,
+  "image_id": "sha256:758301d31821497866cfaf92719b81085fbbab590804ca28c6167bafc6c0e08f",
+  "malformed_timing_records": 0,
+  "actions_run_id": 46343390657,
+  "worker": "GitHub-hosted ubuntu-24.04-arm"
+}

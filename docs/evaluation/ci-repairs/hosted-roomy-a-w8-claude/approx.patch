@@ -1,0 +1,60 @@
+diff --git a/src/_pytest/python_api.py b/src/_pytest/python_api.py
+index 4174a55..5d98dd1 100644
+--- a/src/_pytest/python_api.py
++++ b/src/_pytest/python_api.py
+@@ -8,6 +8,7 @@ import math
+ from numbers import Complex
+ import pprint
+ import re
++import sys
+ from types import TracebackType
+ from typing import Any
+ from typing import Callable
+@@ -60,6 +61,17 @@ def _compare_approx(
+ # builtin pytest.approx helper
+ 
+ 
++def _is_bool(value: object) -> bool:
++    """Return whether *value* is a boolean scalar (Python or NumPy)."""
++    if isinstance(value, bool):
++        return True
++    # Avoid importing numpy eagerly: only consider its bool type if numpy has
++    # already been imported by the user's code.
++    numpy = sys.modules.get("numpy")
++    bool_type = getattr(numpy, "bool_", None)
++    return bool_type is not None and isinstance(value, bool_type)
++
++
+ class ApproxBase:
+     """Provide shared utilities for making approximate comparisons between
+     numbers or sequences of numbers."""
+@@ -396,10 +408,12 @@ class ApproxScalar(ApproxBase):
+         For example, ``1.0 ± 1e-6``, ``(3+4j) ± 5e-6 ∠ ±180°``.
+         """
+         # Don't show a tolerance for values that aren't compared using
+-        # tolerances, i.e. non-numerics and infinities. Need to call abs to
+-        # handle complex numbers, e.g. (inf + 1j).
+-        if (not isinstance(self.expected, (Complex, Decimal))) or math.isinf(
+-            abs(self.expected)
++        # tolerances, i.e. non-numerics, booleans and infinities. Need to call
++        # abs to handle complex numbers, e.g. (inf + 1j).
++        if (
++            _is_bool(self.expected)
++            or not isinstance(self.expected, (Complex, Decimal))
++            or math.isinf(abs(self.expected))
+         ):
+             return str(self.expected)
+ 
+@@ -427,6 +441,12 @@ class ApproxScalar(ApproxBase):
+             # numpy<1.13.  See #3748.
+             return all(self.__eq__(a) for a in asarray.flat)
+ 
++        # Booleans are not numbers for the purpose of approximate comparisons:
++        # ``True == 1`` and ``False == 0`` in Python, but a boolean should only
++        # be considered equal to a boolean.
++        if _is_bool(actual) != _is_bool(self.expected):
++            return False
++
+         # Short-circuit exact equality.
+         if actual == self.expected:
+             return True

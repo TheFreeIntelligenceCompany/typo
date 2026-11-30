@@ -1,0 +1,86 @@
+{
+  "arm": "opencode",
+  "width": 4,
+  "started_at": 1796008009.259586,
+  "timeout_s": 240,
+  "wall_s": 444.021,
+  "baseline_bytes": 60420096,
+  "memory_cap_events": 132,
+  "memory_pressure_s": 0.012,
+  "peak_bytes": 1610350592,
+  "peak_anon_bytes": 1239224320,
+  "cpu_s": 411.386,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "positions",
+      "exit": 124,
+      "queue_s": 0.002,
+      "finish_s": 240.011,
+      "accepted": true,
+      "test_summary": "123 passed in 4.19s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 203.926,
+      "accepted": true,
+      "test_summary": "26 passed in 0.05s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 56.379,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.38s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.005,
+      "finish_s": 174.958,
+      "accepted": true,
+      "test_summary": "58 passed in 0.17s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 56.379,
+      "finish_s": 296.392,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.16s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 174.958,
+      "finish_s": 268.912,
+      "accepted": true,
+      "test_summary": "22 passed in 0.07s"
+    },
+    {
+      "case": "approx",
+      "exit": 124,
+      "queue_s": 203.926,
+      "finish_s": 443.933,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.23s"
+    },
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 240.011,
+      "finish_s": 307.928,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    }
+  ],
+  "memory_limit": "1536m",
+  "cpus": 4,
+  "image_id": "sha256:758301d31821497866cfaf92719b81085fbbab590804ca28c6167bafc6c0e08f",
+  "malformed_timing_records": 0,
+  "actions_run_id": 46343390657,
+  "worker": "GitHub-hosted ubuntu-24.04-arm"
+}

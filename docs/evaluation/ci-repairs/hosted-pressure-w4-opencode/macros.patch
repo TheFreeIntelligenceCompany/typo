@@ -1,0 +1,138 @@
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..d3e6142 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -1,8 +1,4 @@
+ import typing as t
+-from ast import literal_eval
+-from ast import parse
+-from itertools import chain
+-from itertools import islice
+ 
+ from . import nodes
+ from .compiler import CodeGenerator
+@@ -10,38 +6,7 @@ from .compiler import Frame
+ from .compiler import has_safe_repr
+ from .environment import Environment
+ from .environment import Template
+-
+-
+-def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+-    """Return a native Python type from the list of compiled nodes. If
+-    the result is a single node, its value is returned. Otherwise, the
+-    nodes are concatenated as strings. If the result can be parsed with
+-    :func:`ast.literal_eval`, the parsed value is returned. Otherwise,
+-    the string is returned.
+-
+-    :param values: Iterable of outputs to concatenate.
+-    """
+-    head = list(islice(values, 2))
+-
+-    if not head:
+-        return None
+-
+-    if len(head) == 1:
+-        raw = head[0]
+-        if not isinstance(raw, str):
+-            return raw
+-    else:
+-        raw = "".join([str(v) for v in chain(head, values)])
+-
+-    try:
+-        return literal_eval(
+-            # In Python 3.10+ ast.literal_eval removes leading spaces/tabs
+-            # from the given string. For backwards compatibility we need to
+-            # parse the string ourselves without removing leading spaces/tabs.
+-            parse(raw, mode="eval")
+-        )
+-    except (ValueError, SyntaxError, MemoryError):
+-        return raw
++from .runtime import native_concat
+ 
+ 
+ class NativeCodeGenerator(CodeGenerator):
+@@ -53,6 +18,20 @@ class NativeCodeGenerator(CodeGenerator):
+     def _default_finalize(value: t.Any) -> t.Any:
+         return value
+ 
++    def return_buffer_contents(
++        self, frame: Frame, force_unescaped: bool = False
++    ) -> None:
++        if force_unescaped and frame.buffer is not None:
++            # A macro can return a single value that cannot be converted to
++            # a string and parsed back into an equivalent value. Return a
++            # single buffered value as-is, but still concatenate multiple
++            # values. An empty buffer renders as an empty string.
++            self.writeline(
++                f"return native_concat({frame.buffer}) if {frame.buffer} else ''"
++            )
++        else:
++            super().return_buffer_contents(frame, force_unescaped)
++
+     def _output_const_repr(self, group: t.Iterable[t.Any]) -> str:
+         return repr("".join([str(v) for v in group]))
+ 
+diff --git a/src/jinja2/runtime.py b/src/jinja2/runtime.py
+index ab7b042..213c90b 100644
+--- a/src/jinja2/runtime.py
++++ b/src/jinja2/runtime.py
+@@ -2,8 +2,11 @@
+ import functools
+ import sys
+ import typing as t
++from ast import literal_eval
++from ast import parse
+ from collections import abc
+ from itertools import chain
++from itertools import islice
+ 
+ from markupsafe import escape  # noqa: F401
+ from markupsafe import Markup
+@@ -41,6 +44,39 @@ if t.TYPE_CHECKING:
+             ...
+ 
+ 
++def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
++    """Return a native Python type from the list of compiled nodes. If
++    the result is a single node, its value is returned. Otherwise, the
++    nodes are concatenated as strings. If the result can be parsed with
++    :func:`ast.literal_eval`, the parsed value is returned. Otherwise,
++    the string is returned.
++
++    :param values: Iterable of outputs to concatenate.
++    """
++    values = iter(values)
++    head = list(islice(values, 2))
++
++    if not head:
++        return None
++
++    if len(head) == 1:
++        raw = head[0]
++        if not isinstance(raw, str):
++            return raw
++    else:
++        raw = "".join([str(v) for v in chain(head, values)])
++
++    try:
++        return literal_eval(
++            # In Python 3.10+ ast.literal_eval removes leading spaces/tabs
++            # from the given string. For backwards compatibility we need to
++            # parse the string ourselves without removing leading spaces/tabs.
++            parse(raw, mode="eval")
++        )
++    except (ValueError, SyntaxError, MemoryError):
++        return raw
++
++
+ # these variables are exported to the template runtime
+ exported = [
+     "LoopContext",
+@@ -50,6 +86,7 @@ exported = [
+     "TemplateRuntimeError",
+     "missing",
+     "concat",
++    "native_concat",
+     "escape",
+     "markup_join",
+     "str_join",

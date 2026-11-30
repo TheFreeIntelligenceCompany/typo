@@ -2,6 +2,26 @@
 
 The worker-density pilot measures fresh CLI sessions sharing a CPU and memory budget. The historical repair experiment measures the same resource tradeoff on full repositories with independent upstream tests. Inference runs remotely in both experiments.
 
+[Case manifest and verified parent/gold controls](cases.md) · [Raw batch tables](results.md) · [Reproduction instructions](../../benchmarks/ci_repairs/README.md)
+
+## Hosted findings
+
+On a four-vCPU GitHub Actions ARM64 runner with a 1,536 MiB container limit, Typo produced eight accepted historical repairs in 240 seconds with a peak of 672 MiB. Stock Pi 1.7.0 also passed eight in 240 seconds, peaking at 845 MiB. OpenCode 2.2.7 suffered two kernel OOM kills at eight-wide; it passed eight in 444 seconds at four-wide. For this full queue Typo delivered 1.85× OpenCode's accepted throughput. Seven Typo, seven Pi and five OpenCode passing jobs also exited successfully before the deadline.
+
+| Harness | Accepted across two 6 GiB batches | Peak MiB in the two batches | At 1.5 GiB, accepted at OOM-free width | Peak MiB | Recent Click patches passing at deadline |
+|---|---:|---:|---:|---:|---:|
+| Typo | 16/16 | 756–1,187 | 8/8 at width 8 | 672 | 2/3 |
+| Pi 1.7.0 | 14/16 | 769–932 | 8/8 at width 8 | 845 | 1/3 |
+| OpenCode 2.2.7 | 13/16 | 2,267–2,283 | 8/8 at width 4 | 1,536 | 2/3 |
+| Claude Code 2.1.332 | 12/16 | 1,201–1,285 | 7/8 at width 8 | 1,403 | 2/3 |
+| Codex 0.172.0 | 11/16 | 492–563 | 5/8 at width 8 | 420 | 3/3 |
+
+At 6 GiB all five could launch eight simultaneous repairs. Typo produced 2.05 accepted patches/minute across both repetitions versus OpenCode's 1.62, a 26% advantage. Most batches reached the four-minute limit; this comparison largely measures how many valid fixes existed by the deadline. Typo used 678 CPU-seconds across these two batches versus OpenCode's 294. Codex used the least peak memory in both repetitions. All fifteen recent Click sessions reached the deadline; the last column grades the saved patch at cutoff. Fully unattended pipelines that require a successful CLI exit should use the clean-pass column in the raw results.
+
+![Hosted CI memory and verified throughput by harness](worker-density.png)
+
+The [original hosted run](https://github.com/TheFreeIntelligenceCompany/typo/actions/runs/46342421080) completed both roomy blocks and the Click holdout. Its first pressure block stopped after collecting the Codex batch because simultaneous gateway timing records shared one line. The interrupted result is preserved separately. The [completed pressure sweep](https://github.com/TheFreeIntelligenceCompany/typo/actions/runs/46343390657) used synchronized logging and the same model, tasks, CLI revisions and deadlines.
+
 ## Historical pytest repairs
 
 Four real pytest defects cover source ranges in rewritten assertion bytecode, parameterized fixture caching, importlib-mode namespace packages and boolean approximate comparisons. Each worker starts with the complete immediate parent of the upstream fix, without Git history. A network-isolated container can reach only the model gateway. Each session has a private home and repository. The grader applies the submitted source diff to a fresh baseline, overlays the upstream test file and checks the selected regressions and adjacent behavior. The unchanged baseline must fail and the upstream fix must pass for each case.

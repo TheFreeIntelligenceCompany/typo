@@ -1,0 +1,61 @@
+diff --git a/src/_pytest/python_api.py b/src/_pytest/python_api.py
+index 4174a55..ea64609 100644
+--- a/src/_pytest/python_api.py
++++ b/src/_pytest/python_api.py
+@@ -396,10 +396,12 @@ class ApproxScalar(ApproxBase):
+         For example, ``1.0 ± 1e-6``, ``(3+4j) ± 5e-6 ∠ ±180°``.
+         """
+         # Don't show a tolerance for values that aren't compared using
+-        # tolerances, i.e. non-numerics and infinities. Need to call abs to
+-        # handle complex numbers, e.g. (inf + 1j).
+-        if (not isinstance(self.expected, (Complex, Decimal))) or math.isinf(
+-            abs(self.expected)
++        # tolerances, i.e. non-numerics, booleans, and infinities. Need to
++        # call abs to handle complex numbers, e.g. (inf + 1j).
++        if (
++            not isinstance(self.expected, (Complex, Decimal))
++            or isinstance(self.expected, bool)
++            or math.isinf(abs(self.expected))
+         ):
+             return str(self.expected)
+ 
+@@ -427,6 +429,17 @@ class ApproxScalar(ApproxBase):
+             # numpy<1.13.  See #3748.
+             return all(self.__eq__(a) for a in asarray.flat)
+ 
++        # Booleans are compared strictly, even though ``True == 1`` and
++        # ``False == 0`` in Python.  This applies whenever either side of the
++        # comparison is a boolean, in scalar comparisons as well as for the
++        # individual elements of structured comparisons.
++        if _is_bool(self.expected) or _is_bool(actual):
++            return (
++                _is_bool(self.expected)
++                and _is_bool(actual)
++                and bool(actual == self.expected)
++            )
++
+         # Short-circuit exact equality.
+         if actual == self.expected:
+             return True
+@@ -742,6 +755,21 @@ def _is_sequence_like(expected: object) -> bool:
+     )
+ 
+ 
++def _is_bool(value: object) -> bool:
++    """
++    Return true if the given object is a boolean.
++
++    This also covers numpy boolean scalars (``numpy.bool_``), which are not
++    subclasses of the builtin ``bool``.
++    """
++    import sys
++
++    if isinstance(value, bool):
++        return True
++    np: Any = sys.modules.get("numpy")
++    return np is not None and isinstance(value, np.bool_)
++
++
+ def _is_numpy_array(obj: object) -> bool:
+     """
+     Return true if the given object is implicitly convertible to ndarray,

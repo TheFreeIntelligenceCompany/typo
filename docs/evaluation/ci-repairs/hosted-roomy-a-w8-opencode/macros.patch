@@ -1,0 +1,116 @@
+diff --git a/src/jinja2/nativetypes.py b/src/jinja2/nativetypes.py
+index 20597d5..2d8bb48 100644
+--- a/src/jinja2/nativetypes.py
++++ b/src/jinja2/nativetypes.py
+@@ -7,9 +7,11 @@ from itertools import islice
+ from . import nodes
+ from .compiler import CodeGenerator
+ from .compiler import Frame
++from .compiler import MacroRef
+ from .compiler import has_safe_repr
+ from .environment import Environment
+ from .environment import Template
++from .runtime import _NativeStr
+ 
+ 
+ def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+@@ -28,6 +30,10 @@ def native_concat(values: t.Iterable[t.Any]) -> t.Optional[t.Any]:
+ 
+     if len(head) == 1:
+         raw = head[0]
++
++        if isinstance(raw, _NativeStr):
++            return raw._value
++
+         if not isinstance(raw, str):
+             return raw
+     else:
+@@ -49,10 +55,37 @@ class NativeCodeGenerator(CodeGenerator):
+     ``str()`` around output nodes.
+     """
+ 
++    _native_in_macro = False
++
+     @staticmethod
+     def _default_finalize(value: t.Any) -> t.Any:
+         return value
+ 
++    def macro_body(
++        self, node: t.Union[nodes.Macro, nodes.CallBlock], frame: Frame
++    ) -> t.Tuple[Frame, MacroRef]:
++        # Nested macros are possible, so restore the previous value rather
++        # than assuming it was always false.
++        previous = self._native_in_macro
++        self._native_in_macro = True
++
++        try:
++            return super().macro_body(node, frame)
++        finally:
++            self._native_in_macro = previous
++
++    def return_buffer_contents(
++        self, frame: Frame, force_unescaped: bool = False
++    ) -> None:
++        if self._native_in_macro:
++            # A macro returns a single value unchanged, or string
++            # concatenation of multiple values. The result is marked so
++            # native_concat doesn't try to parse a string as a literal.
++            self.writeline(f"return _native_concat({frame.buffer})")
++            return
++
++        super().return_buffer_contents(frame, force_unescaped)
++
+     def _output_const_repr(self, group: t.Iterable[t.Any]) -> str:
+         return repr("".join([str(v) for v in group]))
+ 
+diff --git a/src/jinja2/runtime.py b/src/jinja2/runtime.py
+index ab7b042..a28d3a8 100644
+--- a/src/jinja2/runtime.py
++++ b/src/jinja2/runtime.py
+@@ -58,6 +58,7 @@ exported = [
+     "Namespace",
+     "Undefined",
+     "internalcode",
++    "_native_concat",
+ ]
+ async_exported = [
+     "AsyncLoopContext",
+@@ -89,6 +90,38 @@ def str_join(seq: t.Iterable[t.Any]) -> str:
+     return concat(map(str, seq))
+ 
+ 
++class _NativeStr(str):
++    """A string returned from a native template macro. It holds the
++    original value so that the native environment can return it without
++    trying to parse it as a Python literal.
++    """
++
++    __slots__ = ("_value",)
++
++    def __new__(cls, value: str) -> "_NativeStr":
++        rv = super().__new__(cls, value)
++        rv._value = value
++        return rv
++
++
++def _native_concat(values: t.Iterable[t.Any]) -> t.Any:
++    """Concatenate a native macro's buffer. A single value is returned
++    as-is. A string result is marked so the native environment won't
++    evaluate it as a literal.
++    """
++    values = list(values)
++
++    if len(values) == 1:
++        rv = values[0]
++    else:
++        rv = str_join(values)
++
++    if type(rv) is str:
++        return _NativeStr(rv)
++
++    return rv
++
++
+ def new_context(
+     environment: "Environment",
+     template_name: t.Optional[str],

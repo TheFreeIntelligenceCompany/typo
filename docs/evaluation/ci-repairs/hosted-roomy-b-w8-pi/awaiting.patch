@@ -1,0 +1,53 @@
+diff --git a/src/jinja2/compiler.py b/src/jinja2/compiler.py
+index dfea00a..f083d3f 100644
+--- a/src/jinja2/compiler.py
++++ b/src/jinja2/compiler.py
+@@ -1723,8 +1723,11 @@ class CodeGenerator(NodeVisitor):
+     def visit_Getitem(self, node: nodes.Getitem, frame: Frame) -> None:
+         # slices bypass the environment getitem method.
+         if isinstance(node.arg, nodes.Slice):
++            # Wrap the expression so that any await applies to the whole
++            # value before the slice is applied.
++            self.write("(")
+             self.visit(node.node, frame)
+-            self.write("[")
++            self.write(")[")
+             self.visit(node.arg, frame)
+             self.write("]")
+         else:
+@@ -1755,7 +1758,7 @@ class CodeGenerator(NodeVisitor):
+         self, node: t.Union[nodes.Filter, nodes.Test], frame: Frame, is_filter: bool
+     ) -> t.Iterator[None]:
+         if self.environment.is_async:
+-            self.write("await auto_await(")
++            self.write("(await auto_await(")
+ 
+         if is_filter:
+             self.write(f"{self.filters[node.name]}(")
+@@ -1790,7 +1793,7 @@ class CodeGenerator(NodeVisitor):
+         self.write(")")
+ 
+         if self.environment.is_async:
+-            self.write(")")
++            self.write("))")
+ 
+     @optimizeconst
+     def visit_Filter(self, node: nodes.Filter, frame: Frame) -> None:
+@@ -1842,7 +1845,7 @@ class CodeGenerator(NodeVisitor):
+         self, node: nodes.Call, frame: Frame, forward_caller: bool = False
+     ) -> None:
+         if self.environment.is_async:
+-            self.write("await auto_await(")
++            self.write("(await auto_await(")
+         if self.environment.sandboxed:
+             self.write("environment.call(context, ")
+         else:
+@@ -1858,7 +1861,7 @@ class CodeGenerator(NodeVisitor):
+         self.signature(node, frame, extra_kwargs)
+         self.write(")")
+         if self.environment.is_async:
+-            self.write(")")
++            self.write("))")
+ 
+     def visit_Keyword(self, node: nodes.Keyword, frame: Frame) -> None:
+         self.write(node.key + "=")

@@ -1,0 +1,21 @@
+diff --git a/src/jinja2/async_utils.py b/src/jinja2/async_utils.py
+index 35e6cb1..ec06450 100644
+--- a/src/jinja2/async_utils.py
++++ b/src/jinja2/async_utils.py
+@@ -39,6 +39,16 @@ def async_variant(normal_func):  # type: ignore
+             wrapper = pass_eval_context(wrapper)
+ 
+         wrapper.jinja_async_variant = True
++
++        # The wrapper is bound to the async function's name in the module.
++        # Pickle restores functions by looking up their module and qualified
++        # name, so use the async function's name rather than the one copied
++        # from the sync function by ``wraps``. Otherwise pickle would find the
++        # original sync function, which is a different object.
++        wrapper.__name__ = async_func.__name__
++        wrapper.__qualname__ = async_func.__qualname__
++        wrapper.__module__ = async_func.__module__
++
+         return wrapper
+ 
+     return decorator

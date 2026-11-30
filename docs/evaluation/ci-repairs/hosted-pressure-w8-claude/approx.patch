@@ -1,0 +1,62 @@
+diff --git a/src/_pytest/python_api.py b/src/_pytest/python_api.py
+index 4174a55..3f6bce6 100644
+--- a/src/_pytest/python_api.py
++++ b/src/_pytest/python_api.py
+@@ -8,6 +8,7 @@ import math
+ from numbers import Complex
+ import pprint
+ import re
++import sys
+ from types import TracebackType
+ from typing import Any
+ from typing import Callable
+@@ -381,6 +382,14 @@ class ApproxSequenceLike(ApproxBase):
+                 raise TypeError(msg.format(x, index, pprint.pformat(self.expected)))
+ 
+ 
++def _is_bool(value: object) -> bool:
++    """Return whether *value* is a boolean, including numpy's boolean scalar."""
++    if isinstance(value, bool):
++        return True
++    np: Any = sys.modules.get("numpy")
++    return np is not None and isinstance(value, np.bool_)
++
++
+ class ApproxScalar(ApproxBase):
+     """Perform approximate comparisons where the expected value is a single number."""
+ 
+@@ -396,10 +405,12 @@ class ApproxScalar(ApproxBase):
+         For example, ``1.0 ± 1e-6``, ``(3+4j) ± 5e-6 ∠ ±180°``.
+         """
+         # Don't show a tolerance for values that aren't compared using
+-        # tolerances, i.e. non-numerics and infinities. Need to call abs to
+-        # handle complex numbers, e.g. (inf + 1j).
+-        if (not isinstance(self.expected, (Complex, Decimal))) or math.isinf(
+-            abs(self.expected)
++        # tolerances, i.e. non-numerics, booleans, and infinities. Need to call
++        # abs to handle complex numbers, e.g. (inf + 1j).
++        if (
++            not isinstance(self.expected, (Complex, Decimal))
++            or isinstance(self.expected, bool)
++            or math.isinf(abs(self.expected))
+         ):
+             return str(self.expected)
+ 
+@@ -427,6 +438,17 @@ class ApproxScalar(ApproxBase):
+             # numpy<1.13.  See #3748.
+             return all(self.__eq__(a) for a in asarray.flat)
+ 
++        # Booleans are a subclass of int, but they should not be considered
++        # approximately equal to numbers: only booleans compare equal to
++        # booleans.  This check must happen before the exact equality
++        # short-circuit, because e.g. ``True == 1``.
++        if _is_bool(actual) or _is_bool(self.expected):
++            return (
++                _is_bool(actual)
++                and _is_bool(self.expected)
++                and bool(actual) == bool(self.expected)
++            )
++
+         # Short-circuit exact equality.
+         if actual == self.expected:
+             return True

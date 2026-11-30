@@ -1,0 +1,38 @@
+diff --git a/src/_pytest/fixtures.py b/src/_pytest/fixtures.py
+index 0151a4d..ea2d85a 100644
+--- a/src/_pytest/fixtures.py
++++ b/src/_pytest/fixtures.py
+@@ -111,6 +111,22 @@ _FixtureCachedResult = Union[
+ ]
+ 
+ 
++def _cache_key_is_equal(cache_key: object, my_cache_key: object) -> bool:
++    """Return whether two fixture cache keys represent the same parameter.
++
++    Equality is attempted only after an identity check, since comparing
++    arbitrary objects can fail or be expensive. Some objects also return a
++    result from ``__eq__`` which cannot be interpreted as a boolean, such as
++    NumPy arrays; in that case the keys are treated as different.
++    """
++    if my_cache_key is cache_key:
++        return True
++    try:
++        return bool(my_cache_key == cache_key)
++    except Exception:
++        return False
++
++
+ @dataclasses.dataclass(frozen=True)
+ class PseudoFixtureDef(Generic[FixtureValue]):
+     cached_result: _FixtureCachedResult[FixtureValue]
+@@ -1056,9 +1072,7 @@ class FixtureDef(Generic[FixtureValue]):
+         my_cache_key = self.cache_key(request)
+         if self.cached_result is not None:
+             cache_key = self.cached_result[1]
+-            # note: comparison with `==` can fail (or be expensive) for e.g.
+-            # numpy arrays (#6497).
+-            if my_cache_key is cache_key:
++            if _cache_key_is_equal(cache_key, my_cache_key):
+                 if self.cached_result[2] is not None:
+                     exc, exc_tb = self.cached_result[2]
+                     raise exc.with_traceback(exc_tb)

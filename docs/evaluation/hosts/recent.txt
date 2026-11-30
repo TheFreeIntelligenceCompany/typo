@@ -1,0 +1,28 @@
+Workflow run 46342421080
+Linux runnervmu7lcj 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT Tue Nov 10 01:19:17 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+Architecture:                            aarch64
+CPU op-mode(s):                          32-bit, 64-bit
+Byte Order:                              Little Endian
+CPU(s):                                  4
+On-line CPU(s) list:                     0-3
+Vendor ID:                               ARM
+Model name:                              Neoverse-N2
+Model:                                   0
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+Socket(s):                               1
+Stepping:                                r0p0
+BogoMIPS:                                2000.00
+L1d cache:                               256 KiB (4 instances)
+L1i cache:                               256 KiB (4 instances)
+L2 cache:                                4 MiB (4 instances)
+L3 cache:                                128 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-3
+               total        used        free      shared  buff/cache   available
+Mem:     16715862016  1505009664 10683650048    47087616  4843032576 15210852352
+Swap:     3221221376           0  3221221376
+7.0.0-1020-azure 4 16715862016
+6f6c5b68b5f80109a749ce635842ffb535603d32bbb63fc6e44ba7dcc8b44464  /home/runner/work/_temp/repair/bin/typo
+e9e8545942874560e2f8807bc972fc6228ceaf577e38d1d79d35871346060548  /home/runner/work/_temp/repair/bin/pi/pi
+c577783eacf7d1e66661fc7fd904b7646761497b687ff8f8f82ebe4f2f3ea425  /home/runner/work/_temp/repair/bin/opencode

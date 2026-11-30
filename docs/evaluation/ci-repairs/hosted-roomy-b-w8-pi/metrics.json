@@ -1,0 +1,85 @@
+{
+  "arm": "pi",
+  "width": 8,
+  "started_at": 1796007689.7975829,
+  "timeout_s": 240,
+  "wall_s": 240.082,
+  "baseline_bytes": 60780544,
+  "memory_cap_events": 0,
+  "memory_pressure_s": 0.0,
+  "peak_bytes": 806064128,
+  "peak_anon_bytes": 647700480,
+  "cpu_s": 191.421,
+  "oom_kills": 0,
+  "jobs": [
+    {
+      "case": "pickling",
+      "exit": 0,
+      "queue_s": 0.002,
+      "finish_s": 104.116,
+      "accepted": true,
+      "test_summary": "1 passed in 0.01s"
+    },
+    {
+      "case": "approx",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 65.2,
+      "accepted": true,
+      "test_summary": "14 passed, 72 deselected in 0.18s"
+    },
+    {
+      "case": "inheritance",
+      "exit": 0,
+      "queue_s": 0.003,
+      "finish_s": 38.354,
+      "accepted": true,
+      "test_summary": "22 passed in 0.06s"
+    },
+    {
+      "case": "imports",
+      "exit": 124,
+      "queue_s": 0.005,
+      "finish_s": 240.019,
+      "accepted": true,
+      "test_summary": "5 passed, 97 deselected in 0.15s"
+    },
+    {
+      "case": "awaiting",
+      "exit": 0,
+      "queue_s": 0.011,
+      "finish_s": 90.229,
+      "accepted": true,
+      "test_summary": "58 passed in 0.15s"
+    },
+    {
+      "case": "fixtures",
+      "exit": 0,
+      "queue_s": 0.019,
+      "finish_s": 32.592,
+      "accepted": true,
+      "test_summary": "6 passed, 192 deselected in 0.29s"
+    },
+    {
+      "case": "macros",
+      "exit": 0,
+      "queue_s": 0.021,
+      "finish_s": 222.707,
+      "accepted": false,
+      "test_summary": "1 failed, 25 passed in 0.05s"
+    },
+    {
+      "case": "positions",
+      "exit": 0,
+      "queue_s": 0.027,
+      "finish_s": 106.164,
+      "accepted": true,
+      "test_summary": "123 passed in 3.78s"
+    }
+  ],
+  "memory_limit": "6g",
+  "cpus": 4,
+  "image_id": "sha256:66667f7a3344a2bc8d8ea93683b800dc84a8578d332109f9ff7ba84b0f686d14",
+  "actions_run_id": 46342421080,
+  "worker": "GitHub-hosted ubuntu-24.04-arm"
+}

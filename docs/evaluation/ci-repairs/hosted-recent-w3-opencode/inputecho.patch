@@ -1,0 +1,86 @@
+diff --git a/src/click/testing.py b/src/click/testing.py
+index cc123d4..5ed7dd1 100644
+--- a/src/click/testing.py
++++ b/src/click/testing.py
+@@ -34,6 +34,10 @@ class EchoingStdin:
+     _output: t.BinaryIO
+     _paused: bool
+ 
++    # Control characters are displayed in caret notation by terminals.
++    # They are removed from the data the command reads.
++    _echo_replacements = ((b"\x04", b"^D"), (b"\x1a", b"^Z"))
++
+     def __init__(self, input: t.BinaryIO, output: t.BinaryIO) -> None:
+         self._input = input
+         self._output = output
+@@ -44,21 +48,63 @@ class EchoingStdin:
+ 
+     def _echo(self, rv: bytes) -> bytes:
+         if not self._paused:
+-            self._output.write(rv)
++            echoed = rv
++            for char, replacement in self._echo_replacements:
++                echoed = echoed.replace(char, replacement)
++            self._output.write(echoed)
+ 
+-        return rv
++        return rv.replace(b"\x04", b"").replace(b"\x1a", b"")
+ 
+     def read(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.read(n))
++        if n <= 0:
++            return self._echo(self._input.read(n))
++
++        # A read that only contains stripped control characters must not
++        # look like EOF, so keep reading until ``n`` bytes were returned.
++        chunks: list[bytes] = []
++        remaining = n
++
++        while remaining > 0:
++            rv = self._input.read(remaining)
++            if not rv:
++                break
++            data = self._echo(rv)
++            chunks.append(data)
++            remaining -= len(data)
++
++        return b"".join(chunks)
+ 
+     def read1(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.read1(n))  # type: ignore
++        while True:
++            rv = self._input.read1(n)  # type: ignore
++            data = self._echo(rv)
++
++            # Skip over control characters instead of reporting EOF.
++            if data or not rv:
++                return data
+ 
+     def readline(self, n: int = -1) -> bytes:
+-        return self._echo(self._input.readline(n))
++        chunks: list[bytes] = []
++        remaining = n
++
++        while remaining != 0:
++            rv = self._input.readline(remaining)
++            if not rv:
++                break
++
++            data = self._echo(rv)
++            chunks.append(data)
++
++            if rv.endswith(b"\n"):
++                break
++
++            if remaining > 0:
++                remaining -= len(data)
++
++        return b"".join(chunks)
+ 
+-    def readlines(self) -> list[bytes]:
+-        return [self._echo(x) for x in self._input.readlines()]
++    def readlines(self, hint: int = -1) -> list[bytes]:
++        return [self._echo(x) for x in self._input.readlines(hint)]
+ 
+     def __iter__(self) -> cabc.Iterator[bytes]:
+         return iter(self._echo(x) for x in self._input)

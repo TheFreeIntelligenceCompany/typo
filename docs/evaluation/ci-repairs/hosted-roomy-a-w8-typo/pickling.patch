@@ -1,0 +1,19 @@
+diff --git a/src/jinja2/async_utils.py b/src/jinja2/async_utils.py
+index 35e6cb1..10a045e 100644
+--- a/src/jinja2/async_utils.py
++++ b/src/jinja2/async_utils.py
+@@ -35,6 +35,14 @@ def async_variant(normal_func):  # type: ignore
+ 
+             return normal_func(*args, **kwargs)
+ 
++        # The wrapper is assigned to the name of the async function in the
++        # module where it is defined. Use that name so the wrapper can be
++        # pickled by reference instead of trying to pickle the sync function
++        # of the same name, which is a different object.
++        wrapper.__name__ = async_func.__name__
++        wrapper.__qualname__ = async_func.__qualname__
++        wrapper.__module__ = async_func.__module__
++
+         if need_eval_context:
+             wrapper = pass_eval_context(wrapper)
+ 

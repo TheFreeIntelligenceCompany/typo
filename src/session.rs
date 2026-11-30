@@ -79,7 +79,7 @@ fn parse_tz_offset_ms(raw: &str) -> Option<i64> {
 pub fn local_datetime(ms: u64) -> String {
     let offset = local_utc_offset_ms();
     let shifted = match offset {
-        Some(delta) => (ms as i128 + i128::from(delta)).max(0) as u64,
+        Some(delta) => (ms as i128 + i128::from(delta)).clamp(0, i128::from(u64::MAX)) as u64,
         None => ms,
     };
     let days = shifted / 86_400_000 + 719468;
@@ -2133,5 +2133,36 @@ mod discovery_tests {
         assert_eq!(loaded.leaf.as_str(), Some("u1"));
         assert_eq!(loaded.history.len(), 1);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fuzz_local_datetime_extreme_timestamps_never_overflow_or_wrap() {
+        for &ts in &[
+            0u64,
+            1,
+            86_400_000,
+            1_709_164_800_000,
+            1_795_986_000_000,
+            u64::MAX - 86_400_000,
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
+            let formatted = local_datetime(ts);
+            assert!(formatted.len() >= 19, "short datetime for {ts}: {formatted}");
+            if ts >= u64::MAX - 86_400_000 {
+                assert!(
+                    !formatted.starts_with("1970-"),
+                    "local_datetime({ts}) wrapped around to 1970: {formatted}"
+                );
+            }
+        }
+        let mut x = 0x71AE_5EED_u64;
+        for _ in 0..2_000 {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            let formatted = local_datetime(x.wrapping_mul(0x2545_F491_4F6C_DD1D));
+            assert!(formatted.len() >= 19);
+        }
     }
 }

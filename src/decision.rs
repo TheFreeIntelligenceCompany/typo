@@ -106,36 +106,61 @@ pub fn normalize_questions(raw: &Value) -> Result<Value, Error> {
                 }
             }
             "choice" => {
-                if q["criteria"].is_object() && !q["criteria"].is_empty() {
-                    q["criteria"].clone()
-                } else if q["criteria"].is_array() && !q["criteria"].is_empty() {
-                    let mut map = Value::new_object();
+                let mut map = Value::new_object();
+                if q["criteria"].is_object() {
+                    for (k, v) in q["criteria"].entries() {
+                        let k = k.trim();
+                        if !k.is_empty()
+                            && let Some(desc) = v.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        {
+                            map[k] = desc.into();
+                        }
+                    }
+                } else if q["criteria"].is_array() {
                     for item in q["criteria"].members() {
-                        if let Some(label) = item.as_str() {
+                        if let Some(label) = item.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        {
                             map[label] = label.into();
                         }
                     }
-                    map
-                } else if q["choices"].is_array() && !q["choices"].is_empty() {
-                    let mut map = Value::new_object();
+                } else if q["choices"].is_array() {
                     for item in q["choices"].members() {
-                        if let Some(label) = item.as_str() {
+                        if let Some(label) = item.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        {
                             map[label] = label.into();
                         }
                     }
-                    map
-                } else {
+                }
+                if map.is_empty() {
                     return Err(format!(
-                        "questions.{id} (choice) requires a non-empty `criteria` object or `choices` array"
+                        "questions.{id} (choice) requires a non-empty `criteria` object or `choices` string array"
                     )
                     .into());
                 }
+                map
             }
             "score" => {
-                if q["criteria"].is_array() && !q["criteria"].is_empty() {
-                    q["criteria"].clone()
-                } else {
+                if q["criteria"].is_array() {
+                    let mut labels = array![];
+                    for item in q["criteria"].members() {
+                        if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            let _ = labels.push(s);
+                        }
+                    }
+                    if labels.is_empty() {
+                        return Err(format!(
+                            "questions.{id} (score) `criteria` array must contain non-empty string labels"
+                        )
+                        .into());
+                    }
+                    labels
+                } else if q["criteria"].is_null() {
                     array!["Low", "Medium", "High"]
+                } else {
+                    return Err(format!(
+                        "questions.{id} (score) `criteria` must be an array of string labels"
+                    )
+                    .into());
                 }
             }
             _ => unreachable!(),

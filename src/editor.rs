@@ -1779,6 +1779,7 @@ impl Editor {
         use std::time::{Duration, Instant};
         let branch_interval = Duration::from_secs(1);
         let mut next_branch_check = Instant::now() + branch_interval;
+        let mut next_cron_check = Instant::now();
         self.read_with(
             changes,
             external_editor,
@@ -1874,12 +1875,19 @@ impl Editor {
                     .is_some_and(|c| !c.lock().unwrap().is_empty());
                 if editor.turn.is_none()
                     && has_crons
-                    && editor
+                    && Instant::now() >= next_cron_check
+                {
+                    next_cron_check = Instant::now() + Duration::from_millis(500);
+                    if let Some(key) = editor.term.poll_key()? {
+                        return Ok(key);
+                    }
+                    if editor
                         .crons
                         .as_ref()
                         .is_some_and(|c| c.lock().unwrap().has_due(crate::session::millis()))
-                {
-                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    {
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
                 }
                 let interval = if editor.completion_pending {
                     Duration::from_millis(20)
@@ -2442,8 +2450,9 @@ impl Editor {
                             .as_ref()
                             .and_then(|c| c.lock().unwrap().pop_due(crate::session::millis()))
                     {
-                        frame.clear(&mut self.term.output)?;
-                        return Ok(Some(format!("[loop {id}] {prompt}")));
+                        let submitted = format!("[loop {id}] {prompt}");
+                        self.finish_prompt(&frame, &submitted)?;
+                        return Ok(Some(submitted));
                     }
                     action = previous;
                 }

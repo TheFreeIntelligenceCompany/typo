@@ -2864,5 +2864,25 @@ mod renderer_text_tests {
             usage: { output: 20 }
         };
         assert!(super::response_stats_line(&legacy, &md).is_none());
+
+        // Extreme numeric edge cases and widths must never panic or overflow.
+        for &(dur, out_tok, ts) in &[
+            (0u64, 0u64, 0u64),
+            (0, 500, 1_795_986_000_000),
+            (1, u64::MAX, u64::MAX),
+            (u64::MAX, 100, u64::MAX),
+        ] {
+            let extreme = json::object! {
+                role: "assistant",
+                stopReason: "stop",
+                durationMs: dur,
+                finishedAt: ts,
+                usage: { output: out_tok }
+            };
+            assert!(super::response_stats_line_for_width(&extreme, &md, 0).is_none());
+            assert!(super::response_stats_line_for_width(&extreme, &md, 29).is_none());
+            let line = super::response_stats_line_for_width(&extreme, &md, 80).expect("line");
+            assert!(!line.is_empty());
+        }
     }
 }

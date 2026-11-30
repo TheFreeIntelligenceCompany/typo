@@ -218,28 +218,169 @@ pub fn is_read_only_tool(name: &str) -> bool {
     )
 }
 
+/// Collapse repeated `/` and lexical `.`/`..` segments for safety-floor path matching.
+fn normalize_lexical_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    let leading_slash = replaced.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in replaced.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if let Some(last) = parts.last()
+                    && *last != ".."
+                {
+                    parts.pop();
+                } else if !leading_slash {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let joined = parts.join("/");
+    if leading_slash {
+        format!("/{joined}")
+    } else {
+        joined
+    }
+}
+
+/// Detect destructive recursive `rm` invocations targeting `/` or `$HOME`/`~`
+/// regardless of flag order, quoting, subshells (`bash -c "rm -rf /"`),
+/// repeated slashes (`rm -rf //`), or shell separators (`;`, `&&`, `||`, `|`).
+fn is_dangerous_rm(cmd: &str) -> Option<&'static str> {
+    let trim_shell = |tok: &str| -> String {
+        tok.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | '`'))
+            .to_owned()
+    };
+    for segment in cmd.split([';', '\n', '|', '&']) {
+        let tokens: Vec<String> = segment
+            .split_whitespace()
+            .map(trim_shell)
+            .filter(|t| !t.is_empty())
+            .collect();
+        for (idx, tok) in tokens.iter().enumerate() {
+            let base = tok.rsplit('/').next().unwrap_or(tok.as_str());
+            if base != "rm" {
+                continue;
+            }
+            let mut recursive = false;
+            let mut targets = Vec::new();
+            let mut after_double_dash = false;
+            for arg in &tokens[idx + 1..] {
+                let clean = arg.as_str();
+                if !after_double_dash && clean == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if !after_double_dash && clean.starts_with("--") {
+                    if clean == "--recursive" {
+                        recursive = true;
+                    }
+                    continue;
+                }
+                if !after_double_dash && clean.starts_with('-') && clean.len() > 1 {
+                    if clean[1..].contains('r') || clean[1..].contains('R') {
+                        recursive = true;
+                    }
+                    continue;
+                }
+                targets.push(clean);
+            }
+            if !recursive {
+                continue;
+            }
+            for target in targets {
+                let lower = target.to_ascii_lowercase();
+                let lex = normalize_lexical_path(&lower);
+                if matches!(lex.as_str(), "/" | "/*") {
+                    return Some("recursive delete of root filesystem");
+                }
+                if matches!(
+                    lower.as_str(),
+                    "~" | "~/" | "~/*" | "$home" | "${home}" | "$home/" | "$home/*" | "${home}/" | "${home}/*"
+                ) {
+                    return Some("recursive delete of home directory");
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Detect remote script pipe-to-shell, process substitution (`bash <(curl ...)`),
+/// and `eval "$(curl ...)"` execution patterns.
+fn is_pipe_to_shell(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    let stages: Vec<&str> = lower.split('|').collect();
+    for pair in stages.windows(2) {
+        let lhs = pair[0].trim();
+        let rhs = pair[1].trim();
+        let fetches_remote = lhs
+            .split_whitespace()
+            .any(|t| matches!(t.rsplit('/').next().unwrap_or(t), "curl" | "wget"));
+        if !fetches_remote {
+            continue;
+        }
+        let mut rhs_tokens = rhs.split_whitespace();
+        let first = rhs_tokens.next().unwrap_or("");
+        let shell_tok = if matches!(first, "sudo" | "env") {
+            rhs_tokens.next().unwrap_or("")
+        } else {
+            first
+        };
+        let shell_base = shell_tok.rsplit('/').next().unwrap_or(shell_tok);
+        if matches!(shell_base, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish") {
+            return true;
+        }
+    }
+    // Process substitution & eval remote execution: `bash <(curl ...)`, `eval "$(wget ...)"`
+    let compact: String = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    for pat in [
+        "<(curl ",
+        "<(wget ",
+        "eval \"$(curl ",
+        "eval \"$(wget ",
+        "eval $(curl ",
+        "eval $(wget ",
+        "eval `curl ",
+        "eval `wget ",
+    ] {
+        if compact.contains(pat) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Built-in hard safety floor checked before any classifier or allow rule when
 /// permissions are active (`ask`, `auto`, or `read-only`).
 pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<String> {
     if matches!(tool_name, "bash" | "powershell")
         && let Some(cmd) = arguments["command"].as_str()
     {
+        if let Some(desc) = is_dangerous_rm(cmd) {
+            return Some(format!("Blocked by hard safety floor: {desc}"));
+        }
+        if is_pipe_to_shell(cmd) {
+            return Some("Blocked by hard safety floor: piping remote download directly into a shell".into());
+        }
         let normalized = cmd
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .to_ascii_lowercase();
         for (needle, desc) in [
-            ("rm -rf / ", "recursive delete of root filesystem"),
-            ("rm -rf /*", "recursive delete of root filesystem"),
-            ("rm -rf ~", "recursive delete of home directory"),
-            ("rm -rf $home", "recursive delete of home directory"),
             ("mkfs.", "filesystem format command"),
             (":(){ :|:& };:", "fork bomb"),
             ("dd if=/dev/zero of=/dev/", "raw block device overwrite"),
+            ("dd if=/dev/urandom of=/dev/", "raw block device overwrite"),
             ("chmod -r 777 /", "recursive world-writable root chmod"),
+            ("chmod -r 0777 /", "recursive world-writable root chmod"),
+            ("chmod --recursive 777 /", "recursive world-writable root chmod"),
         ] {
-            if normalized.contains(needle) || normalized.ends_with("rm -rf /") {
+            if normalized.contains(needle) {
                 return Some(format!("Blocked by hard safety floor: {desc}"));
             }
         }
@@ -249,13 +390,18 @@ pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<Strin
             .as_str()
             .or_else(|| arguments["file_path"].as_str())
     {
-        let lower = path.to_ascii_lowercase();
-        if lower.ends_with("/.typo/agent/auth.json")
-            || lower.ends_with("/.pi/agent/auth.json")
-            || lower.contains("/.ssh/id_rsa")
-            || lower.contains("/.ssh/id_ed25519")
-            || lower.contains("/.ssh/id_ecdsa")
-        {
+        let normalized_path = normalize_lexical_path(path).to_ascii_lowercase();
+        let is_auth_store = normalized_path == ".typo/agent/auth.json"
+            || normalized_path == ".pi/agent/auth.json"
+            || normalized_path.ends_with("/.typo/agent/auth.json")
+            || normalized_path.ends_with("/.pi/agent/auth.json");
+        let is_ssh_key = normalized_path.contains("/.ssh/id_rsa")
+            || normalized_path.contains("/.ssh/id_ed25519")
+            || normalized_path.contains("/.ssh/id_ecdsa")
+            || normalized_path.starts_with(".ssh/id_rsa")
+            || normalized_path.starts_with(".ssh/id_ed25519")
+            || normalized_path.starts_with(".ssh/id_ecdsa");
+        if is_auth_store || is_ssh_key {
             return Some(format!(
                 "Blocked by hard safety floor: direct access to credential file `{path}`"
             ));
@@ -371,19 +517,15 @@ impl PermissionPolicy {
             return PolicyVerdict::Deny { reason };
         }
 
-        // 4. ReadOnly mode blocks all non-read-only tools.
-        if self.mode == PermissionMode::ReadOnly {
-            if is_read_only_tool(tool_name) {
-                return PolicyVerdict::Allow {
-                    source: "mode:read-only".into(),
-                };
-            }
+        // 4. ReadOnly mode blocks all non-read-only tools immediately.
+        if self.mode == PermissionMode::ReadOnly && !is_read_only_tool(tool_name) {
             return PolicyVerdict::Deny {
                 reason: format!("Tool `{tool_name}` is blocked in `read-only` permission mode."),
             };
         }
 
-        // 5. Read-only tools are allowed unless matched by an explicit `ask` rule.
+        // 5. Explicit `ask` rules always apply (including on read-only tools in
+        //    `read-only` mode so project tightening remains strictly monotonic).
         for rule in &self.ask {
             if rule.matches(tool_name, arguments) {
                 let reason = rule.reason.clone().unwrap_or_else(|| {
@@ -391,6 +533,11 @@ impl PermissionPolicy {
                 });
                 return PolicyVerdict::Ask { reason };
             }
+        }
+        if self.mode == PermissionMode::ReadOnly {
+            return PolicyVerdict::Allow {
+                source: "mode:read-only".into(),
+            };
         }
         if is_read_only_tool(tool_name) {
             return PolicyVerdict::Allow {
@@ -475,6 +622,11 @@ pub enum ClassifierVerdict {
 
 /// Pure, deterministic fail-closed evaluator for System-1 classifier responses.
 pub fn evaluate_classifier_answers(response: &Value, threshold: f64) -> ClassifierVerdict {
+    if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+        return ClassifierVerdict::EscalateToAsk {
+            reason: "Invalid classifier threshold configuration (fail-closed)".into(),
+        };
+    }
     if response["stopReason"] != "stop" {
         let err = response["errorMessage"]
             .as_str()

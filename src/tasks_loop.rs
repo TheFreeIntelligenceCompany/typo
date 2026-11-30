@@ -179,19 +179,36 @@ impl TodoList {
                 if !args["items"].is_array() {
                     return Err("todo(action=\"set\") requires an `items` array".into());
                 }
-                let mut next = Vec::new();
+                let mut next: Vec<TodoItem> = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                let mut max_seq = 0usize;
                 for (idx, raw) in args["items"].members().enumerate() {
                     let fallback = format!("t{}", idx + 1);
-                    let item = TodoItem::from_json(raw, fallback)?;
+                    let mut item = TodoItem::from_json(raw, fallback)?;
+                    if !seen.insert(item.id.clone()) {
+                        let mut n = next.len() + 1;
+                        while !seen.insert(format!("t{n}")) {
+                            n += 1;
+                        }
+                        item.id = format!("t{n}");
+                    }
+                    if let Some(num) = item.id.strip_prefix('t').and_then(|s| s.parse::<usize>().ok()) {
+                        max_seq = max_seq.max(num);
+                    }
                     next.push(item);
                 }
                 self.items = next;
-                self.next_seq = self.items.len();
+                self.next_seq = max_seq.max(self.items.len());
                 true
             }
             "add" => {
                 let fallback = self.next_id();
-                let item = TodoItem::from_json(args, fallback)?;
+                let mut item = TodoItem::from_json(args, fallback)?;
+                if self.items.iter().any(|existing| existing.id == item.id) {
+                    item.id = self.next_id();
+                } else if let Some(num) = item.id.strip_prefix('t').and_then(|s| s.parse::<usize>().ok()) {
+                    self.next_seq = self.next_seq.max(num);
+                }
                 self.items.push(item);
                 true
             }
@@ -576,6 +593,32 @@ fn utc_components(secs: u64) -> (u64, u8, u8, u8, u8, u8) {
     (year, month, day, hour, min, dow)
 }
 
+fn is_leap_year(year: u64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fn days_in_month(year: u64, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if is_leap_year(year) { 29 } else { 28 },
+        _ => 30,
+    }
+}
+
+fn utc_to_secs(year: u64, month: u8, day: u8, hour: u8, min: u8) -> Option<u64> {
+    let y = year.checked_sub(u64::from(month <= 2))?;
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { u64::from(month - 3) } else { u64::from(month + 9) };
+    let doy = (153 * mp + 2) / 5 + u64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era.checked_mul(146_097)?.checked_add(doe)?.checked_sub(719_468)?;
+    days.checked_mul(86_400)?
+        .checked_add(u64::from(hour) * 3_600)?
+        .checked_add(u64::from(min) * 60)
+}
+
 impl CronExpr {
     pub fn parse(raw: &str) -> Result<Self, Error> {
         let fields: Vec<&str> = raw.split_whitespace().collect();
@@ -585,13 +628,29 @@ impl CronExpr {
             )
             .into());
         }
+        let minutes = parse_cron_field(fields[0], 0, 59, false)?;
+        let hours = parse_cron_field(fields[1], 0, 23, false)?;
+        let doms = parse_cron_field(fields[2], 1, 31, false)?;
+        let months = parse_cron_field(fields[3], 1, 12, false)?;
+        let dows = parse_cron_field(fields[4], 0, 6, true)?;
+        // Reject impossible calendar dates (e.g. Feb 30/31 or Apr 31) that can never occur.
+        let any_valid_date = months.iter().any(|&m| {
+            let max_day = days_in_month(2024, m); // 2024 is a leap year (allows Feb 29)
+            doms.iter().any(|&d| d <= max_day)
+        });
+        if !any_valid_date {
+            return Err(format!(
+                "Cron expression `{raw}` matches no valid calendar date"
+            )
+            .into());
+        }
         Ok(Self {
             raw: raw.trim().to_owned(),
-            minutes: parse_cron_field(fields[0], 0, 59, false)?,
-            hours: parse_cron_field(fields[1], 0, 23, false)?,
-            doms: parse_cron_field(fields[2], 1, 31, false)?,
-            months: parse_cron_field(fields[3], 1, 12, false)?,
-            dows: parse_cron_field(fields[4], 0, 6, true)?,
+            minutes,
+            hours,
+            doms,
+            months,
+            dows,
         })
     }
 
@@ -604,15 +663,112 @@ impl CronExpr {
             && self.dows.binary_search(&dow).is_ok()
     }
 
-    /// Find the next matching minute strictly after `after_ms` (capped at 366 days).
+    /// Find the next matching minute strictly after `after_ms` using direct
+    /// calendar jumping (handles multi-year leap cycles in microseconds and
+    /// never overflows near `u64::MAX`).
     pub fn next_fire_ms(&self, after_ms: u64) -> u64 {
-        let start_min = (after_ms / 60_000) + 1;
-        let max_steps = 366 * 24 * 60u64;
-        for step in 0..max_steps {
-            let candidate_secs = (start_min + step) * 60;
-            if self.matches_secs(candidate_secs) {
-                return candidate_secs * 1_000;
+        let Some(start_secs) = (after_ms / 60_000)
+            .checked_add(1)
+            .and_then(|m| m.checked_mul(60))
+        else {
+            return after_ms.saturating_add(60_000);
+        };
+        let (mut year, mut month, mut day, mut hour, mut min, _) = utc_components(start_secs);
+        let max_year = year.saturating_add(28);
+        while year <= max_year {
+            // Advance month
+            let Some(&next_m) = self.months.iter().find(|&&m| m >= month) else {
+                year = year.saturating_add(1);
+                month = 1;
+                day = 1;
+                hour = 0;
+                min = 0;
+                continue;
+            };
+            if next_m != month {
+                month = next_m;
+                day = 1;
+                hour = 0;
+                min = 0;
             }
+            // Advance day within month
+            let dim = days_in_month(year, month);
+            let Some(&next_d) = self.doms.iter().find(|&&d| d >= day && d <= dim) else {
+                month += 1;
+                if month > 12 {
+                    year = year.saturating_add(1);
+                    month = 1;
+                }
+                day = 1;
+                hour = 0;
+                min = 0;
+                continue;
+            };
+            if next_d != day {
+                day = next_d;
+                hour = 0;
+                min = 0;
+            }
+            // Verify day-of-week matches
+            let Some(day_secs) = utc_to_secs(year, month, day, 0, 0) else {
+                return after_ms.saturating_add(60_000);
+            };
+            let dow = ((day_secs / 86_400 + 4) % 7) as u8;
+            if self.dows.binary_search(&dow).is_err() {
+                day += 1;
+                if day > dim {
+                    day = 1;
+                    month += 1;
+                    if month > 12 {
+                        year = year.saturating_add(1);
+                        month = 1;
+                    }
+                }
+                hour = 0;
+                min = 0;
+                continue;
+            }
+            // Advance hour
+            let Some(&next_h) = self.hours.iter().find(|&&h| h >= hour) else {
+                day += 1;
+                if day > dim {
+                    day = 1;
+                    month += 1;
+                    if month > 12 {
+                        year = year.saturating_add(1);
+                        month = 1;
+                    }
+                }
+                hour = 0;
+                min = 0;
+                continue;
+            };
+            if next_h != hour {
+                hour = next_h;
+                min = 0;
+            }
+            // Advance minute
+            let Some(&next_min) = self.minutes.iter().find(|&&m| m >= min) else {
+                hour += 1;
+                if hour > 23 {
+                    hour = 0;
+                    day += 1;
+                    if day > dim {
+                        day = 1;
+                        month += 1;
+                        if month > 12 {
+                            year = year.saturating_add(1);
+                            month = 1;
+                        }
+                    }
+                }
+                min = 0;
+                continue;
+            };
+            min = next_min;
+            return utc_to_secs(year, month, day, hour, min)
+                .and_then(|s| s.checked_mul(1_000))
+                .unwrap_or_else(|| after_ms.saturating_add(60_000));
         }
         after_ms.saturating_add(60_000)
     }

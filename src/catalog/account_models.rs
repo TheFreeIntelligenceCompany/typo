@@ -109,6 +109,14 @@ pub(crate) struct DiscoveredModel {
     pub(crate) max_tokens: Option<u64>,
 }
 
+fn sanitize_model_id(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed)
+}
+
 pub(crate) fn parse_provider_models(
     provider: &str,
     body: &str,
@@ -124,7 +132,7 @@ pub(crate) fn parse_provider_models(
                 return Err(format!("Unexpected /models payload from {provider}").into());
             }
             for item in parsed["data"].members() {
-                let Some(id) = item["id"].as_str().filter(|s| !s.is_empty()) else {
+                let Some(id) = item["id"].as_str().and_then(sanitize_model_id) else {
                     continue;
                 };
                 if is_openai_chat_model(id, known_chat) && seen.insert(id.to_owned()) {
@@ -142,7 +150,7 @@ pub(crate) fn parse_provider_models(
                 return Err("Unexpected /v1/models payload from anthropic".into());
             }
             for item in parsed["data"].members() {
-                let Some(id) = item["id"].as_str().filter(|s| !s.is_empty()) else {
+                let Some(id) = item["id"].as_str().and_then(sanitize_model_id) else {
                     continue;
                 };
                 if seen.insert(id.to_owned()) {
@@ -160,7 +168,7 @@ pub(crate) fn parse_provider_models(
                 return Err("Unexpected /models payload from openrouter".into());
             }
             for item in parsed["data"].members() {
-                let Some(id) = item["id"].as_str().filter(|s| !s.is_empty()) else {
+                let Some(id) = item["id"].as_str().and_then(sanitize_model_id) else {
                     continue;
                 };
                 if seen.insert(id.to_owned()) {
@@ -181,10 +189,10 @@ pub(crate) fn parse_provider_models(
                 let Some(raw_name) = item["name"].as_str() else {
                     continue;
                 };
-                let id = raw_name.strip_prefix("models/").unwrap_or(raw_name);
-                if id.is_empty() {
+                let Some(id) = sanitize_model_id(raw_name.strip_prefix("models/").unwrap_or(raw_name))
+                else {
                     continue;
-                }
+                };
                 let methods = &item["supportedGenerationMethods"];
                 let supports_generate = methods.is_null()
                     || methods
@@ -250,6 +258,7 @@ pub(crate) fn merge_discovered_models(
         let (api, base_url) = match provider {
             "chatgpt" => ("openai-responses", "https://api.openai.com/v1"),
             "openai" => ("openai-responses", "https://api.openai.com/v1"),
+            "openai-codex" => ("openai-codex-responses", "https://chatgpt.com/backend-api"),
             "anthropic" => ("anthropic-messages", "https://api.anthropic.com"),
             "openrouter" => ("openai-completions", "https://openrouter.ai/api/v1"),
             "google" => (
@@ -555,5 +564,30 @@ mod tests {
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].id, "gemini-2.5-pro");
         assert_eq!(g[0].context_window, Some(1_048_576));
+    }
+
+    #[test]
+    fn fuzz_account_model_parsers_reject_control_chars_and_corrupt_payloads() {
+        let known = HashSet::new();
+        for provider in ["openai", "openai-codex", "chatgpt", "anthropic", "openrouter", "google"] {
+            for bad in ["", "{", "[]", "null", r#"{"data":"oops"}"#, r#"{"models":123}"#] {
+                assert!(parse_provider_models(provider, bad, &known).is_err());
+            }
+        }
+        // Control characters & whitespace-only IDs must be filtered out safely.
+        let hostile = r#"{"data":[
+            {"id":"gpt-5.4\n\u001b[31mFAKE"},
+            {"id":"   "},
+            {"id":"gpt-5.4"},
+            {"id":"gpt-5.4"},
+            {"id":12345}
+        ]}"#;
+        let parsed = parse_provider_models("openai-codex", hostile, &known).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "gpt-5.4");
+
+        let merged = merge_discovered_models("openai-codex", &parsed, &Value::Null, &Value::Null);
+        assert_eq!(merged[0]["provider"], "openai-codex");
+        assert!(merged[0]["api"].as_str().unwrap_or("").contains("codex") || merged[0]["api"].as_str().unwrap_or("").contains("responses"));
     }
 }

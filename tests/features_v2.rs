@@ -235,6 +235,7 @@ print("data: [DONE]\n")
 "#,
     );
 
+    fs::create_dir_all(env.dir.join("work")).unwrap();
     let out = env
         .typo_cmd()
         .args([
@@ -243,7 +244,7 @@ print("data: [DONE]\n")
             "--tools",
             "todo,cron_create,cron_list,cron_update,cron_delete",
             "--session",
-            "todos.jsonl",
+            "work/todos.jsonl",
             "-p",
             "track and schedule",
         ])
@@ -252,11 +253,48 @@ print("data: [DONE]\n")
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "tasks and crons done");
 
-    let session_text = fs::read_to_string(env.dir.join("todos.jsonl")).unwrap();
+    let session_text = fs::read_to_string(env.dir.join("work/todos.jsonl")).unwrap();
     assert!(
         session_text.contains("typo.todos") && session_text.contains("all green"),
         "expected persisted typo.todos custom entry in session:\n{session_text}"
     );
+
+    // Reopen the exact same session and verify the LATEST (not oldest!) todo snapshot is restored.
+    env.write_executable(
+        "curl",
+        r#"#!/usr/bin/env python3
+import json, sys
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+body = json.loads(json.loads(data_line[14:]))
+if body["messages"][-1]["role"] == "tool":
+    listing = body["messages"][-1]["content"]
+    assert "[verified]" in listing and "all green" in listing, f"stale todo restored: {listing}"
+    msg = {"content": "reopened latest todos ok"}
+    reason = "stop"
+else:
+    msg = {"tool_calls": [{"index": 0, "id": "c9", "type": "function", "function": {"name": "todo", "arguments": "{\"action\":\"list\"}"}}]}
+    reason = "tool_calls"
+print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": reason}]}) + "\n")
+print("data: [DONE]\n")
+"#,
+    );
+    let out2 = env
+        .typo_cmd()
+        .args([
+            "--model",
+            "local/mock",
+            "--tools",
+            "todo",
+            "--session",
+            "work/todos.jsonl",
+            "-p",
+            "verify restored todos",
+        ])
+        .output()
+        .unwrap();
+    assert!(out2.status.success(), "{}", String::from_utf8_lossy(&out2.stderr));
+    assert_eq!(String::from_utf8_lossy(&out2.stdout).trim(), "reopened latest todos ok");
 }
 
 #[test]
@@ -449,4 +487,108 @@ else:
         .unwrap();
     assert!(auto_out.status.success(), "{}", String::from_utf8_lossy(&auto_out.stderr));
     assert_eq!(String::from_utf8_lossy(&auto_out.stdout).trim(), "auto classifier verified");
+}
+
+#[test]
+fn rpc_and_json_modes_emit_response_stats_and_fail_closed_permissions() {
+    let env = TempEnv::new("rpc-json-v2");
+    write_local_model(&env.dir);
+    fs::write(
+        env.dir.join("permissions.json"),
+        r#"{"mode":"ask"}"#,
+    )
+    .unwrap();
+    env.write_executable(
+        "curl",
+        r#"#!/usr/bin/env python3
+import json, sys
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+body = json.loads(json.loads(data_line[14:]))
+if body["messages"][-1]["role"] == "tool":
+    tools = [m["content"] for m in body["messages"] if m["role"] == "tool"]
+    assert any("blocked in non-interactive mode" in t.lower() for t in tools), tools
+    assert any("Todos (1/1 done)" in t or "RPC task" in t for t in tools), tools
+    msg = {"content": "rpc fail-closed ok"}
+    reason = "stop"
+else:
+    msg = {"tool_calls": [
+        {"index": 0, "id": "r1", "type": "function", "function": {"name": "todo", "arguments": json.dumps({"action": "add", "title": "RPC task", "status": "done", "verified": True})}},
+        {"index": 1, "id": "r2", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "echo should_fail_closed"})}}
+    ]}
+    reason = "tool_calls"
+print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": reason}], "usage": {"prompt_tokens": 10, "completion_tokens": 20}}) + "\n")
+print("data: [DONE]\n")
+"#,
+    );
+
+    // 1. --mode json verifies timing metadata (`durationMs`, `finishedAt`) and headless fail-closed `ask` mode.
+    let json_out = env
+        .typo_cmd()
+        .args([
+            "--mode",
+            "json",
+            "--no-session",
+            "--model",
+            "local/mock",
+            "--tools",
+            "todo,bash",
+            "test json mode",
+        ])
+        .output()
+        .unwrap();
+    assert!(json_out.status.success(), "{}", String::from_utf8_lossy(&json_out.stderr));
+    let events: Vec<json::JsonValue> = String::from_utf8_lossy(&json_out.stdout)
+        .lines()
+        .filter_map(|l| json::parse(l).ok())
+        .collect();
+    let final_end = events
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "message_end" && e["message"]["role"] == "assistant")
+        .expect("assistant message_end event");
+    assert!(final_end["message"]["durationMs"].as_u64().is_some(), "{final_end}");
+    assert!(final_end["message"]["finishedAt"].as_u64().is_some(), "{final_end}");
+
+    // 2. --mode rpc verifies duplex prompt -> fail-closed tool denial + timing metadata without hanging on stdin!
+    let mut rpc = env
+        .typo_cmd()
+        .args([
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--model",
+            "local/mock",
+            "--tools",
+            "todo,bash",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut rpc_in = rpc.stdin.take().unwrap();
+    rpc_in
+        .write_all(b"{\"id\":\"p1\",\"type\":\"prompt\",\"message\":\"run rpc check\"}\n")
+        .unwrap();
+    rpc_in.flush().unwrap();
+    let mut rpc_stdout = String::new();
+    let mut reader = std::io::BufReader::new(rpc.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        let n = std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+        if n == 0 {
+            break;
+        }
+        rpc_stdout.push_str(&line);
+        if line.contains("\"agent_settled\"") {
+            break;
+        }
+    }
+    drop(rpc_in);
+    let rpc_status = rpc.wait().unwrap();
+    assert!(rpc_status.success(), "{rpc_stdout}");
+    assert!(rpc_stdout.contains("rpc fail-closed ok"), "{rpc_stdout}");
+    assert!(rpc_stdout.contains("\"durationMs\""), "{rpc_stdout}");
+    assert!(rpc_stdout.contains("\"finishedAt\""), "{rpc_stdout}");
 }

@@ -1338,11 +1338,13 @@ impl Agent {
             },
         };
         if let Some(session) = &agent.session {
+            // `branch_entries()` walks leaf -> root (newest first); reverse to chronological order.
+            let branch: Vec<&Value> = session.branch_entries().collect();
             agent
                 .todos
                 .lock()
                 .unwrap()
-                .restore_from_entries(session.branch_entries());
+                .restore_from_entries(branch.into_iter().rev());
         }
         Ok(agent)
     }
@@ -8341,6 +8343,13 @@ impl Agent {
         self.cache_warmer.cancel("conversation context changed");
         self.messages = messages;
         self.estimate = estimate;
+        if let Some(session) = &self.session {
+            let branch: Vec<&Value> = session.branch_entries().collect();
+            self.todos
+                .lock()
+                .unwrap()
+                .restore_from_entries(branch.into_iter().rev());
+        }
         Ok(())
     }
 
@@ -8888,7 +8897,7 @@ impl Agent {
                         content: "The previous response reached its token limit during reasoning. Continue the original request from the current workspace. Use a tool for the next concrete step or give your answer now."
                     })));
                 }
-                if sink.cancel.aborted() {
+                if sink.cancel.aborted() || stop == "error" {
                     *self.goal.lock().unwrap() = None;
                 } else if pending.is_empty() && !requested && inbox_arrived == 0 {
                     let decision = {

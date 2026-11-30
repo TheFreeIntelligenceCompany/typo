@@ -724,9 +724,12 @@ fn select_model(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            println!("Refreshed model catalogs: {summary}");
+            emit_notice(fullscreen, format!("Refreshed model catalogs: {summary}"));
         } else if errors.is_empty() {
-            println!("No authenticated providers matched to refresh.");
+            emit_notice(
+                fullscreen,
+                "No authenticated providers matched to refresh.".to_owned(),
+            );
         }
         if !errors.is_empty() {
             let detail = errors
@@ -734,7 +737,7 @@ fn select_model(
                 .map(|(p, e)| format!("{p}: {e}"))
                 .collect::<Vec<_>>()
                 .join("; ");
-            println!("Refresh warnings: {detail}");
+            emit_notice(fullscreen, format!("Refresh warnings: {detail}"));
         }
         return Ok(());
     }

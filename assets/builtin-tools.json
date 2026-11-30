@@ -202,7 +202,7 @@
           },
           "timeout": {
             "type": "number",
-            "description": "Timeout in seconds (optional, no default timeout)"
+            "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
           }
         }
       }
@@ -225,7 +225,7 @@
           },
           "timeout": {
             "type": "number",
-            "description": "Timeout in seconds (optional, no default timeout)"
+            "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
           }
         }
       }

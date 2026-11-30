@@ -298,6 +298,7 @@ pub struct Settings {
     pub cwd: PathBuf,
     shell: Option<String>,
     prefix: Option<String>,
+    tool_timeout: Option<f64>,
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
@@ -312,6 +313,7 @@ pub(crate) fn test_settings(
         cwd,
         shell,
         prefix,
+        tool_timeout: None,
         session_env: session_env
             .into_iter()
             .map(|(key, value)| {
@@ -343,6 +345,7 @@ impl Settings {
         Self {
             shell,
             prefix,
+            tool_timeout: resources.setting("shellToolTimeoutSeconds").as_f64(),
             cwd: resources.cwd.clone(),
             session_env: Vec::new(),
         }
@@ -942,7 +945,7 @@ pub(crate) fn tool_with_output_updates(
     let result = run_command(
         settings,
         script,
-        timeout,
+        timeout.or(settings.tool_timeout),
         cancel,
         |_| {},
         Some(if powershell { "powershell" } else { "bash" }),
@@ -1090,6 +1093,25 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "ready\n\nCommand timed out after 0.1 seconds"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn shell_tool_timeout_falls_back_to_settings_only_for_model_calls() {
+        let settings = Settings {
+            tool_timeout: Some(0.1),
+            ..Settings::default()
+        };
+        let cancel = crate::provider::Cancellation::default();
+        let error = tool(false, &settings, "sleep 3", None, &cancel).unwrap_err();
+        assert!(error.to_string().contains("timed out after 0.1 seconds"));
+        let command = "sleep 0.2; printf done";
+        let result = tool(false, &settings, command, Some(3.0), &cancel).unwrap();
+        assert_eq!(result["content"][0]["text"], "done");
+        assert_eq!(
+            run(&settings, command, None, &cancel, |_| {}).unwrap()["output"],
+            "done"
         );
     }
 

@@ -76,6 +76,8 @@ Common settings:
 
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`.
 
+Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
+
 ## Custom Providers (`models.json`)
 
 `models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.
@@ -138,7 +140,7 @@ Exposure modes:
 ## Context Files, Templates, and Skills
 
 - **Context files:** Loaded automatically from `~/.typo/agent/` and ancestor project directories (`AGENTS.md`, `CLAUDE.md`, etc.). Disable with `--no-context-files` (`-nc`).
-- **System prompt:** Override with `--system-prompt` or extend with `--append-system-prompt` (accepts inline text or a file path), or place `SYSTEM.md` / `APPEND_SYSTEM.md` in trusted project resources.
+- **System prompt:** The default prompt encourages one-process bulk work, small trials before full-scale changes, and verification of each explicit requirement with the available toolchain. For multiple required execution paths it asks the agent to exercise each on the same small example, using a temporary standalone runtime where practical, and to report any path it could not run. When a shell is available, it also reminds the agent to check and recover partial state after a timeout. Override with `--system-prompt` or extend with `--append-system-prompt` (accepts inline text or a file path), or place `SYSTEM.md` / `APPEND_SYSTEM.md` in trusted project resources.
 - **Prompt templates:** Markdown files under `prompts/` become `/template-name` slash commands.
 - **Skills:** Skill directories under `skills/` can be invoked with `/skill:name`.
 - **Agent modes (`agents/*.md`):** Claude-style agent personas with YAML frontmatter (`name`, `description`, `harness`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`) loaded from `~/.typo/agent/agents/` and trusted `.pi/agents/`. Activate in the main session with `/agent <name>` (alias `/mode`), or delegate via `subagent(agent: "<name>", task: "...")`.

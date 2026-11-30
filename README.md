@@ -129,6 +129,8 @@ For historical Pi 1.0.0 parity tracking and verification evidence, see [HANDOFF.
 
 ## Performance
 
+See the [evaluation reports](docs/evaluation/README.md) for graded, concurrent engineering workloads and the conditions under which memory savings translate into throughput.
+
 Measured on Apple Silicon macOS against the official standalone Pi 1.0.0 binary using isolated profiles and strict output validation (`benchmarks/cli.py` and `benchmarks/extended.py`):
 
 | Workload | Pi 1.0.0 (Reference) | Typo Release | Improvement |

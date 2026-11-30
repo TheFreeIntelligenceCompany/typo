@@ -1,0 +1,15 @@
+# Harness evaluation
+
+The worker-density pilot measures fresh CLI sessions sharing a CPU and memory budget. The historical repair experiment measures the same resource tradeoff on full repositories with independent upstream tests. Inference runs remotely in both experiments.
+
+## Historical pytest repairs
+
+Four real pytest defects cover source ranges in rewritten assertion bytecode, parameterized fixture caching, importlib-mode namespace packages and boolean approximate comparisons. Each worker starts with the complete immediate parent of the upstream fix, without Git history. A network-isolated container can reach only the model gateway. Each session has a private home and repository. The grader applies the submitted source diff to a fresh baseline, overlays the upstream test file and checks the selected regressions and adjacent behavior. The unchanged baseline must fail and the upstream fix must pass for each case.
+
+The measured worker has four vCPUs. Primary runs start all four repairs simultaneously on a 6 GiB worker, twice in opposite harness and task order. A constrained run uses the same jobs with a smaller memory cap. Source patches left at the deadline are graded, including those from timed-out sessions. Wall time covers cold agent startup, reasoning, model calls, tool execution and queueing. Setup and independent grading are outside that interval. Memory is the sampled cgroup total across the harnesses, tools and file cache. CPU is cgroup CPU time. The separate anonymous-memory peak helps distinguish resident work from reclaimable file cache. The benchmark measures a single-host worker with remote inference. GitHub Actions independently checks the grades.
+
+The five CLIs keep their own tool sets, prompts and wire protocols. The gateway requests DeepSeek V4.1 Flash 1017 through OpenRouter with routing pinned to Baseten. Public historical fixes may be present in model training data. Four tasks from one codebase cannot establish a general agent ranking.
+
+## Earlier worker-density and FrontierHarness pilot
+
+The [worker report](pilot/report.txt), [batch measurements](pilot/measurements.csv) and [FrontierHarness round totals](pilot/frontier-rounds.csv) document the earlier workload. With ten SQL agents on a 6 GiB worker, Typo and OpenCode both passed 20/20 across two batches. Typo peaked at 165–172 MiB and OpenCode at 4,715–4,796 MiB. Throughput was 28.57 and 26.65 correct jobs/min respectively. Most of the extra memory headroom was unused in this particular ten-job queue. The 768 MiB results show what happened when memory constrained concurrency.

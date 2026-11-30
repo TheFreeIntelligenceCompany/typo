@@ -1,0 +1,43 @@
+"""Run one matched batch. The model gateway must be reachable as inference."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import uuid
+
+def docker(*args,**kw):
+    return subprocess.run(['docker',*map(str,args)],check=True,**kw)
+def run(a):
+    dest=a.out.resolve()
+    dest.mkdir(parents=True,exist_ok=False)
+    cases=a.cases.split(',')
+    container='pytest-eval-'+uuid.uuid4().hex[:10]
+    mounts=[]
+    for host,target in [(a.typo,'/opt/typo'),(a.pi,'/opt/pi'),(a.opencode,'/opt/opencode'),(Path(__file__).with_name('worker.py'),'/runner.py')]:
+        mounts+=['-v',str(host.resolve())+':'+target+':ro']
+    docker('run','-d','--name',container,'--network',a.network,'--cpus=4','--memory',a.memory,'--memory-swap',a.memory,'--pids-limit=1536',*mounts,a.image,'sleep','infinity',stdout=subprocess.DEVNULL)
+    try:
+        for i,case in enumerate(cases):
+            data=a.fixtures/case
+            task=json.loads((data/'case.json').read_text())['task']
+            docker('exec',container,'useradd','-m','-u',str(12000+i),case)
+            home='/home/'+case
+            docker('exec',container,'chmod','700',home)
+            docker('exec',container,'mkdir',home+'/repo')
+            with (data/'parent.tar').open('rb') as archive:
+                docker('exec','-i',container,'tar','xf','-','-C',home+'/repo',stdin=archive)
+            docker('exec','-i',container,'tee',home+'/task.txt',input=task.encode(),stdout=subprocess.DEVNULL)
+        docker('exec',container,'python','/runner.py',a.arm,a.width,a.timeout,*cases)
+        docker('cp',container+':/evidence/.',dest)
+        path=dest/'metrics.json'
+        metrics=json.loads(path.read_text());metrics.update(memory_limit=a.memory,cpus=4,image_id=subprocess.check_output(['docker','inspect','-f','{{.Image}}',container],text=True).strip())
+        path.write_text(json.dumps(metrics,indent=2)+'\n')
+    finally:docker('rm','-f',container,stdout=subprocess.DEVNULL)
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for arg in ('typo','opencode','pi','fixtures','out'):p.add_argument('--'+arg,type=Path,required=True)
+    p.add_argument('--arm',choices=['typo','pi','opencode','claude','codex'],required=True)
+    p.add_argument('--image',default='typo-ci-repair:1');p.add_argument('--network',default='typo-eval-private')
+    p.add_argument('--cases',default='positions,fixtures,imports,approx');p.add_argument('--memory',default='6g')
+    p.add_argument('--width',type=int,default=4);p.add_argument('--timeout',type=int,default=240)
+    run(p.parse_args())

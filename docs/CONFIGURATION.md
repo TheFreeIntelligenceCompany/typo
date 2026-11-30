@@ -67,6 +67,17 @@ Common settings:
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   },
+  "contextBudget": {
+    "taskRetention": "deterministic",
+    "telemetry": false,
+    "modelOverrides": {
+      "local/qwen3-16k": {
+        "reserveTokens": 4096,
+        "keepRecentTokens": 8192,
+        "bytesPerToolToken": 1.0
+      }
+    }
+  },
   "images": {
     "autoResize": true,
     "blockImages": false
@@ -77,6 +88,24 @@ Common settings:
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`.
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
+
+### Model-Aware Context Budgets (`contextBudget`)
+
+Typo resolves a unified context budget across CLI, RPC, SDK, ACP, MCP, and compaction on every turn (recomputing dynamically on `/model`, `set_model`, or failover):
+
+1. Explicit per-model override (`contextBudget.modelOverrides["provider/model"]`, falling back to legacy `compaction.modelOverrides`)
+2. Explicit global override (`contextBudget.*`, falling back to legacy `compaction.*`)
+3. Shipped verified model profile (keyed by exact `provider/modelId`, always bounded by the endpoint's declared `contextWindow`)
+4. Deterministic scaled fallback: keeps Pi 1.0.0 defaults (`reserveTokens: 16384`, `keepRecentTokens: 20000`) on large (`>= 65,536`) or unknown windows, and scales proportionally on small `16K–32K` endpoints (`reserveTokens = window / 4`, `keepRecentTokens = window / 2`) so local models do not over-compact or fail summarization.
+
+Supported fields under `contextBudget` (and per-model overrides):
+- `reserveTokens`, `keepRecentTokens`, `outputHeadroomTokens`: safe integer token budgets
+- `toolPreviewFraction`: `(0.0, 1.0]` fraction of remaining input budget allocated to tool previews
+- `safetyMarginFraction`: `[0.0, 0.5]` estimator error margin (default `0.0625`)
+- `bytesPerToolToken`: `[0.5, 4.0]` byte-per-token ceiling for dense tool output (default `1.0`)
+- `taskRetention`: `"off"` | `"deterministic"` (default; prioritizes error/stack-trace outputs when debugging and head samples for log aggregation) | `"classifier"` (optional abstaining System-1 hook seeing metadata only)
+- `classifierModel`: optional `provider/id` for `"classifier"` retention
+- `telemetry`: `true` emits metadata-only `context_budget` events (profile source, endpoint class, token/byte counts; never raw prompts or tool bodies).
 
 ## Custom Providers (`models.json`)
 

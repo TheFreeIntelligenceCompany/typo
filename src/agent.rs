@@ -547,7 +547,10 @@ impl AgentSettings {
                 &resources.user_settings,
                 &resources.project_settings,
             ),
-            compaction: crate::compaction::Settings(resources.setting("compaction").clone()),
+            compaction: crate::compaction::Settings::new(
+                resources.setting("compaction").clone(),
+                resources.setting("contextBudget").clone(),
+            ),
             hot_reload_policy: args
                 .hot_reload_policy
                 .as_deref()
@@ -7318,9 +7321,17 @@ impl Agent {
                 .as_ref()
                 .map(|(m, d)| (m, d))
                 .unwrap_or((&self.messages, &self.definitions));
-            let (messages, output_limit) =
-                self.estimate
-                    .request(messages, definitions, &conn.descriptor);
+            let policy = self.settings.compaction.resolve_policy(&conn)?;
+            let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
+                messages,
+                definitions,
+                &conn.descriptor,
+                &policy,
+                Some(&self.prompt_resources.providers),
+            );
+            if policy.telemetry {
+                let _ = sink.emit(budget_report.to_event());
+            }
             let response = provider::complete(
                 &conn,
                 &messages,
@@ -8626,9 +8637,17 @@ impl Agent {
                     .as_ref()
                     .map(|(m, d)| (m, d))
                     .unwrap_or((&self.messages, &self.definitions));
-                let (messages, output_limit) =
-                    self.estimate
-                        .request(messages, definitions, &conn.descriptor);
+                let policy = self.settings.compaction.resolve_policy(&conn)?;
+                let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
+                    messages,
+                    definitions,
+                    &conn.descriptor,
+                    &policy,
+                    Some(&self.prompt_resources.providers),
+                );
+                if policy.telemetry {
+                    let _ = sink.emit(budget_report.to_event());
+                }
                 if let Some(session) = &self.session
                     && let Some(id) = session.header["id"].as_str()
                 {

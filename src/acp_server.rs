@@ -154,7 +154,14 @@ pub(crate) fn serve_stdio<R: BufRead>(
 
         match method {
             "initialize" => {
-                let requested_ver = params["protocolVersion"].as_u64().unwrap_or(ACP_PROTOCOL_VERSION);
+                let requested_ver = params["protocolVersion"]
+                    .as_u64()
+                    .or_else(|| {
+                        params["protocolVersion"]
+                            .as_str()
+                            .and_then(|s| s.trim().parse::<u64>().ok())
+                    })
+                    .unwrap_or(ACP_PROTOCOL_VERSION);
                 let negotiated = requested_ver.min(ACP_PROTOCOL_VERSION).max(1);
                 let res = object! {
                     protocolVersion: negotiated,
@@ -184,11 +191,12 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     let _ = write_frame(&out, &jsonrpc_result(id, res));
                 }
             }
-            "authenticate" => {
+            "authenticate" | "ping" => {
                 if !is_notification {
                     let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
                 }
             }
+            m if m.starts_with("notifications/") => {}
             "session/new" => {
                 match create_session(
                     &base_args,
@@ -351,9 +359,9 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
-                let res: Result<(), Error> = {
+                let res: Result<Value, Error> = {
                     let mut agent = entry.agent.lock().unwrap();
-                    match config_id {
+                    let apply = match config_id {
                         "model" => switch_session_model(&mut agent, val),
                         "mode" => PermissionMode::parse(val)
                             .map(|m| {
@@ -362,12 +370,16 @@ pub(crate) fn serve_stdio<R: BufRead>(
                             .ok_or_else(|| format!("Invalid permission mode `{val}`").into()),
                         "thinking" => agent.set_thinking(val).map(|_| ()),
                         other => Err(format!("Unsupported configId `{other}`").into()),
-                    }
+                    };
+                    apply.map(|()| session_config_options(&agent))
                 };
                 if !is_notification {
                     match res {
-                        Ok(()) => {
-                            let _ = write_frame(&out, &jsonrpc_result(id, object! { configOptions: [] }));
+                        Ok(options) => {
+                            let _ = write_frame(
+                                &out,
+                                &jsonrpc_result(id, object! { configOptions: options }),
+                            );
                         }
                         Err(e) => {
                             let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
@@ -929,6 +941,69 @@ fn replay_history(
     }
 }
 
+fn session_config_options(agent: &Agent) -> Value {
+    let current_thinking = agent
+        .connection
+        .as_ref()
+        .map(|c| c.thinking)
+        .unwrap_or("off");
+    let current_model = agent
+        .connection
+        .as_ref()
+        .map(|c| format!("{}/{}", c.provider, c.model))
+        .unwrap_or_default();
+    let mut model_opts = array![];
+    if let Ok(models) = catalog::available(&agent.prompt_resources.providers) {
+        for m in models {
+            if let (Some(prov), Some(id)) = (m["provider"].as_str(), m["id"].as_str()) {
+                let full_id = format!("{prov}/{id}");
+                let name = m["name"].as_str().unwrap_or(id);
+                let _ = model_opts.push(object! { value: full_id.as_str(), name: name });
+            }
+        }
+    }
+    let model_opt_entry = object! {
+        id: "model",
+        name: "Model",
+        category: "model",
+        "type": "select",
+        currentValue: current_model.as_str(),
+        options: model_opts
+    };
+    array![
+        object! {
+            id: "mode",
+            name: "Permission Mode",
+            category: "mode",
+            "type": "select",
+            currentValue: agent.permissions.mode.as_str(),
+            options: [
+                { value: "unrestricted", name: "Unrestricted" },
+                { value: "ask", name: "Ask" },
+                { value: "auto", name: "Auto (System-1)" },
+                { value: "read-only", name: "Read-Only" }
+            ]
+        },
+        object! {
+            id: "thinking",
+            name: "Reasoning Level",
+            category: "thought_level",
+            "type": "select",
+            currentValue: current_thinking,
+            options: [
+                { value: "off", name: "Off" },
+                { value: "minimal", name: "Minimal" },
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+                { value: "xhigh", name: "Extra High" },
+                { value: "max", name: "Max" }
+            ]
+        },
+        model_opt_entry
+    ]
+}
+
 fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
     let current_model = agent
         .connection
@@ -963,7 +1038,8 @@ fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
         modes: {
             currentModeId: agent.permissions.mode.as_str(),
             availableModes: available_modes,
-        }
+        },
+        configOptions: session_config_options(agent)
     }
 }
 
@@ -1075,9 +1151,19 @@ pub(crate) fn extract_prompt_blocks(prompt: &Value) -> (String, Vec<Value>) {
                 }
             }
             Some("resource_link") => {
-                if let Some(uri) = block["uri"].as_str() {
-                    let name = block["name"].as_str().unwrap_or(uri);
-                    parts.push(format!("[Resource: {name} ({uri})]"));
+                let uri = block["uri"].as_str().unwrap_or("").trim();
+                let name = block["name"].as_str().unwrap_or("").trim();
+                let desc = block["description"].as_str().unwrap_or("").trim();
+                if !uri.is_empty() {
+                    let mut line = format!("<resource_link uri=\"{uri}\"");
+                    if !name.is_empty() {
+                        line.push_str(&format!(" name=\"{name}\""));
+                    }
+                    if !desc.is_empty() {
+                        line.push_str(&format!(" description=\"{desc}\""));
+                    }
+                    line.push_str(" />");
+                    parts.push(line);
                 }
             }
             _ => {}

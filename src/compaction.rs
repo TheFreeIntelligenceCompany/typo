@@ -37,44 +37,62 @@ impl Failure {
         event
     }
 }
-pub struct Settings(pub Value);
+pub struct Settings {
+    pub compaction: Value,
+    pub context_budget: Value,
+}
 
 impl Settings {
-    pub fn tokens(&self, field: &str, connection: &Connection) -> Result<u64, Error> {
-        self.model_tokens(
-            field,
-            &format!("{}/{}", connection.provider, connection.model),
+    pub fn new(compaction: Value, context_budget: Value) -> Self {
+        Self {
+            compaction,
+            context_budget,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn from_compaction(compaction: Value) -> Self {
+        Self {
+            compaction,
+            context_budget: Value::Null,
+        }
+    }
+
+    pub fn resolve_policy(
+        &self,
+        connection: &Connection,
+    ) -> Result<crate::context_budget::ResolvedPolicy, Error> {
+        let model = format!("{}/{}", connection.provider, connection.model);
+        crate::context_budget::resolve(
+            &self.context_budget,
+            &self.compaction,
+            &model,
+            &connection.descriptor,
         )
     }
 
-    fn model_tokens(&self, field: &str, model: &str) -> Result<u64, Error> {
-        let read = |object: &Value, path: &str| -> Result<Option<u64>, Error> {
-            if !object.has_key(field) {
-                return Ok(None);
-            }
-            let value = &object[field];
-            let number = value.as_f64().filter(|n|
-                (0.0..=9_007_199_254_740_991.0).contains(n) && n.fract() == 0.0
-            ).ok_or_else(|| format!("Invalid {path}.{field} setting: {value}. Expected a non-negative safe integer."))?;
-            Ok(Some(number as u64))
-        };
-        let ordinary = read(&self.0, "compaction")?;
-        let overrides = &self.0["modelOverrides"];
-        if overrides.has_key(model) {
-            let entry = &overrides[model];
-            let path = format!("compaction.modelOverrides[\"{model}\"]");
-            if !entry.is_object() {
-                return Err(format!("Invalid {path} setting: {entry}. Expected an object.").into());
-            }
-            if let Some(value) = read(entry, &path)? {
-                return Ok(value);
-            }
-        }
-        Ok(ordinary.unwrap_or(if field == "reserveTokens" {
-            16384
+    pub fn tokens(&self, field: &str, connection: &Connection) -> Result<u64, Error> {
+        let policy = self.resolve_policy(connection)?;
+        Ok(if field == "reserveTokens" {
+            policy.reserve_tokens
         } else {
-            20000
-        }))
+            policy.keep_recent_tokens
+        })
+    }
+
+    fn model_tokens(
+        &self,
+        field: &str,
+        model: &str,
+        descriptor: &Value,
+    ) -> Result<u64, Error> {
+        let policy =
+            crate::context_budget::resolve(&self.context_budget, &self.compaction, model, descriptor)?;
+        Ok(if field == "reserveTokens" {
+            policy.reserve_tokens
+        } else {
+            policy.keep_recent_tokens
+        })
     }
 }
 
@@ -89,15 +107,29 @@ fn summarize(
     label: &str,
     mut retry: Option<&mut SummaryRetry>,
 ) -> Result<(String, Value), Error> {
+    let system_text = include_str!("../assets/compaction/system.txt").trim_end();
+    let limit = limit.max(1).min(
+        connection.descriptor["maxTokens"]
+            .as_u64()
+            .unwrap_or(16384)
+            .max(1),
+    );
+    let context_window = connection.descriptor["contextWindow"].as_u64().unwrap_or(0);
+    let fitted_prompt = crate::context_budget::fit_summarization_prompt(
+        system_text,
+        prompt,
+        limit,
+        context_window,
+    );
     let messages = json::array![
-        object! {role:"system",content:include_str!("../assets/compaction/system.txt").trim_end()},
-        object! {role:"user",content:prompt.as_str()}
+        object! {role:"system",content:system_text},
+        object! {role:"user",content:fitted_prompt.as_str()}
     ];
     let connection = route(connection, &messages)?;
     let mut stream = Stream::default();
     let mut events = Events::new(false);
     events.cancel = cancel.clone();
-    let limit = limit.max(1).min(
+    let limit = limit.min(
         connection.descriptor["maxTokens"]
             .as_u64()
             .unwrap_or(16384)
@@ -404,8 +436,11 @@ pub fn checkpoint(
     let projection = session_message::project_with_sources(branch.clone());
     let model = connection.map(|c| format!("{}/{}", c.provider, c.model));
     let model = model.as_deref().unwrap_or("unknown/unknown");
-    let keep = settings.model_tokens("keepRecentTokens", model)?;
-    let reserve = settings.model_tokens("reserveTokens", model)?;
+    let descriptor = connection
+        .map(|c| &c.descriptor)
+        .unwrap_or(&Value::Null);
+    let keep = settings.model_tokens("keepRecentTokens", model, descriptor)?;
+    let reserve = settings.model_tokens("reserveTokens", model, descriptor)?;
     let tokens_before = context::projected_usage(&branch, &projection).tokens;
     // Projected entries in context order, for the cut-point scan over
     // context-invisible entries (upstream findProjectedCutPoint).
@@ -714,7 +749,7 @@ pub fn checkpoint(
 /// Match Pi's context-limit errors, excluding throttling messages with similar wording.
 pub fn overflow_error(error: &str, provider: &str) -> bool {
     static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(r"(?i)prompt (?:is )?too long|prompt exceeds max length|request_too_large|input is too long for requested model|exceeds the context window|exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))|input token count.*exceeds the maximum|maximum prompt length is \d+|reduce the length of the messages|maximum context length is \d+ tokens|exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?|input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)|exceeds the limit of \d+|exceeds the available context size|greater than the context length|context window exceeds limit|exceeded model token limit|too large for model with \d+ maximum context length|prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?|model_context_window_exceeded|prompt too long; exceeded (?:max )?context length|range of input length should be|context[_ ]length[_ ]exceeded|too many tokens|token limit exceeded").unwrap()
+        regex_lite::Regex::new(r"(?i)prompt (?:is )?too long|prompt exceeds max length|request_too_large|input is too long for requested model|exceeds the context window|exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))|input token count.*exceeds the maximum|maximum prompt length is \d+|reduce the length of the messages|maximum context length is \d+ tokens|exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?|input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)|exceeds the limit of \d+|exceeds the available context size|exceed_context_size_error|greater than the context length|context window exceeds limit|exceeded model token limit|too large for model with \d+ maximum context length|prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?|model_context_window_exceeded|prompt too long; exceeded (?:max )?context length|range of input length should be|context[_ ]length[_ ]exceeded|too many tokens|token limit exceeded").unwrap()
     });
     let lower = error.to_ascii_lowercase();
     if lower.starts_with("throttling error:")
@@ -802,7 +837,7 @@ mod tests {
         let error = checkpoint(
             &session,
             None,
-            &Settings(object! {keepRecentTokens:1}),
+            &Settings::from_compaction(object! {keepRecentTokens:1}),
             "",
             &cancel,
             Hooks {
@@ -848,7 +883,7 @@ mod tests {
         checkpoint(
             session,
             None,
-            &Settings(object! {keepRecentTokens:keep,reserveTokens:16}),
+            &Settings::from_compaction(object! {keepRecentTokens:keep,reserveTokens:16}),
             "",
             &cancel,
             Hooks {
@@ -1040,7 +1075,7 @@ mod tests {
         let error = checkpoint(
             &session,
             None,
-            &Settings(object! {keepRecentTokens:1}),
+            &Settings::from_compaction(object! {keepRecentTokens:1}),
             "",
             &cancel,
             Hooks {
@@ -1058,22 +1093,22 @@ mod tests {
 
     #[test]
     fn model_token_settings_validate_both_levels_and_accept_integral_json_numbers() {
-        let cfg = Settings(
+        let cfg = Settings::from_compaction(
             json::parse(
                 r#"{"reserveTokens":4.2e2,"modelOverrides":{"a/b":{"reserveTokens":3e2}}}"#,
             )
             .unwrap(),
         );
-        assert_eq!(cfg.model_tokens("reserveTokens", "a/b").unwrap(), 300);
-        assert_eq!(cfg.model_tokens("reserveTokens", "a/c").unwrap(), 420);
-        assert_eq!(cfg.model_tokens("keepRecentTokens", "a/b").unwrap(), 20000);
+        assert_eq!(cfg.model_tokens("reserveTokens", "a/b", &Value::Null).unwrap(), 300);
+        assert_eq!(cfg.model_tokens("reserveTokens", "a/c", &Value::Null).unwrap(), 420);
+        assert_eq!(cfg.model_tokens("keepRecentTokens", "a/b", &Value::Null).unwrap(), 20000);
         for cfg in [
             object! {reserveTokens:-1,modelOverrides:{"a/b":{reserveTokens:10}}},
             object! {modelOverrides:{"a/b":null}},
             object! {modelOverrides:{"a/b":{reserveTokens:0.1}}},
             object! {reserveTokens:9007199254740992_u64},
         ] {
-            assert!(Settings(cfg).model_tokens("reserveTokens", "a/b").is_err());
+            assert!(Settings::from_compaction(cfg).model_tokens("reserveTokens", "a/b", &Value::Null).is_err());
         }
     }
 }

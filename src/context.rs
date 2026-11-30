@@ -69,6 +69,7 @@ pub fn message_tokens(message: &Value) -> u64 {
 /// Tool schemas, conversation text and non-text blocks retain their normal token
 /// estimate. For tool text (which may be code, logs or opaque data), budget one
 /// UTF-8 byte per available token instead of assuming four characters per token.
+#[cfg(test)]
 fn fit_tool_results(messages: &Value, tools: &Value, model: &Value) -> Option<(Value, u64)> {
     let window = model["contextWindow"].as_u64().filter(|n| *n > 0)?;
     let mut spans = Vec::new();
@@ -394,21 +395,29 @@ impl Estimate {
         }
         self.latest_timestamp = self.latest_timestamp.max(timestamp);
     }
-    /// Calculate the generation cap for the context actually sent. The running
-    /// estimate includes full tool results, even when this request sends previews.
-    pub(crate) fn request<'a>(
+    /// Model-aware request projection using a resolved `context_budget::ResolvedPolicy`.
+    pub(crate) fn request_with_policy<'a>(
         &self,
         messages: &'a Value,
         tools: &Value,
         model: &Value,
-    ) -> (std::borrow::Cow<'a, Value>, u64) {
-        if let Some((preview, limit)) = fit_tool_results(messages, tools, model) {
-            (std::borrow::Cow::Owned(preview), limit)
-        } else {
-            (
-                std::borrow::Cow::Borrowed(messages),
-                self.output_limit(model),
-            )
+        policy: &crate::context_budget::ResolvedPolicy,
+        providers: Option<&crate::catalog::ProviderRegistrations>,
+    ) -> (std::borrow::Cow<'a, Value>, u64, crate::context_budget::FitReport) {
+        let (projected, limit, report) =
+            crate::context_budget::fit_outbound_request(messages, tools, policy, providers);
+        match projected {
+            Some(preview) => (std::borrow::Cow::Owned(preview), limit, report),
+            None => {
+                let effective_limit = if report.mandatory_overflow {
+                    limit
+                } else if let Some(explicit) = policy.output_headroom_tokens {
+                    self.output_limit(model).min(explicit.max(1))
+                } else {
+                    self.output_limit(model)
+                };
+                (std::borrow::Cow::Borrowed(messages), effective_limit, report)
+            }
         }
     }
 

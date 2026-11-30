@@ -692,3 +692,134 @@ print("data: [DONE]\n")
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn real_world_acp_and_mcp_client_dialects_succeed() {
+    // 1. Zed / JetBrains / Neovim ACP dialect check:
+    //    - string protocolVersion: "1", ping, notifications/initialized
+    //    - configOptions returned on session/new and updated on session/set_config_option
+    //    - `resource_link` prompt block forwarded into prompt text
+    let env = TempEnv::new("dialects");
+    env.write_mock_models();
+    env.write_curl(
+        r#"#!/usr/bin/env python3
+import json, pathlib, sys
+cfg = sys.stdin.read()
+data_line = next((l for l in cfg.splitlines() if l.startswith("data-binary = ")), None)
+arg = json.loads(data_line.partition(" = ")[2])
+body = json.loads(pathlib.Path(arg[1:]).read_bytes()) if arg.startswith("@") else json.loads(arg)
+last_user = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
+text = last_user if isinstance(last_user, str) else " ".join(p.get("text", "") for p in last_user)
+assert "file:///src/main.rs" in text, f"missing resource_link in prompt: {text}"
+print("data: " + json.dumps({"choices": [{"delta": {"content": "DIALECT_OK"}, "finish_reason": "stop"}]}) + "\n")
+print("data: [DONE]\n")
+"#,
+    );
+
+    let mut acp = env
+        .typo_cmd()
+        .args(["acp", "--offline", "--no-extensions", "--no-session", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut acp_in = acp.stdin.take().unwrap();
+    let mut acp_rd = BufReader::new(acp.stdout.take().unwrap());
+    let mut notes = Vec::new();
+
+    send_json(&mut acp_in, &object! { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "1" } });
+    let init = read_until_id(&mut acp_rd, 1, &mut notes);
+    assert_eq!(init["result"]["protocolVersion"], 1);
+
+    send_json(&mut acp_in, &object! { jsonrpc: "2.0", method: "notifications/initialized" });
+    send_json(&mut acp_in, &object! { jsonrpc: "2.0", id: 2, method: "ping" });
+    let ping = read_until_id(&mut acp_rd, 2, &mut notes);
+    assert!(ping["error"].is_null());
+
+    send_json(&mut acp_in, &object! { jsonrpc: "2.0", id: 3, method: "session/new", params: { cwd: env.work_dir.to_string_lossy().as_ref() } });
+    let snew = read_until_id(&mut acp_rd, 3, &mut notes);
+    let sid = snew["result"]["sessionId"].as_str().unwrap().to_owned();
+    assert!(
+        snew["result"]["configOptions"].members().any(|c| c["id"] == "mode")
+            && snew["result"]["configOptions"].members().any(|c| c["id"] == "thinking")
+            && snew["result"]["configOptions"].members().any(|c| c["id"] == "model"),
+        "expected mode/thinking/model configOptions: {snew}"
+    );
+
+    send_json(
+        &mut acp_in,
+        &object! { jsonrpc: "2.0", id: 4, method: "session/set_config_option", params: { sessionId: sid.as_str(), configId: "mode", value: "read-only" } },
+    );
+    let scfg = read_until_id(&mut acp_rd, 4, &mut notes);
+    assert!(
+        scfg["result"]["configOptions"]
+            .members()
+            .any(|c| c["id"] == "mode" && c["currentValue"] == "read-only"),
+        "expected updated mode configOption: {scfg}"
+    );
+
+    send_json(
+        &mut acp_in,
+        &object! {
+            jsonrpc: "2.0",
+            id: 5,
+            method: "session/prompt",
+            params: {
+                sessionId: sid.as_str(),
+                prompt: [
+                    { "type": "text", text: "Inspect this file:" },
+                    { "type": "resource_link", uri: "file:///src/main.rs", name: "main.rs", description: "entry point" }
+                ]
+            }
+        },
+    );
+    let pr = read_until_id(&mut acp_rd, 5, &mut notes);
+    assert_eq!(pr["result"]["stopReason"], "end_turn", "{pr}");
+    drop(acp_in);
+    assert!(acp.wait().unwrap().success());
+
+    // 2. Claude Desktop / Cursor / MCP Inspector dialect check:
+    //    - resources/templates/list, logging/setLevel, completion/complete, notifications/roots/list_changed
+    let mut mcp = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--read-only", "--offline", "--no-extensions"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut mcp_in = mcp.stdin.take().unwrap();
+    let mut mcp_rd = BufReader::new(mcp.stdout.take().unwrap());
+    let mut mcp_notes = Vec::new();
+
+    send_json(&mut mcp_in, &object! { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "claude-desktop", version: "1.0" } } });
+    let minit = read_until_id(&mut mcp_rd, 1, &mut mcp_notes);
+    assert!(minit["result"]["capabilities"]["logging"].is_object());
+    assert!(minit["result"]["capabilities"]["completions"].is_object());
+
+    send_json(&mut mcp_in, &object! { jsonrpc: "2.0", method: "notifications/roots/list_changed" });
+    send_json(&mut mcp_in, &object! { jsonrpc: "2.0", id: 2, method: "resources/templates/list" });
+    let tmpl = read_until_id(&mut mcp_rd, 2, &mut mcp_notes);
+    assert!(
+        tmpl["result"]["resourceTemplates"]
+            .members()
+            .any(|t| t["uriTemplate"] == "typo://session/{session_id}"),
+        "{tmpl}"
+    );
+
+    send_json(&mut mcp_in, &object! { jsonrpc: "2.0", id: 3, method: "logging/setLevel", params: { level: "warning" } });
+    let log_ok = read_until_id(&mut mcp_rd, 3, &mut mcp_notes);
+    assert!(log_ok["error"].is_null(), "{log_ok}");
+
+    send_json(&mut mcp_in, &object! { jsonrpc: "2.0", id: 4, method: "logging/setLevel", params: { level: "bogus" } });
+    let log_err = read_until_id(&mut mcp_rd, 4, &mut mcp_notes);
+    assert_eq!(log_err["error"]["code"], -32602, "{log_err}");
+
+    send_json(&mut mcp_in, &object! { jsonrpc: "2.0", id: 5, method: "completion/complete", params: { "ref": { "type": "ref/resource", uri: "typo://session/{session_id}" }, argument: { name: "session_id", value: "" } } });
+    let comp = read_until_id(&mut mcp_rd, 5, &mut mcp_notes);
+    assert!(comp["result"]["completion"]["values"].is_array(), "{comp}");
+
+    drop(mcp_in);
+    assert!(mcp.wait().unwrap().success());
+}

@@ -36,6 +36,7 @@ mod codex_responses;
 mod compaction;
 mod connection;
 mod context;
+pub mod context_budget;
 mod copilot_oauth;
 mod display_rows;
 mod edit;
@@ -522,8 +523,16 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         &sink,
     )?;
     let result = (|| {
-        let prompt_result = |result: Result<(), Error>| match result {
-            Err(error) if error.is::<agent::AssistantFailure>() => Ok(()),
+        let mut last_assistant_failure: Option<String> = None;
+        let mut prompt_result = |result: Result<(), Error>| match result {
+            Err(error) if error.is::<agent::AssistantFailure>() => {
+                last_assistant_failure = Some(error.to_string());
+                Ok(())
+            }
+            Ok(()) => {
+                last_assistant_failure = None;
+                Ok(())
+            }
             result => result,
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
@@ -535,23 +544,31 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     .map(|_| ()),
             )?;
         }
-        if !json_mode && let Some(session) = &agent.session {
-            let history = session.projected_messages()?;
-            if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
-                if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
-                    return Err(message["errorMessage"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| format!("Request {reason}"))
-                        .into());
+        if !json_mode {
+            if let Some(session) = &agent.session {
+                let history = session.projected_messages()?;
+                if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
+                    if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
+                        return Err(message["errorMessage"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("Request {reason}"))
+                            .into());
+                    }
+                    for block in message["content"].members().filter(|b| b["type"] == "text") {
+                        println!(
+                            "{}",
+                            crate::unicode::replace_lone(
+                                block["text"].as_str().unwrap_or_default()
+                            )
+                        );
+                    }
+                } else if let Some(err) = last_assistant_failure {
+                    return Err(err.into());
                 }
-                for block in message["content"].members().filter(|b| b["type"] == "text") {
-                    println!(
-                        "{}",
-                        crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default())
-                    );
-                }
+            } else if let Some(err) = last_assistant_failure {
+                return Err(err.into());
             }
         }
         Ok(())

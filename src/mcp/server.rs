@@ -270,11 +270,15 @@ impl McpServerState {
         req: &Value,
         out: &Arc<Mutex<Box<dyn Write + Send>>>,
     ) -> Option<Value> {
+        if !req.has_key("method") && !req["id"].is_null() {
+            // Incoming response to a server notification/request; ignore cleanly.
+            return None;
+        }
         let method = req["method"].as_str()?;
         let id = req["id"].clone();
         let is_notification = id.is_null();
 
-        if method == "notifications/initialized" || method == "notifications/cancelled" {
+        if method.starts_with("notifications/") {
             return None;
         }
 
@@ -294,6 +298,8 @@ impl McpServerState {
                             tools: { listChanged: false },
                             resources: { subscribe: false, listChanged: false },
                             prompts: { listChanged: false },
+                            logging: {},
+                            completions: {},
                         },
                         serverInfo: {
                             name: "typo",
@@ -304,6 +310,17 @@ impl McpServerState {
                 )
             }
             "ping" => jsonrpc_result(id, object! {}),
+            "logging/setLevel" => {
+                let level = req["params"]["level"].as_str().unwrap_or("");
+                if matches!(
+                    level,
+                    "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency"
+                ) {
+                    jsonrpc_result(id, object! {})
+                } else {
+                    jsonrpc_error(id, -32602, &format!("Invalid logging level `{level}`"))
+                }
+            }
             "tools/list" => jsonrpc_result(id, object! { tools: self.tool_definitions() }),
             "tools/call" => {
                 let name = req["params"]["name"].as_str().unwrap_or("");
@@ -327,6 +344,19 @@ impl McpServerState {
                 }
             }
             "resources/list" => jsonrpc_result(id, object! { resources: self.list_resources() }),
+            "resources/templates/list" => jsonrpc_result(
+                id,
+                object! {
+                    resourceTemplates: [
+                        {
+                            uriTemplate: "typo://session/{session_id}",
+                            name: "Typo Session Transcript",
+                            description: "Projected Pi v3 messages for a specific Typo session ID.",
+                            mimeType: "application/json"
+                        }
+                    ]
+                },
+            ),
             "resources/read" => {
                 let uri = req["params"]["uri"].as_str().unwrap_or("");
                 match self.read_resource(uri) {
@@ -342,6 +372,37 @@ impl McpServerState {
                     Ok(payload) => jsonrpc_result(id, payload),
                     Err(e) => jsonrpc_error(id, -32602, &e.to_string()),
                 }
+            }
+            "completion/complete" => {
+                let prefix = req["params"]["argument"]["value"].as_str().unwrap_or("");
+                let mut values = array![];
+                if req["params"]["ref"]["type"] == "ref/resource" {
+                    for sid in self.sessions.keys() {
+                        if sid.starts_with(prefix) {
+                            let _ = values.push(sid.as_str());
+                        }
+                    }
+                    if let Ok(saved) = crate::session_list::scan(&self.cfg.base_args, false) {
+                        for item in saved {
+                            if item.id.starts_with(prefix)
+                                && !self.sessions.contains_key(&item.id)
+                            {
+                                let _ = values.push(item.id.as_str());
+                            }
+                        }
+                    }
+                }
+                let total = values.len();
+                jsonrpc_result(
+                    id,
+                    object! {
+                        completion: {
+                            values: values,
+                            total: total,
+                            hasMore: false
+                        }
+                    },
+                )
             }
             other => {
                 if is_notification {

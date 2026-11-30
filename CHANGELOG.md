@@ -1,9 +1,12 @@
-# pi-port changelog
+# Typo (`pi-port`) Changelog
 
-## 0.1.0 (in development)
+## 0.1.0 (release candidate)
 
-pi-port is an independent Rust coding-agent CLI owned by dennisonbertram. Its compatibility target is Pi 1.0.0.
+Typo is an independent, `tokio`-free, memory-safe (`#![forbid(unsafe_code)]`) Rust coding-agent harness targeting Pi 1.0.0 parity plus native multi-harness, decision-model, permission, and server capabilities.
 
-- Run conversations in a terminal, print a response, or control the agent through its newline-delimited RPC interface.
-- Resume saved sessions, navigate conversation branches, and export session history.
-- Load Pi JavaScript and TypeScript extensions, including custom tools and terminal widgets.
+- **Core harness & Pi 1.0.0 parity:** Terminal TUI (regular & fullscreen with responsive padding), `--mode text|json|rpc`, Pi v3 branching JSONL sessions, HTML export, and full JS/TS extension + Code Mode compatibility.
+- **Permissions & System-1 decision models:** 3-layer tool permission engine (`unrestricted`, `ask`, `auto`, `read-only`) with deterministic rules + fail-closed System-1 classifier auto-approve; first-class `classify` tool and `typo classify` batch JSONL CLI.
+- **Autonomous workflows:** Session `todo` checklist (`/todo`), verified `/goal [--max N]` completion loop, `/loop` + `cron_create`/`cron_list`/`cron_update`/`cron_delete` scheduler, live authenticated `/model refresh` (`typo update --models`), and per-response `tok/s · duration · local datetime` stats.
+- **Inbound ACP & MCP servers:** `typo acp` / `--mode acp` (ACP `protocolVersion: 1` with `configOptions`, `resource_link`, streaming `session/update`, inline `mcpServers`, and bidirectional `session/request_permission`) and `typo mcp serve` (general-purpose stdio MCP `2025-11-25` server with `typo_prompt`, `typo_classify`, `typo_todo`, `typo_sessions`, `typo_models`, workspace tools, resources/templates, prompts, logging, and completions).
+- **Model-aware context budgets & transport reliability:** Unified `contextBudget` resolver scaling safely for 16K–32K local endpoints, complete outbound request measurement & task-aware tool preview budgeting, summarization fit checks, `exceed_context_size_error` bounded recovery, `shellToolTimeoutSeconds`, and private temp-file request bodies for large `curl` 7.x payloads.
+- **Reproducible CI worker-density evaluation:** 5-harness historical repair benchmark (`benchmarks/ci_repairs/`, `docs/evaluation/`).

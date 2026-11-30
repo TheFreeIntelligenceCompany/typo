@@ -4,6 +4,8 @@
 //! 3. `todo` & `cron_*` tools with Pi v3 session persistence
 //! 4. First-class decision models (`typo classify` JSONL CLI + native `classify` tool)
 //! 5. 3-layer permissions engine (`read-only`, hard safety floor, and `auto` System-1 classifier)
+// The fake `curl` fixtures here are executable scripts, which Windows cannot run.
+#![cfg(unix)]
 
 use std::{
     fs,

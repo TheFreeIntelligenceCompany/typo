@@ -10,6 +10,8 @@
 //!    - `--read-only` hiding & blocking mutating tools
 //!    - resources/list + resources/read, prompts/list + prompts/get
 //! 3. Protocol robustness / fuzzing (corrupt JSON, invalid params, unknown methods, clean EOF exit)
+// The fake `curl` fixtures here are executable scripts, which Windows cannot run.
+#![cfg(unix)]
 
 use json::{JsonValue as Value, object};
 use std::{

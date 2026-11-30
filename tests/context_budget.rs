@@ -4,6 +4,8 @@
 //! - `exceed_context_size_error` recognition, bounded single-retry overflow recovery, and terminal error visibility
 //! - Mid-session model switch budget recomputation and metadata-only `context_budget` telemetry
 //! - Summarization prompt fitting on 16K endpoints.
+// The fake `curl` fixtures here are executable scripts, which Windows cannot run.
+#![cfg(unix)]
 
 use json::{JsonValue as Value, object};
 use std::{

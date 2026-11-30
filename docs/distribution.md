@@ -37,6 +37,8 @@ Every archive is built on its native runner architecture — no emulation is cla
 4. Publishes the GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `typo-code.rb`, and all target archives), and pushes `Formula/typo-code.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
 5. `[package.metadata.binstall]` in `Cargo.toml` describes the release archives for `cargo binstall`. `cargo binstall typo-code` works only after the crate is published to crates.io, which has not happened.
 
+**Windows coverage:** the `acp_and_mcp_server`, `context_budget` and `features_v2` integration suites use script-based fake `curl` fixtures and run on Unix only.
+
 **Naming:** the Cargo package and Homebrew formula are `typo-code`, because `typo` belongs to unrelated projects on crates.io and npm. The command, the Rust library crate, and release archive names stay `typo`.
 
 Staged layout (the layout `src/package_docs.rs` discovers, `bin/` form):

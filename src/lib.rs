@@ -1150,7 +1150,7 @@ pub fn describe_cli() -> JsonValue {
             },
             "acp": {
                 "flags": ["acp", "--mode", "acp"],
-                "description": "Inbound Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) server for editors (Zed, JetBrains, Neovim) and orchestrators.",
+                "description": "Inbound Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) server for editors (Zed, JetBrains, Neovim) and orchestrators. Sessions start in the ask permission mode unless the user configured one.",
                 "subagentsEnabledByDefault": false,
                 "example": "typo acp --provider openrouter --model openai/gpt-4o-mini"
             }

@@ -293,6 +293,39 @@ print("data: [DONE]\n")
 }
 
 #[test]
+fn acp_sessions_ask_by_default_and_respect_a_configured_mode() {
+    let new_session_mode = |settings: Option<&str>| {
+        let env = TempEnv::new("acp-default-mode");
+        if let Some(settings) = settings {
+            fs::write(env.agent_dir.join("settings.json"), settings).unwrap();
+        }
+        let mut child = env
+            .typo_cmd()
+            .args(["acp", "--offline", "--no-extensions"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        send_json(
+            &mut stdin,
+            &object! { jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: env.work_dir.to_string_lossy().as_ref() } },
+        );
+        let mut notes = Vec::new();
+        let reply = read_until_id(&mut reader, 1, &mut notes);
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        reply["result"]["modes"]["currentModeId"].to_string()
+    };
+    assert_eq!(new_session_mode(None), "ask");
+    assert_eq!(
+        new_session_mode(Some(r#"{"permissionMode":"unrestricted"}"#)),
+        "unrestricted"
+    );
+}
+
+#[test]
 fn acp_server_bidirectional_permission_prompt_and_mid_turn_cancel() {
     let env = TempEnv::new("acp-perm-cancel");
     env.write_mock_models();

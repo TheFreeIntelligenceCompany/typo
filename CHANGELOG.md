@@ -1,8 +1,9 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.1
 
-- Packaging for npm and crates.io: an npm package that installs the native release build, and manifests for publishing the crate and its three helper crates. See `packaging/registries.md`.
+- **Changed:** ACP sessions now start in `ask` permission mode unless you configured one, so editors are asked before writes and shell commands. Set `"permissionMode": "unrestricted"` to keep the earlier behavior.
+- **Install:** `typo-code` packaging for npm and crates.io. The npm package installs the native release build. See `packaging/registries.md`.
 - **Added:** project website and documentation pages (`site/`), published with GitHub Pages.
 
 ## 0.1.0

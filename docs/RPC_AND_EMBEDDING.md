@@ -147,6 +147,7 @@ typo acp --provider openrouter --model openai/gpt-4o-mini
 
 - **Supported methods:** `initialize` (accepts integer or string `protocolVersion`), `authenticate`, `ping`, `notifications/*`, `session/new` (including inline `mcpServers` and `configOptions` for `mode`/`thinking`/`model`), `session/load` (replays Pi v3 history via `session/update`), `session/list`, `session/prompt` (`text`, `image`, `resource`, `resource_link`), `session/cancel`, `session/set_model`, `session/set_mode` (`unrestricted` | `ask` | `auto` | `read-only`), and `session/set_config_option` (returning refreshed `configOptions`).
 - **Streaming `session/update` events:** `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan` (from `todo` updates), and `current_mode_update`.
+- **Default permission mode:** sessions start in `ask` unless the user configured a mode (see the [Configuration Reference](CONFIGURATION.md#tool-permissions--system-1-auto-approve-permissionsjson)). To restore the earlier behavior, set `"permissionMode": "unrestricted"` in `settings.json`.
 - **Bidirectional permissions:** When Typo's 3-layer `PermissionPolicy` escalates a tool call (e.g. in `ask` mode or on uncertain `auto` classifier scores), Typo sends a server→client `session/request_permission` request (`allow_once`, `allow_always`, `reject_once`) and fails closed on cancel/error.
 
 ---

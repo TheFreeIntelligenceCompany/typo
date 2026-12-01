@@ -170,6 +170,8 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
 #[derive(Clone, Debug)]
 pub struct PermissionPolicy {
     pub mode: PermissionMode,
+    /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
+    pub mode_configured: bool,
     pub classifier_model: Option<String>,
     pub classifier_threshold: f64,
     pub deny: Vec<PermissionRule>,
@@ -182,6 +184,7 @@ impl Default for PermissionPolicy {
     fn default() -> Self {
         Self {
             mode: PermissionMode::Unrestricted,
+            mode_configured: false,
             classifier_model: None,
             classifier_threshold: DEFAULT_CLASSIFIER_THRESHOLD,
             deny: Vec::new(),
@@ -425,6 +428,7 @@ impl PermissionPolicy {
         let mut policy = Self::default();
         if let Some(m) = settings_mode.and_then(PermissionMode::parse) {
             policy.mode = m;
+            policy.mode_configured = true;
         }
         if let Some(model) = settings_classifier
             .map(str::trim)
@@ -444,6 +448,7 @@ impl PermissionPolicy {
                 && let Some(m) = global["mode"].as_str().and_then(PermissionMode::parse)
             {
                 policy.mode = m;
+                policy.mode_configured = true;
             }
             if policy.classifier_model.is_none()
                 && let Some(m) = global["classifierModel"]
@@ -491,6 +496,14 @@ impl PermissionPolicy {
         }
 
         policy
+    }
+
+    /// Apply a front end's own default when the user has not chosen a mode.
+    /// It only ever tightens, so a stricter project mode is kept.
+    pub fn default_unconfigured_mode(&mut self, fallback: PermissionMode) {
+        if !self.mode_configured {
+            self.mode = self.mode.stricter(fallback);
+        }
     }
 
     /// Evaluate Layer 1 deterministic policy rules for a tool invocation.
@@ -913,6 +926,27 @@ mod tests {
             evaluate_classifier_answers(&errored, 0.85),
             ClassifierVerdict::EscalateToAsk { .. }
         ));
+    }
+
+    #[test]
+    fn unconfigured_default_tightens_but_never_overrides_a_choice() {
+        let mut unset = PermissionPolicy::default();
+        unset.default_unconfigured_mode(PermissionMode::Ask);
+        assert_eq!(unset.mode, PermissionMode::Ask);
+
+        let mut project_read_only = PermissionPolicy {
+            mode: PermissionMode::ReadOnly,
+            ..Default::default()
+        };
+        project_read_only.default_unconfigured_mode(PermissionMode::Ask);
+        assert_eq!(project_read_only.mode, PermissionMode::ReadOnly);
+
+        let mut chosen = PermissionPolicy {
+            mode_configured: true,
+            ..Default::default()
+        };
+        chosen.default_unconfigured_mode(PermissionMode::Ask);
+        assert_eq!(chosen.mode, PermissionMode::Unrestricted);
     }
 
     #[test]

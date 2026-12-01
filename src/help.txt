@@ -112,6 +112,8 @@ Examples
   typo --mode json --no-session --subagents @README.md 'Summarize with 2 subagents'
   typo --mode rpc --no-session --subagents --peer-bus
   typo acp --provider openrouter --model deepseek/deepseek-chat
+      (ACP sessions ask before writes and shell commands unless
+       permissionMode is configured)
   typo auth check --provider openrouter --json
   typo mcp list --json
   typo mcp serve --read-only

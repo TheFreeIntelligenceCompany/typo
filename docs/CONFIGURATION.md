@@ -233,10 +233,12 @@ Configure `"defaultClassifierModel": "typesafe/jev-latest"` (or `"openrouter/typ
 ## Tool Permissions & System-1 Auto-Approve (`permissions.json`)
 
 Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [unrestricted|ask|auto|read-only]`:
-- `unrestricted` (default): permits tools unless matched by an explicit `deny` rule.
+- `unrestricted` (default, except over ACP): permits tools unless matched by an explicit `deny` rule.
 - `ask`: allows read-only tools; prompts interactively (or blocks headlessly) for writes/shell/mutating tools unless matched by an `allow` rule.
 - `auto`: runs deterministic rules + a built-in hard safety floor (blocking destructive root/home `rm` including quoted/subshell forms, pipe-to-shell / process-substitution remote execution, raw disk overwrites, fork bombs, and direct/traversal access to `auth.json` or SSH private keys) first, then evaluates gray-area calls with a System-1 classifier (`typesafe/jev` or `llama-cpp`). Auto-approves only when `p(safe) >= permissionClassifierThreshold` (default `0.85`) and risk is `read_only` or `local_reversible`; fails closed to `ask` on uncertainty, errors, or timeouts.
 - `read-only`: blocks all mutating and shell tools (while still honoring any explicit `ask` rules on read-only tools).
+
+**ACP sessions** (`typo acp`) start in `ask` unless `permissionMode` in `settings.json` or `mode` in the global `permissions.json` chooses a mode, so the editor is asked before writes and shell commands. A project file can still tighten it, and the client can switch with `session/set_mode`.
 
 Store global rules in `~/.typo/agent/permissions.json` (`deny` > `allow` > `ask`, with glob matchers on `tool`, `path`, and `command`). Trusted `.pi/permissions.json` may only tighten `mode` and add `deny`/`ask` rules—never weaken mode or inject `allow` rules.
 

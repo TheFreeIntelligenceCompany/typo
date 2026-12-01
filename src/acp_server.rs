@@ -13,7 +13,8 @@
 //! - `session/prompt` (streaming `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`)
 //! - `session/cancel` (immediate mid-turn abort & subagent reaping)
 //! - `session/set_model`
-//! - `session/set_mode` (maps Typo's 3-layer permission modes: `unrestricted`, `ask`, `auto`, `read-only`)
+//! - `session/set_mode` (maps Typo's 3-layer permission modes: `unrestricted`, `ask`, `auto`, `read-only`;
+//!   sessions start in `ask` unless the user configured a mode)
 //! - `session/set_config_option`
 //! - Bidirectional server→client `session/request_permission` wired into Typo's 3-layer `PermissionPolicy`.
 //!
@@ -584,6 +585,11 @@ fn create_session(
     };
 
     let mut agent = Agent::load_in(&args, session, &cwd)?;
+    // Editors can show approval prompts, so ACP asks before writes and shell
+    // commands unless the user has chosen a mode.
+    agent
+        .permissions
+        .default_unconfigured_mode(PermissionMode::Ask);
     if params["mcpServers"].is_array() && !params["mcpServers"].is_empty() {
         agent.attach_inline_mcp_servers(&params["mcpServers"]);
     }

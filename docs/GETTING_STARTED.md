@@ -18,7 +18,8 @@ Typo is a standalone Rust coding-agent CLI and RPC harness originally ported fro
   ```sh
   brew install TheFreeIntelligenceCompany/tap/typo-code
   ```
-- **Cargo** (builds from source; not yet on crates.io): `cargo install --locked --git https://github.com/TheFreeIntelligenceCompany/typo typo-code`
+- **npm** (downloads the prebuilt program): `npm i -g typo-code`
+- **Cargo** (builds from source): `cargo install --locked typo-code`
 
 The package is named `typo-code`; the command is `typo`. There is no prebuilt Intel macOS binary yet. The `find` tool needs a recent `fd`: Ubuntu 22.04 ships 8.3, which is too old, so install a newer release or remove the distro package and let Typo download one.
 

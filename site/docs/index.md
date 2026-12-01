@@ -10,6 +10,12 @@ On macOS with Apple Silicon, or Linux:
 brew install TheFreeIntelligenceCompany/tap/typo-code
 ```
 
+Or with npm, on macOS, Linux or Windows:
+
+```sh
+npm i -g typo-code
+```
+
 :::more Windows, install script or source
 Windows PowerShell:
 
@@ -26,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/mai
 From source with Rust 1.89 or newer, including on Intel Macs:
 
 ```sh
-cargo install --locked --git https://github.com/TheFreeIntelligenceCompany/typo typo-code
+cargo install --locked typo-code
 ```
 :::
 

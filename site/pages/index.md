@@ -6,7 +6,13 @@ Typo reads your code, edits files and runs commands, using the model you choose.
 brew install TheFreeIntelligenceCompany/tap/typo-code
 ```
 
-[Get started](docs/index.html) · [Install on Windows](docs/index.html#install)
+Or with npm, which also works on Windows:
+
+```sh
+npm i -g typo-code
+```
+
+[Get started](docs/index.html) · [More install options](docs/index.html#install)
 
 ## Memory, size and speed
 

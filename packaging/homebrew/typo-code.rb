@@ -1,35 +1,24 @@
-# Template Homebrew formula for `TheFreeIntelligenceCompany/homebrew-tap`.
-#
-# During a tagged release (`v*`), `.github/workflows/distribution.yml` runs
-# `scripts/render_homebrew_formula.py --manifest dist/manifest.json --out dist/typo-code.rb`
-# to generate the exact versioned formula with verified SHA-256 digests and
-# optionally pushes it to `TheFreeIntelligenceCompany/homebrew-tap` when
-# `HOMEBREW_TAP_TOKEN` is configured.
-#
-# Users install via:
-#   brew install TheFreeIntelligenceCompany/tap/typo-code
-
 class TypoCode < Formula
   desc "Fast, standalone Rust coding-agent harness (Pi 1.0.0 compatible)"
   homepage "https://github.com/TheFreeIntelligenceCompany/typo"
-  version "0.1.0"
+  version "0.1.1"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.0/typo-0.1.0-aarch64-apple-darwin.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_FROM_RELEASE"
+      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.1/typo-0.1.1-aarch64-apple-darwin.tar.gz"
+      sha256 "76aad011f75582d3834b221f0f9cfd8faaaea5520a7c6c4f2023c78b750a661f"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.0/typo-0.1.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_FROM_RELEASE"
+      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.1/typo-0.1.1-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "ff72c28efde980980208f694759b058c07c622decb847ef875cf34a9720ec075"
     end
     on_intel do
-      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.0/typo-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_FROM_RELEASE"
+      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.1/typo-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "3a9170f4163b0c1d254d11e4ad0b25f847a31b4ed9dc9fbf4b6b603c6d94f4c4"
     end
   end
 

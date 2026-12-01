@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import shutil
 from pathlib import Path
@@ -16,13 +17,23 @@ ROOT = SITE.parent
 DIST = SITE / "dist"
 REPO = "https://github.com/TheFreeIntelligenceCompany/typo"
 
-# Documentation order: (source name, sidebar title).
-DOCS = [
-    ("index", "Get started"),
-    ("using", "Using Typo"),
-    ("models", "Models"),
-    ("automation", "Scripts and editors"),
+# Sidebar: groups of (output path without ".html", title). Sources live in
+# `pages/` for the top group and `docs/` for the documentation.
+NAV = [
+    ("Typo", [("index", "Overview"), ("scale", "Many agents"), ("vision", "Vision")]),
+    ("Docs", [("docs/index", "Get started"), ("docs/using", "Using Typo"), ("docs/models", "Models"),
+              ("docs/automation", "Scripts and editors")]),
 ]
+BENCH = json.loads((SITE / "data" / "benchmark.json").read_text(encoding="utf-8"))
+NAMES = {"typo": "Typo", "pi": "Pi", "opencode": "OpenCode"}
+# metric: (title, unit)
+METRICS = {
+    "rss_mib": ("Memory per idle agent", "MiB"),
+    "ready_ms": ("Time until ready", "ms"),
+    "binary_mb": ("Size of the program", "MB"),
+    "fleet_20.rss_mib": ("Memory for 20 idle agents", "MiB"),
+    "fleet_20.ready_seconds": ("Time until all 20 are ready", "s"),
+}
 
 
 def inline(text: str) -> str:
@@ -117,39 +128,112 @@ def console(name: str, title: str) -> str:
             f'<div class="screen"><pre>{screen}</pre></div></figure>')
 
 
+def value(tool: str, metric: str) -> float:
+    found = BENCH["tools"][tool]
+    for key in metric.split("."):
+        found = found[key]
+    return found
+
+
+def amount(number: float, unit: str) -> str:
+    if unit == "s":
+        return f"{number:.1f} s"
+    if unit == "MiB" and number >= 1024:
+        return f"{number / 1024:.1f} GiB"
+    return f"{number:,.0f} {unit}"
+
+
+def stats() -> str:
+    """The three headline numbers, with how many times larger the others are."""
+    tiles = []
+    for metric, label, word in (("rss_mib", "memory per agent", "less than"), ("ready_ms", "to be ready", "faster than"),
+                                ("binary_mb", "program size", "smaller than")):
+        mine = value("typo", metric)
+        others = " · ".join(f"<b>{value(t, metric) / mine:.0f}×</b> {word} {NAMES[t]}" for t in ("pi", "opencode"))
+        tiles.append(f'<div class="stat"><strong>{amount(mine, METRICS[metric][1])}</strong><span>{label}</span><small>{others}</small></div>')
+    return f'<div class="stats">{"".join(tiles)}</div>'
+
+
+def chart(metric: str) -> str:
+    """Horizontal bars: Typo in the accent colour, the others in grey, every bar labelled."""
+    title, unit = METRICS[metric]
+    largest = max(value(t, metric) for t in NAMES)
+    rows = []
+    for tool, name in NAMES.items():
+        number = value(tool, metric)
+        label = amount(number, unit)
+        rows.append(f'<div class="bar {tool}" title="{name} {BENCH["tools"][tool]["version"]}: {label}">'
+                    f'<span>{name}</span><i><b style="width:{max(number / largest * 100, 0.6):.2f}%"></b></i><em>{label}</em></div>')
+    return f'<figure class="chart"><figcaption>{title} <small>shorter is better</small></figcaption>{"".join(rows)}</figure>'
+
+
+def method() -> str:
+    versions = ", ".join(f'{NAMES[t]} {BENCH["tools"][t]["version"]}' for t in NAMES)
+    script = f"{REPO}/blob/main/site/tools/benchmark.py"
+    data = f"{REPO}/blob/main/site/data/benchmark.json"
+    return markdown(f""":::more How we measured
+{versions}: official release builds on an {BENCH["machine"]} with {BENCH["memory_gib"]} GiB, {BENCH["os"]}, {BENCH["date"]}. No model was called.
+
+Each ran headless (`--mode rpc` for Typo and Pi, `serve` for OpenCode, which starts a web server and so does somewhat different work) with an empty home folder and no extensions installed. JavaScript extensions and MCP tools make Typo start Node.js, which adds memory. Memory is resident memory three seconds after the agent was ready. Ready time is the median of 5 starts. Program size is the main executable. Results will differ on other machines. [Script]({script}) · [Raw results]({data})
+:::""")
+
+
+def scale_table() -> str:
+    rows = "\n".join(
+        f'| {value("typo", f"fleet_{n}.agents"):.0f} | {amount(value("typo", f"fleet_{n}.rss_mib"), "MiB")} | {value("typo", f"fleet_{n}.ready_seconds"):.1f} s |'
+        for n in (20, 100, 300))
+    return markdown(f"| Idle Typo agents | Memory | All ready in |\n|---|---|---|\n{rows}")
+
+
 def expand(text: str) -> str:
-    """Replace `{{shot:name|title}}` and `{{code:lang}}...{{/code}}` markers."""
-    text = re.sub(r"\{\{shot:([\w-]+)\|([^}]*)\}\}", lambda m: console(m.group(1), m.group(2)), text)
-    return re.sub(r"\{\{code:(\w*)\}\}\n(.*?)\n\{\{/code\}\}", lambda m: code_block(m.group(2), m.group(1)), text, flags=re.S)
+    """Replace `{{...}}` markers in rendered pages with screenshots and measured numbers."""
+    makers = {
+        "shot": lambda a: console(*a.split("|", 1)),
+        "stats": lambda a: stats(),
+        "charts": lambda a: f'<div class="charts">{"".join(chart(m) for m in a.split(","))}</div>',
+        "method": lambda a: method(),
+        "scaletable": lambda a: scale_table(),
+        "fleet": lambda a: amount(value(a.split(":")[0], f"fleet_{a.split(':')[1]}.rss_mib"), "MiB"),
+    }
+    # A marker on its own line becomes a block, so drop the paragraph around it.
+    text = re.sub(r"<p>(\{\{[a-z]+(?::[^}]*)?\}\})</p>", r"\1", text)
+    return re.sub(r"\{\{([a-z]+)(?::([^}]*))?\}\}", lambda m: makers[m.group(1)](m.group(2) or ""), text)
 
 
-def page(title: str, body: str, root: str, kind: str, description: str) -> str:
+def page(title: str, body: str, root: str) -> str:
     template = (SITE / "pages" / "layout.html").read_text(encoding="utf-8")
-    values = {"title": title, "body": body, "root": root, "kind": kind, "description": description, "repo": REPO}
-    return re.sub(r"\{\{(title|body|root|kind|description|repo)\}\}", lambda m: values[m.group(1)], template)
+    description = "Typo is a small, fast coding agent built to run by the hundred."
+    values = {"title": title, "body": body, "root": root, "description": description, "repo": REPO}
+    return re.sub(r"\{\{(title|body|root|description|repo)\}\}", lambda m: values[m.group(1)], template)
+
+
+def sidebar(current: str, root: str) -> str:
+    groups = []
+    for heading, entries in NAV:
+        links = "".join(
+            f'<a href="{root}{path}.html"{" aria-current=page" if path == current else ""}>{label}</a>'
+            for path, label in entries)
+        groups.append(f"<div><p>{heading}</p>{links}</div>")
+    return f'<nav class="side" aria-label="Site">{"".join(groups)}</nav>'
 
 
 def main() -> None:
     shutil.rmtree(DIST, ignore_errors=True)
     shutil.copytree(SITE / "assets", DIST / "assets")
-    (DIST / ".nojekyll").touch()
-    description = "Typo is a fast, lightweight coding agent for your terminal, in one native binary."
-
-    home = expand((SITE / "pages" / "home.html").read_text(encoding="utf-8"))
-    (DIST / "index.html").write_text(page("Typo: a small, fast coding agent", home, "./", "home", description), encoding="utf-8")
-
     (DIST / "docs").mkdir()
-    for index, (name, title) in enumerate(DOCS):
-        nav = "".join(
-            f'<a href="{other}.html"{" aria-current=page" if other == name else ""}>{label}</a>' for other, label in DOCS)
+    (DIST / ".nojekyll").touch()
+    order = [entry for _, entries in NAV for entry in entries]
+    for index, (path, title) in enumerate(order):
+        source = SITE / (f"{path}.md" if path.startswith("docs/") else f"pages/{path}.md")
+        root = "../" if "/" in path else "./"
         following = ""
-        if index + 1 < len(DOCS):
-            following = f'<p class="next"><a href="{DOCS[index + 1][0]}.html">Next: {DOCS[index + 1][1]} →</a></p>'
-        article = expand(markdown((SITE / "docs" / f"{name}.md").read_text(encoding="utf-8")))
-        body = (f'<div class="docs"><nav class="side" aria-label="Documentation">{nav}</nav>'
-                f"<article>{article}{following}</article></div>")
-        (DIST / "docs" / f"{name}.html").write_text(page(f"{title} · Typo", body, "../", "doc", description), encoding="utf-8")
-
+        if index + 1 < len(order):
+            target, label = order[index + 1]
+            following = f'<p class="next"><a href="{root}{target}.html">Next: {label} →</a></p>'
+        article = expand(markdown(source.read_text(encoding="utf-8")))
+        body = f'<div class="layout">{sidebar(path, root)}<article>{article}{following}</article></div>'
+        name = "Typo: a coding agent small enough to run by the hundred" if path == "index" else f"{title} · Typo"
+        (DIST / f"{path}.html").write_text(page(name, body, root), encoding="utf-8")
     print(f"built {DIST}")
 
 

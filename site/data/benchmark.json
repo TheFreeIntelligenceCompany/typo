@@ -1,0 +1,65 @@
+{
+ "machine": "Apple M1 Pro",
+ "memory_gib": 16,
+ "os": "macOS 26.6.2",
+ "date": "2026-12-01",
+ "tools": {
+  "typo": {
+   "version": "0.1.0",
+   "download_mb": 16.5,
+   "binary_mb": 33.8,
+   "version_ms": 10.7,
+   "ready_ms": 16.0,
+   "rss_mib": 10.9,
+   "processes": 1,
+   "fleet_20": {
+    "agents": 20,
+    "ready_seconds": 0.11,
+    "rss_mib": 217.3,
+    "processes": 20
+   },
+   "fleet_100": {
+    "agents": 100,
+    "ready_seconds": 0.522,
+    "rss_mib": 1086.3,
+    "processes": 100
+   },
+   "fleet_300": {
+    "agents": 300,
+    "ready_seconds": 1.502,
+    "rss_mib": 3259.8,
+    "processes": 300
+   }
+  },
+  "pi": {
+   "version": "1.7.0",
+   "download_mb": 48.2,
+   "binary_mb": 103.6,
+   "version_ms": 234.4,
+   "ready_ms": 242.0,
+   "rss_mib": 98.4,
+   "processes": 1,
+   "fleet_20": {
+    "agents": 20,
+    "ready_seconds": 1.447,
+    "rss_mib": 1728.2,
+    "processes": 20
+   }
+  },
+  "opencode": {
+   "version": "1.19.6",
+   "download_mb": 64.5,
+   "binary_mb": 182.1,
+   "version_ms": 288.4,
+   "ready_ms": 518.0,
+   "rss_mib": 278.5,
+   "processes": 1,
+   "fleet_20": {
+    "agents": 20,
+    "ready_seconds": 7.931,
+    "rss_mib": 1870.9,
+    "processes": 20
+   }
+  }
+ }
+}

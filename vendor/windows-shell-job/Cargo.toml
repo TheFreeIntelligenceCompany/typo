@@ -1,10 +1,14 @@
 [package]
-name = "windows-shell-job"
+name = "typo-windows-shell-job"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
+description = "Windows job object helper used by the Typo coding agent"
+repository = "https://github.com/TheFreeIntelligenceCompany/typo"
 license = "MIT"
-publish = false
+
+[lib]
+name = "windows_shell_job"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = [

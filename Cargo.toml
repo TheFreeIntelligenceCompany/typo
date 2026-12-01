@@ -7,7 +7,12 @@ authors = ["dennisonbertram"]
 description = "Fast, standalone Rust coding-agent harness (originally based on Pi 1.0.0)"
 license = "MIT"
 repository = "https://github.com/TheFreeIntelligenceCompany/typo"
-homepage = "https://github.com/TheFreeIntelligenceCompany/typo"
+homepage = "https://thefreeintelligencecompany.github.io/typo/"
+readme = "README.md"
+keywords = ["coding-agent", "cli", "ai", "agent", "acp"]
+categories = ["command-line-utilities", "development-tools"]
+# Only what the build needs; the crate must stay under the registry size limit.
+include = ["/src/**", "/data/**", "/vendor/pi-ai/**", "/vendor/pi-tui/**", "/vendor/pi-coding-agent/**", "/vendor/quickjs-wasi/**", "/vendor/typebox/**", "/docs/**", "/examples/**", "/assets/**", "/build.rs", "/tests/reference/LICENSE", "/Cargo.lock", "/README.md", "/LICENSE*", "/NOTICE*", "/CHANGELOG.md"]
 
 # Published as `typo-code` (the `typo` name is taken on crates.io and npm).
 # The command and the Rust library stay `typo`.
@@ -23,14 +28,14 @@ unsafe_code = "forbid"
 
 [build-dependencies]
 miniz_oxide = { path = "vendor/miniz_oxide", version = "=0.8.9" }
-json = { path = "vendor/json", version = "=0.12.4" }
+json = { package = "typo-json", path = "vendor/json", version = "=0.12.4" }
 
 [dependencies]
 jsonschema = { version = "=0.63.1", default-features = false }
 serde_json = "1"
-pulldown-cmark = { path = "vendor/pulldown-cmark", version = "=0.13.0" }
+pulldown-cmark = { path = "vendor/pulldown-cmark", version = "=0.13.0", default-features = false }
 icu_properties = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
-json = { path = "vendor/json", version = "=0.12.4" }
+json = { package = "typo-json", path = "vendor/json", version = "=0.12.4" }
 base64 = "0.22.1"
 zstd = "=0.13.5"
 image-codec = { package = "image", version = "=0.24.9", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
@@ -38,10 +43,10 @@ miniz_oxide = { path = "vendor/miniz_oxide", version = "=0.8.9" }
 getrandom = "0.2"
 yaml-rust = { path = "vendor/yaml-rust", version = "=0.4.5" }
 glob = { path = "vendor/glob", version = "=0.3.3" }
-similar = { path = "vendor/similar" }
-unicode-normalization = { path = "vendor/unicode-normalization" }
+similar = { path = "vendor/similar", version = "=2.7.0" }
+unicode-normalization = { path = "vendor/unicode-normalization", version = "=0.1.24" }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-case"] }
-regex-lite = { path = "vendor/regex-lite" }
+regex-lite = { path = "vendor/regex-lite", version = "=0.1.8" }
 unicode-segmentation = { path = "vendor/unicode-segmentation", version = "=1.12.0" }
 unicode-width = { path = "vendor/unicode-width", version = "=0.2.2", default-features = false }
 sha2 = "0.10.9"
@@ -64,8 +69,8 @@ popol = { path = "vendor/popol", version = "=3.0.1" }
 
 [target.'cfg(windows)'.dependencies]
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
-windows-shell-job = { path = "vendor/windows-shell-job" }
-windows-pipe = { path = "vendor/windows-pipe" }
+windows-shell-job = { package = "typo-windows-shell-job", path = "vendor/windows-shell-job", version = "=0.1.0" }
+windows-pipe = { package = "typo-windows-pipe", path = "vendor/windows-pipe", version = "=0.1.0" }
 winapi-util = "=0.1.11"
 
 [package.metadata.binstall]

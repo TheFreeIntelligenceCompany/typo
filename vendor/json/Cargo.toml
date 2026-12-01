@@ -1,9 +1,11 @@
 [package]
-name = "json"
+name = "typo-json"
 version = "0.12.4"
 authors = ["Maciej Hirsz <hello@maciej.codes>"]
-description = "JSON implementation in Rust"
-repository = "https://github.com/maciejhirsz/json-rust"
-documentation = "https://docs.rs/json/"
+description = "Typo's fork of json 0.12.4 with lossless UTF-16 surrogate handling"
+repository = "https://github.com/TheFreeIntelligenceCompany/typo"
 license = "MIT/Apache-2.0"
 edition = "2018"
+
+[lib]
+name = "json"

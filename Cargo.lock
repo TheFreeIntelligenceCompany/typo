@@ -706,10 +706,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "json"
-version = "0.12.4"
-
-[[package]]
 name = "jsonschema"
 version = "0.63.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1596,7 +1592,6 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "image",
- "json",
  "jsonschema",
  "miniz_oxide 0.8.9",
  "node-semver",
@@ -1614,15 +1609,34 @@ dependencies = [
  "similar",
  "terminal_size",
  "tungstenite",
+ "typo-json",
+ "typo-windows-pipe",
+ "typo-windows-shell-job",
  "unicode-normalization",
  "unicode-segmentation",
  "unicode-width 0.2.2",
  "url",
  "winapi-util",
- "windows-pipe",
- "windows-shell-job",
  "yaml-rust",
  "zstd",
+]
+
+[[package]]
+name = "typo-json"
+version = "0.12.4"
+
+[[package]]
+name = "typo-windows-pipe"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "typo-windows-shell-job"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1838,26 +1852,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
-name = "windows-pipe"
-version = "0.1.0"
-dependencies = [
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link",
-]
-
-[[package]]
-name = "windows-shell-job"
-version = "0.1.0"
-dependencies = [
- "windows-sys 0.61.2",
 ]
 
 [[package]]

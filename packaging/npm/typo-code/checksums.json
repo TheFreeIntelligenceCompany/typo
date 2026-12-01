@@ -1,0 +1,8 @@
+{
+  "typo-0.1.0-aarch64-apple-darwin.tar.gz": "fba2b9815c88f7252a18accab95e76f3d82abe2640e020e244c4e9c9b9712de2",
+  "typo-0.1.0-aarch64-unknown-linux-gnu.tar.gz": "e0f0b23f8816332c2869e5a1a65769d1a86402e8816f25dc23564222629133b7",
+  "typo-0.1.0-aarch64-unknown-linux-musl.tar.gz": "bb66d726e01817369a427febacbd6b7b88f2b08ed1a60fb230d80735ff0b75e6",
+  "typo-0.1.0-x86_64-pc-windows-msvc.zip": "f559498012491e2d236f5afb4be0037aede9b75075f663ed9046243575767b91",
+  "typo-0.1.0-x86_64-unknown-linux-gnu.tar.gz": "9c50bc0bc5b829b0927d6c549ce89c6c3a4e50c0bc383e33b796d232af4e7b7a",
+  "typo-0.1.0-x86_64-unknown-linux-musl.tar.gz": "a3aae24aaff427dba6de216195b861337c980670a20ee2cfce2fbc73bbf7e7f6"
+}

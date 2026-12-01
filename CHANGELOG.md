@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Packaging for npm and crates.io: an npm package that installs the native release build, and manifests for publishing the crate and its three helper crates. See `packaging/registries.md`.
 - **Added:** project website and documentation pages (`site/`), published with GitHub Pages.
 
 ## 0.1.0

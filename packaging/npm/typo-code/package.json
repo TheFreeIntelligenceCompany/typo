@@ -1,0 +1,43 @@
+{
+  "name": "typo-code",
+  "version": "0.1.0",
+  "description": "Typo, a small, fast coding agent. Installs the native `typo` program.",
+  "license": "MIT",
+  "homepage": "https://thefreeintelligencecompany.github.io/typo/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheFreeIntelligenceCompany/typo.git"
+  },
+  "bugs": "https://github.com/TheFreeIntelligenceCompany/typo/issues",
+  "keywords": [
+    "coding-agent",
+    "cli",
+    "ai",
+    "agent",
+    "acp"
+  ],
+  "bin": {
+    "typo": "bin/typo"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "checksums.json"
+  ],
+  "scripts": {
+    "postinstall": "node lib/postinstall.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ]
+}

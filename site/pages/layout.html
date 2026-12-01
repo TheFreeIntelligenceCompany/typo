@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<link rel="icon" href="{{root}}assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{root}}assets/style.css">
+</head>
+<body class="{{kind}}">
+<header class="top">
+  <a class="brand" href="{{root}}index.html"><img src="{{root}}assets/mark-paper.svg" alt="" width="24" height="24"><span>typo</span></a>
+  <nav>
+    <a href="{{root}}docs/index.html">Docs</a>
+    <a href="{{repo}}">GitHub</a>
+  </nav>
+</header>
+<main>
+{{body}}
+</main>
+<footer>
+  <span>MIT licensed. Started as a Rust port of <a href="https://github.com/earendil-works/pi">Pi</a> by Mario Zechner and contributors.</span>
+  <a href="{{repo}}/releases">Releases</a>
+</footer>
+<script src="{{root}}assets/copy.js"></script>
+</body>
+</html>

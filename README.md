@@ -1,3 +1,15 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.svg">
+    <img src="docs/brand/wordmark-light.svg" alt="typo" width="260">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://thefreeintelligencecompany.github.io/typo/">Website</a> ·
+  <a href="https://thefreeintelligencecompany.github.io/typo/docs/">Docs</a>
+</p>
+
 # Typo
 
 **Typo** is a fast, lightweight, standalone Rust coding-agent harness (MIT licensed).

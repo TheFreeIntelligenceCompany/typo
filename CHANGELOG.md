@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **Added:** project website and documentation pages (`site/`), published with GitHub Pages.
+
 ## 0.1.0
 
 - **Fix:** print mode exits successfully again when an extension replaces a failed turn with its own message.

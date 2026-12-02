@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Changed:** `/reload` now also switches to a newer typo binary on disk, keeping the session and running subagents. `/reload-app` still forces it.
+- **Changed:** `/reload` now also switches to a newer typo build, keeping the session and running subagents: a rebuilt or reinstalled file at the running path, a newer managed release, or a newer `typo` on `PATH`. Development builds and older releases are never switched to. `/reload-app` still forces a restart.
 - **Changed:** cleaner terminal rendering. Code blocks show a language label and a side bar instead of raw backticks, headings drop their `#` marks, and table borders use the theme's border color. Tools without a dedicated renderer (MCP and extension tools) show one header line and a one-line result; Ctrl+O expands the output. Commands run with `!` get their own block with the output indented, collapsed to the last 10 lines. The editor border and text change color while the prompt starts with `!`.
 - **Changed:** the website is now a two-column documentation site with a measured memory, startup and size comparison against Pi and OpenCode, and pages on running many agents and the project vision.
 

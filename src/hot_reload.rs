@@ -220,6 +220,69 @@ impl BinaryFingerprint {
     }
 }
 
+/// Is `candidate` a newer release than `running`? Unparseable versions are never newer.
+fn version_newer(candidate: &str, running: &str) -> bool {
+    use node_semver::Version;
+    matches!(
+        (Version::parse(candidate.trim()), Version::parse(running)),
+        (Ok(candidate), Ok(running)) if candidate > running
+    )
+}
+
+fn program_name() -> &'static str {
+    if cfg!(windows) { "typo.exe" } else { "typo" }
+}
+
+/// A Cargo build output (`target/debug` or `target/release`) is a development build:
+/// it is never replaced by an installed release.
+fn is_development_build(path: &Path) -> bool {
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_owned()).collect();
+    parts
+        .windows(2)
+        .any(|pair| pair[0] == "target" && (pair[1] == "debug" || pair[1] == "release"))
+}
+
+/// A newer build than the one running, if one is installed:
+/// - a newer release made current in a managed install (`install.sh`, `typo update --self`),
+/// - a rebuilt or reinstalled file at the running path (`cargo build`, `cargo install`, npm),
+/// - a newer `typo` on `PATH` (Homebrew), unless this is a development build.
+///
+/// `check_path` runs `--version` on the `PATH` candidate, so only ask on an explicit request.
+pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -> Option<PathBuf> {
+    let running = env!("CARGO_PKG_VERSION");
+    let current = std::env::current_exe().ok()?;
+    if let Some(root) = std::env::var_os("PI_MANAGED_INSTALL_ROOT").filter(|v| !v.is_empty()) {
+        let root = PathBuf::from(root);
+        if let Ok(version) = fs::read_to_string(root.join("current-version")) {
+            let version = version.trim();
+            let release = root.join("releases").join(version).join("bin").join(program_name());
+            if version_newer(version, running)
+                && !version.contains(['/', '\\'])
+                && release.is_file()
+            {
+                return Some(release);
+            }
+        }
+    }
+    if fingerprint.is_some_and(BinaryFingerprint::has_changed) {
+        return Some(current);
+    }
+    if check_path && !is_development_build(&current) {
+        let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let running_path = canonical(&current);
+        let path = std::env::var_os("PATH")?;
+        let found = std::env::split_paths(&path)
+            .map(|dir| dir.join(program_name()))
+            .find(|candidate| candidate.is_file())?;
+        if canonical(&found) != running_path
+            && verify_binary(&found).is_ok_and(|version| version_newer(&version, running))
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Verify that a target binary exists, is executable, and exits 0 on `--version`
 /// within 3 seconds before replacing the running process via `exec()`.
 pub fn verify_binary(binary: &Path) -> Result<String, String> {
@@ -285,6 +348,12 @@ pub fn exec_replace(binary: &Path, args: &[String], handoff_path: &Path) -> Resu
     let mut cmd = Command::new(binary);
     cmd.args(args);
     cmd.env(ENV_HANDOFF, handoff_path);
+    // The packaged docs and examples belong to the release being started, not the old one.
+    if std::env::var_os("PI_PACKAGE_DIR").is_some()
+        && let Some(package) = binary.parent().filter(|p| p.ends_with("bin")).and_then(Path::parent)
+    {
+        cmd.env("PI_PACKAGE_DIR", package);
+    }
     let err = cmd.exec();
     Err(format!("exec({}) failed: {err}", binary.display()).into())
 }
@@ -635,6 +704,24 @@ pub fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_strictly_newer_releases_replace_the_running_one() {
+        assert!(super::version_newer("0.1.2", "0.1.1"));
+        assert!(super::version_newer("1.0.0", "0.9.9"));
+        assert!(!super::version_newer("0.1.1", "0.1.1"));
+        assert!(!super::version_newer("0.1.0", "0.1.1"));
+        assert!(!super::version_newer("not-a-version", "0.1.1"));
+        assert!(!super::version_newer("", "0.1.1"));
+    }
+
+    #[test]
+    fn cargo_build_outputs_are_development_builds() {
+        assert!(super::is_development_build(Path::new("/work/typo/target/debug/typo")));
+        assert!(super::is_development_build(Path::new("/work/typo/target/release/typo")));
+        assert!(!super::is_development_build(Path::new("/opt/homebrew/Cellar/typo-code/0.1.1/bin/typo")));
+        assert!(!super::is_development_build(Path::new("/home/me/.local/share/typo/releases/0.1.1/bin/typo")));
+    }
     use super::*;
 
     #[test]

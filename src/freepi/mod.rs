@@ -36,9 +36,12 @@ pub const CONSENT_VERSION: &str = "4";
 /// Default output token ceiling for FreePi models.
 pub const MAX_OUTPUT_TOKENS: u64 = 32_768;
 
+/// FreePi CLI protocol compatibility version sent in `x-client-version`.
+pub const PROTOCOL_VERSION: &str = "0.6.28";
+
 /// Client version sent in `x-client-version` and `/auth/connect/start`.
 pub fn client_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    PROTOCOL_VERSION
 }
 
 /// Active FreePi API base URL (`FREEPI_BASE_URL` or `https://api.freepi.ai`),

@@ -487,6 +487,16 @@ pub fn available(extensions: &ProviderRegistrations) -> Result<Vec<Value>, Error
     Ok(enumerate(true, extensions)?.0)
 }
 pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_commands: bool) -> bool {
+    if crate::freepi::is_freepi_provider(p)
+        && crate::resources::agent_dir()
+            .ok()
+            .and_then(|dir| {
+                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+            })
+            .is_some()
+    {
+        return true;
+    }
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return crate::llama::Client::configured(auth)
             .ok()

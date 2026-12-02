@@ -138,22 +138,38 @@ pub fn fetch_ad_next(
     else {
         return Ok(None);
     };
+    let creative_obj = if val["creative"].is_object() {
+        &val["creative"]
+    } else {
+        &val
+    };
+    let click_token = val["click_token"].as_str().map(str::to_owned);
     let creative = AdCreative {
         ad_id,
-        click_token: val["click_token"].as_str().map(str::to_owned),
-        ad_token: val["ad_token"].as_str().map(str::to_owned),
-        title: val["title"].as_str().unwrap_or("").to_owned(),
-        body: val["body"]
+        ad_token: val["ad_token"]
             .as_str()
-            .or_else(|| val["copy"].as_str())
+            .map(str::to_owned)
+            .or_else(|| click_token.clone()),
+        click_token,
+        title: creative_obj["headline"]
+            .as_str()
+            .or_else(|| creative_obj["title"].as_str())
             .unwrap_or("")
             .to_owned(),
-        url: val["url"]
+        body: creative_obj["body"]
             .as_str()
-            .or_else(|| val["click_url"].as_str())
+            .or_else(|| creative_obj["copy"].as_str())
+            .unwrap_or("")
+            .to_owned(),
+        url: val["click_url"]
+            .as_str()
+            .or_else(|| val["url"].as_str())
             .map(str::to_owned),
-        cta: val["cta"].as_str().map(str::to_owned),
-        sponsor: val["sponsor"].as_str().map(str::to_owned),
+        cta: creative_obj["cta"].as_str().map(str::to_owned),
+        sponsor: creative_obj["brand_name"]
+            .as_str()
+            .or_else(|| creative_obj["sponsor"].as_str())
+            .map(str::to_owned),
     };
     if let Ok(mut st) = freepi::state().lock() {
         if let Some(ref tok) = creative.ad_token {

@@ -1,6 +1,6 @@
 {
   "name": "typo-code",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Typo, a small, fast coding agent. Installs the native `typo` program.",
   "license": "MIT",
   "homepage": "https://thefreeintelligencecompany.github.io/typo/",

@@ -1,24 +1,24 @@
 class TypoCode < Formula
   desc "Fast, standalone Rust coding-agent harness (Pi 1.0.0 compatible)"
   homepage "https://github.com/TheFreeIntelligenceCompany/typo"
-  version "0.1.2"
+  version "0.1.3"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.2/typo-0.1.2-aarch64-apple-darwin.tar.gz"
-      sha256 "5d411e08db72d121c4a8bfa0778f2b0b74a77254d95ddb24cd22b022b9940b03"
+      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.3/typo-0.1.3-aarch64-apple-darwin.tar.gz"
+      sha256 "7ce5b67703674d4d70ab808f64934556f3a5109d511932914401cdf5793d6deb"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.2/typo-0.1.2-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "78977807fc82af5a2bab392a13a594cd9f03a0a8d018ba9f97ca915743ad0349"
+      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.3/typo-0.1.3-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "3bb57752b85939a67dc261c999291b36acc68394e8e5207e39c3dc6eb9be74d0"
     end
     on_intel do
-      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.2/typo-0.1.2-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "e02deb51762d6c2d8d2331231bf4427debedb7f8bbb8ee7d283da4533dc8edf3"
+      url "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v0.1.3/typo-0.1.3-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "565aa056f26d3d782b5c812caf9aa870d318a2b78f7c3b16ec190fd695659798"
     end
   end
 

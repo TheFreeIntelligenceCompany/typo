@@ -19,7 +19,7 @@ pub struct CatalogModel {
     pub section: Option<String>,
     pub tier: Option<String>,
     pub access: Option<String>,
-    pub usage_x: Option<f64>,
+    pub usage_x: Option<String>,
     pub input_credits_per_mtok: Option<f64>,
     pub output_credits_per_mtok: Option<f64>,
     pub free: bool,
@@ -218,7 +218,10 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
             section: m["section"].as_str().map(str::to_owned),
             tier: m["tier"].as_str().map(str::to_owned),
             access: m["access"].as_str().map(str::to_owned),
-            usage_x: m["usage_x"].as_f64(),
+            usage_x: m["usage_x"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| m["usage_x"].as_f64().map(|v| format!("{v}"))),
             input_credits_per_mtok: m["input_credits_per_mtok"].as_f64(),
             output_credits_per_mtok: m["output_credits_per_mtok"].as_f64(),
             free: m["free"].as_bool().unwrap_or_else(|| {

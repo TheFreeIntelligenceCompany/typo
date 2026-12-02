@@ -1078,53 +1078,84 @@ fn select_model(
             let is_free = model["provider"]
                 .as_str()
                 .is_some_and(crate::freepi::is_freepi_provider);
-            let free_tier = model["freepiTier"].as_str() == Some("free_unlimited")
+            let free_tier = model["freepiAccess"].as_str() == Some("free_unlimited")
+                || model["freepiTier"].as_str() == Some("free_unlimited")
                 || model["freepiFree"] == true;
-            (!is_default(model), !is_free, !free_tier)
+            (!is_free, !free_tier, !is_default(model))
         });
-        let labels = models
+        let picker_items: Vec<crate::session_picker::ModelPickerItem> = models
             .iter()
             .map(|m| {
-                let is_free = m["provider"]
-                    .as_str()
-                    .is_some_and(crate::freepi::is_freepi_provider);
-                let free_tag = if is_free {
-                    if m["freepiTier"].as_str() == Some("free_unlimited")
-                        || m["freepiFree"] == true
-                    {
-                        " · Free (ads)"
+                let provider = m["provider"].as_str().unwrap_or("");
+                let id = m["id"].as_str().unwrap_or("");
+                let name = m["name"].as_str().unwrap_or(id);
+                let is_free_provider = crate::freepi::is_freepi_provider(provider);
+                let provider_key = if is_free_provider {
+                    "free-pi".to_owned()
+                } else {
+                    provider.to_owned()
+                };
+                let provider_label = if is_free_provider {
+                    "🔥 FreePi".to_owned()
+                } else {
+                    crate::provider_names::display_name(provider).to_owned()
+                };
+                let default_tag = if is_default(m) { " · default" } else { "" };
+                let label = if is_free_provider {
+                    let is_unlimited = m["freepiAccess"].as_str() == Some("free_unlimited")
+                        || m["freepiTier"].as_str() == Some("free_unlimited")
+                        || m["freepiFree"] == true;
+                    let usage_x = m["freepiUsageX"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| m["freepiUsageX"].as_f64().map(|v| format!("{v}")));
+                    let cost_tag = if is_unlimited {
+                        " · Free Unlimited (ads)".to_owned()
+                    } else if let Some(x) = usage_x {
+                        format!(" · ~{x}x usage")
+                    } else if m["freepiAccess"].as_str() == Some("premium_only") {
+                        " · Credits".to_owned()
                     } else {
-                        " · FreePi"
-                    }
+                        String::new()
+                    };
+                    let prefix = if is_unlimited { "🔥 " } else { "" };
+                    let defense_prefix = if provider == crate::freepi::DEFENSE_PROVIDER_ID {
+                        "defense/"
+                    } else {
+                        ""
+                    };
+                    format!("{prefix}{defense_prefix}{id}  {name}{cost_tag}{default_tag}")
                 } else {
-                    ""
+                    format!("{id}  {name}{default_tag}")
                 };
-                let prefix = if is_free && (m["freepiTier"].as_str() == Some("free_unlimited") || m["freepiFree"] == true) {
-                    "🔥 "
-                } else {
-                    ""
-                };
-                format!(
-                    "{prefix}{}/{}  {}{}{}",
-                    m["provider"],
-                    m["id"],
-                    m["name"],
-                    free_tag,
-                    if is_default(m) { " · default" } else { "" }
-                )
+                crate::session_picker::ModelPickerItem {
+                    provider_key,
+                    provider_label,
+                    label,
+                    search_text: format!("{provider}/{id} {name}"),
+                    scoped: scope.contains(&key(m)),
+                }
             })
-            .collect::<Vec<_>>();
+            .collect();
         let current = models.iter().position(|m| {
             agent.connection.as_ref().is_some_and(|c| {
                 m["id"] == c.model.as_str() && m["provider"] == c.provider.as_str()
             })
         });
-        let scoped: Vec<_> = models.iter().map(|m| scope.contains(&key(m))).collect();
-        let selected = crate::session_picker::select_model(&labels, &scoped, query, current)?;
-        if !fullscreen {
-            // Regular mode scrolls directly; fullscreen redraws via viewport below.
+        match crate::session_picker::select_model(&picker_items, query, current)? {
+            Some(crate::session_picker::ModelPick::Selected { index, persist }) => {
+                Some((&models[index], persist))
+            }
+            Some(crate::session_picker::ModelPick::AddProvider) => {
+                #[cfg(any(unix, windows))]
+                {
+                    let _ = provider_setup::run(agent, args, "", sink)?;
+                    let _ = agent.update_footer_providers();
+                }
+                return Ok(());
+            }
+            None => None,
         }
-        selected.map(|(i, persist)| (&models[i], persist))
     };
     if let Some((model, persist)) = model {
         let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));

@@ -61,8 +61,8 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
         entry["freepiAccess"] = access.as_str().into();
     }
     entry["freepiFree"] = m.free.into();
-    if let Some(usage_x) = m.usage_x {
-        entry["freepiUsageX"] = usage_x.into();
+    if let Some(ref usage_x) = m.usage_x {
+        entry["freepiUsageX"] = usage_x.as_str().into();
     }
     if let Some(ref note) = m.note {
         entry["freepiNote"] = note.as_str().into();
@@ -249,7 +249,7 @@ mod tests {
                     section: None,
                     tier: Some("free_unlimited".into()),
                     access: Some("free_unlimited".into()),
-                    usage_x: Some(1.0),
+                    usage_x: Some("1".into()),
                     input_credits_per_mtok: None,
                     output_credits_per_mtok: None,
                     free: true,

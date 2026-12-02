@@ -591,104 +591,94 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
     }
 }
 
+/// One model entry displayed inside the provider-tabbed `/model` modal.
+pub struct ModelPickerItem {
+    pub provider_key: String,
+    pub provider_label: String,
+    pub label: String,
+    pub search_text: String,
+    pub scoped: bool,
+}
+
+/// Outcome of the `/model` modal picker.
+pub enum ModelPick {
+    Selected { index: usize, persist: bool },
+    AddProvider,
+}
+
 pub fn select_model(
-    labels: &[String],
-    scoped: &[bool],
+    items: &[ModelPickerItem],
     initial: &str,
     current: Option<usize>,
-) -> Result<Option<(usize, bool)>, Error> {
+) -> Result<Option<ModelPick>, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::ModelSelector)?;
     let mut query = initial.to_owned();
-    let search: Vec<_> = labels.iter().map(|s| s.to_lowercase()).collect();
-    let has_scope = scoped.iter().any(|&included| included);
+    let search: Vec<_> = items.iter().map(|it| it.search_text.to_lowercase()).collect();
+    let has_scope = items.iter().any(|it| it.scoped);
     let mut only_scoped = has_scope;
-    let mut highlight_current = true;
-    // 0 = FreePi (left column), 1 = Bring your own provider (right column)
-    let mut active_col: usize = 0;
-    let mut left_cursor: usize = 0;
-    let mut right_cursor: usize = 0;
 
-    let is_freepi_label = |label: &str| {
-        label.starts_with("🔥 free-pi")
-            || label.starts_with("free-pi/")
-            || label.starts_with("free-pi-defense/")
-    };
-
-    // Shorten left-column FreePi display label so it reads cleanly in a half-width column.
-    let short_freepi = |label: &str| -> String {
-        let mut s = label
-            .replacen("free-pi/", "", 1)
-            .replacen("free-pi-defense/", "defense/", 1);
-        if let Some(stripped) = s.strip_suffix(" · FreePi") {
-            s = stripped.to_owned();
+    // Build ordered unique provider tabs: FreePi first, then other providers, then "+ Add provider".
+    let mut tabs: Vec<(String, String)> = Vec::new();
+    for item in items {
+        if !tabs.iter().any(|(k, _)| k == &item.provider_key) {
+            tabs.push((item.provider_key.clone(), item.provider_label.clone()));
         }
-        s
-    };
+    }
+    const ADD_TAB_KEY: &str = "__add_provider__";
+    tabs.push((ADD_TAB_KEY.to_owned(), "+ Add provider".to_owned()));
+
+    let mut active_tab: usize = current
+        .and_then(|cur| items.get(cur))
+        .and_then(|it| tabs.iter().position(|(k, _)| k == &it.provider_key))
+        .unwrap_or(0);
+    let mut highlight_current = true;
+    let mut cursor: usize = 0;
 
     loop {
+        let is_add_tab = tabs
+            .get(active_tab)
+            .is_some_and(|(k, _)| k == ADD_TAB_KEY);
+        let active_key = tabs
+            .get(active_tab)
+            .map(|(k, _)| k.as_str())
+            .unwrap_or("");
+
         let filter = Query::parse_filter(&query);
-        let mut rows: Vec<(usize, i64)> = search
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !only_scoped || scoped[*i])
-            .filter_map(|(i, s)| Some((i, filter.score(s)?)))
-            .collect();
+        let mut rows: Vec<(usize, i64)> = if is_add_tab {
+            Vec::new()
+        } else {
+            search
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    items[*i].provider_key == active_key && (!only_scoped || items[*i].scoped)
+                })
+                .filter_map(|(i, s)| Some((i, filter.score(s)?)))
+                .collect()
+        };
         rows.sort_by_key(|r| r.1);
 
-        let mut left_items: Vec<usize> = Vec::new();
-        let mut right_items: Vec<usize> = Vec::new();
-        for &(i, _) in &rows {
-            if is_freepi_label(&labels[i]) {
-                left_items.push(i);
-            } else {
-                right_items.push(i);
-            }
-        }
-
         if highlight_current {
-            if query.is_empty()
-                && let Some(cur) = current
-            {
-                if let Some(pos) = left_items.iter().position(|&i| i == cur) {
-                    active_col = 0;
-                    left_cursor = pos;
-                } else if let Some(pos) = right_items.iter().position(|&i| i == cur) {
-                    active_col = 1;
-                    right_cursor = pos;
-                }
-            }
+            cursor = if query.is_empty() {
+                rows.iter()
+                    .position(|(i, _)| Some(*i) == current)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             highlight_current = false;
         }
+        cursor = cursor.min(rows.len().saturating_sub(1));
 
-        // Auto-focus the non-empty column if the active column has no matches.
-        if active_col == 0 && left_items.is_empty() && !right_items.is_empty() {
-            active_col = 1;
-        } else if active_col == 1 && right_items.is_empty() && !left_items.is_empty() {
-            active_col = 0;
-        }
-
-        left_cursor = left_cursor.min(left_items.len().saturating_sub(1));
-        right_cursor = right_cursor.min(right_items.len().saturating_sub(1));
-
-        // Centered floating two-column modal geometry — never clears the underlying screen.
-        let box_w = term.width.saturating_sub(4).clamp(52, 104);
-        let inner_total = box_w.saturating_sub(2); // inside outer │ ... │
-        // Split into left_w + 1 (middle │) + right_w = inner_total
-        let left_w = (inner_total.saturating_sub(1)) / 2;
-        let right_w = inner_total.saturating_sub(1).saturating_sub(left_w);
-        let left_text_w = left_w.saturating_sub(2);
-        let right_text_w = right_w.saturating_sub(2);
-
+        // Centered floating modal geometry — never clears the underlying screen.
+        let box_w = term.width.saturating_sub(4).clamp(50, 92);
+        let inner_w = box_w.saturating_sub(4);
         let max_box_h = term.height.saturating_sub(2).clamp(12, 22);
-        let overhead = 5 + usize::from(has_scope); // top, search, [scope], col-header, hint, bottom
+        let overhead = 6 + usize::from(has_scope); // top, tabs, div, search, div, hint, bottom
         let list_h = max_box_h.saturating_sub(overhead).max(4);
-
-        let left_start = left_cursor
+        let start = cursor
             .saturating_sub(list_h / 2)
-            .min(left_items.len().saturating_sub(list_h));
-        let right_start = right_cursor
-            .saturating_sub(list_h / 2)
-            .min(right_items.len().saturating_sub(list_h));
+            .min(rows.len().saturating_sub(list_h));
 
         let pad_to = |plain: &str, width: usize| -> String {
             let c = clipped(plain, width);
@@ -698,9 +688,15 @@ pub fn select_model(
 
         let mut modal_lines: Vec<String> = Vec::new();
 
-        // Top border
-        let title_text = format!(" Select model ({}) ", rows.len());
-        let top_dashes = inner_total.saturating_sub(crate::width::visible_width(&title_text));
+        // Top border with title
+        let title_text = if is_add_tab {
+            " Select model · Add provider ".to_owned()
+        } else {
+            format!(" Select model ({}) ", rows.len())
+        };
+        let top_dashes = box_w
+            .saturating_sub(2)
+            .saturating_sub(crate::width::visible_width(&title_text));
         modal_lines.push(format!(
             "{}{}{}{}",
             crate::canvas::border_accent("╭"),
@@ -709,12 +705,75 @@ pub fn select_model(
             crate::canvas::border_accent("╮"),
         ));
 
+        // Provider tab bar (horizontally scrolls to keep active_tab visible)
+        let mut tab_bar = String::new();
+        let mut tab_vis = 0usize;
+        // Start from a tab index that ensures active_tab fits inside inner_w.
+        let mut tab_start = 0usize;
+        for candidate in 0..=active_tab {
+            let mut w = 0usize;
+            for (idx, (_, lbl)) in tabs.iter().enumerate().skip(candidate) {
+                let chip = if idx == active_tab {
+                    format!("[ {lbl} ]")
+                } else {
+                    format!(" {lbl} ")
+                };
+                w += crate::width::visible_width(&chip) + 1;
+                if idx == active_tab {
+                    break;
+                }
+            }
+            if w <= inner_w {
+                tab_start = candidate;
+                break;
+            }
+        }
+        if tab_start > 0 {
+            tab_bar.push_str(&crate::canvas::dim("‹ "));
+            tab_vis += 2;
+        }
+        let mut truncated_right = false;
+        for (idx, (_, lbl)) in tabs.iter().enumerate().skip(tab_start) {
+            let chip = if idx == active_tab {
+                format!("[ {lbl} ]")
+            } else {
+                format!(" {lbl} ")
+            };
+            let cw = crate::width::visible_width(&chip);
+            let reserve = if idx + 1 < tabs.len() { 2 } else { 0 };
+            if tab_vis + cw + reserve > inner_w {
+                truncated_right = true;
+                break;
+            }
+            if idx == active_tab {
+                tab_bar.push_str(&crate::canvas::bold_accent(&chip));
+            } else {
+                tab_bar.push_str(&crate::canvas::muted(&chip));
+            }
+            tab_vis += cw;
+            if tab_vis + 1 <= inner_w {
+                tab_bar.push(' ');
+                tab_vis += 1;
+            }
+        }
+        if truncated_right && tab_vis + 1 <= inner_w {
+            tab_bar.push_str(&crate::canvas::dim("›"));
+            tab_vis += 1;
+        }
+        tab_bar.push_str(&" ".repeat(inner_w.saturating_sub(tab_vis)));
+        modal_lines.push(format!(
+            "{} {} {}",
+            crate::canvas::border_accent("│"),
+            tab_bar,
+            crate::canvas::border_accent("│"),
+        ));
+
         // Search bar
         let search_plain = format!("Search: {}█", query);
         modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),
-            crate::canvas::accent(&pad_to(&search_plain, inner_total.saturating_sub(2))),
+            crate::canvas::accent(&pad_to(&search_plain, inner_w)),
             crate::canvas::border_accent("│"),
         ));
 
@@ -727,102 +786,96 @@ pub fn select_model(
             modal_lines.push(format!(
                 "{} {} {}",
                 crate::canvas::border_accent("│"),
-                crate::canvas::dim(&pad_to(&scope_plain, inner_total.saturating_sub(2))),
+                crate::canvas::dim(&pad_to(&scope_plain, inner_w)),
                 crate::canvas::border_accent("│"),
             ));
         }
 
-        // Column headers divider: ├ FreePi (N) ───┬ Bring your own provider (M) ───┤
-        let l_hdr = format!(" FreePi ({}) ", left_items.len());
-        let r_hdr = format!(" Bring your own provider ({}) ", right_items.len());
-        let l_hdr_styled = if active_col == 0 {
-            crate::canvas::bold_accent(&clipped(&l_hdr, left_w))
-        } else {
-            crate::canvas::muted(&clipped(&l_hdr, left_w))
-        };
-        let r_hdr_styled = if active_col == 1 {
-            crate::canvas::bold_accent(&clipped(&r_hdr, right_w))
-        } else {
-            crate::canvas::muted(&clipped(&r_hdr, right_w))
-        };
-        let l_dashes = left_w.saturating_sub(crate::width::visible_width(&clipped(&l_hdr, left_w)));
-        let r_dashes = right_w.saturating_sub(crate::width::visible_width(&clipped(&r_hdr, right_w)));
-        modal_lines.push(format!(
-            "{}{}{}{}{}{}{}",
-            crate::canvas::border_accent("├"),
-            l_hdr_styled,
-            crate::canvas::border_accent(&"─".repeat(l_dashes)),
-            crate::canvas::border_accent("┬"),
-            r_hdr_styled,
-            crate::canvas::border_accent(&"─".repeat(r_dashes)),
-            crate::canvas::border_accent("┤"),
-        ));
+        // Divider above model list
+        modal_lines.push(crate::canvas::border_accent(&format!(
+            "├{}┤",
+            "─".repeat(box_w.saturating_sub(2))
+        )));
 
-        // Two-column rows
-        for row_idx in 0..list_h {
-            let l_cell = if let Some(&idx) = left_items.get(left_start + row_idx) {
-                let is_sel = active_col == 0 && (left_start + row_idx) == left_cursor;
-                let prefix = if is_sel { "▸ " } else { "  " };
-                let text = pad_to(&format!("{prefix}{}", short_freepi(&labels[idx])), left_text_w);
-                if is_sel {
-                    crate::canvas::selected_row(&text)
+        // Single-list body for the active provider tab
+        if is_add_tab {
+            let lines = [
+                "",
+                "  Add a new provider (Anthropic, OpenAI, OpenRouter, Google, etc.)",
+                "  Bring your own API key or OAuth account for private, ad-free runs.",
+                "",
+                "  ▸ Press Enter to open provider setup",
+            ];
+            for row_idx in 0..list_h {
+                let text = lines.get(row_idx).copied().unwrap_or("");
+                let styled = if row_idx == 4 {
+                    crate::canvas::selected_row(&pad_to(text, inner_w))
                 } else {
-                    text
-                }
-            } else if row_idx == 0 && left_items.is_empty() {
-                crate::canvas::dim(&pad_to("  (no matches)", left_text_w))
-            } else {
-                " ".repeat(left_text_w)
-            };
-
-            let r_cell = if let Some(&idx) = right_items.get(right_start + row_idx) {
-                let is_sel = active_col == 1 && (right_start + row_idx) == right_cursor;
-                let prefix = if is_sel { "▸ " } else { "  " };
-                let text = pad_to(&format!("{prefix}{}", labels[idx]), right_text_w);
-                if is_sel {
-                    crate::canvas::selected_row(&text)
+                    crate::canvas::muted(&pad_to(text, inner_w))
+                };
+                modal_lines.push(format!(
+                    "{} {} {}",
+                    crate::canvas::border_accent("│"),
+                    styled,
+                    crate::canvas::border_accent("│"),
+                ));
+            }
+        } else if rows.is_empty() {
+            for row_idx in 0..list_h {
+                let text = if row_idx == 0 {
+                    "  No matching models in this provider tab (←→ switch tabs)"
                 } else {
-                    text
-                }
-            } else if row_idx == 0 && right_items.is_empty() {
-                crate::canvas::dim(&pad_to("  (no matches)", right_text_w))
-            } else {
-                " ".repeat(right_text_w)
-            };
-
-            modal_lines.push(format!(
-                "{} {} {} {} {}",
-                crate::canvas::border_accent("│"),
-                l_cell,
-                crate::canvas::border_accent("│"),
-                r_cell,
-                crate::canvas::border_accent("│"),
-            ));
+                    ""
+                };
+                modal_lines.push(format!(
+                    "{} {} {}",
+                    crate::canvas::border_accent("│"),
+                    crate::canvas::muted(&pad_to(text, inner_w)),
+                    crate::canvas::border_accent("│"),
+                ));
+            }
+        } else {
+            for row_idx in 0..list_h {
+                let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
+                    let is_sel = (start + row_idx) == cursor;
+                    let prefix = if is_sel { "▸ " } else { "  " };
+                    let text = pad_to(&format!("{prefix}{}", items[i].label), inner_w);
+                    if is_sel {
+                        crate::canvas::selected_row(&text)
+                    } else {
+                        text
+                    }
+                } else {
+                    " ".repeat(inner_w)
+                };
+                modal_lines.push(format!(
+                    "{} {} {}",
+                    crate::canvas::border_accent("│"),
+                    body,
+                    crate::canvas::border_accent("│"),
+                ));
+            }
         }
 
-        // Divider above hint bar (closes middle column cleanly with ┴)
-        modal_lines.push(format!(
-            "{}{}{}{}{}",
-            crate::canvas::border_accent("├"),
-            crate::canvas::border_accent(&"─".repeat(left_w)),
-            crate::canvas::border_accent("┴"),
-            crate::canvas::border_accent(&"─".repeat(right_w)),
-            crate::canvas::border_accent("┤"),
-        ));
+        // Divider above hint bar
+        modal_lines.push(crate::canvas::border_accent(&format!(
+            "├{}┤",
+            "─".repeat(box_w.saturating_sub(2))
+        )));
 
         // Hint footer
-        let hint = "←→ switch column · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel";
+        let hint = "←→ provider tab · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel";
         modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),
-            crate::canvas::dim(&pad_to(hint, inner_total.saturating_sub(2))),
+            crate::canvas::dim(&pad_to(hint, inner_w)),
             crate::canvas::border_accent("│"),
         ));
 
         // Bottom border
         modal_lines.push(crate::canvas::border_accent(&format!(
             "╰{}╯",
-            "─".repeat(inner_total)
+            "─".repeat(box_w.saturating_sub(2))
         )));
 
         let modal_h = modal_lines.len();
@@ -842,95 +895,55 @@ pub fn select_model(
                 highlight_current = true;
             }
             Key::Left => {
-                if !left_items.is_empty() {
-                    active_col = 0;
-                }
+                active_tab = (active_tab + tabs.len() - 1) % tabs.len();
+                cursor = 0;
             }
             Key::Right => {
-                if !right_items.is_empty() {
-                    active_col = 1;
-                }
+                active_tab = (active_tab + 1) % tabs.len();
+                cursor = 0;
             }
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             key @ (Key::Enter | Key::Sort) => {
-                let picked = if active_col == 0 {
-                    left_items.get(left_cursor).copied()
-                } else {
-                    right_items.get(right_cursor).copied()
-                };
-                if let Some(i) = picked {
-                    return Ok(Some((i, key == Key::Sort)));
+                if is_add_tab {
+                    return Ok(Some(ModelPick::AddProvider));
+                }
+                if let Some(&(i, _)) = rows.get(cursor) {
+                    return Ok(Some(ModelPick::Selected {
+                        index: i,
+                        persist: key == Key::Sort,
+                    }));
                 }
             }
-            Key::Up => {
-                if active_col == 0 && !left_items.is_empty() {
-                    left_cursor = (left_cursor + left_items.len() - 1) % left_items.len();
-                } else if active_col == 1 && !right_items.is_empty() {
-                    right_cursor = (right_cursor + right_items.len() - 1) % right_items.len();
-                }
+            Key::Up if !rows.is_empty() => cursor = (cursor + rows.len() - 1) % rows.len(),
+            Key::Down if !rows.is_empty() => cursor = (cursor + 1) % rows.len(),
+            Key::PageUp if !rows.is_empty() => cursor = cursor.saturating_sub(list_h),
+            Key::PageDown if !rows.is_empty() => {
+                cursor = (cursor + list_h).min(rows.len().saturating_sub(1));
             }
-            Key::Down => {
-                if active_col == 0 && !left_items.is_empty() {
-                    left_cursor = (left_cursor + 1) % left_items.len();
-                } else if active_col == 1 && !right_items.is_empty() {
-                    right_cursor = (right_cursor + 1) % right_items.len();
-                }
-            }
-            Key::PageUp => {
-                if active_col == 0 {
-                    left_cursor = left_cursor.saturating_sub(list_h);
-                } else {
-                    right_cursor = right_cursor.saturating_sub(list_h);
-                }
-            }
-            Key::PageDown => {
-                if active_col == 0 && !left_items.is_empty() {
-                    left_cursor = (left_cursor + list_h).min(left_items.len() - 1);
-                } else if active_col == 1 && !right_items.is_empty() {
-                    right_cursor = (right_cursor + list_h).min(right_items.len() - 1);
-                }
-            }
-            Key::Home => {
-                if active_col == 0 {
-                    left_cursor = 0;
-                } else {
-                    right_cursor = 0;
-                }
-            }
-            Key::End => {
-                if active_col == 0 {
-                    left_cursor = left_items.len().saturating_sub(1);
-                } else {
-                    right_cursor = right_items.len().saturating_sub(1);
-                }
-            }
+            Key::Home if !rows.is_empty() => cursor = 0,
+            Key::End if !rows.is_empty() => cursor = rows.len().saturating_sub(1),
             Key::WordErase => {
                 if !query.is_empty() {
                     erase_word(&mut query);
-                    left_cursor = 0;
-                    right_cursor = 0;
+                    cursor = 0;
                 }
             }
             Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
-                left_cursor = 0;
-                right_cursor = 0;
+                cursor = 0;
             }
             Key::Erase => {
                 query.pop();
-                left_cursor = 0;
-                right_cursor = 0;
+                cursor = 0;
             }
             Key::Clear => {
                 query.clear();
-                left_cursor = 0;
-                right_cursor = 0;
+                cursor = 0;
             }
             Key::Paste => {
                 query.push_str(&term.paste()?);
-                left_cursor = 0;
-                right_cursor = 0;
+                cursor = 0;
             }
             _ => {}
         }

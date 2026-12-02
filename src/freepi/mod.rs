@@ -21,7 +21,22 @@ pub mod guard;
 pub mod http;
 pub mod tools;
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
+
+static UI_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic revision bumped whenever FreePi credits/meter or ad banner state changes.
+pub fn ui_revision() -> u64 {
+    UI_REVISION.load(Ordering::Acquire)
+}
+
+/// Notify the TUI that FreePi meter/ad widgets should be rebuilt.
+pub fn bump_ui_revision() {
+    UI_REVISION.fetch_add(1, Ordering::Release);
+}
 
 /// Primary FreePi provider identifier in the Typo model catalog.
 pub const PROVIDER_ID: &str = "free-pi";

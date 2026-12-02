@@ -376,6 +376,12 @@ impl Footer {
         }
     }
 
+    pub(crate) fn is_freepi(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|m| crate::freepi::is_freepi_provider(&m.provider))
+    }
+
     pub(crate) fn watches_branch(&self) -> bool {
         self.git.paths.is_some()
     }
@@ -545,27 +551,13 @@ impl Footer {
 
         let pwd = truncate(&pwd_styled, width, &theme.paint("dim", "..."));
         let mut lines = vec![pwd, stats_line];
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|m| crate::freepi::is_freepi_provider(&m.provider))
+        if self.is_freepi()
             && let Ok(st) = crate::freepi::state().lock()
+            && let Some(ref me) = st.latest_me
+            && let Some(meter) = crate::freepi::credits::format_meter_status(me)
         {
-            if let Some(ref me) = st.latest_me {
-                if let Some(meter) = crate::freepi::credits::format_meter_status(me) {
-                    let styled = theme.paint("dim", &meter);
-                    lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
-                }
-                if let Some(warn) = crate::freepi::credits::low_credit_warning(me) {
-                    let styled = theme.paint("warning", &warn);
-                    lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
-                }
-            }
-            if let Some(ref ad) = st.latest_banner_ad {
-                let banner = crate::freepi::ads::format_banner_line(ad);
-                let styled = theme.paint("dim", &banner);
-                lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
-            }
+            let styled = theme.paint("dim", &meter);
+            lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
         }
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);

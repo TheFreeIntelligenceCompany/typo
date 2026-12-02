@@ -180,6 +180,7 @@ pub fn fetch_ad_next(
         } else {
             st.latest_inline_ad = Some(creative.clone());
         }
+        freepi::bump_ui_revision();
     }
     Ok(Some(creative))
 }
@@ -206,29 +207,235 @@ pub fn post_impression(base_url: &str, jwt: &str, ad: &AdCreative) {
     });
 }
 
-/// Format a single-line ad banner with optional OSC 8 hyperlink.
-pub fn format_banner_line(ad: &AdCreative) -> String {
-    let mut label = String::from("Ad");
-    if let Some(ref sponsor) = ad.sponsor
-        && !sponsor.is_empty()
-    {
-        label.push_str(" · ");
-        label.push_str(sponsor);
+/// Strip ANSI/OSC/C0/C1 control sequences from untrusted ad copy before rendering.
+pub fn sanitize_text(input: &str) -> String {
+    static OSC_RE: OnceLock<Regex> = OnceLock::new();
+    static CSI_RE: OnceLock<Regex> = OnceLock::new();
+    let osc = OSC_RE.get_or_init(|| Regex::new(r"\x1b\][\s\S]*?(?:\x07|\x1b\\)").unwrap());
+    let csi = CSI_RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap());
+    let no_osc = osc.replace_all(input, "");
+    let no_csi = csi.replace_all(&no_osc, "");
+    let mut out = String::with_capacity(no_csi.len());
+    let mut last_ws = false;
+    for ch in no_csi.chars() {
+        if ch == '\x1b' || ('\u{0080}'..='\u{009f}').contains(&ch) {
+            continue;
+        }
+        if matches!(ch, '\t' | '\r' | '\n') {
+            if !last_ws {
+                out.push(' ');
+                last_ws = true;
+            }
+            continue;
+        }
+        if (ch as u32) < 0x20 || ch == '\x7f' {
+            continue;
+        }
+        out.push(ch);
+        last_ws = false;
     }
-    let copy = if !ad.title.is_empty() && !ad.body.is_empty() {
-        format!("{} — {}", ad.title, ad.body)
-    } else if !ad.title.is_empty() {
-        ad.title.clone()
+    out.trim().to_owned()
+}
+
+/// Wrap `text` in an OSC 8 terminal hyperlink with optional `id` for hover grouping.
+pub fn osc8(text: &str, url: &str, id: Option<&str>) -> String {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return text.to_owned();
+    }
+    let params = id.map(|i| format!("id={i}")).unwrap_or_default();
+    format!("\x1b]8;{params};{url}\x07{text}\x1b]8;;\x07")
+}
+
+/// Stable 12-hex-char link ID from sha256(url) so terminals group all 5 card rows as one link.
+fn link_id(url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(url.as_bytes());
+    let mut hex = String::with_capacity(12);
+    for b in &digest[..6] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    hex
+}
+
+/// Fit plain sanitized text to `width` terminal cells (truncate with `…` or pad with spaces).
+fn fit_cells(text: &str, width: usize, right_align: bool) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let vis = crate::width::visible_width(text);
+    let clipped = if vis <= width {
+        text.to_owned()
+    } else if width == 1 {
+        "…".to_owned()
     } else {
-        ad.body.clone()
+        let target = width - 1;
+        let mut out = String::new();
+        let mut used = 0usize;
+        for ch in text.chars() {
+            let w = crate::width::visible_width(&ch.to_string());
+            if used + w > target {
+                break;
+            }
+            out.push(ch);
+            used += w;
+        }
+        out.push('…');
+        out
+    };
+    let clipped_w = crate::width::visible_width(&clipped);
+    let pad = " ".repeat(width.saturating_sub(clipped_w));
+    if right_align {
+        format!("{pad}{clipped}")
+    } else {
+        format!("{clipped}{pad}")
+    }
+}
+
+/// Render the 5-row framed FreePi ad card (matching `packages/pi-ads/src/style.ts`).
+///
+/// - Normal state: lavender accent (`#a798e2`) with 3-step lavender gradient blocks
+/// - Hovered state: warm amber/gold highlight (`#d9a441`) across the entire frame & text
+/// - Every row (including borders) carries the same OSC 8 `id` hyperlink so the
+///   whole banner is one clickable link.
+pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<String> {
+    let headline = sanitize_text(&ad.title);
+    let body = sanitize_text(&ad.body);
+    let cta = sanitize_text(ad.cta.as_deref().unwrap_or("Learn More"));
+    let url = ad.url.as_deref().map(sanitize_text).unwrap_or_default();
+    let id = (!url.is_empty()).then(|| link_id(&url));
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+
+    let (fg, b1, b2, b3) = if no_color {
+        ("", "", "", "")
+    } else if hovered {
+        (
+            "\x1b[38;2;217;164;65m",
+            "\x1b[38;2;92;72;32m",
+            "\x1b[38;2;148;114;46m",
+            "\x1b[38;2;217;164;65m",
+        )
+    } else {
+        (
+            "\x1b[38;2;167;152;226m",
+            "\x1b[38;2;82;75;108m",
+            "\x1b[38;2;122;111;164m",
+            "\x1b[38;2;167;152;226m",
+        )
+    };
+    let reset = if no_color { "" } else { "\x1b[39m" };
+    let bold_on = if no_color { "" } else { "\x1b[1m" };
+    let bold_off = if no_color { "" } else { "\x1b[22m" };
+
+    // Narrow fallback below 25 columns.
+    if columns < 25 {
+        let plain = fit_cells(
+            &format!("AD ▚ {headline} — {cta}"),
+            columns.saturating_sub(2),
+            false,
+        );
+        let linked = osc8(&plain, &url, id.as_deref());
+        return vec![format!(" {fg}{linked}{reset}")];
+    }
+
+    // Leave 1 leading space + 1 trailing safety column so closing │ never wraps.
+    let inner_width = columns.saturating_sub(6).max(20);
+    // " AD ███ " is 8 visible cells wide.
+    let dashes = "─".repeat((inner_width + 2).saturating_sub(8));
+    let top_styled = format!(
+        "{fg}┌ AD {b1}█{b2}█{b3}█{fg} {dashes}┐{reset}"
+    );
+    let bottom_styled = format!("{fg}└{}┘{reset}", "─".repeat(inner_width + 2));
+
+    let make_row = |text: &str, bold: bool, right: bool| -> String {
+        let plain = fit_cells(text, inner_width, right);
+        let styled = if bold {
+            format!("{fg}{bold_on}{plain}{bold_off}{reset}")
+        } else {
+            format!("{fg}{plain}{reset}")
+        };
+        let row = format!("{fg}│{reset} {styled} {fg}│{reset}");
+        format!(" {}", osc8(&row, &url, id.as_deref()))
+    };
+
+    let cta_right = !headline.starts_with('░');
+    vec![
+        format!(" {}", osc8(&top_styled, &url, id.as_deref())),
+        make_row(&headline, true, false),
+        make_row(&body, false, false),
+        make_row(&format!("▸ {cta}"), false, cta_right),
+        format!(" {}", osc8(&bottom_styled, &url, id.as_deref())),
+    ]
+}
+
+/// Build the FreePi above-editor widget lines:
+/// - Optional meter notice line (e.g. `Unlimited (owner account)` or low-credit warning)
+/// - 5-row framed ad card (lavender normally, amber when hovered, fully clickable)
+///
+/// Returns `(lines, ad_row_range)` where `ad_row_range` is the index range of the
+/// ad card rows within `lines`.
+pub fn render_above_editor_widget(
+    columns: usize,
+    hovered: bool,
+) -> (Vec<String>, Option<std::ops::Range<usize>>) {
+    let Ok(st) = freepi::state().lock() else {
+        return (Vec::new(), None);
+    };
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+    let lavender = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
+    let warn_fg = if no_color { "" } else { "\x1b[38;2;217;164;65m" };
+    let reset = if no_color { "" } else { "\x1b[39m" };
+
+    let mut lines = Vec::new();
+    if let Some(ref me) = st.latest_me {
+        if let Some(ref notice) = me.notice {
+            let clean = sanitize_text(notice);
+            if !clean.is_empty() {
+                lines.push(format!(" {lavender}{clean}{reset}"));
+            }
+        } else if let Some(warn) = freepi::credits::low_credit_warning(me) {
+            lines.push(format!(" {warn_fg}{warn}{reset}"));
+        }
+    }
+
+    let ad_range = if let Some(ref ad) = st.latest_banner_ad {
+        let start = lines.len();
+        lines.extend(render_ad_card(ad, columns, hovered));
+        let end = lines.len();
+        Some(start..end)
+    } else {
+        None
+    };
+
+    (lines, ad_range)
+}
+
+/// Return the currently displayed banner ad click URL, if any.
+pub fn active_banner_url() -> Option<String> {
+    let st = freepi::state().lock().ok()?;
+    st.latest_banner_ad
+        .as_ref()
+        .and_then(|ad| ad.url.clone())
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
+/// Format a single-line ad banner (legacy helper kept for tests/fallback).
+pub fn format_banner_line(ad: &AdCreative) -> String {
+    let headline = sanitize_text(&ad.title);
+    let body = sanitize_text(&ad.body);
+    let cta = sanitize_text(ad.cta.as_deref().unwrap_or("Learn More"));
+    let copy = if !headline.is_empty() && !body.is_empty() {
+        format!("{headline} — {body}")
+    } else if !headline.is_empty() {
+        headline
+    } else {
+        body
     };
     if let Some(ref url) = ad.url
         && (url.starts_with("https://") || url.starts_with("http://"))
     {
-        let cta = ad.cta.as_deref().unwrap_or("Learn more");
-        format!("[{label}] {copy} · \x1b]8;;{url}\x1b\\{cta}\x1b]8;;\x1b\\")
+        format!("[AD] {copy} · {}", osc8(&cta, url, None))
     } else {
-        format!("[{label}] {copy}")
+        format!("[AD] {copy}")
     }
 }
 

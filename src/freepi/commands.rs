@@ -130,6 +130,43 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
                 }))
             }
         }
+        "update" => {
+            let jwt = active_jwt().ok();
+            let info = api::check_client_version(&base, jwt.as_deref())?;
+            let current = freepi::client_version();
+            let latest = info.latest.as_deref().unwrap_or(current);
+            let mut out = format!("Current protocol: v{current} (typo v{})", env!("CARGO_PKG_VERSION"));
+            out.push_str(&format!("\nLatest FreePi CLI: v{latest}"));
+            if let Some(ref min) = info.min {
+                out.push_str(&format!(" (min required: v{min})"));
+            }
+            if let Some(ref notice) = info.notice {
+                out.push_str(&format!("\n{notice}"));
+            }
+            out.push_str("\nRun `typo update --self` to update the binary.");
+            Ok(Some(out))
+        }
+        "tools" => {
+            let dir = resources::agent_dir()?;
+            let path = dir.join("tools-mode");
+            let mode = arg.trim().to_ascii_lowercase();
+            if mode.is_empty() {
+                let current = std::fs::read_to_string(&path)
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "compact".into());
+                Ok(Some(format!(
+                    "Tool output display mode: {current} (usage: /tools compact|full|hidden)"
+                )))
+            } else if matches!(mode.as_str(), "compact" | "full" | "hidden") {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&path, format!("{mode}\n"))?;
+                Ok(Some(format!("Tool output display mode set to: {mode}")))
+            } else {
+                Err("Usage: /tools [compact|full|hidden]".into())
+            }
+        }
         "whats-new" => {
             let mut out = format!("Typo FreePi Harness v{}", freepi::client_version());
             if let Ok(st) = freepi::state().lock()
@@ -146,6 +183,30 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
         }
         _ => Ok(None),
     }
+}
+
+/// Extract the Nth-most-recent fenced code block (1-indexed) from markdown text.
+pub fn extract_code_block(markdown: &str, index_from_end: usize) -> Option<String> {
+    let mut blocks = Vec::new();
+    let mut in_fence = false;
+    let mut current = Vec::new();
+    for line in markdown.lines() {
+        if line.trim_start().starts_with("```") {
+            if in_fence {
+                blocks.push(current.join("\n"));
+                current.clear();
+                in_fence = false;
+            } else {
+                in_fence = true;
+            }
+        } else if in_fence {
+            current.push(line);
+        }
+    }
+    if blocks.is_empty() || index_from_end == 0 || index_from_end > blocks.len() {
+        return None;
+    }
+    Some(blocks[blocks.len() - index_from_end].clone())
 }
 
 /// Fetch live FreePi `/usage` report when signed in to FreePi.

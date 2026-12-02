@@ -922,11 +922,32 @@ fn command(
         | "/redeem"
         | "/feedback"
         | "/gift"
-        | "/whats-new" => {
+        | "/whats-new"
+        | "/update"
+        | "/tools" => {
             let bare = name.strip_prefix('/').unwrap_or(name);
             if let Some(output) = crate::freepi::commands::handle_slash(bare, arg)? {
                 emit_notice(fullscreen, output);
             }
+        }
+        "/copy-code" => {
+            let idx: usize = if arg.trim().is_empty() {
+                1
+            } else {
+                arg.trim()
+                    .parse()
+                    .map_err(|_| "Usage: /copy-code [N] (1 = most recent code block)")?
+            };
+            let session = agent.session.as_ref().ok_or("Missing session")?;
+            let mut entries: Vec<_> = session.branch_entries().collect();
+            entries.reverse();
+            let messages = crate::session_message::project(entries)?;
+            let last = crate::session_message::last_assistant_text(messages.iter())
+                .ok_or("No assistant message to copy code from")?;
+            let block = crate::freepi::commands::extract_code_block(&last, idx)
+                .ok_or("No matching fenced code block found in the last assistant message")?;
+            crate::clipboard::copy(&block)?;
+            emit_notice(fullscreen, format!("Copied code block #{idx} to clipboard."));
         }
         "/changelog" if arg.trim().is_empty() => changelog::show()?,
         "/trust" if arg.trim().is_empty() => {
@@ -1503,14 +1524,14 @@ fn command(
                 emit_notice(fullscreen, "Started new session");
             }
         }
-        "/name" if arg.trim().is_empty() => {
+        "/name" | "/rename" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
                 println!("Session name: {}", printable(name));
             } else {
                 println!("Usage: /name <name>");
             }
         }
-        "/name" => {
+        "/name" | "/rename" => {
             let session = agent.rename_session(arg.trim())?;
             let name = session.name().unwrap_or("").to_owned();
             agent.session_event(
@@ -3327,6 +3348,11 @@ pub fn run(
                                 | "feedback"
                                 | "gift"
                                 | "whats-new"
+                                | "update"
+                                | "copy-code"
+                                | "rename"
+                                | "tools"
+                                | "todos"
                                 | "tasks"
                                 | "subagents"
                                 | "peers"

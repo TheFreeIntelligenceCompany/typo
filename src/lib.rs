@@ -509,6 +509,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                         st.consent_current =
                             me.consent_version.as_deref() == Some(freepi::CONSENT_VERSION);
                         st.latest_me = Some(me);
+                        freepi::bump_ui_revision();
                     }
                     freepi::ads::refresh_banner_background(token);
                 });

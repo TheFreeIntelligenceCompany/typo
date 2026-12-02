@@ -16,10 +16,10 @@ All FreePi harness logic lives under `src/freepi/`:
 | `src/freepi/catalog.rs` | Dynamic catalog sync via `GET /client-version` cached in `models-store.json`, `free-pi-defense` splitting, per-model context windows, and `compat.supportsDeveloperRole = false` |
 | `src/freepi/credits.rs` | Display-only credits math (`CREDITS_PER_USD = 40000 / 3`), footer credits meter, low-credit warnings, and `/usage` formatting |
 | `src/freepi/errors.rs` | Full FreePi `ERROR_CODES` taxonomy, user-friendly error rewriting, and non-retryable classification (`hourly_ceiling`, `concurrent_session`, `daily_cap`, etc.) |
-| `src/freepi/ads.rs` | `/ads/next` & `/ads/impression`, OSC 8 banner formatting, and client-side secret-redacted `x-ad-context` generation (`x-ad-context: none` when opted out) |
+| `src/freepi/ads.rs` | `/ads/next` & `/ads/impression`, 5-row framed above-editor ad card (`┌ AD ███ ──┐`) with lavender normal / amber hover highlight, full-banner OSC 8 + SGR click handling, and secret-redacted `x-ad-context` (`x-ad-context: none` when opted out) |
 | `src/freepi/guard.rs` | Tool credential guard (blocks reading/exfiltrating `credentials.json`, `auth.json`, `byo-credentials.json`) and FreePi-scoped completion headers (`x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`) |
 | `src/freepi/tools.rs` | Native implementations of `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video` |
-| `src/freepi/commands.rs` | Interactive slash commands (`/usage`, `/buy-credits`, `/dashboard`, `/tos`, `/privacy-policy`, `/close-other-session`, `/invite`, `/referrals`, `/redeem`, `/feedback`, `/gift`, `/whats-new`) |
+| `src/freepi/commands.rs` | Interactive slash commands (`/usage`, `/buy-credits`, `/dashboard`, `/tos`, `/privacy-policy`, `/close-other-session`, `/invite`, `/referrals`, `/redeem`, `/feedback`, `/gift`, `/whats-new`, `/update`, `/copy-code`, `/rename`, `/tools`, `/todos`) |
 
 ## CLI Subcommands & Flags
 

@@ -12,6 +12,7 @@ mod agents_mode;
 mod anthropic;
 mod anthropic_oauth;
 mod auth_command;
+mod auto_update;
 mod secret_command;
 mod guide;
 mod azure;

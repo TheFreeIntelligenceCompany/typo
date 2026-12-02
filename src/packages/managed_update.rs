@@ -32,7 +32,7 @@ const STAGED_ARCHIVE: &str = "archive";
 const USER_AGENT: &str = concat!("typo/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug)]
-pub(super) struct ManagedInstall {
+pub(crate) struct ManagedInstall {
     root: PathBuf,
 }
 
@@ -96,7 +96,7 @@ impl Drop for Stage {
 /// the executable as well as the package directory to live under the same
 /// `releases` tree. This prevents an inherited `PI_MANAGED_INSTALL_ROOT` (for
 /// example from an upstream Pi process) from redirecting a Cargo installation.
-pub(super) fn detect(executable: &Path) -> Result<Option<ManagedInstall>, Error> {
+pub(crate) fn detect(executable: &Path) -> Result<Option<ManagedInstall>, Error> {
     let Some(root) = env::var_os("PI_MANAGED_INSTALL_ROOT").filter(|value| !value.is_empty())
     else {
         return Ok(None);
@@ -181,13 +181,22 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
                 .into(),
         );
     }
-
     let name = env!("CARGO_CRATE_NAME");
+    let current = env!("CARGO_PKG_VERSION");
+    match update_managed(&install)? {
+        Some(latest) => println!("Updated {name} from {current} to {latest}"),
+        None => println!("{name} is already up to date (v{current})"),
+    }
+    Ok(())
+}
+
+/// Install the latest release into a managed root and make it current. Returns the new
+/// version, or `None` when this one is already the latest. Prints nothing.
+pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>, Error> {
     let current = env!("CARGO_PKG_VERSION");
     let latest = latest_version()?;
     if !is_newer(&latest, current)? {
-        println!("{name} is already up to date (v{current})");
-        return Ok(());
+        return Ok(None);
     }
 
     let lock = crate::resources::lock_managed_update(&install.root)?;
@@ -197,8 +206,7 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
     if reusable_release(&releases, &latest)?.is_some() {
         lock.ensure_owned()?;
         activate(&install.root, &latest)?;
-        println!("Updated {name} from {current} to {latest}");
-        return Ok(());
+        return Ok(Some(latest));
     }
     let release_dir = releases.join(&latest);
 
@@ -234,8 +242,48 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
         let _ = fs::remove_dir_all(&release_dir);
         return Err(error);
     }
+    Ok(Some(latest))
+}
 
-    println!("Updated {name} from {current} to {latest}");
+/// Replace a plain copy of the executable (not managed, not from a package manager) with the
+/// verified release `latest`. The new file is written beside the old one and renamed over it,
+/// so running processes keep the old program until they restart or `/reload`.
+#[cfg(unix)]
+pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = executable
+        .parent()
+        .ok_or("The typo executable has no directory")?;
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let directory = parent.join(format!(".typo-update-{}-{seed}", std::process::id()));
+    fs::create_dir(&directory)
+        .map_err(|error| format!("Cannot update in {}: {error}", parent.display()))?;
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(directory.clone());
+    let payload = directory.join("payload");
+    fs::create_dir(&payload)?;
+    let artifact = fetch_artifact(latest)?;
+    let archive = directory.join(STAGED_ARCHIVE);
+    download_archive(&artifact, &archive)?;
+    extract_archive(&archive, &payload, artifact.kind, artifact.strip_components)?;
+    reject_symlinks(&payload)?;
+    let binary = payload.join(&artifact.binary);
+    if !binary.is_file() {
+        return Err(format!("typo release {latest} does not contain {}.", artifact.binary.display()).into());
+    }
+    verify_binary(&binary, latest)?;
+    let staged = directory.join("typo");
+    fs::copy(&binary, &staged)?;
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+    fs::rename(&staged, executable)
+        .map_err(|error| format!("Could not replace {}: {error}", executable.display()))?;
     Ok(())
 }
 
@@ -281,7 +329,7 @@ fn validate_marker(marker: &JsonValue) -> Result<(), String> {
     Ok(())
 }
 
-fn latest_version() -> Result<String, Error> {
+pub(crate) fn latest_version() -> Result<String, Error> {
     let url = env::var("PI_LATEST_VERSION_URL")
         .ok()
         .map(|value| value.trim().to_owned())
@@ -320,7 +368,7 @@ fn latest_version() -> Result<String, Error> {
     .into())
 }
 
-fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
+pub(crate) fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
     let latest = Version::parse(latest)
         .map_err(|error| format!("Invalid managed release version {latest:?}: {error}"))?;
     let current = Version::parse(current)?;

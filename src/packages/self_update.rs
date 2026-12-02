@@ -9,7 +9,26 @@ pub(super) fn run(force: bool) -> Result<(), Error> {
     if let Some(managed) = super::managed_update::detect(&executable)? {
         return super::managed_update::run(managed, force);
     }
+    #[cfg(unix)]
+    if crate::auto_update::classify(&executable, false) == crate::auto_update::Kind::Standalone {
+        return run_standalone(&executable, force);
+    }
     run_cargo(executable, force)
+}
+
+/// A plain copy of the program: download the verified release and replace the file.
+#[cfg(unix)]
+fn run_standalone(executable: &Path, force: bool) -> Result<(), Error> {
+    let name = env!("CARGO_CRATE_NAME");
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = super::managed_update::latest_version()?;
+    if !force && !super::managed_update::is_newer(&latest, current)? {
+        println!("{name} is already up to date (v{current})");
+        return Ok(());
+    }
+    super::managed_update::update_standalone(executable, &latest)?;
+    println!("Updated {name} from {current} to {latest}. Run /reload in an open session to switch.");
+    Ok(())
 }
 
 fn run_cargo(executable: std::path::PathBuf, force: bool) -> Result<(), Error> {

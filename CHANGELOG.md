@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Added:** auto-update. An interactive Typo checks for a newer release at most every 12 hours and installs it where it owns the installation (the install script's layout, or a plain copy of the program); Homebrew, npm and Cargo installs get a notice with the upgrade command. `/reload` switches an open session to the new program. Control it with `autoUpdate` in settings.json or `TYPO_AUTO_UPDATE` (`off`, `notify`, `install`). `typo update --self` now also updates a plain copy.
 - **Added:** `typo secret`, a private vault for tokens and passwords (`set` with a hidden prompt, `--stdin` or `--clipboard`; `list`, `rm`, `get`, `run`). `${NAME}` in `mcp.json`, `models.json` and `auth.json` templates falls back to the vault, the agent cannot read the vault, and the system prompt tells it never to ask for a secret in chat.
 - **Added:** `typo guide [topic]`, Typo's own documentation built into the binary, and a pointer to it in the system prompt.
 

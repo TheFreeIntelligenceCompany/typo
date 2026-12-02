@@ -2496,6 +2496,7 @@ pub fn run(
     }
     let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
     agent.binary_fingerprint = binary_fp.clone();
+    crate::auto_update::start(crate::auto_update::Mode::resolve(agent.settings.auto_update.as_deref()));
     let mut binary_update_notified = false;
     let handoff_state = args
         .reload_handoff
@@ -2715,6 +2716,17 @@ pub fn run(
             let note = crate::canvas::muted(
                 "↻ New typo binary ready on disk · run /reload to switch without losing your session or subagents",
             );
+            #[cfg(any(unix, windows))]
+            if fullscreen {
+                editor.show_status(&note);
+            } else {
+                println!(" {note}");
+            }
+            #[cfg(not(any(unix, windows)))]
+            println!(" {note}");
+        }
+        if let Some(update) = crate::auto_update::take_notice() {
+            let note = crate::canvas::muted(&update);
             #[cfg(any(unix, windows))]
             if fullscreen {
                 editor.show_status(&note);

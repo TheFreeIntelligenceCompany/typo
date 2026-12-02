@@ -167,6 +167,21 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+## Auto-update (`autoUpdate`)
+
+An interactive Typo checks GitHub for a newer release at most every 12 hours, on a background thread a few seconds after start (never in `-p`, `--mode json` or `--mode rpc`, and never with `--offline`). What happens next depends on how Typo was installed:
+
+| Installed with | Result |
+|---|---|
+| `install.sh` / `install.ps1` (managed `releases/` folder) | the verified release is installed and made current |
+| a plain copy of the program (for example in `~/.local/bin`) | the verified release replaces the file, atomically |
+| Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade typo-code`, `npm i -g typo-code@latest`, `cargo install --locked --force typo-code`) |
+| a Cargo build output (`target/debug`, `target/release`) | nothing |
+
+Open sessions keep running the old program until you type `/reload`, which switches to the new one and keeps your session. Downloads are checked against the release's SHA-256 manifest. Many sessions starting together do not all check: one takes a lock and the rest skip. The last check is kept in `update-state.json`.
+
+Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install or a plain copy right now.
+
 ## Secrets (`typo secret`) and `typo guide`
 
 Keep tokens and passwords out of chats, shell history and config files:

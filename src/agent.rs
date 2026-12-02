@@ -313,6 +313,8 @@ pub struct AgentSettings {
     warn_anthropic_extra_usage_project: Option<bool>,
     pub output_pad: usize,
     pub show_images: bool,
+    /// `autoUpdate` in settings.json: `off`, `notify` or `install` (default); see `auto_update`.
+    pub auto_update: Option<String>,
     pub image_width_cells: usize,
     pub image_protocol: Option<crate::terminal_image::ImageProtocol>,
     pub quiet_startup: String,
@@ -513,6 +515,13 @@ impl AgentSettings {
             warn_anthropic_extra_usage_project,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
+            auto_update: {
+                let setting = resources.setting("autoUpdate");
+                setting
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| setting.as_bool().map(|on| if on { "install" } else { "off" }.to_owned()))
+            },
             image_width_cells,
             image_protocol: crate::terminal_image::ImageProtocol::detect(&resources.setting("terminal")["images"]),
             transcript_display: resources

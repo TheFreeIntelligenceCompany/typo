@@ -749,6 +749,9 @@ pub struct Editor {
     continued_input: Option<EditingState>,
     /// Development hot-reload: the executable as started, when `TYPO_DEV_RELOAD` is set.
     binary_watch: Option<crate::hot_reload::BinaryFingerprint>,
+    /// The executable as started, to notice an auto-update replacing it while the prompt is idle.
+    exe_fingerprint: Option<crate::hot_reload::BinaryFingerprint>,
+    update_notified: bool,
     /// Set when the submission came from Alt+Enter (a follow-up, not a steer).
     pub(crate) submitted_follow_up: bool,
     term: Terminal,
@@ -850,6 +853,8 @@ impl Editor {
             turn: None,
             continued_input: None,
             binary_watch: crate::hot_reload::dev_reload_watch(),
+            exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
+            update_notified: false,
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
@@ -904,6 +909,8 @@ impl Editor {
             turn: None,
             continued_input: None,
             binary_watch: crate::hot_reload::dev_reload_watch(),
+            exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
+            update_notified: false,
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
@@ -1793,6 +1800,7 @@ impl Editor {
         let mut next_branch_check = Instant::now() + branch_interval;
         let mut next_cron_check = Instant::now();
         let mut next_binary_check = Instant::now();
+        let mut next_update_check = Instant::now() + Duration::from_secs(1);
         let mut binary_settle = crate::hot_reload::BinarySettle::new();
         self.read_with(
             changes,
@@ -1885,6 +1893,19 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::AutoReload));
                     }
                 }
+                if editor.turn.is_none()
+                    && !editor.update_notified
+                    && crate::auto_update::active()
+                    && Instant::now() >= next_update_check
+                {
+                    next_update_check = Instant::now() + Duration::from_secs(1);
+                    if crate::auto_update::notice_pending()
+                        || crate::hot_reload::newer_binary(editor.exe_fingerprint.as_ref(), false).is_some()
+                    {
+                        editor.update_notified = true;
+                        return Ok(Key::Edit(EditKey::App(EditorEvent::UpdateReady)));
+                    }
+                }
                 let widgets_changed = editor.refresh_widgets();
                 if std::mem::take(&mut editor.header_changed) {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
@@ -1926,7 +1947,10 @@ impl Editor {
                     || editor.viewport_flash_pending().is_some()
                 {
                     Duration::from_millis(80)
-                } else if has_crons || editor.binary_watch.is_some() {
+                } else if has_crons
+                    || editor.binary_watch.is_some()
+                    || (crate::auto_update::active() && !editor.update_notified)
+                {
                     Duration::from_millis(500)
                 } else if watch_branch {
                     next_branch_check.saturating_duration_since(Instant::now())

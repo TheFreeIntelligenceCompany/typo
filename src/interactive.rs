@@ -2711,7 +2711,10 @@ pub fn run(
         println!(" {notice}");
     }
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
-        if !binary_update_notified && crate::hot_reload::newer_binary(binary_fp.as_ref(), false).is_some() {
+        if !binary_update_notified
+            && !crate::auto_update::active()
+            && crate::hot_reload::newer_binary(binary_fp.as_ref(), false).is_some()
+        {
             binary_update_notified = true;
             let note = crate::canvas::muted(
                 "↻ New typo binary ready on disk · run /reload to switch without losing your session or subagents",
@@ -2725,7 +2728,9 @@ pub fn run(
             #[cfg(not(any(unix, windows)))]
             println!(" {note}");
         }
-        if let Some(update) = crate::auto_update::take_notice() {
+        if !crate::auto_update::active()
+            && let Some(update) = crate::auto_update::take_notice()
+        {
             let note = crate::canvas::muted(&update);
             #[cfg(any(unix, windows))]
             if fullscreen {
@@ -2928,6 +2933,17 @@ pub fn run(
                                 })();
                                 if let Err(e) = changed {
                                     eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::UpdateReady => {
+                                let note = crate::auto_update::take_notice().unwrap_or_else(|| {
+                                    "↻ New typo binary ready on disk · run /reload to switch without losing your session or subagents".to_owned()
+                                });
+                                let note = crate::canvas::muted(&note);
+                                if fullscreen {
+                                    editor.show_status(&note);
+                                } else {
+                                    println!(" {note}");
                                 }
                             }
                             crate::terminal::EditorEvent::CacheWarmed => {

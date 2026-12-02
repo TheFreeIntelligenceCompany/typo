@@ -15,6 +15,7 @@ use std::{
 const CHECK_INTERVAL_MS: u64 = 12 * 60 * 60 * 1000;
 
 static NOTICE: Mutex<Option<String>> = Mutex::new(None);
+static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -86,6 +87,15 @@ pub fn upgrade_command(kind: Kind) -> Option<&'static str> {
     }
 }
 
+/// True once the background check is running, so the idle prompt knows to watch for its result.
+pub fn active() -> bool {
+    ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn notice_pending() -> bool {
+    NOTICE.lock().is_ok_and(|notice| notice.is_some())
+}
+
 /// A message for the interactive screen, once.
 pub fn take_notice() -> Option<String> {
     NOTICE.lock().ok()?.take()
@@ -128,6 +138,7 @@ pub fn start(mode: Mode) {
     if mode == Mode::Off || crate::process_env::offline_enabled() {
         return;
     }
+    ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = thread::Builder::new().name("typo-update".into()).spawn(move || {
         // Let the screen and the first prompt come up before using the network.
         thread::sleep(Duration::from_secs(3));

@@ -28,7 +28,7 @@ pub struct CatalogModel {
 }
 
 /// Response from `GET /client-version`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ClientVersionResponse {
     pub min: Option<String>,
     pub latest: Option<String>,
@@ -42,8 +42,25 @@ pub struct ClientVersionResponse {
     pub raw: Value,
 }
 
+impl Default for ClientVersionResponse {
+    fn default() -> Self {
+        Self {
+            min: None,
+            latest: None,
+            model: None,
+            default_model: None,
+            notice: None,
+            models: Vec::new(),
+            fusion_planner: None,
+            fusion_executor: None,
+            cost_experiment_arm: None,
+            raw: Value::Null,
+        }
+    }
+}
+
 /// Response from `GET /me`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct MeResponse {
     pub user_id: Option<String>,
     pub github_login: Option<String>,
@@ -62,6 +79,30 @@ pub struct MeResponse {
     pub earn_reward_model: Option<String>,
     pub earn_reward_remaining: Option<i64>,
     pub raw: Value,
+}
+
+impl Default for MeResponse {
+    fn default() -> Self {
+        Self {
+            user_id: None,
+            github_login: None,
+            guest: false,
+            consent_version: None,
+            remaining_credits_today: None,
+            allowance_credits: None,
+            premium_credits: None,
+            bonus_credits: None,
+            credit_usd: None,
+            lane: None,
+            buy_url: None,
+            notice: None,
+            credit_tiers: false,
+            owner_unlimited: false,
+            earn_reward_model: None,
+            earn_reward_remaining: None,
+            raw: Value::Null,
+        }
+    }
 }
 
 /// Response from `POST /auth/guest`.

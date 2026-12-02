@@ -3422,7 +3422,7 @@ impl Agent {
         }
         if crate::freepi::tools::is_freepi_tool(name) {
             let output = crate::freepi::tools::execute(name, &args, &self.settings.shell.cwd)?;
-            return Ok(object! { content: [{ type: "text", text: output }] });
+            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
         }
         let connection = self.selected()?;
         let shell = if matches!(name, "bash" | "powershell") {
@@ -4837,7 +4837,7 @@ impl Agent {
         }
         if crate::freepi::tools::is_freepi_tool(name) {
             let output = crate::freepi::tools::execute(name, args, &shell.cwd)?;
-            return Ok(object! { content: [{ type: "text", text: output }] });
+            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
         }
         if !matches!(name, "bash" | "powershell") {
             return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);

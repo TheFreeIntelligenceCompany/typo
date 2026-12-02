@@ -1142,12 +1142,9 @@ impl<'a> Document<'a> {
                         CodeBlockKind::Fenced(lang) => printable(&lang),
                         _ => String::new(),
                     };
-                    // No raw fences: a dim language label, then the code behind a side bar.
-                    if !lang.is_empty() {
-                        self.line.push_str("  ");
-                        self.span("CodeBlockBorder", "", &lang);
-                        self.flush();
-                    }
+                    // No fences, no label, no bar characters: the block is told apart by a tinted
+                    // band, so selecting and copying it gives the code and nothing else.
+                    let _ = lang;
                     self.code = Some(String::new());
                 }
                 Tag::Link { dest_url, .. } => {
@@ -1198,11 +1195,20 @@ impl<'a> Document<'a> {
                 }
                 TagEnd::CodeBlock => {
                     if let Some(code) = self.code.take() {
+                        let first = self.lines.len();
                         for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
-                            self.line.push_str("  ");
-                            self.span("CodeBlockBorder", "", "│ ");
                             self.span("CodeBlock", "", l);
                             self.flush();
+                        }
+                        let band = self.theme.token_bg("toolPendingBg");
+                        if !band.is_empty() {
+                            for line in &mut self.lines[first..] {
+                                let kept = line
+                                    .replace("\x1b[0m", &format!("\x1b[0m{band}"))
+                                    .replace("\x1b[49m", &band);
+                                let fill = " ".repeat(self.width.saturating_sub(crate::width::visible_width(line)));
+                                *line = format!("{band}{kept}{fill}\x1b[49m");
+                            }
                         }
                     }
                     self.space = self.items.is_empty();

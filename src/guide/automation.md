@@ -1,0 +1,10 @@
+# Scripts, editors and scheduled work
+
+- `typo -p "question"` prints the final answer and exits. Piped input and `@file` arguments are included.
+- `typo --mode json` streams events as JSON lines; `--mode rpc` accepts commands on stdin (see `typo --help` for the list). `typo --describe` prints the full schema.
+- `typo acp` lets an editor or another harness drive Typo over the Agent Client Protocol.
+- `typo mcp serve` exposes Typo itself as an MCP server (`--read-only` limits it).
+- `typo classify` runs fast yes/no questions in batch.
+- Inside a session: `/goal` keeps working until a goal is verified, `/loop` and the `cron_*` tools schedule repeated work, and `todo` keeps a checklist.
+
+Run many agents by starting many `typo --mode rpc` processes; each idle process is small.

@@ -22,6 +22,7 @@ Typo keeps global configuration in `~/.typo/agent/` by default.
 ├── settings.json          # User preferences (model, thinking, retry, compaction, TUI)
 ├── models.json            # Custom providers, endpoints, headers, and model overrides
 ├── auth.json              # Stored API keys and OAuth tokens (mode 0600, lock-protected)
+├── secrets.json           # Secrets vault for `typo secret` (mode 0600, lock-protected)
 ├── mcp.json               # Global MCP stdio & HTTP server definitions
 ├── keybindings.json       # Custom TUI editor and picker shortcuts
 ├── models-store.json      # Cached remote model catalogs
@@ -165,6 +166,25 @@ Exposure modes:
 - `deferred` — discovered dynamically via `tool_search`
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
+
+## Secrets (`typo secret`) and `typo guide`
+
+Keep tokens and passwords out of chats, shell history and config files:
+
+```sh
+typo secret set GITHUB_TOKEN            # paste at a hidden prompt
+typo secret set GITHUB_TOKEN --clipboard   # read the clipboard, then clear it
+echo "$VALUE" | typo secret set GITHUB_TOKEN --stdin
+typo secret list                        # names, lengths and dates; never values
+typo secret run GITHUB_TOKEN -- gh api user   # put it in a command's environment
+typo secret rm GITHUB_TOKEN
+```
+
+Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
+
+The agent cannot read `secrets.json` or run `typo secret get` while permissions are active (`ask`, `auto`, `read-only`); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
+
+`typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `tools`, `mcp`, `skills`, `secrets`, `subagents`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
 
 ## Context Files, Templates, and Skills
 

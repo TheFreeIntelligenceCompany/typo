@@ -199,3 +199,7 @@ python3 examples/run_all.py
 ```
 
 See [examples/README.md](../examples/README.md) for details on each example.
+
+## Secrets
+
+Store tokens and passwords with `typo secret set NAME` (hidden prompt, `--clipboard` or `--stdin`) instead of pasting them into a chat or a config file. See [CONFIGURATION.md](CONFIGURATION.md#secrets-typo-secret-and-typo-guide). `typo guide` prints Typo's built-in guide.

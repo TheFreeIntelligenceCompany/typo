@@ -12,6 +12,8 @@ mod agents_mode;
 mod anthropic;
 mod anthropic_oauth;
 mod auth_command;
+mod secret_command;
+mod guide;
 mod azure;
 mod bedrock;
 #[cfg(any(unix, windows))]
@@ -622,6 +624,12 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "auth") {
         args.next();
         auth_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "secret") {
+        args.next();
+        secret_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "guide") {
+        args.next();
+        guide::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "harnesses") {
         args.next();
         harness::run_cli(args.collect())
@@ -1158,6 +1166,8 @@ pub fn describe_cli() -> JsonValue {
         "subcommands": [
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
+            { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
+            { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },

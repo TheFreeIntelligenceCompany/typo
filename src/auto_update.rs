@@ -63,13 +63,18 @@ pub fn classify(executable: &Path, managed: bool) -> Kind {
         .collect();
     let has = |name: &str| parts.iter().any(|p| p == name);
     let pair = |a: &str, b: &str| parts.windows(2).any(|w| w[0] == a && w[1] == b);
+    // `cargo install` leaves a receipt in its root, wherever `--root` put it.
+    let cargo_receipt = executable
+        .parent()
+        .and_then(Path::parent)
+        .is_some_and(|root| root.join(".crates2.json").is_file());
     if pair("target", "debug") || pair("target", "release") {
         Kind::Development
     } else if has("Cellar") || has("linuxbrew") || has("homebrew") {
         Kind::Homebrew
     } else if has("node_modules") {
         Kind::Npm
-    } else if pair(".cargo", "bin") {
+    } else if cargo_receipt || pair(".cargo", "bin") {
         Kind::Cargo
     } else {
         Kind::Standalone
@@ -220,6 +225,17 @@ mod tests {
         assert_eq!(kind("/home/me/.cargo/bin/typo", false), Kind::Cargo);
         assert_eq!(kind("/work/typo/target/debug/typo", false), Kind::Development);
         assert_eq!(kind("/work/typo/target/release/typo", false), Kind::Development);
+    }
+
+    #[test]
+    fn a_cargo_install_root_is_recognised_by_its_receipt() {
+        let root = std::env::temp_dir().join(format!("typo-cargo-root-{}", std::process::id()));
+        fs::create_dir_all(root.join("bin")).unwrap();
+        let exe = root.join("bin/typo");
+        assert_eq!(classify(&exe, false), Kind::Standalone);
+        fs::write(root.join(".crates2.json"), "{}").unwrap();
+        assert_eq!(classify(&exe, false), Kind::Cargo);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

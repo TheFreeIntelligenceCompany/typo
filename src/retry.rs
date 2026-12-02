@@ -31,6 +31,7 @@ impl Retry {
     pub fn delay(&self, completed: u32, error: &str) -> Option<u64> {
         if !self.enabled.get()
             || completed >= self.max
+            || crate::freepi::errors::is_non_retryable_freepi_error(error)
             || PERMANENT.is_match(error)
             || !TRANSIENT.is_match(error)
         {

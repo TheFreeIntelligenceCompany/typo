@@ -341,6 +341,14 @@ fn key_spec(
     if let Some(key) = supplied {
         return Ok((key.into(), KeySource::Literal));
     }
+    if crate::freepi::is_freepi_provider(provider) {
+        if let Ok(dir) = crate::resources::agent_dir()
+            && let Some(cred) =
+                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+        {
+            return Ok((cred.token, KeySource::Literal));
+        }
+    }
     if provider == crate::llama::ID
         && descriptor["llamaRouter"] == true
         && !descriptor["apiKey"].is_string()

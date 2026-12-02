@@ -54,6 +54,7 @@ mod extensions;
 mod faux;
 mod file_mutation;
 mod footer;
+pub mod freepi;
 mod fuzzy;
 mod google;
 pub mod decision;
@@ -471,9 +472,36 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         resources::initialize_auth_storage();
         return acp_server::run(args);
     }
+    if let Ok(agent_dir) = resources::agent_dir() {
+        let _ = freepi::credentials::save_attribution(
+            &agent_dir,
+            args.referral_code.as_deref(),
+            args.signup_src.as_deref(),
+        );
+        if let Some(ref code) = args.redeem {
+            if let Some(cred) = freepi::credentials::load_credential(&agent_dir, &freepi::base_url()) {
+                match freepi::api::redeem_code(&freepi::base_url(), &cred.token, code) {
+                    Ok(val) => {
+                        let added = val["credits_added"]
+                            .as_i64()
+                            .map(freepi::credits::format_number)
+                            .unwrap_or_else(|| "credits".into());
+                        println!("Redeemed FreePi code {code}: +{added} credits added.");
+                    }
+                    Err(e) => eprintln!("Failed to redeem FreePi code {code}: {e}"),
+                }
+            }
+        }
+        freepi::catalog::refresh_background(args.offline);
+    }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
     };
+    if let Some(ref sess) = agent.session
+        && let Some(id) = sess.header["id"].as_str()
+    {
+        freepi::set_session_id(id);
+    }
     if args.mode.as_deref() == Some("rpc") {
         catalog::refresh_background(&agent.prompt_resources.providers, args.offline);
         return rpc::run(args, agent);
@@ -631,6 +659,14 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "acp") {
         args.next();
         acp_server::run_cli(&args.collect::<Vec<_>>())
+    } else if args.peek().is_some_and(|arg| arg == "logout") {
+        args.next();
+        resources::agent_dir()
+            .and_then(|dir| freepi::auth::run_logout(&dir))
+            .map(|msg| {
+                println!("{msg}");
+                ExitCode::SUCCESS
+            })
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -705,6 +741,10 @@ pub struct Args {
     pub name: Option<String>,
     pub thinking: Option<String>,
     pub print: bool,
+    pub device_login: bool,
+    pub redeem: Option<String>,
+    pub referral_code: Option<String>,
+    pub signup_src: Option<String>,
     pub project_trust_override: Option<bool>,
     pub list_models: Option<Option<String>>,
     pub messages: Vec<String>,
@@ -952,6 +992,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                     None
                 })
             }
+            "--device-login" => out.device_login = true,
+            "--redeem" if next.is_some() => out.redeem = it.next(),
+            "--ref" if next.is_some() => out.referral_code = it.next(),
+            "--src" if next.is_some() => out.signup_src = it.next(),
             "--thinking" if next.is_some() => {
                 let v = it.next().unwrap();
                 if matches!(
@@ -1067,6 +1111,10 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--fast", None, false, "Shorthand for --service-tier fast"),
         opt(None, "--service-tier", Some("off|fast|ultrafast|priority|flex"), false, "Set provider speed/service tier"),
         opt(None, "--api-key", Some("KEY"), false, "Override provider API key for this run (prefer env vars)"),
+        opt(None, "--device-login", None, false, "Sign in to FreePi using GitHub device-code flow"),
+        opt(None, "--redeem", Some("CODE"), false, "Redeem a FreePi credit or promo code on startup"),
+        opt(None, "--ref", Some("CODE"), false, "Record a FreePi referral code for first-touch attribution"),
+        opt(None, "--src", Some("CHANNEL"), false, "Record a FreePi signup source for attribution"),
         opt(Some("-c"), "--continue", None, false, "Continue latest session for current directory"),
         opt(Some("-r"), "--resume", None, false, "Open interactive session picker"),
         opt(None, "--session", Some("PATH|ID"), false, "Open session by path or ID prefix"),
@@ -1158,6 +1206,7 @@ pub fn describe_cli() -> JsonValue {
         "subcommands": [
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
+            { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
@@ -1233,6 +1282,13 @@ pub fn describe_cli() -> JsonValue {
             ]
         },
         "environment": {
+            "FREEPI_BASE_URL": "Override FreePi API base URL (default: https://api.freepi.ai)",
+            "FREEPI_API_KEY": "FreePi bearer token override",
+            "FREEPI_DEVICE_LOGIN": "Set to 1 to force GitHub device-code sign-in",
+            "FREEPI_NO_GRAVITY_PIXEL": "Set to 1 to disable ad context (sends x-ad-context: none)",
+            "FREEPI_KEEP_ENV_PROVIDERS": "Set to 1 to keep non-FreePi environment providers in the picker",
+            "FREEPI_REF": "Default FreePi referral code",
+            "FREEPI_SRC": "Default FreePi signup source",
             "OPENROUTER_API_KEY": "OpenRouter API key",
             "OPENAI_API_KEY": "OpenAI API key",
             "ANTHROPIC_API_KEY": "Anthropic API key",

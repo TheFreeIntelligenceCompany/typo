@@ -912,6 +912,22 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/bug" => bug::run(agent, arg, args.offline)?,
+        "/buy-credits"
+        | "/dashboard"
+        | "/tos"
+        | "/privacy-policy"
+        | "/close-other-session"
+        | "/invite"
+        | "/referrals"
+        | "/redeem"
+        | "/feedback"
+        | "/gift"
+        | "/whats-new" => {
+            let bare = name.strip_prefix('/').unwrap_or(name);
+            if let Some(output) = crate::freepi::commands::handle_slash(bare, arg)? {
+                emit_notice(fullscreen, output);
+            }
+        }
         "/changelog" if arg.trim().is_empty() => changelog::show()?,
         "/trust" if arg.trim().is_empty() => {
             let current = agent.prompt_resources.trusted;
@@ -1504,6 +1520,11 @@ fn command(
             println!("Session name set: {}", printable(&name));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
+            if name == "/usage"
+                && let Ok(Some(freepi_usage)) = crate::freepi::commands::live_usage_report()
+            {
+                emit_notice(fullscreen, freepi_usage);
+            }
             let session = agent.session.as_ref().ok_or("Missing session")?;
             let file = session.path.to_string_lossy();
             let stats = crate::session::stats(
@@ -3295,6 +3316,17 @@ pub fn run(
                                 | "session"
                                 | "status"
                                 | "usage"
+                                | "buy-credits"
+                                | "dashboard"
+                                | "tos"
+                                | "privacy-policy"
+                                | "close-other-session"
+                                | "invite"
+                                | "referrals"
+                                | "redeem"
+                                | "feedback"
+                                | "gift"
+                                | "whats-new"
                                 | "tasks"
                                 | "subagents"
                                 | "peers"

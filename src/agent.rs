@@ -710,6 +710,27 @@ impl PromptResources {
         let skills = skills::Skills::load(resources, args.no_skills, &args.skill);
         let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
+        let freepi_tools_active = !args.no_tools
+            && (args
+                .provider
+                .as_deref()
+                .is_some_and(crate::freepi::is_freepi_provider)
+                || crate::resources::agent_dir()
+                    .ok()
+                    .and_then(|d| {
+                        crate::freepi::credentials::load_credential(&d, &crate::freepi::base_url())
+                    })
+                    .is_some());
+        if freepi_tools_active {
+            for def in crate::freepi::tools::definitions() {
+                let name = def["function"]["name"].as_str().unwrap_or("");
+                if !args.exclude_tools.iter().any(|ex| ex == name)
+                    && (!args.tool_allowlist || selected.iter().any(|s| s == name))
+                {
+                    let _ = definitions.push(def);
+                }
+            }
+        }
         let initialization = crate::extensions::Extensions::initialize(
             resources,
             args,
@@ -3396,6 +3417,13 @@ impl Agent {
         args: Value,
         cancel: &provider::Cancellation,
     ) -> Result<Value, Error> {
+        if let Some(reason) = crate::freepi::guard::check_tool_call(name, &args) {
+            return Err(reason.into());
+        }
+        if crate::freepi::tools::is_freepi_tool(name) {
+            let output = crate::freepi::tools::execute(name, &args, &self.settings.shell.cwd)?;
+            return Ok(object! { content: [{ type: "text", text: output }] });
+        }
         let connection = self.selected()?;
         let shell = if matches!(name, "bash" | "powershell") {
             Some(self.contextual_shell(connection))
@@ -4804,6 +4832,13 @@ impl Agent {
         report_shell_start: bool,
         reservation: Option<&crate::file_mutation::Reservation>,
     ) -> Result<Value, Error> {
+        if let Some(reason) = crate::freepi::guard::check_tool_call(name, args) {
+            return Err(reason.into());
+        }
+        if crate::freepi::tools::is_freepi_tool(name) {
+            let output = crate::freepi::tools::execute(name, args, &shell.cwd)?;
+            return Ok(object! { content: [{ type: "text", text: output }] });
+        }
         if !matches!(name, "bash" | "powershell") {
             return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);
         }

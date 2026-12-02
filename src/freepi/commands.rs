@@ -1,0 +1,164 @@
+//! FreePi interactive slash commands (`/usage`, `/buy-credits`, `/dashboard`,
+//! `/tos`, `/privacy-policy`, `/close-other-session`, `/invite`, `/referrals`,
+//! `/redeem`, `/feedback`, `/gift`, `/whats-new`).
+
+use crate::{
+    Error,
+    freepi::{self, api, auth, credentials, credits},
+    resources,
+};
+
+fn active_jwt() -> Result<String, Error> {
+    let dir = resources::agent_dir()?;
+    let base = freepi::base_url();
+    credentials::load_credential(&dir, &base)
+        .map(|c| c.token)
+        .ok_or_else(|| "Not signed in to FreePi. Run /login first.".into())
+}
+
+/// Dispatch a FreePi slash command. Returns `Ok(Some(output))` if handled,
+/// or `Ok(None)` if `name` is not a FreePi command.
+pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
+    let base = freepi::base_url();
+    match name {
+        "buy-credits" => {
+            let jwt = active_jwt()?;
+            let me = api::fetch_me(&base, &jwt)?;
+            if let Ok(mut st) = freepi::state().lock() {
+                st.latest_me = Some(me.clone());
+            }
+            let url = me
+                .buy_url
+                .as_deref()
+                .unwrap_or("https://freepi.ai/extra-credits");
+            let opened = auth::open_browser(url);
+            Ok(Some(format!(
+                "Buy FreePi credits: {url}{}\nPacks: $5 → 50k credits · $10 → 100k · $50 → 525k · $250 → 2.75M (card or USDC)",
+                if opened { " (opened in browser)" } else { "" }
+            )))
+        }
+        "dashboard" => {
+            let url = "https://freepi.ai/dashboard";
+            let opened = auth::open_browser(url);
+            Ok(Some(format!(
+                "FreePi Dashboard: {url}{}",
+                if opened { " (opened in browser)" } else { "" }
+            )))
+        }
+        "tos" => Ok(Some("Terms of Service: https://freepi.ai/terms".into())),
+        "privacy-policy" => Ok(Some("Privacy Policy: https://freepi.ai/privacy".into())),
+        "close-other-session" => {
+            let jwt = active_jwt()?;
+            let val = api::reset_session(&base, &jwt)?;
+            let released = val["released"].as_bool().unwrap_or(true);
+            if released {
+                Ok(Some("Released the other active FreePi session lease.".into()))
+            } else {
+                Ok(Some("No other active FreePi session lease was held.".into()))
+            }
+        }
+        "invite" => {
+            let jwt = active_jwt()?;
+            let val = api::fetch_referral(&base, &jwt)?;
+            let code = val["code"].as_str().unwrap_or("(unavailable)");
+            let url = val["url"]
+                .as_str()
+                .or_else(|| val["link"].as_str())
+                .unwrap_or("");
+            if url.is_empty() {
+                Ok(Some(format!("Your FreePi referral code: {code}")))
+            } else {
+                Ok(Some(format!(
+                    "Your FreePi referral code: {code}\nShare link: {url}"
+                )))
+            }
+        }
+        "referrals" => {
+            let jwt = active_jwt()?;
+            let val = api::fetch_referral_status(&base, &jwt)?;
+            Ok(Some(val.pretty(2)))
+        }
+        "redeem" => {
+            let code = arg.trim();
+            if code.is_empty() {
+                return Err("Usage: /redeem <code>".into());
+            }
+            let jwt = active_jwt()?;
+            let val = api::redeem_code(&base, &jwt, code)?;
+            let added = val["credits_added"]
+                .as_i64()
+                .map(credits::format_number)
+                .unwrap_or_else(|| "credits".into());
+            Ok(Some(format!("Redeemed code {code}: +{added} credits added.")))
+        }
+        "feedback" => {
+            let text = arg.trim();
+            if text.is_empty() {
+                return Err("Usage: /feedback <message>".into());
+            }
+            let jwt = active_jwt()?;
+            let sid = freepi::state()
+                .lock()
+                .ok()
+                .map(|s| s.session_id.clone());
+            let val = api::send_bug_report(
+                &base,
+                &jwt,
+                &format!("[feedback] {text}"),
+                sid.as_deref(),
+            )?;
+            let id = val["id"].as_str().unwrap_or("recorded");
+            Ok(Some(format!("Feedback submitted (id: {id}). Thank you!")))
+        }
+        "gift" => {
+            let jwt = active_jwt()?;
+            let trimmed = arg.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("list") {
+                let val = api::list_gift_codes(&base, &jwt)?;
+                Ok(Some(val.pretty(2)))
+            } else {
+                let amount: u64 = trimmed
+                    .parse()
+                    .map_err(|_| "Usage: /gift <credits|list>")?;
+                let val = api::mint_gift_code(&base, &jwt, amount)?;
+                let code = val["code"].as_str().unwrap_or("");
+                let share = val["share"].as_str().unwrap_or("");
+                Ok(Some(if share.is_empty() {
+                    format!("Minted gift code ({amount} credits): {code}")
+                } else {
+                    format!("Minted gift code ({amount} credits): {code}\n{share}")
+                }))
+            }
+        }
+        "whats-new" => {
+            let mut out = format!("Typo FreePi Harness v{}", freepi::client_version());
+            if let Ok(st) = freepi::state().lock()
+                && let Some(ref info) = st.latest_client_version
+            {
+                if let Some(ref latest) = info.latest {
+                    out.push_str(&format!("\nLatest FreePi CLI: {latest}"));
+                }
+                if let Some(ref notice) = info.notice {
+                    out.push_str(&format!("\n{notice}"));
+                }
+            }
+            Ok(Some(out))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Fetch live FreePi `/usage` report when signed in to FreePi.
+pub fn live_usage_report() -> Result<Option<String>, Error> {
+    let dir = resources::agent_dir()?;
+    let base = freepi::base_url();
+    let Some(cred) = credentials::load_credential(&dir, &base) else {
+        return Ok(None);
+    };
+    let me = api::fetch_me(&base, &cred.token)?;
+    let stats = api::fetch_stats(&base, &cred.token).ok();
+    if let Ok(mut st) = freepi::state().lock() {
+        st.latest_me = Some(me.clone());
+    }
+    Ok(Some(credits::format_usage_report(&me, stats.as_ref())))
+}

@@ -26,6 +26,8 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
     ),
     ("deepseek", "DeepSeek", "DeepSeek API key"),
     ("fireworks", "Fireworks", "Fireworks API key"),
+    ("free-pi", "FreePi", "FreePi token"),
+    ("free-pi-defense", "FreePi Defense", "FreePi token"),
     ("google", "Google", "Gemini API key"),
     ("google-vertex", "Google Vertex AI", "Google Cloud API key"),
     ("github-copilot", "GitHub Copilot", "GitHub Copilot token"),

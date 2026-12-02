@@ -1,0 +1,38 @@
+# FreePi Harness (`freepi` branch)
+
+This protected `freepi` branch powers **Typo** directly via the **FreePi API** (`https://api.freepi.ai` by default, overrideable via `FREEPI_BASE_URL`), porting the core capabilities of the TypeScript `free-pi-cli` harness into native, `tokio`-free Rust (`unsafe_code = "forbid"`).
+
+## Architecture Overview
+
+All FreePi harness logic lives under `src/freepi/`:
+
+| Module | Responsibility |
+| --- | --- |
+| `src/freepi/mod.rs` | Provider IDs (`free-pi`, `free-pi-defense`), origin normalization, env helpers, shared `RuntimeState` (`session_id`, `turn_id`, credits, active ad token, telemetry buffers) |
+| `src/freepi/http.rs` | Blocking HTTP JSON client via `curl --config -` stdin transport (tokens never appear in `argv`) |
+| `src/freepi/credentials.rs` | Symlink-safe, origin-bound `0600` storage for `credentials.json`, `consent.json`, `attribution.json`, `pending-login.json` (also reads legacy `~/.free-pi/agent/credentials.json`) |
+| `src/freepi/api.rs` | Typed FreePi API client for `/client-version`, `/auth/*`, `/me*`, `/session/reset`, `/bug-reports`, `/tools/*`, and `/sites/*` |
+| `src/freepi/auth.rs` | Interactive consent (`CONSENT_VERSION = "4"`), version gate (`min`/`latest`), guest trial, browser connect login, GitHub device-code login, and `logout` (`/auth/logout-all`) |
+| `src/freepi/catalog.rs` | Dynamic catalog sync via `GET /client-version` cached in `models-store.json`, `free-pi-defense` splitting, per-model context windows, and `compat.supportsDeveloperRole = false` |
+| `src/freepi/credits.rs` | Display-only credits math (`CREDITS_PER_USD = 40000 / 3`), footer credits meter, low-credit warnings, and `/usage` formatting |
+| `src/freepi/errors.rs` | Full FreePi `ERROR_CODES` taxonomy, user-friendly error rewriting, and non-retryable classification (`hourly_ceiling`, `concurrent_session`, `daily_cap`, etc.) |
+| `src/freepi/ads.rs` | `/ads/next` & `/ads/impression`, OSC 8 banner formatting, and client-side secret-redacted `x-ad-context` generation (`x-ad-context: none` when opted out) |
+| `src/freepi/guard.rs` | Tool credential guard (blocks reading/exfiltrating `credentials.json`, `auth.json`, `byo-credentials.json`) and FreePi-scoped completion headers (`x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`) |
+| `src/freepi/tools.rs` | Native implementations of `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video` |
+| `src/freepi/commands.rs` | Interactive slash commands (`/usage`, `/buy-credits`, `/dashboard`, `/tos`, `/privacy-policy`, `/close-other-session`, `/invite`, `/referrals`, `/redeem`, `/feedback`, `/gift`, `/whats-new`) |
+
+## CLI Subcommands & Flags
+
+- `typo logout` — Revoke server-side FreePi sessions (`POST /auth/logout-all`) and clear local credentials.
+- `--device-login` — Force GitHub device-code login (`POST /auth/github/device`).
+- `--redeem <code>` — Redeem a FreePi credit or promo code on startup.
+- `--ref <code>` / `--src <channel>` — Persist first-touch referral and signup attribution.
+
+## Environment Variables
+
+- `FREEPI_BASE_URL` — Override API base URL (default `https://api.freepi.ai`).
+- `FREEPI_API_KEY` — Direct bearer token override.
+- `FREEPI_DEVICE_LOGIN=1` — Force GitHub device-code sign-in.
+- `FREEPI_NO_GRAVITY_PIXEL=1` — Opt out of ad context (sends `x-ad-context: none`).
+- `FREEPI_KEEP_ENV_PROVIDERS=1` — Keep non-FreePi environment providers visible.
+- `FREEPI_REF` / `FREEPI_SRC` — Default referral code / signup channel.

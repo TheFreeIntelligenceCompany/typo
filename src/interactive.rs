@@ -1016,7 +1016,11 @@ fn command(
             agent_command(agent, arg, fullscreen)?;
         }
         "/reload-app" | "/hot-reload" | "/reexec" if arg.trim().is_empty() => {
-            let current_exe = std::env::current_exe()?;
+            // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
+            let current_exe = match agent.binary_fingerprint.as_ref() {
+                Some(fingerprint) => fingerprint.path.clone(),
+                None => std::env::current_exe()?,
+            };
             crate::hot_reload::verify_binary(&current_exe).map_err(|e| -> Error { e.into() })?;
             agent.pending_hot_reload = Some(crate::hot_reload::HotReloadRequest {
                 reason: "Manual /reload-app".to_owned(),

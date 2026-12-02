@@ -264,8 +264,9 @@ pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -
             }
         }
     }
-    if fingerprint.is_some_and(BinaryFingerprint::has_changed) {
-        return Some(current);
+    if let Some(changed) = fingerprint.filter(|f| f.has_changed()) {
+        // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
+        return Some(changed.path.clone());
     }
     if check_path && !is_development_build(&current) {
         let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

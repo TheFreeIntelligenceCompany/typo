@@ -32,4 +32,5 @@ Do not consider a task complete until the documentation accurately reflects the 
 - **Security & ToS compliance:**
   - Never scrape third-party OAuth tokens, spoof vendor headers, or bypass vendor Terms of Service (e.g., Google Antigravity Section 6 prohibits third-party harness access and must stay excluded).
   - Never pass secrets on command lines (`argv`); use `0600` files or scrubbed environment variables and reap spawned process groups cleanly.
+- **Never simulate or mock anything:** no simulated, demo, fake or mock modes in the product, and no mocks, stubs or fake servers in tests or verification. Run the real thing: the real binary, real providers, real sandboxes and real processes. If a real dependency isn't available (not signed in, no key), say so and ask the user to connect it; do not substitute a simulation. Simulated runs make testing impossible because they pass while the real path is broken.
 - **Verification:** Run targeted and regression tests (`--lib` and relevant integration suites under `tests/`) after every change before committing or reporting completion.

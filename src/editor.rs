@@ -747,6 +747,8 @@ pub struct Editor {
     /// and hands streamed output to the turn for placement above the frame.
     turn: Option<crate::turn_input::Hooks>,
     continued_input: Option<EditingState>,
+    /// Development hot-reload: the executable as started, when `TYPO_DEV_RELOAD` is set.
+    binary_watch: Option<crate::hot_reload::BinaryFingerprint>,
     /// Set when the submission came from Alt+Enter (a follow-up, not a steer).
     pub(crate) submitted_follow_up: bool,
     term: Terminal,
@@ -847,6 +849,7 @@ impl Editor {
             markdown: None,
             turn: None,
             continued_input: None,
+            binary_watch: crate::hot_reload::dev_reload_watch(),
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
@@ -900,6 +903,7 @@ impl Editor {
             markdown: None,
             turn: None,
             continued_input: None,
+            binary_watch: crate::hot_reload::dev_reload_watch(),
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
@@ -1788,6 +1792,8 @@ impl Editor {
         let branch_interval = Duration::from_secs(1);
         let mut next_branch_check = Instant::now() + branch_interval;
         let mut next_cron_check = Instant::now();
+        let mut next_binary_check = Instant::now();
+        let mut binary_settle = crate::hot_reload::BinarySettle::new();
         self.read_with(
             changes,
             external_editor,
@@ -1866,6 +1872,19 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
+                if editor.turn.is_none()
+                    && editor.binary_watch.is_some()
+                    && Instant::now() >= next_binary_check
+                {
+                    next_binary_check = Instant::now() + Duration::from_millis(500);
+                    if editor
+                        .binary_watch
+                        .as_ref()
+                        .is_some_and(|watched| binary_settle.settled(watched))
+                    {
+                        return Ok(Key::Edit(EditKey::AutoReload));
+                    }
+                }
                 let widgets_changed = editor.refresh_widgets();
                 if std::mem::take(&mut editor.header_changed) {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
@@ -1907,7 +1926,7 @@ impl Editor {
                     || editor.viewport_flash_pending().is_some()
                 {
                     Duration::from_millis(80)
-                } else if has_crons {
+                } else if has_crons || editor.binary_watch.is_some() {
                     Duration::from_millis(500)
                 } else if watch_branch {
                     next_branch_check.saturating_duration_since(Instant::now())
@@ -2189,6 +2208,17 @@ impl Editor {
             };
             #[cfg(not(test))]
             let mut key = next_key(self)?;
+            // Development hot-reload: with an empty prompt, a rebuilt program is switched to
+            // as if `/reload` had been typed. A draft is never discarded; this retries until
+            // the prompt is empty.
+            if key == Key::Edit(EditKey::AutoReload) {
+                if !before.is_empty() || !after.is_empty() {
+                    continue;
+                }
+                self.binary_watch = crate::hot_reload::BinaryFingerprint::capture_current();
+                before = "/reload".to_owned();
+                key = Key::Enter;
+            }
             #[cfg(test)]
             if key == Key::Ignore && suite_control {
                 // Suite bookkeeping is not an editing action. In particular an

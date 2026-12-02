@@ -12,6 +12,7 @@ Typo keeps global configuration in `~/.typo/agent/` by default.
 | `TYPO_SESSION_DIR` | `PI_CODING_AGENT_SESSION_DIR` | Default directory for session JSONL files |
 | `TYPO_OFFLINE` | `PI_OFFLINE` | Set to `1`/`true` to skip startup network checks and tool downloads |
 | `PI_PACKAGE_DIR` | — | Override bundled docs/examples discovery path |
+| `TYPO_DEV_RELOAD` | — | Set to `1` while developing Typo: a rebuilt executable is switched to by itself, as if `/reload` were typed, once no turn is running and the prompt is empty. A draft is never discarded. Unix and macOS only |
 | `PI_CACHE_RETENTION` | — | Set to `long` for extended prompt cache retention on supported models |
 | `HTTP_PROXY` / `HTTPS_PROXY` | `httpProxy` in `settings.json` | Outbound HTTP(S) proxy |
 

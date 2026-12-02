@@ -493,27 +493,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             }
         }
         freepi::catalog::refresh_background(args.offline);
-        if !resources::offline(args.offline)
-            && let Some(cred) =
-                freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
-        {
-            let token = cred.token.clone();
-            let base = freepi::base_url();
-            let _ = std::thread::Builder::new()
-                .name("freepi-me".into())
-                .spawn(move || {
-                    if let Ok(me) = freepi::api::fetch_me(&base, &token)
-                        && let Ok(mut st) = freepi::state().lock()
-                    {
-                        st.is_guest = me.guest;
-                        st.consent_current =
-                            me.consent_version.as_deref() == Some(freepi::CONSENT_VERSION);
-                        st.latest_me = Some(me);
-                        freepi::bump_ui_revision();
-                    }
-                    freepi::ads::refresh_banner_background(token);
-                });
-        }
     }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
@@ -522,6 +501,32 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         && let Some(id) = sess.header["id"].as_str()
     {
         freepi::set_session_id(id);
+    }
+    if agent
+        .connection
+        .as_ref()
+        .is_some_and(|c| freepi::is_freepi_provider(&c.provider))
+        && !resources::offline(args.offline)
+        && let Ok(agent_dir) = resources::agent_dir()
+        && let Some(cred) =
+            freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
+    {
+        let token = cred.token.clone();
+        let base = freepi::base_url();
+        let _ = std::thread::Builder::new()
+            .name("freepi-me".into())
+            .spawn(move || {
+                if let Ok(me) = freepi::api::fetch_me(&base, &token)
+                    && let Ok(mut st) = freepi::state().lock()
+                {
+                    st.is_guest = me.guest;
+                    st.consent_current =
+                        me.consent_version.as_deref() == Some(freepi::CONSENT_VERSION);
+                    st.latest_me = Some(me);
+                    freepi::bump_ui_revision();
+                }
+                freepi::ads::refresh_banner_background(token);
+            });
     }
     if args.mode.as_deref() == Some("rpc") {
         catalog::refresh_background(&agent.prompt_resources.providers, args.offline);

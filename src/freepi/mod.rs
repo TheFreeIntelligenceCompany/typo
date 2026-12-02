@@ -52,6 +52,28 @@ pub const CONSENT_VERSION: &str = "4";
 /// Default output token ceiling for FreePi models.
 pub const MAX_OUTPUT_TOKENS: u64 = 32_768;
 
+/// Working rules appended to the system prompt ONLY when running on a FreePi provider
+/// (`free-pi` / `free-pi-defense`). Mirrors `packages/cli/src/agent-rules.ts`.
+pub const AGENT_RULES: &str = "\
+## Working rules
+- When you say you will run, check, or change something, make that tool call in the same
+  turn. Never end a turn with only a plan or a script printed as text.
+- If the same error appears twice, stop retrying variants. Read the relevant source, docs
+  or full error output, or try a different approach. Do not re-read a file you already read
+  unless it has changed.
+- Before saying a task is done, check the result the user will see: run the program, open
+  the output, or run the specific test. Say plainly what you checked and what you did not.
+- End every turn with a short visible status: done, blocked and why, or the exact step that
+  failed. Never an empty reply.
+- For questions about free-pi itself (model, credits, limits, commands, restart), call the
+  free_pi_docs tool instead of searching files. Credits are free-pi's usage unit, not model tokens.
+- Write files longer than about 300 lines in parts, not one huge write.
+- Never print whole env, config or credential files. Search for the specific name and never
+  echo secret values.
+- Ask before irreversible actions outside the project: deleting other tools' config or
+  credentials, system or boot settings, bulk permission changes, remote root sessions.
+- After finishing a task, suggest one concrete next step.";
+
 /// FreePi CLI protocol compatibility version sent in `x-client-version`.
 pub const PROTOCOL_VERSION: &str = "0.6.28";
 

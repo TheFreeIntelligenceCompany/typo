@@ -1795,11 +1795,18 @@ impl Editor {
         self.term.set_shortcuts(shortcuts);
     }
 
-    /// Border for the current prompt: the bash-mode color while it starts with `!`.
+    /// Border for the current prompt: bash-mode color when starting with `!`,
+    /// distinct FreePi lavender when connected to a FreePi provider, or the
+    /// standard theme border in normal (own-provider) mode.
     fn frame_border(&self, text: &str) -> Option<(String, String)> {
         let base = self.border_color.as_ref()?;
         if text.starts_with('!') {
             return Some(crate::canvas::bash_border_pair().unwrap_or_else(|| base.clone()));
+        }
+        if self.footer.as_ref().is_some_and(|f| f.is_freepi())
+            && std::env::var_os("NO_COLOR").is_none()
+        {
+            return Some(("\x1b[38;2;167;152;226m".to_owned(), "\x1b[39m".to_owned()));
         }
         Some(base.clone())
     }

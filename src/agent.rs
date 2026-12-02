@@ -7500,10 +7500,36 @@ impl Agent {
                 }
             }
         }
+        let is_freepi = self
+            .connection
+            .as_ref()
+            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        let append_prompt = if is_freepi {
+            if self.prompt_resources.append_system_prompt.is_empty() {
+                crate::freepi::AGENT_RULES.to_owned()
+            } else {
+                format!(
+                    "{}\n\n{}",
+                    self.prompt_resources.append_system_prompt,
+                    crate::freepi::AGENT_RULES
+                )
+            }
+        } else {
+            self.prompt_resources.append_system_prompt.clone()
+        };
+        if is_freepi {
+            crate::freepi::begin_turn(Some(prompt));
+            if let Ok(dir) = crate::resources::agent_dir()
+                && let Some(cred) =
+                    crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+            {
+                crate::freepi::ads::refresh_banner_background(cred.token);
+            }
+        }
         let mut options = object! {
             cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
             selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
-            appendSystemPrompt:self.prompt_resources.append_system_prompt.as_str(),
+            appendSystemPrompt:append_prompt.as_str(),
             contextFiles:self.prompt_resources.context_files.clone(),
             skills:self.prompt_resources.skills.metadata(),
         };
@@ -8731,10 +8757,27 @@ impl Agent {
                 );
                 let response_started = std::time::Instant::now();
                 let res = sink.run_with_message_updates(|| {
+                    let filtered_defs;
+                    let active_defs = if crate::freepi::is_freepi_provider(&conn.provider) {
+                        definitions
+                    } else {
+                        filtered_defs = Value::from(
+                            definitions
+                                .members()
+                                .filter(|d| {
+                                    !d["function"]["name"]
+                                        .as_str()
+                                        .is_some_and(crate::freepi::tools::is_freepi_tool)
+                                })
+                                .cloned()
+                                .collect::<Vec<_>>(),
+                        );
+                        &filtered_defs
+                    };
                     provider::complete(
                         &conn,
                         &messages,
-                        definitions,
+                        active_defs,
                         &self.provider_options(output_limit, observer.as_ref(), Some(&start)),
                         &mut stream,
                         sink,

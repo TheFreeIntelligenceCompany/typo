@@ -1,6 +1,14 @@
 # FreePi Harness (`freepi` branch)
 
-This protected `freepi` branch powers **Typo** directly via the **FreePi API** (`https://api.freepi.ai` by default, overrideable via `FREEPI_BASE_URL`), porting the core capabilities of the TypeScript `free-pi-cli` harness into native, `tokio`-free Rust (`unsafe_code = "forbid"`).
+This protected `freepi` branch makes **FreePi** (`free-pi` / `free-pi-defense`) a first-class provider in **Typo**, with strict visual and privacy separation between **FreePi Mode** and **Normal (Own-Provider) Mode**:
+
+- **FreePi Mode** (`free-pi` / `free-pi-defense`):
+  - Distinct lavender prompt frame (`#a798e2`), compact FreePi header (`›π free-pi v…`), `Update Available` banner, above-editor meter notice & 5-row hoverable clickable ad card, and footer credits meter.
+  - Injects FreePi `AGENT_RULES` into the system prompt and enables all FreePi server-backed tools (`web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`).
+  - Sends `x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`, and redacted `x-ad-context` strictly to the FreePi API origin (`https://api.freepi.ai` or `FREEPI_BASE_URL`).
+- **Normal Mode** (any user-owned provider via `/model` or `--provider` — Anthropic, OpenAI, OpenRouter, etc.):
+  - Immediately reverts to standard Typo theme colors, welcome card, and footer.
+  - Zero ads, zero `/me` or `/ads/next` requests, zero FreePi system prompt rules, zero FreePi tools, and zero FreePi headers or ad-context capture — inference is completely private to your own provider.
 
 ## Architecture Overview
 

@@ -220,6 +220,45 @@ impl BinaryFingerprint {
     }
 }
 
+/// Development hot-reload (`TYPO_DEV_RELOAD=1`): watch the running executable so a rebuild
+/// is picked up automatically once the prompt is empty and no turn is running.
+pub fn dev_reload_watch() -> Option<BinaryFingerprint> {
+    let on = std::env::var("TYPO_DEV_RELOAD").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false"));
+    on.then(BinaryFingerprint::capture_current).flatten()
+}
+
+/// Tracks a changed executable until it stops changing, so a half-written build is never run.
+pub struct BinarySettle {
+    state: Option<(Instant, u128, u64)>,
+}
+
+impl BinarySettle {
+    pub fn new() -> Self {
+        Self { state: None }
+    }
+
+    /// True once the file differs from `watched` and has not changed for a second.
+    pub fn settled(&mut self, watched: &BinaryFingerprint) -> bool {
+        let Some(now) = BinaryFingerprint::capture(&watched.path) else {
+            self.state = None;
+            return false;
+        };
+        if now.mtime_ns == watched.mtime_ns && now.len == watched.len {
+            self.state = None;
+            return false;
+        }
+        match self.state {
+            Some((since, mtime, len)) if mtime == now.mtime_ns && len == now.len => {
+                since.elapsed() >= Duration::from_millis(1000)
+            }
+            _ => {
+                self.state = Some((Instant::now(), now.mtime_ns, now.len));
+                false
+            }
+        }
+    }
+}
+
 /// Is `candidate` a newer release than `running`? Unparseable versions are never newer.
 fn version_newer(candidate: &str, running: &str) -> bool {
     use node_semver::Version;

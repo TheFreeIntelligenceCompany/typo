@@ -722,3 +722,15 @@ fn reload_switches_to_a_newer_binary_on_disk() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn dev_reload_switches_to_a_rebuilt_binary_but_never_over_a_draft() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dev_reload.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

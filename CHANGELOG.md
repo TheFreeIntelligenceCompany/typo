@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **Added:** development hot-reload. With `TYPO_DEV_RELOAD=1`, a rebuilt executable is switched to automatically once the prompt is empty and no turn is running, keeping the session.
+
 ## 0.1.2
 
 - **Changed:** `/reload` now also switches to a newer typo build, keeping the session and running subagents: a rebuilt or reinstalled file at the running path, a newer managed release, or a newer `typo` on `PATH`. Development builds and older releases are never switched to. `/reload-app` still forces a restart.

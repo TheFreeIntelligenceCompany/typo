@@ -1841,6 +1841,8 @@ pub(crate) enum EditKey {
     Newline,
     FollowUp,
     DeleteForward,
+    /// A rebuilt executable is ready (development hot-reload).
+    AutoReload,
 }
 
 #[derive(Clone, Copy, PartialEq)]

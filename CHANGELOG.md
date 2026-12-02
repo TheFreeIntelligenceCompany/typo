@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.2
 
 - **Changed:** `/reload` now also switches to a newer typo build, keeping the session and running subagents: a rebuilt or reinstalled file at the running path, a newer managed release, or a newer `typo` on `PATH`. Development builds and older releases are never switched to. `/reload-app` still forces a restart.
 - **Changed:** cleaner terminal rendering. Code blocks show a language label and a side bar instead of raw backticks, headings drop their `#` marks, and table borders use the theme's border color. Tools without a dedicated renderer (MCP and extension tools) show one header line and a one-line result; Ctrl+O expands the output. Commands run with `!` get their own block with the output indented, collapsed to the last 10 lines. The editor border and text change color while the prompt starts with `!`.

@@ -246,6 +246,8 @@ pub struct Agent {
     pub active_agent: Option<crate::agents_mode::AgentMode>,
     /// Queued in-place binary hot-reload requested by `reload_harness(mode: "exec")`.
     pub(crate) pending_hot_reload: Option<crate::hot_reload::HotReloadRequest>,
+    /// The running executable as it was at startup; `/reload` switches to a newer build on disk.
+    pub(crate) binary_fingerprint: Option<crate::hot_reload::BinaryFingerprint>,
     /// Sliding 5-minute circuit-breaker window for autonomous hot-reloads.
     pub(crate) reload_window: crate::hot_reload::ReloadWindow,
     /// Set to true when the user chooses "Allow for this session" at a hot-reload prompt.
@@ -1324,6 +1326,7 @@ impl Agent {
             prompt_resources: prompt_resources.into(),
             active_agent: None,
             pending_hot_reload: None,
+            binary_fingerprint: None,
             reload_window: Default::default(),
             session_hot_reload_approved: false,
             interactive_prompt_available: false,

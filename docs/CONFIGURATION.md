@@ -188,7 +188,7 @@ Configure hot-reload permissions in `settings.json` (or `/settings`):
 
 - `hotReloadPolicy`: `"ask"` (default — prompts interactively), `"auto"` (autonomous for RL / self-improvement loops with a 5-minute circuit breaker), or `"deny"`.
 - `allowSelfBinaryExec`: when `hotReloadPolicy` is `"auto"`, opt in to allowing `reload_harness(mode: "exec")` to swap the running Typo binary in-place (verified with `--version` before `exec()`).
-- Manual binary hot-restart: run `/reload-app` interactively; running background subagents stay alive in isolated process groups and automatically reconnect to Typo's Tree Bus.
+- Binary hot-restart: when a newer build of the running executable appears on disk (after `cargo build` or an installer), Typo shows `↻ New typo binary ready on disk` and `/reload` switches to it, keeping the session. `/reload-app` forces the restart even if the file did not change. Running background subagents stay alive in isolated process groups and automatically reconnect to Typo's Tree Bus.
 
 ## Official External CLI Harnesses (`harnesses.json`)
 

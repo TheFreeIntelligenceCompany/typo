@@ -1312,6 +1312,21 @@ fn command(
             copy_message(agent)?;
         }
         "/reload" if arg.trim().is_empty() => {
+            // A newer build on disk replaces the running program, keeping the session.
+            if agent
+                .binary_fingerprint
+                .as_ref()
+                .is_some_and(|fingerprint| fingerprint.has_changed())
+            {
+                let current_exe = std::env::current_exe()?;
+                crate::hot_reload::verify_binary(&current_exe).map_err(|e| -> Error { e.into() })?;
+                agent.pending_hot_reload = Some(crate::hot_reload::HotReloadRequest {
+                    reason: "/reload found a new typo binary".to_owned(),
+                    continue_prompt: None,
+                    binary_path: Some(current_exe),
+                });
+                return Ok(true);
+            }
             agent.reload(args, sink)?;
             if let Err(error) = crate::resources::config(&crate::resources::agent_dir()?, "models.json") {
                 if fullscreen {
@@ -2478,6 +2493,7 @@ pub fn run(
         agent.set_interactive_prompt_available(true);
     }
     let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
+    agent.binary_fingerprint = binary_fp.clone();
     let mut binary_update_notified = false;
     let handoff_state = args
         .reload_handoff
@@ -2695,7 +2711,7 @@ pub fn run(
         if !binary_update_notified && binary_fp.as_ref().is_some_and(|fp| fp.has_changed()) {
             binary_update_notified = true;
             let note = crate::canvas::muted(
-                "↻ New typo binary ready on disk · run /reload-app to switch without losing subagents",
+                "↻ New typo binary ready on disk · run /reload to switch without losing your session or subagents",
             );
             #[cfg(any(unix, windows))]
             if fullscreen {

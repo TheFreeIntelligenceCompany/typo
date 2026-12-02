@@ -710,3 +710,15 @@ fn legacy_extension_warning_requires_one_key_before_startup() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn reload_switches_to_a_newer_binary_on_disk() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/reload_binary.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

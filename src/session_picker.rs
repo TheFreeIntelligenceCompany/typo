@@ -603,10 +603,27 @@ pub fn select_model(
     let has_scope = scoped.iter().any(|&included| included);
     let mut only_scoped = has_scope;
     let mut highlight_current = true;
-    let mut cursor = 0usize;
+    // 0 = FreePi (left column), 1 = Bring your own provider (right column)
+    let mut active_col: usize = 0;
+    let mut left_cursor: usize = 0;
+    let mut right_cursor: usize = 0;
 
-    // Identify pinned FreePi free models (always visible at the top when not searching).
-    let is_pinned_free = |label: &str| label.starts_with("🔥 ");
+    let is_freepi_label = |label: &str| {
+        label.starts_with("🔥 free-pi")
+            || label.starts_with("free-pi/")
+            || label.starts_with("free-pi-defense/")
+    };
+
+    // Shorten left-column FreePi display label so it reads cleanly in a half-width column.
+    let short_freepi = |label: &str| -> String {
+        let mut s = label
+            .replacen("free-pi/", "", 1)
+            .replacen("free-pi-defense/", "defense/", 1);
+        if let Some(stripped) = s.strip_suffix(" · FreePi") {
+            s = stripped.to_owned();
+        }
+        s
+    };
 
     loop {
         let filter = Query::parse_filter(&query);
@@ -618,72 +635,72 @@ pub fn select_model(
             .collect();
         rows.sort_by_key(|r| r.1);
 
-        // Separate pinned FreePi free models from the scrollable list when query is empty.
-        let (pinned, scrollable): (Vec<usize>, Vec<usize>) = if query.is_empty() {
-            let mut p = Vec::new();
-            let mut s = Vec::new();
-            for &(i, _) in &rows {
-                if is_pinned_free(&labels[i]) && p.len() < 3 {
-                    p.push(i);
-                } else {
-                    s.push(i);
+        let mut left_items: Vec<usize> = Vec::new();
+        let mut right_items: Vec<usize> = Vec::new();
+        for &(i, _) in &rows {
+            if is_freepi_label(&labels[i]) {
+                left_items.push(i);
+            } else {
+                right_items.push(i);
+            }
+        }
+
+        if highlight_current {
+            if query.is_empty()
+                && let Some(cur) = current
+            {
+                if let Some(pos) = left_items.iter().position(|&i| i == cur) {
+                    active_col = 0;
+                    left_cursor = pos;
+                } else if let Some(pos) = right_items.iter().position(|&i| i == cur) {
+                    active_col = 1;
+                    right_cursor = pos;
                 }
             }
-            (p, s)
-        } else {
-            (Vec::new(), rows.iter().map(|&(i, _)| i).collect())
-        };
-
-        let ordered: Vec<usize> = pinned.iter().chain(scrollable.iter()).copied().collect();
-        if highlight_current {
-            cursor = if query.is_empty() {
-                ordered
-                    .iter()
-                    .position(|&i| Some(i) == current)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
             highlight_current = false;
         }
-        cursor = cursor.min(ordered.len().saturating_sub(1));
 
-        // Centered floating modal geometry — never clears the underlying screen.
-        let box_w = term.width.saturating_sub(4).clamp(38, 82);
-        let inner_w = box_w.saturating_sub(4);
-        let max_box_h = term.height.saturating_sub(2).clamp(10, 22);
-        let overhead = 4 // top border, search row, divider, bottom border
-            + usize::from(has_scope)
-            + usize::from(!pinned.is_empty()) // divider between FreePi & other models
-            + 1; // hint row
-        let list_budget = max_box_h.saturating_sub(overhead).max(3);
-        let scroll_h = list_budget.saturating_sub(pinned.len()).max(2);
+        // Auto-focus the non-empty column if the active column has no matches.
+        if active_col == 0 && left_items.is_empty() && !right_items.is_empty() {
+            active_col = 1;
+        } else if active_col == 1 && right_items.is_empty() && !left_items.is_empty() {
+            active_col = 0;
+        }
 
-        let scroll_cursor = cursor.saturating_sub(pinned.len());
-        let scroll_start = if cursor < pinned.len() {
-            0
-        } else {
-            scroll_cursor
-                .saturating_sub(scroll_h / 2)
-                .min(scrollable.len().saturating_sub(scroll_h))
+        left_cursor = left_cursor.min(left_items.len().saturating_sub(1));
+        right_cursor = right_cursor.min(right_items.len().saturating_sub(1));
+
+        // Centered floating two-column modal geometry — never clears the underlying screen.
+        let box_w = term.width.saturating_sub(4).clamp(52, 104);
+        let inner_total = box_w.saturating_sub(2); // inside outer │ ... │
+        // Split into left_w + 1 (middle │) + right_w = inner_total
+        let left_w = (inner_total.saturating_sub(1)) / 2;
+        let right_w = inner_total.saturating_sub(1).saturating_sub(left_w);
+        let left_text_w = left_w.saturating_sub(2);
+        let right_text_w = right_w.saturating_sub(2);
+
+        let max_box_h = term.height.saturating_sub(2).clamp(12, 22);
+        let overhead = 5 + usize::from(has_scope); // top, search, [scope], col-header, hint, bottom
+        let list_h = max_box_h.saturating_sub(overhead).max(4);
+
+        let left_start = left_cursor
+            .saturating_sub(list_h / 2)
+            .min(left_items.len().saturating_sub(list_h));
+        let right_start = right_cursor
+            .saturating_sub(list_h / 2)
+            .min(right_items.len().saturating_sub(list_h));
+
+        let pad_to = |plain: &str, width: usize| -> String {
+            let c = clipped(plain, width);
+            let w = crate::width::visible_width(&c);
+            format!("{c}{}", " ".repeat(width.saturating_sub(w)))
         };
 
         let mut modal_lines: Vec<String> = Vec::new();
-        let pad_cell = |plain: &str| -> String {
-            let c = clipped(plain, inner_w);
-            let w = crate::width::visible_width(&c);
-            format!("{c}{}", " ".repeat(inner_w.saturating_sub(w)))
-        };
 
-        // Top border with title & counter
-        let title_text = if ordered.is_empty() {
-            " Select model ".to_owned()
-        } else {
-            format!(" Select model ({}/{}) ", cursor + 1, ordered.len())
-        };
-        let top_dashes = box_w
-            .saturating_sub(2)
-            .saturating_sub(crate::width::visible_width(&title_text));
+        // Top border
+        let title_text = format!(" Select model ({}) ", rows.len());
+        let top_dashes = inner_total.saturating_sub(crate::width::visible_width(&title_text));
         modal_lines.push(format!(
             "{}{}{}{}",
             crate::canvas::border_accent("╭"),
@@ -694,13 +711,12 @@ pub fn select_model(
 
         // Search bar
         let search_plain = format!("Search: {}█", query);
-        let search_row = format!(
+        modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),
-            crate::canvas::accent(&pad_cell(&search_plain)),
+            crate::canvas::accent(&pad_to(&search_plain, inner_total.saturating_sub(2))),
             crate::canvas::border_accent("│"),
-        );
-        modal_lines.push(search_row);
+        ));
 
         if has_scope {
             let scope_plain = format!(
@@ -711,96 +727,102 @@ pub fn select_model(
             modal_lines.push(format!(
                 "{} {} {}",
                 crate::canvas::border_accent("│"),
-                crate::canvas::dim(&pad_cell(&scope_plain)),
+                crate::canvas::dim(&pad_to(&scope_plain, inner_total.saturating_sub(2))),
                 crate::canvas::border_accent("│"),
             ));
         }
 
-        // Divider under search
-        let top_div_label = if !pinned.is_empty() {
-            " FreePi · Always Free "
+        // Column headers divider: ├ FreePi (N) ───┬ Bring your own provider (M) ───┤
+        let l_hdr = format!(" FreePi ({}) ", left_items.len());
+        let r_hdr = format!(" Bring your own provider ({}) ", right_items.len());
+        let l_hdr_styled = if active_col == 0 {
+            crate::canvas::bold_accent(&clipped(&l_hdr, left_w))
         } else {
-            " Matches "
+            crate::canvas::muted(&clipped(&l_hdr, left_w))
         };
-        let d1 = box_w
-            .saturating_sub(2)
-            .saturating_sub(crate::width::visible_width(top_div_label));
+        let r_hdr_styled = if active_col == 1 {
+            crate::canvas::bold_accent(&clipped(&r_hdr, right_w))
+        } else {
+            crate::canvas::muted(&clipped(&r_hdr, right_w))
+        };
+        let l_dashes = left_w.saturating_sub(crate::width::visible_width(&clipped(&l_hdr, left_w)));
+        let r_dashes = right_w.saturating_sub(crate::width::visible_width(&clipped(&r_hdr, right_w)));
         modal_lines.push(format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}{}{}",
             crate::canvas::border_accent("├"),
-            crate::canvas::muted(top_div_label),
-            crate::canvas::border_accent(&"─".repeat(d1)),
+            l_hdr_styled,
+            crate::canvas::border_accent(&"─".repeat(l_dashes)),
+            crate::canvas::border_accent("┬"),
+            r_hdr_styled,
+            crate::canvas::border_accent(&"─".repeat(r_dashes)),
             crate::canvas::border_accent("┤"),
         ));
 
-        let render_item = |idx: usize, selected: bool| -> String {
-            let prefix = if selected { "▸ " } else { "  " };
-            let text = pad_cell(&format!("{prefix}{}", labels[idx]));
-            let body = if selected {
-                crate::canvas::selected_row(&text)
+        // Two-column rows
+        for row_idx in 0..list_h {
+            let l_cell = if let Some(&idx) = left_items.get(left_start + row_idx) {
+                let is_sel = active_col == 0 && (left_start + row_idx) == left_cursor;
+                let prefix = if is_sel { "▸ " } else { "  " };
+                let text = pad_to(&format!("{prefix}{}", short_freepi(&labels[idx])), left_text_w);
+                if is_sel {
+                    crate::canvas::selected_row(&text)
+                } else {
+                    text
+                }
+            } else if row_idx == 0 && left_items.is_empty() {
+                crate::canvas::dim(&pad_to("  (no matches)", left_text_w))
             } else {
-                text
+                " ".repeat(left_text_w)
             };
-            format!(
-                "{} {} {}",
-                crate::canvas::border_accent("│"),
-                body,
-                crate::canvas::border_accent("│"),
-            )
-        };
 
-        // Pinned FreePi free models (always visible at the top)
-        for (pos, &idx) in pinned.iter().enumerate() {
-            modal_lines.push(render_item(idx, cursor == pos));
-        }
+            let r_cell = if let Some(&idx) = right_items.get(right_start + row_idx) {
+                let is_sel = active_col == 1 && (right_start + row_idx) == right_cursor;
+                let prefix = if is_sel { "▸ " } else { "  " };
+                let text = pad_to(&format!("{prefix}{}", labels[idx]), right_text_w);
+                if is_sel {
+                    crate::canvas::selected_row(&text)
+                } else {
+                    text
+                }
+            } else if row_idx == 0 && right_items.is_empty() {
+                crate::canvas::dim(&pad_to("  (no matches)", right_text_w))
+            } else {
+                " ".repeat(right_text_w)
+            };
 
-        if !pinned.is_empty() {
-            let mid_label = format!(" All Models ({}) ", scrollable.len());
-            let d2 = box_w
-                .saturating_sub(2)
-                .saturating_sub(crate::width::visible_width(&mid_label));
             modal_lines.push(format!(
-                "{}{}{}{}",
-                crate::canvas::border_accent("├"),
-                crate::canvas::muted(&mid_label),
-                crate::canvas::border_accent(&"─".repeat(d2)),
-                crate::canvas::border_accent("┤"),
+                "{} {} {} {} {}",
+                crate::canvas::border_accent("│"),
+                l_cell,
+                crate::canvas::border_accent("│"),
+                r_cell,
+                crate::canvas::border_accent("│"),
             ));
         }
 
-        // Scrollable models list
-        if scrollable.is_empty() && pinned.is_empty() {
-            modal_lines.push(format!(
-                "{} {} {}",
-                crate::canvas::border_accent("│"),
-                crate::canvas::muted(&pad_cell("No matching models")),
-                crate::canvas::border_accent("│"),
-            ));
-        } else {
-            for (offset, &idx) in scrollable
-                .iter()
-                .enumerate()
-                .skip(scroll_start)
-                .take(scroll_h)
-            {
-                let global_pos = pinned.len() + offset;
-                modal_lines.push(render_item(idx, cursor == global_pos));
-            }
-        }
+        // Divider above hint bar (closes middle column cleanly with ┴)
+        modal_lines.push(format!(
+            "{}{}{}{}{}",
+            crate::canvas::border_accent("├"),
+            crate::canvas::border_accent(&"─".repeat(left_w)),
+            crate::canvas::border_accent("┴"),
+            crate::canvas::border_accent(&"─".repeat(right_w)),
+            crate::canvas::border_accent("┤"),
+        ));
 
         // Hint footer
-        let hint = "↑↓ select · Enter pick · Ctrl+S default · Esc cancel";
+        let hint = "←→ switch column · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel";
         modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),
-            crate::canvas::dim(&pad_cell(hint)),
+            crate::canvas::dim(&pad_to(hint, inner_total.saturating_sub(2))),
             crate::canvas::border_accent("│"),
         ));
 
         // Bottom border
         modal_lines.push(crate::canvas::border_accent(&format!(
             "╰{}╯",
-            "─".repeat(box_w.saturating_sub(2))
+            "─".repeat(inner_total)
         )));
 
         let modal_h = modal_lines.len();
@@ -819,46 +841,96 @@ pub fn select_model(
                 only_scoped = !only_scoped;
                 highlight_current = true;
             }
+            Key::Left => {
+                if !left_items.is_empty() {
+                    active_col = 0;
+                }
+            }
+            Key::Right => {
+                if !right_items.is_empty() {
+                    active_col = 1;
+                }
+            }
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             key @ (Key::Enter | Key::Sort) => {
-                if let Some(&i) = ordered.get(cursor) {
+                let picked = if active_col == 0 {
+                    left_items.get(left_cursor).copied()
+                } else {
+                    right_items.get(right_cursor).copied()
+                };
+                if let Some(i) = picked {
                     return Ok(Some((i, key == Key::Sort)));
                 }
             }
-            Key::Up if !ordered.is_empty() => {
-                cursor = (cursor + ordered.len() - 1) % ordered.len();
+            Key::Up => {
+                if active_col == 0 && !left_items.is_empty() {
+                    left_cursor = (left_cursor + left_items.len() - 1) % left_items.len();
+                } else if active_col == 1 && !right_items.is_empty() {
+                    right_cursor = (right_cursor + right_items.len() - 1) % right_items.len();
+                }
             }
-            Key::Down if !ordered.is_empty() => {
-                cursor = (cursor + 1) % ordered.len();
+            Key::Down => {
+                if active_col == 0 && !left_items.is_empty() {
+                    left_cursor = (left_cursor + 1) % left_items.len();
+                } else if active_col == 1 && !right_items.is_empty() {
+                    right_cursor = (right_cursor + 1) % right_items.len();
+                }
             }
-            Key::PageUp if !ordered.is_empty() => cursor = cursor.saturating_sub(scroll_h),
-            Key::PageDown if !ordered.is_empty() => {
-                cursor = (cursor + scroll_h).min(ordered.len().saturating_sub(1));
+            Key::PageUp => {
+                if active_col == 0 {
+                    left_cursor = left_cursor.saturating_sub(list_h);
+                } else {
+                    right_cursor = right_cursor.saturating_sub(list_h);
+                }
             }
-            Key::Home if !ordered.is_empty() => cursor = 0,
-            Key::End if !ordered.is_empty() => cursor = ordered.len().saturating_sub(1),
+            Key::PageDown => {
+                if active_col == 0 && !left_items.is_empty() {
+                    left_cursor = (left_cursor + list_h).min(left_items.len() - 1);
+                } else if active_col == 1 && !right_items.is_empty() {
+                    right_cursor = (right_cursor + list_h).min(right_items.len() - 1);
+                }
+            }
+            Key::Home => {
+                if active_col == 0 {
+                    left_cursor = 0;
+                } else {
+                    right_cursor = 0;
+                }
+            }
+            Key::End => {
+                if active_col == 0 {
+                    left_cursor = left_items.len().saturating_sub(1);
+                } else {
+                    right_cursor = right_items.len().saturating_sub(1);
+                }
+            }
             Key::WordErase => {
                 if !query.is_empty() {
                     erase_word(&mut query);
-                    cursor = 0;
+                    left_cursor = 0;
+                    right_cursor = 0;
                 }
             }
             Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
-                cursor = 0;
+                left_cursor = 0;
+                right_cursor = 0;
             }
             Key::Erase => {
                 query.pop();
-                cursor = 0;
+                left_cursor = 0;
+                right_cursor = 0;
             }
             Key::Clear => {
                 query.clear();
-                cursor = 0;
+                left_cursor = 0;
+                right_cursor = 0;
             }
             Key::Paste => {
                 query.push_str(&term.paste()?);
-                cursor = 0;
+                left_cursor = 0;
+                right_cursor = 0;
             }
             _ => {}
         }

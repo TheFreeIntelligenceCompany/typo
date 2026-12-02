@@ -1484,17 +1484,6 @@ fn generic_result(
     format!("   {} {}", crate::canvas::success("✓"), crate::canvas::muted(&format!("{count}{tail}")))
 }
 
-fn tool_header(name: &Value, arguments: &Value) -> String {
-    let name = printable(name.as_str().unwrap_or("tool"));
-    if arguments.is_null() || arguments.is_empty() {
-        return format!("[{name}]");
-    }
-    format!(
-        "[{name}] {}",
-        printable(&crate::codemode::preview(&arguments.dump(), 160))
-    )
-}
-
 fn raw_tool_text(result: &Value) -> String {
     if let Some(text) = result["content"].as_str() {
         return text.to_owned();

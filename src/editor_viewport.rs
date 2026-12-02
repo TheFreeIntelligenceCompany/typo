@@ -624,14 +624,17 @@ impl Viewport {
         self.search.open
     }
 
+    #[cfg(test)]
     pub fn search_overlay_bounds(&self) -> Option<(usize, usize, usize, usize)> {
         self.search.open.then_some(self.search.bounds).flatten()
     }
 
+    #[cfg(test)]
     pub fn search_result(&self) -> (Option<usize>, usize) {
         (self.search.selected, self.search.matches.len())
     }
 
+    #[cfg(test)]
     pub fn search_query(&self) -> &str {
         &self.search.query
     }

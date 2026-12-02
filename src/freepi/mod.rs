@@ -207,6 +207,8 @@ pub struct RuntimeState {
     pub pending_compacted: Option<usize>,
     pub last_notice: Option<String>,
     pub latest_client_version: Option<api::ClientVersionResponse>,
+    pub previous_non_freepi_model: Option<(String, String)>,
+    pub last_freepi_model: Option<(String, String)>,
 }
 
 static STATE: OnceLock<Mutex<RuntimeState>> = OnceLock::new();
@@ -249,6 +251,36 @@ pub fn set_session_id(session_id: &str) {
     if let Ok(mut guard) = state().lock() {
         guard.session_id = session_id.to_owned();
     }
+}
+
+/// Trigger a non-blocking background refresh of `/me`, banner ad, and `/client-version`
+/// when entering FreePi Mode.
+pub fn refresh_session_async(offline: bool) {
+    if crate::resources::offline(offline) {
+        return;
+    }
+    catalog::refresh_background(offline);
+    let Ok(agent_dir) = crate::resources::agent_dir() else {
+        return;
+    };
+    let Some(cred) = credentials::load_credential(&agent_dir, &base_url()) else {
+        return;
+    };
+    let token = cred.token;
+    let base = base_url();
+    let _ = std::thread::Builder::new()
+        .name("freepi-mode-refresh".into())
+        .spawn(move || {
+            if let Ok(me) = api::fetch_me(&base, &token)
+                && let Ok(mut st) = state().lock()
+            {
+                st.is_guest = me.guest;
+                st.consent_current = me.consent_version.as_deref() == Some(CONSENT_VERSION);
+                st.latest_me = Some(me);
+                bump_ui_revision();
+            }
+            ads::refresh_banner_background(token);
+        });
 }
 
 #[cfg(test)]

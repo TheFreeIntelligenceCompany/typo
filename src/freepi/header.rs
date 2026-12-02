@@ -36,6 +36,32 @@ pub fn update_banner_lines(latest: &str, width: usize) -> Vec<String> {
     vec![String::new(), border.clone(), headline, detail, border]
 }
 
+/// Return the formatted amber `Update Available` banner block if `/client-version`
+/// advertises a newer version than `freepi::client_version()`, otherwise `None`.
+pub fn update_banner_if_available(width: usize) -> Option<String> {
+    let version = freepi::client_version();
+    let latest = freepi::state()
+        .lock()
+        .ok()
+        .and_then(|st| st.latest_client_version.clone())
+        .and_then(|info| match auth::evaluate_version_gate(version, &info) {
+            auth::VersionGate::Notice { latest, .. } => Some(latest),
+            auth::VersionGate::Block { latest, min } => Some(latest.unwrap_or(min)),
+            auth::VersionGate::Ok => None,
+        })?;
+    let lines = update_banner_lines(&latest, width);
+    if lines.is_empty() {
+        return None;
+    }
+    Some(
+        lines
+            .into_iter()
+            .map(|l| if l.is_empty() { l } else { format!(" {l}") })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// Read the checked-out git branch for `cwd` directly from `.git/HEAD` (no git subprocess).
 pub fn git_branch(cwd: &Path) -> Option<String> {
     let mut dir = cwd.to_path_buf();

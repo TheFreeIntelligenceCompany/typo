@@ -2,8 +2,12 @@
 
 This protected `freepi` branch makes **FreePi** (`free-pi` / `free-pi-defense`) a first-class provider in **Typo**, with strict visual and privacy separation between **FreePi Mode** and **Normal (Own-Provider) Mode**:
 
+- **Switching modes live:**
+  - FreePi models (`🔥 free-pi/... · Free (ads)`) are pinned to the top of `/model`.
+  - Run `/free` (`[on|off|<model>]`) inside any session to pick a FreePi model or toggle back to your own provider.
+  - Whenever you switch from a private provider to FreePi, Typo shows an ad/training disclosure and (if the session has existing messages) asks whether to **Continue this session**, **Start a fresh session**, or **Cancel**.
 - **FreePi Mode** (`free-pi` / `free-pi-defense`):
-  - Distinct lavender prompt frame (`#a798e2`), compact FreePi header (`›π free-pi v…`), `Update Available` banner, above-editor meter notice & 5-row hoverable clickable ad card, and footer credits meter.
+  - Keeps Typo's standard welcome card at the top (with an optional `Update Available` banner underneath), while visually distinguishing Free Mode with a lavender prompt frame (`#a798e2`), above-editor meter notice & 5-row hoverable clickable ad card, and footer credits meter.
   - Injects FreePi `AGENT_RULES` into the system prompt and enables all FreePi server-backed tools (`web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`).
   - Sends `x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`, and redacted `x-ad-context` strictly to the FreePi API origin (`https://api.freepi.ai` or `FREEPI_BASE_URL`).
 - **Normal Mode** (any user-owned provider via `/model` or `--provider` — Anthropic, OpenAI, OpenRouter, etc.):

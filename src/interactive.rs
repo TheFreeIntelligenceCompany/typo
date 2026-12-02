@@ -674,6 +674,297 @@ fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Resul
     Ok(())
 }
 
+/// Confirm switching from a private provider to FreePi (showing ad/training
+/// disclosure and offering to continue the current session or start fresh),
+/// then perform the switch and refresh FreePi meter/ads.
+/// Returns `Ok(true)` if the switch happened, `Ok(false)` if cancelled.
+fn confirm_and_switch_to_freepi(
+    agent: &mut Agent,
+    args: &Args,
+    fullscreen: bool,
+    target: &Value,
+    sink: &Events,
+) -> Result<bool, Error> {
+    let current_is_freepi = agent
+        .connection
+        .as_ref()
+        .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+
+    if !current_is_freepi {
+        if let Some(conn) = agent.connection.as_ref()
+            && let Ok(mut st) = crate::freepi::state().lock()
+        {
+            st.previous_non_freepi_model = Some((conn.provider.clone(), conn.model.clone()));
+        }
+        let has_messages = agent
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.transcript.is_empty());
+        #[cfg(any(unix, windows))]
+        if has_messages
+            && std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::io::IsTerminal::is_terminal(&std::io::stdout())
+        {
+            let options = vec![
+                "Continue this session with FreePi (send conversation history)".to_owned(),
+                "Start a fresh session with FreePi (keep prior chat private)".to_owned(),
+                "Cancel".to_owned(),
+            ];
+            let choice = crate::session_picker::select_provider(
+                "Switch to FreePi free models? (ad-supported; sessions may be used for training)",
+                &options,
+                "",
+            )?;
+            match choice {
+                Some(0) => {}
+                Some(1) => {
+                    let mut new_args = args.clone();
+                    new_args.session = None;
+                    new_args.session_id = None;
+                    new_args.fork = None;
+                    new_args.resume = false;
+                    new_args.continue_session = false;
+                    new_args.name = None;
+                    if let Some(active) = &agent.session {
+                        new_args.no_session = active.path.as_os_str().is_empty();
+                        if let Some(parent) = active.path.parent() {
+                            new_args.session_dir = Some(
+                                std::env::current_dir()?
+                                    .join(parent)
+                                    .to_string_lossy()
+                                    .into_owned(),
+                            );
+                        }
+                    }
+                    new_args.provider = target["provider"].as_str().map(str::to_owned);
+                    new_args.model = target["id"].as_str().map(str::to_owned);
+                    let session = match Session::open(&new_args)? {
+                        Some(s) => s,
+                        None => Session::memory(None)?,
+                    };
+                    agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
+                    crate::freepi::refresh_session_async(args.offline);
+                    crate::freepi::bump_ui_revision();
+                    emit_notice(
+                        fullscreen,
+                        format!(
+                            "Started fresh FreePi session ({}/{}) — free models are ad-supported and sessions may be used for training. Run /free off to return.",
+                            target["provider"], target["id"]
+                        ),
+                    );
+                    return Ok(true);
+                }
+                _ => {
+                    emit_notice(fullscreen, "Kept current private provider.");
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    for event in agent.switch_model(target, None, "set")? {
+        agent.session_event(event, sink)?;
+    }
+    crate::freepi::refresh_session_async(args.offline);
+    crate::freepi::bump_ui_revision();
+    if !current_is_freepi {
+        emit_notice(
+            fullscreen,
+            format!(
+                "Switched to FreePi free models ({}/{}) — ad-supported; sessions may be used for training. Run /free off to return.",
+                target["provider"], target["id"]
+            ),
+        );
+    }
+    Ok(true)
+}
+
+fn toggle_free_mode(
+    agent: &mut Agent,
+    args: &Args,
+    fullscreen: bool,
+    arg: &str,
+    sink: &Events,
+) -> Result<(), Error> {
+    let trimmed = arg.trim();
+    let current_is_freepi = agent
+        .connection
+        .as_ref()
+        .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+
+    let want_free = if trimmed.is_empty() {
+        !current_is_freepi
+    } else if trimmed.eq_ignore_ascii_case("on") {
+        true
+    } else if trimmed.eq_ignore_ascii_case("off") {
+        false
+    } else {
+        true
+    };
+    let model_query = if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("off")
+    {
+        None
+    } else {
+        Some(trimmed.to_ascii_lowercase())
+    };
+
+    if want_free && current_is_freepi && model_query.is_none() {
+        let active = agent
+            .connection
+            .as_ref()
+            .map(|c| format!("{}/{}", c.provider, c.model))
+            .unwrap_or_else(|| "free-pi".into());
+        emit_notice(
+            fullscreen,
+            format!("Already in FreePi Mode ({active}). Run /free off to switch to your own provider."),
+        );
+        return Ok(());
+    }
+    if !want_free && !current_is_freepi {
+        let active = agent
+            .connection
+            .as_ref()
+            .map(|c| format!("{}/{}", c.provider, c.model))
+            .unwrap_or_else(|| "none".into());
+        emit_notice(
+            fullscreen,
+            format!("Already in Normal Mode ({active}). Run /free on to switch to FreePi Mode."),
+        );
+        return Ok(());
+    }
+
+    let available = crate::catalog::available(&agent.prompt_resources.providers)?;
+    if want_free {
+        let mut freepi_models: Vec<_> = available
+            .iter()
+            .filter(|m| {
+                m["provider"]
+                    .as_str()
+                    .is_some_and(crate::freepi::is_freepi_provider)
+            })
+            .cloned()
+            .collect();
+        if freepi_models.is_empty() {
+            emit_notice(
+                fullscreen,
+                "FreePi is not signed in yet. Run /login free-pi to connect your FreePi account.",
+            );
+            return Ok(());
+        }
+        freepi_models.sort_by_key(|m| {
+            let free_tier = m["freepiTier"].as_str() == Some("free_unlimited")
+                || m["freepiFree"] == true;
+            (!free_tier, m["id"].as_str().unwrap_or("").to_owned())
+        });
+        let chosen = if let Some(ref q) = model_query {
+            freepi_models
+                .iter()
+                .find(|m| {
+                    m["id"]
+                        .as_str()
+                        .is_some_and(|id| id.to_ascii_lowercase().contains(q.as_str()))
+                        || m["name"]
+                            .as_str()
+                            .is_some_and(|n| n.to_ascii_lowercase().contains(q.as_str()))
+                })
+                .cloned()
+        } else {
+            #[cfg(any(unix, windows))]
+            if std::io::IsTerminal::is_terminal(&std::io::stdin())
+                && std::io::IsTerminal::is_terminal(&std::io::stdout())
+            {
+                let labels: Vec<String> = freepi_models
+                    .iter()
+                    .map(|m| {
+                        let badge = if m["freepiTier"].as_str() == Some("free_unlimited")
+                            || m["freepiFree"] == true
+                        {
+                            "🔥 "
+                        } else {
+                            ""
+                        };
+                        format!("{badge}{}/{}  {}", m["provider"], m["id"], m["name"])
+                    })
+                    .collect();
+                crate::session_picker::select_provider(
+                    "Choose a FreePi model (free, ad-supported; sessions may be used for training):",
+                    &labels,
+                    "",
+                )?
+                .map(|idx| freepi_models[idx].clone())
+            } else {
+                freepi_models.first().cloned()
+            }
+            #[cfg(not(any(unix, windows)))]
+            freepi_models.first().cloned()
+        };
+        let Some(target) = chosen else {
+            if let Some(q) = model_query {
+                emit_notice(fullscreen, format!("No FreePi model matching \"{q}\"."));
+            }
+            return Ok(());
+        };
+        let _ = confirm_and_switch_to_freepi(agent, args, fullscreen, &target, sink)?;
+    } else {
+        // Remember current FreePi model so `/free on` returns to it.
+        if current_is_freepi
+            && let Some(conn) = agent.connection.as_ref()
+            && let Ok(mut st) = crate::freepi::state().lock()
+        {
+            st.last_freepi_model = Some((conn.provider.clone(), conn.model.clone()));
+        }
+        let non_freepi: Vec<_> = available
+            .iter()
+            .filter(|m| {
+                !m["provider"]
+                    .as_str()
+                    .is_some_and(crate::freepi::is_freepi_provider)
+            })
+            .cloned()
+            .collect();
+        if non_freepi.is_empty() {
+            emit_notice(
+                fullscreen,
+                "No other provider configured yet. Run /provider or /login to connect your own provider.",
+            );
+            return Ok(());
+        }
+        let prev = crate::freepi::state()
+            .lock()
+            .ok()
+            .and_then(|st| st.previous_non_freepi_model.clone());
+        let chosen = prev
+            .as_ref()
+            .and_then(|(p, id)| {
+                non_freepi
+                    .iter()
+                    .find(|m| m["provider"] == p.as_str() && m["id"] == id.as_str())
+            })
+            .or_else(|| {
+                let (p, id) = crate::catalog::startup_default(&non_freepi, None, None)?;
+                non_freepi
+                    .iter()
+                    .find(|m| m["provider"] == p.as_str() && m["id"] == id.as_str())
+            })
+            .or_else(|| non_freepi.first())
+            .ok_or("No non-FreePi model available")?;
+        for event in agent.switch_model(chosen, None, "set")? {
+            agent.session_event(event, sink)?;
+        }
+        crate::freepi::bump_ui_revision();
+        emit_notice(
+            fullscreen,
+            format!(
+                "FreePi Mode OFF ({}/{}) — ads off, inference private to your provider. Run /free to return.",
+                chosen["provider"], chosen["id"]
+            ),
+        );
+    }
+    Ok(())
+}
+
 fn select_model(
     agent: &mut Agent,
     args: &Args,
@@ -783,15 +1074,42 @@ fn select_model(
             m["provider"] == *resources.setting("defaultProvider")
                 && m["id"] == *resources.setting("defaultModel")
         };
-        models.sort_by_key(|model| !is_default(model));
+        models.sort_by_key(|model| {
+            let is_free = model["provider"]
+                .as_str()
+                .is_some_and(crate::freepi::is_freepi_provider);
+            let free_tier = model["freepiTier"].as_str() == Some("free_unlimited")
+                || model["freepiFree"] == true;
+            (!is_default(model), !is_free, !free_tier)
+        });
         let labels = models
             .iter()
             .map(|m| {
+                let is_free = m["provider"]
+                    .as_str()
+                    .is_some_and(crate::freepi::is_freepi_provider);
+                let free_tag = if is_free {
+                    if m["freepiTier"].as_str() == Some("free_unlimited")
+                        || m["freepiFree"] == true
+                    {
+                        " · Free (ads)"
+                    } else {
+                        " · FreePi"
+                    }
+                } else {
+                    ""
+                };
+                let prefix = if is_free && (m["freepiTier"].as_str() == Some("free_unlimited") || m["freepiFree"] == true) {
+                    "🔥 "
+                } else {
+                    ""
+                };
                 format!(
-                    "{}/{}  {}{}",
+                    "{prefix}{}/{}  {}{}{}",
                     m["provider"],
                     m["id"],
                     m["name"],
+                    free_tag,
                     if is_default(m) { " · default" } else { "" }
                 )
             })
@@ -810,8 +1128,18 @@ fn select_model(
     };
     if let Some((model, persist)) = model {
         let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));
-        for event in agent.switch_model(model, None, "set")? {
-            agent.session_event(event, sink)?;
+        let target_is_freepi = model["provider"]
+            .as_str()
+            .is_some_and(crate::freepi::is_freepi_provider);
+        if target_is_freepi {
+            if !confirm_and_switch_to_freepi(agent, args, fullscreen, model, sink)? {
+                return Ok(());
+            }
+        } else {
+            for event in agent.switch_model(model, None, "set")? {
+                agent.session_event(event, sink)?;
+            }
+            crate::freepi::bump_ui_revision();
         }
         if persist {
             let mut changed: Vec<&[&str]> = vec![&["defaultProvider"], &["defaultModel"]];
@@ -1192,6 +1520,7 @@ fn command(
             agent.update_footer_providers()?;
         }
         "/model" => select_model(agent, args, fullscreen, arg, sink)?,
+        "/free" => toggle_free_mode(agent, args, fullscreen, arg, sink)?,
         "/todo" | "/todos" => {
             let trimmed = arg.trim();
             if trimmed.eq_ignore_ascii_case("clear") {
@@ -2208,6 +2537,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
+    row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
     row(&mut out, "/usage, /buy-credits", "Check FreePi credits or open top-up packs");
     row(&mut out, "/dashboard, /update", "Open FreePi dashboard or check for CLI updates");
     row(&mut out, "/invite, /referrals", "Share your referral code or inspect referral bonuses");
@@ -2221,23 +2551,6 @@ fn slash_help_text() -> String {
 fn builtin_header(agent: &Agent) -> String {
     let md = markdown::Markdown::for_agent(agent);
     let cols = terminal_width();
-    if let Some(conn) = agent.connection.as_ref()
-        && crate::freepi::is_freepi_provider(&conn.provider)
-    {
-        let display_name = conn.descriptor["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&conn.model);
-        let is_free_unlimited = conn.descriptor["freepiTier"].as_str() == Some("free_unlimited")
-            || conn.descriptor["freepiAccess"].as_str() == Some("free_unlimited")
-            || conn.descriptor["freepiFree"] == true;
-        return crate::freepi::header::render_header(
-            display_name,
-            is_free_unlimited,
-            &agent.settings.shell.cwd,
-            cols,
-        );
-    }
     if cols < 52 {
         return format!(
             " {}   {}",
@@ -2331,7 +2644,7 @@ fn builtin_header(agent: &Agent) -> String {
         )
     };
 
-    let rows = [
+    let mut rows = vec![
         top,
         padded_card_row(&format!(" {badge_top}   {welcome}")),
         padded_card_row(&format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
@@ -2341,8 +2654,16 @@ fn builtin_header(agent: &Agent) -> String {
         padded_card_row(&format!(" {} {theme_value}", key("Theme:"))),
         bottom,
         hint_bar,
-        String::new(),
     ];
+    if agent
+        .connection
+        .as_ref()
+        .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+        && let Some(banner) = crate::freepi::header::update_banner_if_available(cols)
+    {
+        rows.push(banner);
+    }
+    rows.push(String::new());
     rows.join("\n")
 }
 
@@ -3199,6 +3520,7 @@ pub fn run(
                                     | "/login"
                                     | "/logout"
                                     | "/model"
+                                    | "/free"
                                     | "/new"
                                     | "/clear"
                             );
@@ -3361,6 +3683,7 @@ pub fn run(
                                 | "resume"
                                 | "session"
                                 | "status"
+                                | "free"
                                 | "usage"
                                 | "buy-credits"
                                 | "dashboard"

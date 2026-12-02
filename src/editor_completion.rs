@@ -32,6 +32,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("name", "Set session display name"),
     ("session", "Show session info and stats"),
     ("status", "Alias for /session (info, tokens, and cost)"),
+    ("free", "[on|off|<model>] — Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)"),
     ("usage", "Show FreePi credits and session usage"),
     ("buy-credits", "Open FreePi credit top-up page and pack pricing"),
     ("dashboard", "Open FreePi account dashboard"),

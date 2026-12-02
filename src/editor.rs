@@ -1638,6 +1638,7 @@ impl Editor {
         let freepi_rev = crate::freepi::ui_revision();
         if freepi_rev != self.freepi_ui_revision {
             self.freepi_ui_revision = freepi_rev;
+            self.header_changed = true;
             changed = true;
         }
         if let Some((revision, data)) = self

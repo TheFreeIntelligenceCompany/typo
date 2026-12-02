@@ -18,6 +18,7 @@ pub mod credentials;
 pub mod credits;
 pub mod errors;
 pub mod guard;
+pub mod header;
 pub mod http;
 pub mod tools;
 

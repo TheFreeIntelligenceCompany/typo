@@ -2207,12 +2207,37 @@ fn slash_help_text() -> String {
     row(&mut out, "/mcp, /reload", "Manage MCP servers or reload skills/extensions/settings");
     row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
+    section(&mut out, "FreePi");
+    row(&mut out, "/usage, /buy-credits", "Check FreePi credits or open top-up packs");
+    row(&mut out, "/dashboard, /update", "Open FreePi dashboard or check for CLI updates");
+    row(&mut out, "/invite, /referrals", "Share your referral code or inspect referral bonuses");
+    row(&mut out, "/redeem <code>", "Redeem a FreePi credit or promo code");
+    row(&mut out, "/close-other-session", "Release another active FreePi session lease");
+    row(&mut out, "/tools, /copy-code", "Set tool display mode or copy a fenced code block");
+    row(&mut out, "/feedback, /tos", "Send feedback or view Terms / Privacy (/privacy-policy)");
     out.trim_end().to_owned()
 }
 
 fn builtin_header(agent: &Agent) -> String {
     let md = markdown::Markdown::for_agent(agent);
     let cols = terminal_width();
+    if let Some(conn) = agent.connection.as_ref()
+        && crate::freepi::is_freepi_provider(&conn.provider)
+    {
+        let display_name = conn.descriptor["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&conn.model);
+        let is_free_unlimited = conn.descriptor["freepiTier"].as_str() == Some("free_unlimited")
+            || conn.descriptor["freepiAccess"].as_str() == Some("free_unlimited")
+            || conn.descriptor["freepiFree"] == true;
+        return crate::freepi::header::render_header(
+            display_name,
+            is_free_unlimited,
+            &agent.settings.shell.cwd,
+            cols,
+        );
+    }
     if cols < 52 {
         return format!(
             " {}   {}",

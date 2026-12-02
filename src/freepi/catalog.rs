@@ -173,6 +173,7 @@ pub fn refresh(dir: &Path, jwt: Option<&str>) -> Result<api::ClientVersionRespon
     if let Ok(mut st) = freepi::state().lock() {
         st.cost_experiment_arm = info.cost_experiment_arm.clone();
         st.latest_client_version = Some(info.clone());
+        freepi::bump_ui_revision();
     }
 
     let _ = resources::update_json(dir, "models-store.json", |store| {

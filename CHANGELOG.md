@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.3
 
 - **Changed:** code blocks no longer show a language label or a side bar. They sit on a tinted band, so copying one gives exactly the code.
 - **Added:** auto-update. An interactive Typo checks for a newer release at most every 12 hours and installs it where it owns the installation (the install script's layout, or a plain copy of the program); Homebrew, npm and Cargo installs get a notice with the upgrade command. `/reload` switches an open session to the new program. Control it with `autoUpdate` in settings.json or `TYPO_AUTO_UPDATE` (`off`, `notify`, `install`). `typo update --self` now also updates a plain copy.

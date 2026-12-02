@@ -1366,6 +1366,124 @@ pub(crate) fn render_bus_tool_result_labeled(
     }
 }
 
+/// One-line header for tools without a dedicated renderer (MCP and extension tools):
+/// `● server · tool  key=value …`, clipped to the terminal width.
+/// A `!command` run by the user: `! command` in the bash-mode color, then its output
+/// indented under it. Collapsed shows the first lines; Ctrl+O shows everything.
+fn bash_block(message: &Value, expanded: bool, width: usize) -> String {
+    const COLLAPSED_LINES: usize = 10;
+    let command = printable(message["command"].as_str().unwrap_or_default());
+    let mut rows = Vec::new();
+    for (index, line) in command.lines().enumerate() {
+        if index == 0 {
+            let note = if message["excludeFromContext"] == true {
+                crate::canvas::dim("   not sent to the model")
+            } else {
+                String::new()
+            };
+            rows.push(format!(" {}{note}", crate::canvas::bash(&format!("! {line}"), true)));
+        } else {
+            rows.push(format!("   {}", crate::canvas::bash(line, false)));
+        }
+    }
+    let output = message["output"]
+        .as_str()
+        .unwrap_or_default()
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let lines: Vec<&str> = output.lines().collect();
+    // Collapsed keeps the tail: the end of a build or login is what you want to see.
+    let hidden = if expanded { 0 } else { lines.len().saturating_sub(COLLAPSED_LINES) };
+    let body_width = width.saturating_sub(5).max(20);
+    if hidden > 0 {
+        rows.push(crate::canvas::dim(&format!("   … {hidden} earlier lines")));
+    }
+    for line in &lines[hidden..] {
+        let line = printable(line);
+        if line.is_empty() {
+            rows.push(String::new());
+            continue;
+        }
+        for piece in crate::wrap::wrap_text_with_ansi(&line, body_width) {
+            rows.push(format!("   {piece}"));
+        }
+    }
+    for status in bash_status(message) {
+        let styled = if status.starts_with("(exit") { crate::canvas::error(&status) } else { crate::canvas::warning(&status) };
+        rows.push(format!("   {styled}"));
+    }
+    rows.join("\n")
+}
+
+fn generic_header(name: &Value, arguments: &Value) -> String {
+    let raw = printable(name.as_str().unwrap_or("tool"));
+    let label = match raw.strip_prefix("mcp__") {
+        Some(rest) => match rest.split_once("__") {
+            Some((server, tool)) => format!("{server} · {tool}"),
+            None => rest.to_owned(),
+        },
+        None => raw,
+    };
+    let mut detail = String::new();
+    for (key, value) in arguments.entries() {
+        let text = value
+            .as_str()
+            .map_or_else(|| value.dump(), |s| s.lines().next().unwrap_or("").to_owned());
+        if !detail.is_empty() {
+            detail.push_str("  ");
+        }
+        detail.push_str(&format!("{key}={}", printable(&text)));
+    }
+    let room = super::terminal_width().saturating_sub(crate::width::visible_width(&label) + 6).max(12);
+    let detail = crate::session_picker::clipped_ellipsis(&detail, room);
+    if detail.is_empty() {
+        format!(" {}", crate::canvas::accent(&format!("● {label}")))
+    } else {
+        format!(
+            " {} {}",
+            crate::canvas::accent(&format!("● {label}")),
+            crate::canvas::muted(&detail)
+        )
+    }
+}
+
+/// Collapsed: a one-line summary. Expanded (Ctrl+O): the whole output, indented under the header.
+fn generic_result(
+    result: &Value,
+    error: bool,
+    expanded: bool,
+    images: &Images,
+    fullscreen: bool,
+    width: usize,
+) -> String {
+    if result["content"].members().any(|part| part["type"] == "image") {
+        return tool_result(result, error, expanded, images, fullscreen, width);
+    }
+    let text = tool_text(result);
+    let lines: Vec<&str> = text.lines().collect();
+    if expanded {
+        let paint = |line: &str| {
+            let line = format!("     {line}");
+            if error { crate::canvas::error(&line) } else { crate::canvas::muted(&line) }
+        };
+        return lines.iter().map(|line| paint(line)).collect::<Vec<_>>().join("\n");
+    }
+    let first = lines.iter().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
+    let room = width.saturating_sub(24).max(12);
+    let preview = crate::session_picker::clipped_ellipsis(first, room);
+    if error {
+        let message = if preview.is_empty() { "Tool execution failed" } else { &preview };
+        return format!("   {} {}", crate::canvas::error("✗"), crate::canvas::error(message));
+    }
+    let count = match lines.len() {
+        0 => "done".to_owned(),
+        1 => "1 line".to_owned(),
+        n => format!("{n} lines"),
+    };
+    let tail = if lines.len() > 1 && !preview.is_empty() { format!(" · {preview}") } else { String::new() };
+    format!("   {} {}", crate::canvas::success("✓"), crate::canvas::muted(&format!("{count}{tail}")))
+}
+
 fn tool_header(name: &Value, arguments: &Value) -> String {
     let name = printable(name.as_str().unwrap_or("tool"));
     if arguments.is_null() || arguments.is_empty() {
@@ -1629,33 +1747,7 @@ pub(super) fn saved(
     subagent_records: Option<&[crate::subagent::SubagentRecord]>,
 ) -> Option<(bool, String)> {
     match message["role"].as_str()? {
-        "bashExecution" => {
-            let command = printable(message["command"].as_str().unwrap_or_default());
-            let mut rendered = format!("$ {command}");
-            let output = message["output"]
-                .as_str()
-                .unwrap_or_default()
-                .replace("\r\n", "\n")
-                .replace('\r', "\n");
-            let output: Vec<_> = output.lines().collect();
-            let hidden = if display.expanded {
-                0
-            } else {
-                output.len().saturating_sub(20)
-            };
-            for line in &output[hidden..] {
-                rendered.push('\n');
-                rendered.push_str(&printable(line));
-            }
-            if hidden > 0 {
-                rendered.push_str(&format!("\n... ({hidden} more lines)"));
-            }
-            for status in bash_status(message) {
-                rendered.push('\n');
-                rendered.push_str(&status);
-            }
-            Some((false, rendered))
-        }
+        "bashExecution" => Some((false, bash_block(message, display.expanded, super::terminal_width()))),
         "user" => Some((
             true,
             markdown.render(
@@ -1689,7 +1781,7 @@ pub(super) fn saved(
                                         super::terminal_width(),
                                     )
                                 })
-                                .unwrap_or_else(|| tool_header(&block["name"], &block["arguments"]))
+                                .unwrap_or_else(|| generic_header(&block["name"], &block["arguments"]))
                         });
                     if !header.is_empty() {
                         lines.push(header);
@@ -1782,7 +1874,7 @@ pub(super) fn saved(
                         {
                             formatted
                         } else {
-                            tool_result(
+                            generic_result(
                                 message,
                                 message["isError"] == true,
                                 display.expanded,
@@ -2147,12 +2239,12 @@ impl Live {
                     let header = rendered["renderCall"]
                         .as_str()
                         .map(renderer_text)
-                        .unwrap_or_else(|| tool_header(&event["toolName"], &rendered["args"]));
+                        .unwrap_or_else(|| generic_header(&event["toolName"], &rendered["args"]));
                     let body = rendered["renderResult"]
                         .as_str()
                         .map(renderer_text)
                         .unwrap_or_else(|| {
-                            tool_result(
+                            generic_result(
                                 result,
                                 event["isError"] == true,
                                 expanded,
@@ -2289,7 +2381,7 @@ impl Live {
                 let header = event["toolName"]
                     .as_str()
                     .and_then(|n| render_bus_tool_call(n, &event["args"], super::terminal_width()))
-                    .unwrap_or_else(|| tool_header(&event["toolName"], &event["args"]));
+                    .unwrap_or_else(|| generic_header(&event["toolName"], &event["args"]));
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
             }
             "tool_execution_update" if generic_tool => {
@@ -2349,7 +2441,7 @@ impl Live {
                         })
                         .flatten()
                         .unwrap_or_else(|| {
-                            tool_result(
+                            generic_result(
                                 &event["result"],
                                 event["isError"] == true,
                                 expanded,

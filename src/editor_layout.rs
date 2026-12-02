@@ -458,6 +458,17 @@ impl Layout {
                     false,
                 )
             };
+            // Bash mode: a prompt starting with `!` is drawn in the bash color, with a bold `!`.
+            let display = match (text.starts_with('!'), crate::canvas::bash_border_pair()) {
+                (true, Some((color, _))) => {
+                    let mut tinted = display.replace("\x1b[0m", &format!("\x1b[0m{color}"));
+                    if first + i == 0 && tinted.starts_with('!') {
+                        tinted.replace_range(..1, "\x1b[1m!\x1b[22m");
+                    }
+                    format!("{color}{tinted}")
+                }
+                _ => display,
+            };
             let fill = " ".repeat(content_width.saturating_sub(line_width));
             let right = " ".repeat(padding.saturating_sub(usize::from(cursor_in_padding)));
             let line = format!(

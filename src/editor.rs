@@ -1259,6 +1259,7 @@ impl Editor {
             combined = widgets.prepend_above(extra);
             &combined
         };
+        let frame_border = self.frame_border(text);
         crate::editor_layout::Layout::new(text, cursor, width, pastes).draw(
             text,
             cursor,
@@ -1268,9 +1269,7 @@ impl Editor {
             self.padding_x,
             frame,
             &mut self.scroll,
-            self.border_color
-                .as_ref()
-                .map(|(start, end)| (start.as_str(), end.as_str())),
+            frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.term.output,
         )?;
         if let Some((row, column)) = self
@@ -1528,7 +1527,7 @@ impl Editor {
             &self.widgets,
             self.padding_x,
             &mut scroll,
-            self.border_color
+            self.frame_border(&text)
                 .as_ref()
                 .map(|(start, end)| (start.as_str(), end.as_str())),
             &mut output,
@@ -1740,6 +1739,15 @@ impl Editor {
 
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         self.term.set_shortcuts(shortcuts);
+    }
+
+    /// Border for the current prompt: the bash-mode color while it starts with `!`.
+    fn frame_border(&self, text: &str) -> Option<(String, String)> {
+        let base = self.border_color.as_ref()?;
+        if text.starts_with('!') {
+            return Some(crate::canvas::bash_border_pair().unwrap_or_else(|| base.clone()));
+        }
+        Some(base.clone())
     }
 
     /// Override the focused/unfocused border colors used by the editor frame.
@@ -2918,6 +2926,7 @@ impl Editor {
             let layout =
                 crate::editor_layout::Layout::new(text, cursor, self.layout_width(), pastes);
             let mut output = Vec::new();
+            let frame_border = self.frame_border(text);
             layout
                 .draw_contents(
                     text,
@@ -2927,7 +2936,7 @@ impl Editor {
                     &self.widgets,
                     self.padding_x,
                     &mut self.scroll,
-                    self.border_color
+                    frame_border
                         .as_ref()
                         .map(|(start, end)| (start.as_str(), end.as_str())),
                     &mut output,

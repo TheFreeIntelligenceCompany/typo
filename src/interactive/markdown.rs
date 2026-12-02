@@ -1043,6 +1043,7 @@ impl<'a> Document<'a> {
                         self.width.saturating_sub(indent),
                         self.theme.styled,
                         &self.theme.style("", "\x1b[1m"),
+                        &self.theme.style("CodeBlockBorder", ""),
                     );
                     self.flush();
                     self.space = self.items.is_empty();
@@ -1064,10 +1065,6 @@ impl<'a> Document<'a> {
                             "\x1b[1m"
                         },
                     );
-                    if level as u8 >= 3 {
-                        self.line.push_str(&"#".repeat(level as usize));
-                        self.line.push(' ');
-                    }
                 }
                 Tag::Paragraph => {
                     self.flush();
@@ -1145,8 +1142,12 @@ impl<'a> Document<'a> {
                         CodeBlockKind::Fenced(lang) => printable(&lang),
                         _ => String::new(),
                     };
-                    self.span("CodeBlockBorder", "", &format!("```{lang}"));
-                    self.flush();
+                    // No raw fences: a dim language label, then the code behind a side bar.
+                    if !lang.is_empty() {
+                        self.line.push_str("  ");
+                        self.span("CodeBlockBorder", "", &lang);
+                        self.flush();
+                    }
                     self.code = Some(String::new());
                 }
                 Tag::Link { dest_url, .. } => {
@@ -1199,12 +1200,11 @@ impl<'a> Document<'a> {
                     if let Some(code) = self.code.take() {
                         for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
                             self.line.push_str("  ");
+                            self.span("CodeBlockBorder", "", "│ ");
                             self.span("CodeBlock", "", l);
                             self.flush();
                         }
                     }
-                    self.span("CodeBlockBorder", "", "```");
-                    self.flush();
                     self.space = self.items.is_empty();
                 }
                 TagEnd::Link => {

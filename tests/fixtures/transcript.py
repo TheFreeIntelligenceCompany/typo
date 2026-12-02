@@ -162,7 +162,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"exercise tool\r")
                 first=until(b"interim snapshot one")
-                assert b"working through the request" in first and (b"Plugin call call1" if custom else b"[progress_tool]") in first,first
+                assert b"working through the request" in first and (b"Plugin call call1" if custom else b"progress_tool") in first,first
                 if custom:
                     assert b"Plugin progress new interim snapshot one" in first, first
                     # The system theme uses the terminal's default foreground for toolTitle.
@@ -196,7 +196,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
             else:
                 rest=until(b"Error: live failure")
                 assert b"Thinking..." in rest and b"working through the request" not in rest
-                assert (b"Plugin call call1" if custom else b"[progress_tool]") in rest and b"persisted tool output" in rest
+                assert (b"Plugin call call1" if custom else b"progress_tool") in rest and b"persisted tool output" in rest
                 assert b"interim snapshot" not in rest and b"final visible answer" in rest
                 if custom:
                     assert b"transformed final visible answer" in rest
@@ -207,7 +207,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert all(c["availableWidth"] == 88 for c in calls)
                     assert any(c["messageType"] == "assistant" and not c["isStreaming"] for c in calls)
                 assert b"tool-line-11" not in rest
-                assert (b"Plugin complete new persisted tool output" if custom else b"more lines)") in rest
+                assert (b"Plugin complete new persisted tool output" if custom else b"13 lines") in rest
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"draft\x0f")
                 expanded=until(b"Tool output: expanded").rsplit(b"\x1b[H\x1b[2J",1)[-1]

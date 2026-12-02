@@ -15,6 +15,7 @@ pub(crate) struct CanvasTheme {
     pub(crate) accent: String,
     pub(crate) border: String,
     pub(crate) border_accent: String,
+    pub(crate) bash_mode: String,
     pub(crate) muted: String,
     pub(crate) dim: String,
     pub(crate) success: String,
@@ -32,6 +33,7 @@ impl Default for CanvasTheme {
             accent: String::new(),
             border: String::new(),
             border_accent: String::new(),
+            bash_mode: String::new(),
             muted: String::new(),
             dim: String::new(),
             success: String::new(),
@@ -161,6 +163,7 @@ pub(crate) fn sync_from_markdown(
             accent: md.token_fg("accent"),
             border: md.token_fg("border"),
             border_accent: md.token_fg("borderAccent"),
+            bash_mode: md.token_fg("bashMode"),
             muted: md.token_fg("muted"),
             dim: md.token_fg("dim"),
             success: md.token_fg("success"),
@@ -273,6 +276,16 @@ pub(crate) fn dim(text: &str) -> String {
     }
 }
 
+/// Bash mode (`!command`) color, bold when `bold` is set; plain text without a styled theme.
+pub(crate) fn bash(text: &str, bold: bool) -> String {
+    let theme = current();
+    if !theme.styled || theme.bash_mode.is_empty() {
+        return text.to_owned();
+    }
+    let weight = if bold { "\x1b[1m" } else { "" };
+    format!("{}{weight}{text}\x1b[22m{}", theme.bash_mode, theme.reset_to_base())
+}
+
 pub(crate) fn success(text: &str) -> String {
     let theme = current();
     style_with(&theme.success, text)
@@ -299,6 +312,15 @@ pub(crate) fn selected_row(text: &str) -> String {
         theme.accent,
         theme.reset_to_base()
     )
+}
+
+/// Editor border while the prompt starts with `!` (bash mode); falls back to the normal border.
+pub(crate) fn bash_border_pair() -> Option<(String, String)> {
+    let theme = current();
+    if !theme.styled || theme.bash_mode.is_empty() {
+        return None;
+    }
+    Some((theme.bash_mode.clone(), theme.reset_to_base()))
 }
 
 pub(crate) fn border_pair() -> Option<(String, String)> {

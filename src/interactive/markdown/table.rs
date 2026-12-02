@@ -38,7 +38,7 @@ impl Table {
         }
     }
 
-    pub fn render(&self, width: usize, styled: bool, header_style: &str) -> String {
+    pub fn render(&self, width: usize, styled: bool, header_style: &str, border_style: &str) -> String {
         let columns = self.rows.first().map_or(0, Vec::len);
         let budget = width.saturating_sub(3 * columns + 1);
         if columns == 0 || budget < columns {
@@ -61,9 +61,17 @@ impl Table {
         let mut widths = vec![1; columns];
         grow(&mut widths, &words, budget);
         grow(&mut widths, &natural, budget);
+        // Quiet borders: painted in the theme's border color so the text stands out.
+        let paint = |text: &str| {
+            if styled && !border_style.is_empty() {
+                format!("{border_style}{text}\x1b[0m")
+            } else {
+                text.to_owned()
+            }
+        };
         let border = |left: char, joint: &str, right: char| {
             let segments: Vec<_> = widths.iter().map(|width| "─".repeat(width + 2)).collect();
-            format!("{left}{}{right}", segments.join(joint))
+            paint(&format!("{left}{}{right}", segments.join(joint)))
         };
         let mut lines = vec![border('┌', "┬", '┐')];
         for (index, row) in self.rows.iter().enumerate() {
@@ -90,7 +98,8 @@ impl Table {
                         format!("{text}{padding}")
                     });
                 }
-                lines.push(format!("│ {} │", rendered.join(" │ ")));
+                let bar = paint("│");
+                lines.push(format!("{bar} {} {bar}", rendered.join(&format!(" {bar} "))));
             }
         }
         lines.push(border('└', "┴", '┘'));

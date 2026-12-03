@@ -159,7 +159,7 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
                 }
                 Err(err) => {
                     lines.push(format!("Self-update skipped/failed: {err}"));
-                    lines.push("You can also update manually via `typo update --self` or `cargo install typo-code`.".into());
+                    lines.push("You can also update manually via `npx -y free-typo-code@latest` or `cargo install --locked --force free-typo-code`.".into());
                     Ok(Some(lines.join("\n")))
                 }
             }

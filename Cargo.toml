@@ -1,20 +1,20 @@
 [package]
-name = "typo-code"
+name = "free-typo-code"
 version = "0.1.3"
 edition = "2024"
 rust-version = "1.89"
 authors = ["dennisonbertram"]
-description = "Fast, standalone Rust coding-agent harness (originally based on Pi 1.0.0)"
+description = "Fast, standalone Rust coding-agent harness with FreePi built in (originally based on Pi 1.0.0)"
 license = "MIT"
 repository = "https://github.com/TheFreeIntelligenceCompany/typo"
-homepage = "https://thefreeintelligencecompany.github.io/typo/"
+homepage = "https://freepi.ai/typo"
 readme = "README.md"
 keywords = ["coding-agent", "cli", "ai", "agent", "acp"]
 categories = ["command-line-utilities", "development-tools"]
 # Only what the build needs; the crate must stay under the registry size limit.
 include = ["/src/**", "/data/**", "/vendor/pi-ai/**", "/vendor/pi-tui/**", "/vendor/pi-coding-agent/**", "/vendor/quickjs-wasi/**", "/vendor/typebox/**", "/docs/**", "/examples/**", "/assets/**", "/build.rs", "/tests/reference/LICENSE", "/Cargo.lock", "/README.md", "/LICENSE*", "/NOTICE*", "/CHANGELOG.md"]
 
-# Published as `typo-code` (the `typo` name is taken on crates.io and npm).
+# Published as `free-typo-code` on crates.io and npm (FreePi edition of Typo).
 # The command and the Rust library stay `typo`.
 [lib]
 name = "typo"

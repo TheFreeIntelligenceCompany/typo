@@ -339,6 +339,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "free-typo-code"
+version = "0.1.3"
+dependencies = [
+ "base64",
+ "chrono",
+ "getrandom 0.2.17",
+ "glob",
+ "icu_collator",
+ "icu_properties",
+ "icu_segmenter",
+ "image",
+ "jsonschema",
+ "miniz_oxide 0.8.9",
+ "node-semver",
+ "percent-encoding",
+ "popol",
+ "pulldown-cmark",
+ "regex",
+ "regex-lite",
+ "rustix",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "similar",
+ "terminal_size",
+ "tungstenite",
+ "typo-json",
+ "typo-windows-pipe",
+ "typo-windows-shell-job",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unicode-width 0.2.2",
+ "url",
+ "winapi-util",
+ "yaml-rust",
+ "zstd",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1579,47 +1620,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "typo-code"
-version = "0.1.3"
-dependencies = [
- "base64",
- "chrono",
- "getrandom 0.2.17",
- "glob",
- "icu_collator",
- "icu_properties",
- "icu_segmenter",
- "image",
- "jsonschema",
- "miniz_oxide 0.8.9",
- "node-semver",
- "percent-encoding",
- "popol",
- "pulldown-cmark",
- "regex",
- "regex-lite",
- "rustix",
- "rustls",
- "rustls-native-certs",
- "serde_json",
- "sha2",
- "signal-hook",
- "similar",
- "terminal_size",
- "tungstenite",
- "typo-json",
- "typo-windows-pipe",
- "typo-windows-shell-job",
- "unicode-normalization",
- "unicode-segmentation",
- "unicode-width 0.2.2",
- "url",
- "winapi-util",
- "yaml-rust",
- "zstd",
-]
 
 [[package]]
 name = "typo-json"

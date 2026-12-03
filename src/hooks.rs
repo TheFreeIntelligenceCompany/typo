@@ -72,6 +72,8 @@ impl Event {
 #[derive(Clone)]
 struct Entry {
     matcher: Option<Regex>,
+    /// The matcher as written, for display.
+    pattern: String,
     command: String,
     timeout: Duration,
     project: bool,
@@ -175,6 +177,7 @@ impl Hooks {
                     let timeout = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds).unwrap_or(DEFAULT_TIMEOUT);
                     let entry = Entry {
                         matcher: matcher.clone(),
+                        pattern: group["matcher"].as_str().unwrap_or("").trim().to_owned(),
                         command: command.to_owned(),
                         timeout,
                         project,
@@ -194,10 +197,7 @@ impl Hooks {
         let mut lines = Vec::new();
         for event in Event::ALL {
             for entry in self.entries.get(&event).into_iter().flatten() {
-                let matcher = entry
-                    .matcher
-                    .as_ref()
-                    .map_or_else(String::new, |m| format!(" [{}]", m.as_str().trim_start_matches("(?i)^(?:").trim_end_matches(")$")));
+                let matcher = if entry.pattern.is_empty() { String::new() } else { format!(" [{}]", entry.pattern) };
                 lines.push(format!(
                     "{}{matcher}  {}  ({}, {}s)",
                     event.name(),

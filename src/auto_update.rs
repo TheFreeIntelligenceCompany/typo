@@ -43,7 +43,7 @@ impl Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// The install script's `releases/<version>` layout.
     Managed,
     /// A plain copy of the program, for example in `~/.local/bin`.
@@ -55,7 +55,7 @@ pub enum Kind {
     Development,
 }
 
-pub fn classify(executable: &Path, managed: bool) -> Kind {
+pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
     if managed {
         return Kind::Managed;
     }
@@ -84,7 +84,7 @@ pub fn classify(executable: &Path, managed: bool) -> Kind {
 }
 
 /// What to tell the user when Typo does not update the program itself.
-pub fn upgrade_command(kind: Kind) -> Option<&'static str> {
+fn upgrade_command(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Homebrew => Some("brew upgrade typo-code"),
         Kind::Npm => Some("npm i -g typo-code@latest"),
@@ -159,20 +159,9 @@ fn check_once(mode: Mode) -> Result<(), Error> {
         fs::create_dir_all(directory)?;
     }
     // Many sessions starting together (a fleet) must not all hit the network or all update.
-    #[cfg(unix)]
-    let _lock = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let directory = state_file.parent().ok_or("No agent directory")?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(directory.join(".update.lock"))?;
-        if rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
-            return Ok(());
-        }
-        lock
+    let directory = state_file.parent().ok_or("No agent directory")?;
+    let Some(_lock) = crate::fsutil::lock(&directory.join(".update.lock"), false)? else {
+        return Ok(());
     };
     let current = env!("CARGO_PKG_VERSION");
     let now = crate::session::millis();

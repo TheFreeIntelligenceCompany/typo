@@ -42,7 +42,7 @@ Options for add:
   --max-runs N            Stop after N runs
 Prompts can also be given on standard input: `echo 'summarize the day' | typo cron add 0\\ 18\\ \\*\\ \\*\\ \\* -`.";
 
-const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
+pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
 
 // ---------------------------------------------------------------------------------------------
 // Files
@@ -54,35 +54,12 @@ pub(crate) fn dir() -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
-#[cfg(unix)]
 fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
-    use std::os::unix::fs::OpenOptionsExt;
-    use rustix::fs::{FlockOperation, flock};
-    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
-    let op = if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
-    match flock(&file, op) {
-        Ok(()) => Ok(Some(file)),
-        Err(error) if !wait && error == rustix::io::Errno::WOULDBLOCK => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-#[cfg(not(unix))]
-fn lock(path: &Path, _wait: bool) -> Result<Option<fs::File>, Error> {
-    Ok(Some(fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?))
+    crate::fsutil::lock(path, wait)
 }
 
 fn write_private(path: &Path, text: &str) -> Result<(), Error> {
-    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.create(true).truncate(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&temporary)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(&temporary, path)?;
-    Ok(())
+    crate::fsutil::write_private(path, text.as_bytes())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -513,7 +490,7 @@ fn job_table(jobs: &[Job]) -> String {
         .join("\n")
 }
 
-fn parse_duration(text: &str) -> Option<u64> {
+pub(crate) fn parse_duration(text: &str) -> Option<u64> {
     crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000)
 }
 
@@ -687,14 +664,19 @@ pub(crate) fn update(key: &str, schedule: Option<&str>, prompt: Option<&str>, ti
 }
 
 /// The newest `last` run logs of a job, as text (each at most the last 200 lines).
-pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
-    let store = Store::load()?;
-    let job = &store.jobs[store.find(key)?];
-    let folder = dir()?.join("runs").join(&job.id);
-    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
+/// A job's run logs, oldest first.
+fn job_logs(job: &Job) -> Result<Vec<PathBuf>, Error> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir()?.join("runs").join(&job.id))
         .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "log")).collect())
         .unwrap_or_default();
     files.sort();
+    Ok(files)
+}
+
+pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
+    let store = Store::load()?;
+    let job = &store.jobs[store.find(key)?];
+    let files = job_logs(job)?;
     if files.is_empty() {
         return Ok(format!("{} has not run yet.", job.id));
     }
@@ -714,11 +696,7 @@ fn logs(args: &[String]) -> Result<ExitCode, Error> {
     let last = args.iter().position(|a| a == "--last").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
-    let folder = dir()?.join("runs").join(&job.id);
-    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
-        .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "log")).collect())
-        .unwrap_or_default();
-    files.sort();
+    let files = job_logs(job)?;
     if files.is_empty() {
         println!("{} has not run yet.", job.id);
         return Ok(ExitCode::SUCCESS);

@@ -42,7 +42,7 @@ fn path() -> Result<PathBuf, Error> {
     Ok(crate::resources::agent_dir()?.join("secrets.json"))
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && name.len() <= 64
@@ -96,32 +96,22 @@ fn update<T>(change: impl FnOnce(&mut Value) -> Result<T, Error>) -> Result<T, E
     let file = path()?;
     let directory = file.parent().ok_or("The vault has no directory")?.to_path_buf();
     fs::create_dir_all(&directory)?;
-    #[cfg(unix)]
-    let _lock = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(directory.join(".secrets.lock"))?;
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
-        lock
-    };
+    let _lock = crate::fsutil::lock(&directory.join(".secrets.lock"), true)?;
     let mut document = load()?;
     let result = change(&mut document)?;
-    let temporary = directory.join(format!(".secrets.json.{}.tmp", std::process::id()));
-    {
-        let mut options = fs::OpenOptions::new();
-        options.create(true).truncate(true).write(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut out = options.open(&temporary)?;
-        out.write_all(document.pretty(2).as_bytes())?;
-        out.sync_all()?;
-    }
-    fs::rename(&temporary, &file)?;
+    crate::fsutil::write_private(&file, document.pretty(2).as_bytes())?;
     Ok(result)
+}
+
+/// Store `value` under `name`, replacing any earlier value.
+pub(crate) fn store(name: &str, value: &str) -> Result<(), Error> {
+    if !valid_name(name) {
+        return Err(format!("`{name}` is not a secret name").into());
+    }
+    update(|document| {
+        document[name] = object! { value: value, updatedAt: crate::session::millis() };
+        Ok(())
+    })
 }
 
 fn read_stdin() -> Result<String, Error> {
@@ -272,10 +262,7 @@ fn set(args: &[String]) -> Result<ExitCode, Error> {
         return Err("The value is empty, so nothing was stored.".into());
     }
     let length = value.chars().count();
-    update(|document| {
-        document[&name] = object! { value: value.as_str(), updatedAt: crate::session::millis() };
-        Ok(())
-    })?;
+    store(&name, &value)?;
     drop(value);
     if clipboard && !keep {
         if clear_clipboard() {

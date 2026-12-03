@@ -109,7 +109,7 @@ impl Trigger {
             model: v["model"].as_str().map(str::to_owned),
             permission_mode: v["permissionMode"].as_str().unwrap_or("read-only").to_owned(),
             tools: v["tools"].as_str().map(str::to_owned),
-            timeout_secs: v["timeoutSecs"].as_u64().unwrap_or(1800),
+            timeout_secs: v["timeoutSecs"].as_u64().unwrap_or(crate::automation::DEFAULT_TIMEOUT_SECS),
         })
     }
 }
@@ -133,15 +133,7 @@ fn save(triggers: &[Trigger]) -> Result<(), Error> {
     for trigger in triggers {
         map[trigger.name.as_str()] = trigger.to_json();
     }
-    let file = path()?;
-    let temporary = file.with_extension(format!("json.{}.tmp", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.create(true).truncate(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&temporary)?.write_all(object! { triggers: map }.pretty(2).as_bytes())?;
-    fs::rename(&temporary, &file)?;
-    Ok(())
+    crate::fsutil::write_private(&path()?, object! { triggers: map }.pretty(2).as_bytes())
 }
 
 fn valid_name(name: &str) -> bool {
@@ -456,7 +448,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     let mut positional = Vec::new();
     let (mut token_secret, mut hmac_secret, mut cwd, mut model, mut tools) = (None, None, None, None, None);
     let mut mode = "read-only".to_owned();
-    let mut timeout = 1800u64;
+    let mut timeout = crate::automation::DEFAULT_TIMEOUT_SECS;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
@@ -469,7 +461,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
             "--permission-mode" => mode = value("--permission-mode")?,
             "--timeout" => {
                 let raw = value("--timeout")?;
-                timeout = crate::tasks_loop::parse_interval_ms(&raw).map(|ms| ms / 1000).ok_or_else(|| format!("Invalid --timeout `{raw}` (try 90s, 30m, 2h)"))?;
+                timeout = crate::automation::parse_duration(&raw).ok_or_else(|| format!("Invalid --timeout `{raw}` (try 90s, 30m, 2h)"))?;
             }
             "-" => positional.push("-".to_owned()),
             flag if flag.starts_with("--") => return Err(format!("Unknown option {flag}\n\n{HELP}").into()),
@@ -494,7 +486,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
         return Err(format!("Invalid --permission-mode `{mode}` (unrestricted, ask, auto or read-only)").into());
     }
     for secret in [&token_secret, &hmac_secret].into_iter().flatten() {
-        if !secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        if !crate::secret_command::valid_name(secret) {
             return Err(format!("`{secret}` is not a secret name (letters, digits and underscores)").into());
         }
     }
@@ -502,15 +494,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     if token_secret.is_none() && hmac_secret.is_none() {
         let secret = format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"));
         let token = random_token();
-        let mut child = std::process::Command::new(std::env::current_exe()?)
-            .args(["secret", "set", &secret, "--stdin"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .spawn()?;
-        child.stdin.take().ok_or("no stdin")?.write_all(token.as_bytes())?;
-        if !child.wait()?.success() {
-            return Err("Could not store the generated token in the vault".into());
-        }
+        crate::secret_command::store(&secret, &token)?;
         token_secret = Some(secret.clone());
         generated = Some((secret, token));
     }

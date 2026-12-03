@@ -168,6 +168,10 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+## Color-blind friendly colors (`colorBlindFriendly`)
+
+`"colorBlindFriendly": true` (or the toggle in `/settings`) shows success, added lines, code and numbers in the palette's blue instead of green, and the panel behind a successful tool in the neutral color. Red still means errors and amber warnings, so no meaning rests on telling red from green.
+
 ## Status line (`statusLine`)
 
 `{ "statusLine": { "type": "command", "command": "~/bin/statusline.sh", "refreshInterval": 30 } }` shows up to three lines from a command under the built-in footer. The command receives a JSON object (session, model, directory, git branch, token totals, cost, context use) on standard input, runs in the background whenever that changes, and keeps its previous output if it fails or exceeds 3 seconds; only color escape sequences are kept. The shape follows Claude Code's. See `typo guide statusline`.

@@ -12,9 +12,7 @@
 //! never slows the prompt.
 use json::{JsonValue as Value, object};
 use std::{
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -51,7 +49,7 @@ impl StatusLine {
         let (command, refresh) = if let Some(command) = setting.as_str() {
             (command, None)
         } else if setting.is_object() && setting["type"].as_str().is_none_or(|t| t == "command") {
-            (setting["command"].as_str()?, setting["refreshInterval"].as_f64().filter(|s| *s >= 1.0).map(Duration::from_secs_f64))
+            (setting["command"].as_str()?, setting["refreshInterval"].as_f64().filter(|s| *s >= 1.0).and_then(crate::proc::timeout_from_seconds))
         } else {
             return None;
         };
@@ -92,60 +90,12 @@ impl StatusLine {
     }
 }
 
-fn shell(command: &str) -> Command {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", command]);
-        cmd
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", command]);
-        cmd
-    }
-}
-
 /// `None` keeps the previous lines: a command that fails or times out should not blank the line.
 fn run(command: &str, input: &str, cwd: &Path) -> Option<Vec<String>> {
-    let mut cmd = shell(command);
-    cmd.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.spawn().ok()?;
-    if let Some(mut pipe) = child.stdin.take() {
-        let data = input.to_owned();
-        thread::spawn(move || {
-            let _ = pipe.write_all(data.as_bytes());
-        });
-    }
-    let mut stdout = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = (&mut stdout).take(64 * 1024).read_to_end(&mut bytes);
-        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-        String::from_utf8_lossy(&bytes).into_owned()
-    });
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if Instant::now() >= deadline => {
-                #[cfg(unix)]
-                {
-                    use rustix::process::{Pid, Signal, kill_process_group};
-                    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
-        }
-    }
-    Some(clean(&reader.join().ok()?))
+    let mut cmd = crate::proc::shell(command);
+    cmd.current_dir(cwd);
+    let got = crate::proc::capture(cmd, input, TIMEOUT, 64 * 1024).ok()?;
+    (got.code == Some(0)).then(|| clean(&got.stdout))
 }
 
 /// The first few non-empty lines, with every control sequence except colors removed.

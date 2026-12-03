@@ -17,11 +17,9 @@ use json::{JsonValue as Value, object};
 use regex_lite::Regex;
 use std::{
     collections::HashMap,
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -103,8 +101,6 @@ pub(crate) struct Outcome {
     pub context: Vec<String>,
     /// `PreToolUse`: replace the tool's arguments.
     pub updated_input: Option<Value>,
-    /// `continue: false`: stop the agent here.
-    pub stop: Option<String>,
     /// Non-blocking messages for the user.
     pub notices: Vec<String>,
 }
@@ -176,10 +172,7 @@ impl Hooks {
                             .push(format!("{scope} settings: {name}: only `command` hooks with a command are supported"));
                         continue;
                     };
-                    let timeout = hook["timeout"]
-                        .as_f64()
-                        .filter(|seconds| *seconds > 0.0)
-                        .map_or(DEFAULT_TIMEOUT, Duration::from_secs_f64);
+                    let timeout = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds).unwrap_or(DEFAULT_TIMEOUT);
                     let entry = Entry {
                         matcher: matcher.clone(),
                         command: command.to_owned(),
@@ -190,10 +183,6 @@ impl Hooks {
                 }
             }
         }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.entries.values().all(Vec::is_empty)
     }
 
     pub(crate) fn has(&self, event: Event) -> bool {
@@ -250,7 +239,7 @@ impl Hooks {
             payload[key] = value.clone();
         }
         let stdin = payload.dump();
-        let results: Vec<Result<Finished, String>> = thread::scope(|scope| {
+        let results: Vec<Result<crate::proc::Captured, String>> = thread::scope(|scope| {
             let handles: Vec<_> = matching
                 .iter()
                 .map(|entry| {
@@ -271,88 +260,20 @@ impl Hooks {
     }
 }
 
-struct Finished {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
-fn shell(command: &str) -> Command {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", command]);
-        cmd
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", command]);
-        cmd
-    }
-}
-
-fn drain(mut stream: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = (&mut stream).take(MAX_OUTPUT as u64).read_to_end(&mut bytes);
-        // Keep reading so the child never blocks on a full pipe.
-        let _ = std::io::copy(&mut stream, &mut std::io::sink());
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
-}
-
-fn execute(command: &str, input: &Input, stdin: &str, timeout: Duration) -> Result<Finished, String> {
-    let mut cmd = shell(command);
+fn execute(command: &str, input: &Input, stdin: &str, timeout: Duration) -> Result<crate::proc::Captured, String> {
+    let mut cmd = crate::proc::shell(command);
     cmd.current_dir(input.cwd)
         .env("TYPO_PROJECT_DIR", input.project_dir)
         .env("CLAUDE_PROJECT_DIR", input.project_dir)
-        .env("TYPO_HOOK_EVENT", input.event.name())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.spawn().map_err(|error| format!("could not start: {error}"))?;
-    if let Some(mut pipe) = child.stdin.take() {
-        let data = stdin.to_owned();
-        // A hook that never reads its input must not stall the session.
-        thread::spawn(move || {
-            let _ = pipe.write_all(data.as_bytes());
-        });
-    }
-    let out = child.stdout.take().map(drain);
-    let err = child.stderr.take().map(drain);
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                #[cfg(unix)]
-                {
-                    use rustix::process::{Pid, Signal, kill_process_group};
-                    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timed out after {}s", timeout.as_secs_f64()));
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
-            Err(error) => return Err(format!("could not wait: {error}")),
-        }
-    };
-    Ok(Finished {
-        code: status.code(),
-        stdout: out.map(|h| h.join().unwrap_or_default()).unwrap_or_default(),
-        stderr: err.map(|h| h.join().unwrap_or_default()).unwrap_or_default(),
-    })
+        .env("TYPO_HOOK_EVENT", input.event.name());
+    crate::proc::capture(cmd, stdin, timeout, MAX_OUTPUT)
 }
 
 fn first_line(text: &str) -> &str {
     text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
 }
 
-fn interpret(event: Event, command: &str, result: Result<Finished, String>) -> Outcome {
+fn interpret(event: Event, command: &str, result: Result<crate::proc::Captured, String>) -> Outcome {
     let mut outcome = Outcome::default();
     let finished = match result {
         Ok(finished) => finished,
@@ -389,12 +310,9 @@ fn interpret(event: Event, command: &str, result: Result<Finished, String>) -> O
     };
     let reason = reply["reason"].as_str().map(str::to_owned);
     match reply["decision"].as_str() {
-        Some("block") => outcome.block = Some(reason.clone().unwrap_or_else(|| format!("blocked by hook `{command}`"))),
+        Some("block") => outcome.block = Some(reason.unwrap_or_else(|| format!("blocked by hook `{command}`"))),
         Some("approve") => outcome.permission = Some(Permission::Allow),
         _ => {}
-    }
-    if reply["continue"] == false {
-        outcome.stop = Some(reply["stopReason"].as_str().unwrap_or("stopped by a hook").to_owned());
     }
     if let Some(message) = reply["systemMessage"].as_str().filter(|m| !m.is_empty()) {
         outcome.notices.push(message.to_owned());
@@ -440,7 +358,6 @@ fn merge(into: &mut Outcome, next: Outcome) {
     };
     into.context.extend(next.context);
     into.updated_input = next.updated_input.or(into.updated_input.take());
-    into.stop = into.stop.take().or(next.stop);
     into.notices.extend(next.notices);
 }
 
@@ -503,7 +420,7 @@ mod tests {
 
     #[test]
     fn exit_codes_and_json_replies_become_decisions() {
-        let done = |code: i32, stdout: &str, stderr: &str| Ok(Finished { code: Some(code), stdout: stdout.into(), stderr: stderr.into() });
+        let done = |code: i32, stdout: &str, stderr: &str| Ok(crate::proc::Captured { code: Some(code), stdout: stdout.into(), stderr: stderr.into() });
         let blocked = interpret(Event::PreToolUse, "c", done(2, "", "not here\n"));
         assert_eq!(blocked.block.as_deref(), Some("not here"));
         let warned = interpret(Event::PreToolUse, "c", done(1, "", "oops\nmore"));
@@ -522,8 +439,6 @@ mod tests {
         assert_eq!(rewritten.permission, Some(Permission::Allow));
         assert_eq!(rewritten.updated_input.unwrap()["command"], "ls");
         assert_eq!(rewritten.context, vec!["hi"]);
-        let stopped = interpret(Event::Stop, "c", done(0, r#"{"continue":false,"stopReason":"enough"}"#, ""));
-        assert_eq!(stopped.stop.as_deref(), Some("enough"));
         // Plain text is context for prompts and session start only.
         assert_eq!(interpret(Event::UserPromptSubmit, "c", done(0, "branch: main\n", "")).context, vec!["branch: main"]);
         assert!(interpret(Event::PostToolUse, "c", done(0, "chatter", "")).context.is_empty());
@@ -552,7 +467,7 @@ mod tests {
             ]}}}}"#,
             d = dir.display()
         ));
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let outcome = hooks.run(&input(Event::PreToolUse, Some("bash"), &dir));
         assert!(started.elapsed() < Duration::from_secs(3), "the timeout must kill the sleeping hook");
         assert!(outcome.block.is_none(), "{outcome:?}");

@@ -4678,9 +4678,13 @@ impl Agent {
                         } else {
                             (result_events[index].take(), &sink.cancel)
                         };
-                        if ran && let Some(mut event) = result_event {
+                        let result = if ran && let Some(mut event) = result_event {
                             let payload =
                                 Self::result_hook_input(result.map_err(Into::into), &mut event);
+                            let payload = self.apply_post_tool_hooks(&event, payload, sink);
+                            if !self.extensions.listens("tool_result") {
+                                Ok(payload)
+                            } else {
                             let context = self.tool_context(sink)?;
                             let extensions = self.extensions.clone();
                             let cancel = cancel.clone();
@@ -4717,7 +4721,10 @@ impl Agent {
                             // Dispatch hooks in the order the scheduler receives results.
                             let _ = started.recv();
                             continue;
-                        }
+                            }
+                        } else {
+                            result
+                        };
                         let result = result.and_then(|mut value| {
                             self.normalize_tool_payload(&mut value)
                                 .map(|()| value)
@@ -5856,37 +5863,43 @@ impl Agent {
             return outcome;
         };
         let result = Self::result_hook_input(outcome, &mut event);
-        let mut result = if self.extensions.listens("tool_result") {
+        let result = if self.extensions.listens("tool_result") {
             let patch = self.run_tool_hook(event.clone(), cancel, sink)?;
             Self::apply_result_hook(result, &patch)
         } else {
             result
         };
-        if self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
-            let name = event["toolName"].as_str().unwrap_or_default().to_owned();
-            let outcome = self.run_config_hooks(
-                crate::hooks::Event::PostToolUse,
-                Some(&name),
-                object! {
-                    tool_name: name.as_str(),
-                    tool_input: Self::hook_tool_input(&event["input"]),
-                    tool_response: object! { is_error: result["isError"] == true, content: Self::tool_text(&result) },
-                    tool_use_id: event["toolCallId"].clone()
-                },
-                sink,
-            );
-            // What a PostToolUse hook says reaches the model as part of the tool result.
-            let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
-            if !feedback.is_empty() {
-                let note = format!("[PostToolUse hook]\n{}", feedback.join("\n"));
-                if let Some(text) = result["content"].as_str() {
-                    result["content"] = format!("{text}\n\n{note}").into();
-                } else {
-                    let _ = result["content"].push(object! {type:"text",text:note});
-                }
+        let result = self.apply_post_tool_hooks(&event, result, sink);
+        Ok(result)
+    }
+
+    /// Run the configured PostToolUse hooks. What they say reaches the model as part of the tool result.
+    fn apply_post_tool_hooks(&self, event: &Value, mut result: Value, sink: &Events) -> Value {
+        if !self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
+            return result;
+        }
+        let name = event["toolName"].as_str().unwrap_or_default().to_owned();
+        let outcome = self.run_config_hooks(
+            crate::hooks::Event::PostToolUse,
+            Some(&name),
+            object! {
+                tool_name: name.as_str(),
+                tool_input: Self::hook_tool_input(&event["input"]),
+                tool_response: object! { is_error: result["isError"] == true, content: Self::tool_text(&result) },
+                tool_use_id: event["toolCallId"].clone()
+            },
+            sink,
+        );
+        let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
+        if !feedback.is_empty() {
+            let note = format!("[PostToolUse hook]\n{}", feedback.join("\n"));
+            if let Some(text) = result["content"].as_str() {
+                result["content"] = format!("{text}\n\n{note}").into();
+            } else {
+                let _ = result["content"].push(object! {type:"text",text:note});
             }
         }
-        Ok(result)
+        result
     }
 
     fn has_tool_hooks(&self) -> bool {

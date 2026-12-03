@@ -5287,6 +5287,11 @@ impl Agent {
                 let removed = self.crons.lock().unwrap().delete(id)?;
                 format!("Deleted {removed} scheduled job(s) (`{id}`).")
             }
+            "scheduled_job" => crate::automation::tool(
+                &arguments,
+                &self.settings.shell.cwd,
+                self.permissions.mode.as_str(),
+            )?,
             other => return Err(format!("Unknown tasks/loop tool {other}").into()),
         };
         Ok(object! {

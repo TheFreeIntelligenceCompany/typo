@@ -438,16 +438,18 @@ fn last_summary(job: &Job, now_ms: u64) -> String {
     job.last.as_ref().map_or_else(|| "never run".to_owned(), |l| format!("{} {}", l.status, relative(l.at_ms, now_ms)))
 }
 
-fn print_job_table(jobs: &[Job]) {
+fn job_table(jobs: &[Job]) -> String {
     let now = crate::session::millis();
     if jobs.is_empty() {
-        println!("No scheduled jobs. Add one with: typo cron add '0 9 * * 1-5' 'summarize yesterday’s commits'");
-        return;
+        return "No scheduled jobs. Add one with: typo cron add '0 9 * * 1-5' 'summarize yesterday’s commits'".to_owned();
     }
-    for job in jobs {
-        let state = if job.enabled { relative(job.next_fire_ms, now) } else { "paused".to_owned() };
-        println!("{}  {}  [{}]  next {state}  ·  {}", job.id, job.name, job.schedule, last_summary(job, now));
-    }
+    jobs.iter()
+        .map(|job| {
+            let state = if job.enabled { relative(job.next_fire_ms, now) } else { "paused".to_owned() };
+            format!("{}  {}  [{}]  next {state}  ·  {}", job.id, job.name, job.schedule, last_summary(job, now))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn parse_duration(text: &str) -> Option<u64> {
@@ -489,50 +491,63 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     if prompt == "-" {
         prompt = std::io::read_to_string(std::io::stdin())?;
     }
-    let prompt = prompt.trim().to_owned();
-    if prompt.is_empty() {
-        return Err("The prompt is empty.".into());
-    }
-    if crate::permissions::PermissionMode::parse(&mode).is_none() {
-        return Err(format!("Invalid --permission-mode `{mode}` (unrestricted, ask, auto or read-only)").into());
-    }
-    let now = crate::session::millis();
-    let next = next_fire(schedule, now)?;
-    let cwd = std::path::absolute(cwd.unwrap_or(std::env::current_dir()?))?;
-    if !cwd.is_dir() {
-        return Err(format!("{} is not a directory", cwd.display()).into());
-    }
-    let name = name.unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
-    let job = Job {
-        id: new_id(), name, schedule: schedule.trim().to_owned(), prompt, cwd, model, permission_mode: mode,
-        tools, timeout_secs: timeout, enabled: true, max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
-    };
-    with_store(|store| {
-        store.jobs.push(job.clone());
-        Ok(())
-    })?;
-    println!("Added {} ({}). Next run {}.", job.id, job.name, relative(next, now));
+    let job = create(NewJob { schedule: schedule.clone(), prompt, name, cwd, model, permission_mode: mode, tools, timeout_secs: timeout, max_runs })?;
+    println!("Added {} ({}). Next run {}.", job.id, job.name, relative(job.next_fire_ms, crate::session::millis()));
     if !installed() {
         println!("Nothing runs these yet: let the system start them every minute with `typo cron install`.");
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn show(key: &str) -> Result<ExitCode, Error> {
+pub(crate) struct NewJob {
+    pub schedule: String,
+    pub prompt: String,
+    pub name: Option<String>,
+    pub cwd: Option<PathBuf>,
+    pub model: Option<String>,
+    pub permission_mode: String,
+    pub tools: Option<String>,
+    pub timeout_secs: u64,
+    pub max_runs: Option<u64>,
+}
+
+pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
+    let prompt = new.prompt.trim().to_owned();
+    if prompt.is_empty() {
+        return Err("The prompt is empty.".into());
+    }
+    if crate::permissions::PermissionMode::parse(&new.permission_mode).is_none() {
+        return Err(format!("Invalid permission mode `{}` (unrestricted, ask, auto or read-only)", new.permission_mode).into());
+    }
+    let now = crate::session::millis();
+    let next = next_fire(&new.schedule, now)?;
+    let cwd = std::path::absolute(new.cwd.map_or_else(std::env::current_dir, Ok)?)?;
+    if !cwd.is_dir() {
+        return Err(format!("{} is not a directory", cwd.display()).into());
+    }
+    let name = new.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
+    let job = Job {
+        id: new_id(), name, schedule: new.schedule.trim().to_owned(), prompt, cwd, model: new.model, permission_mode: new.permission_mode,
+        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
+    };
+    with_store(|store| {
+        store.jobs.push(job.clone());
+        Ok(())
+    })?;
+    Ok(job)
+}
+
+fn show_text(key: &str) -> Result<String, Error> {
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
     let now = crate::session::millis();
-    println!("{}  {}", job.id, job.name);
-    println!("  schedule   {}{}", job.schedule, if job.enabled { "" } else { "  (paused)" });
-    println!("  next run   {}", if job.enabled { format!("{} ({})", local_short(job.next_fire_ms), relative(job.next_fire_ms, now)) } else { "paused".into() });
-    println!("  directory  {}", job.cwd.display());
-    println!("  model      {}", job.model.as_deref().unwrap_or("default"));
-    println!("  mode       {}", job.permission_mode);
-    println!("  timeout    {}s", job.timeout_secs);
-    println!("  runs       {}{}", job.runs, job.max_runs.map_or_else(String::new, |m| format!(" of {m}")));
-    println!("  last       {}", last_summary(job, now));
-    println!("  prompt     {}", job.prompt);
-    Ok(ExitCode::SUCCESS)
+    let next = if job.enabled { format!("{} ({})", local_short(job.next_fire_ms), relative(job.next_fire_ms, now)) } else { "paused".into() };
+    Ok(format!(
+        "{}  {}\n  schedule   {}{}\n  next run   {next}\n  directory  {}\n  model      {}\n  mode       {}\n  timeout    {}s\n  runs       {}{}\n  last       {}\n  prompt     {}",
+        job.id, job.name, job.schedule, if job.enabled { "" } else { "  (paused)" }, job.cwd.display(),
+        job.model.as_deref().unwrap_or("default"), job.permission_mode, job.timeout_secs, job.runs,
+        job.max_runs.map_or_else(String::new, |m| format!(" of {m}")), last_summary(job, now), job.prompt
+    ))
 }
 
 fn run_now(key: &str) -> Result<ExitCode, Error> {
@@ -557,7 +572,7 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     Ok(if record.status == "ok" { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn set_enabled(key: &str, enabled: bool) -> Result<ExitCode, Error> {
+pub(crate) fn set_enabled(key: &str, enabled: bool) -> Result<String, Error> {
     let now = crate::session::millis();
     let id = with_store(|store| {
         let index = store.find(key)?;
@@ -568,11 +583,10 @@ fn set_enabled(key: &str, enabled: bool) -> Result<ExitCode, Error> {
         }
         Ok(job.id.clone())
     })?;
-    println!("{} {id}.", if enabled { "Resumed" } else { "Paused" });
-    Ok(ExitCode::SUCCESS)
+    Ok(format!("{} {id}.", if enabled { "Resumed" } else { "Paused" }))
 }
 
-fn remove(key: &str) -> Result<ExitCode, Error> {
+pub(crate) fn remove(key: &str) -> Result<String, Error> {
     let removed = with_store(|store| {
         if key.eq_ignore_ascii_case("all") {
             let count = store.jobs.len();
@@ -583,8 +597,54 @@ fn remove(key: &str) -> Result<ExitCode, Error> {
         store.jobs.remove(index);
         Ok(1)
     })?;
-    println!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" });
-    Ok(ExitCode::SUCCESS)
+    Ok(format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }))
+}
+
+pub(crate) fn update(key: &str, schedule: Option<&str>, prompt: Option<&str>, timeout_secs: Option<u64>, max_runs: Option<u64>) -> Result<String, Error> {
+    let now = crate::session::millis();
+    with_store(|store| {
+        let index = store.find(key)?;
+        let job = &mut store.jobs[index];
+        if let Some(schedule) = schedule {
+            job.next_fire_ms = next_fire(schedule, now)?;
+            job.schedule = schedule.trim().to_owned();
+        }
+        if let Some(prompt) = prompt.map(str::trim) {
+            if prompt.is_empty() {
+                return Err("The prompt is empty.".into());
+            }
+            job.prompt = prompt.to_owned();
+        }
+        if let Some(seconds) = timeout_secs.filter(|s| *s > 0) {
+            job.timeout_secs = seconds;
+        }
+        if let Some(max) = max_runs {
+            job.max_runs = (max > 0).then_some(max);
+        }
+        Ok(format!("Updated {} ({}).", job.id, job.name))
+    })
+}
+
+/// The newest `last` run logs of a job, as text (each at most the last 200 lines).
+pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
+    let store = Store::load()?;
+    let job = &store.jobs[store.find(key)?];
+    let folder = dir()?.join("runs").join(&job.id);
+    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
+        .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "log")).collect())
+        .unwrap_or_default();
+    files.sort();
+    if files.is_empty() {
+        return Ok(format!("{} has not run yet.", job.id));
+    }
+    let mut out = Vec::new();
+    for file in files.iter().rev().take(last.max(1)).rev() {
+        let text = fs::read_to_string(file)?;
+        let lines: Vec<&str> = text.lines().collect();
+        let skipped = lines.len().saturating_sub(200);
+        out.push(if skipped > 0 { format!("… {skipped} earlier lines omitted\n{}", lines[skipped..].join("\n")) } else { text });
+    }
+    Ok(out.join("\n\n"))
 }
 
 fn logs(args: &[String]) -> Result<ExitCode, Error> {
@@ -639,6 +699,107 @@ fn next(args: &[String]) -> Result<ExitCode, Error> {
         println!("{}  ({})  {}  {}", local_short(at), relative(at, now), job.id, job.name);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The agent's tool
+// ---------------------------------------------------------------------------------------------
+
+fn mode_rank(mode: &str) -> u8 {
+    match mode {
+        "unrestricted" => 3,
+        "auto" => 2,
+        "ask" => 1,
+        _ => 0,
+    }
+}
+
+/// A scheduled run has no one to ask, so the agent that schedules it may not hand it more freedom
+/// than it has itself. Without a request the job is read-only.
+pub(crate) fn capped_mode(requested: Option<&str>, session: &str) -> String {
+    let wanted = requested.unwrap_or("read-only");
+    if mode_rank(wanted) <= mode_rank(session) { wanted } else { session }.to_owned()
+}
+
+pub(crate) fn tool_definition() -> Value {
+    object! {
+        "type": "function",
+        function: {
+            name: "scheduled_job",
+            description: "Manage durable scheduled jobs: headless Typo runs that fire on a schedule even when no session is open (the user must have run `typo cron install` once). Use this for work that must outlive the session; use cron_create for a loop that only runs while this session is open. Actions: list, create, show, update, pause, resume, delete, run (start now in the background), logs (the latest run's output). A job runs with no one to approve anything, so its permission mode is capped at your own and defaults to read-only; give `permission_mode` only when the user asked for more.",
+            parameters: {
+                "type": "object",
+                properties: {
+                    action: { "type": "string", "enum": ["list", "create", "show", "update", "pause", "resume", "delete", "run", "logs"] },
+                    job: { "type": "string", description: "Job id or name (for every action except list and create)." },
+                    schedule: { "type": "string", description: "Interval (`30s`, `5m`, `2h`) or 5-field cron in the user's local time (`0 9 * * 1-5`)." },
+                    prompt: { "type": "string", description: "What each run should do. It starts with no memory of this conversation, so make it self-contained." },
+                    name: { "type": "string", description: "Short label." },
+                    cwd: { "type": "string", description: "Working directory (default: this session's)." },
+                    model: { "type": "string", description: "provider/model for the job (default: the user's default)." },
+                    permission_mode: { "type": "string", "enum": ["read-only", "ask", "auto", "unrestricted"], description: "Capped at this session's mode; default read-only." },
+                    tools: { "type": "string", description: "Comma-separated built-in tools the job may use." },
+                    timeout: { "type": "string", description: "Stop a run after this long (`90s`, `30m`; default 30m)." },
+                    max_runs: { "type": "integer", description: "Stop the job after this many runs (0 removes the cap on update)." },
+                    lines: { "type": "integer", description: "For logs: how many recent runs to show (default 1)." }
+                },
+                required: ["action"]
+            }
+        }
+    }
+}
+
+/// Run one `scheduled_job` action for a session working in `cwd` with permission mode `session_mode`.
+pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<String, Error> {
+    let action = arguments["action"].as_str().ok_or("scheduled_job needs an `action`")?;
+    let job = || arguments["job"].as_str().ok_or_else(|| Error::from(format!("`{action}` needs a `job` (id or name)")));
+    let timeout = |key: &str| -> Result<Option<u64>, Error> {
+        arguments[key].as_str().map(|raw| parse_duration(raw).ok_or_else(|| Error::from(format!("Invalid {key} `{raw}` (try 90s, 30m, 2h)")))).transpose()
+    };
+    match action {
+        "list" => Ok(job_table(&Store::load()?.jobs)),
+        "create" => {
+            let mode = capped_mode(arguments["permission_mode"].as_str(), session_mode);
+            let created = create(NewJob {
+                schedule: arguments["schedule"].as_str().ok_or("`create` needs a `schedule`")?.to_owned(),
+                prompt: arguments["prompt"].as_str().ok_or("`create` needs a `prompt`")?.to_owned(),
+                name: arguments["name"].as_str().map(str::to_owned),
+                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), PathBuf::from)),
+                model: arguments["model"].as_str().map(str::to_owned),
+                permission_mode: mode.clone(),
+                tools: arguments["tools"].as_str().map(str::to_owned),
+                timeout_secs: timeout("timeout")?.unwrap_or(DEFAULT_TIMEOUT_SECS),
+                max_runs: arguments["max_runs"].as_u64().filter(|n| *n > 0),
+            })?;
+            let mut text = format!("Created {} ({}), permission mode {mode}. Next run {}.", created.id, created.name, relative(created.next_fire_ms, crate::session::millis()));
+            if arguments["permission_mode"].as_str().is_some_and(|wanted| wanted != mode) {
+                text.push_str(&format!(" The requested mode was lowered to {mode}, this session's limit."));
+            }
+            if !installed() {
+                text.push_str(" Nothing runs scheduled jobs yet: ask the user to run `typo cron install` once.");
+            }
+            Ok(text)
+        }
+        "show" => show_text(job()?),
+        "update" => update(job()?, arguments["schedule"].as_str(), arguments["prompt"].as_str(), timeout("timeout")?, arguments["max_runs"].as_u64()),
+        "pause" => set_enabled(job()?, false),
+        "resume" => set_enabled(job()?, true),
+        "delete" => remove(job()?),
+        "logs" => latest_logs(job()?, arguments["lines"].as_usize().unwrap_or(1)),
+        "run" => {
+            let store = Store::load()?;
+            let found = &store.jobs[store.find(job()?)?];
+            Command::new(std::env::current_exe()?)
+                .args(["cron", "run", &found.id])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Could not start the run: {e}"))?;
+            Ok(format!("Started {} ({}) in the background. Read its output with action `logs`.", found.id, found.name))
+        }
+        other => Err(format!("Unknown action `{other}`").into()),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -821,15 +982,27 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             if rest.iter().any(|a| a == "--json") {
                 println!("{}", Value::Array(store.jobs.iter().map(Job::to_json).collect()).dump());
             } else {
-                print_job_table(&store.jobs);
+                println!("{}", job_table(&store.jobs));
             }
             Ok(ExitCode::SUCCESS)
         }
-        "show" => show(key()?),
+        "show" => {
+            println!("{}", show_text(key()?)?);
+            Ok(ExitCode::SUCCESS)
+        }
         "run" => run_now(key()?),
-        "pause" | "disable" => set_enabled(key()?, false),
-        "resume" | "enable" => set_enabled(key()?, true),
-        "rm" | "remove" | "delete" => remove(key()?),
+        "pause" | "disable" => {
+            println!("{}", set_enabled(key()?, false)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        "resume" | "enable" => {
+            println!("{}", set_enabled(key()?, true)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        "rm" | "remove" | "delete" => {
+            println!("{}", remove(key()?)?);
+            Ok(ExitCode::SUCCESS)
+        }
         "logs" | "log" => logs(rest),
         "next" => next(rest),
         "tick" => {
@@ -870,6 +1043,16 @@ mod tests {
         assert!(daily > now && daily - now <= 86_400_000 + 60_000);
         assert!(next_fire("not a schedule", now).is_err());
         assert!(next_fire("1s", now).is_err(), "the scheduler ticks once a minute; sub-5s is rejected upstream");
+    }
+
+    #[test]
+    fn a_scheduled_job_never_has_more_freedom_than_the_session_that_made_it() {
+        assert_eq!(capped_mode(None, "unrestricted"), "read-only");
+        assert_eq!(capped_mode(Some("auto"), "unrestricted"), "auto");
+        assert_eq!(capped_mode(Some("unrestricted"), "auto"), "auto");
+        assert_eq!(capped_mode(Some("unrestricted"), "ask"), "ask");
+        assert_eq!(capped_mode(Some("auto"), "read-only"), "read-only");
+        assert_eq!(capped_mode(Some("read-only"), "unrestricted"), "read-only");
     }
 
     #[test]

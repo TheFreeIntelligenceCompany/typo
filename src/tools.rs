@@ -194,6 +194,22 @@ pub(crate) fn execute_prepared(
         "find" => return crate::search::find(&shell.cwd, args, cancel),
         "grep" => return crate::search::grep(&shell.cwd, args, cancel),
         "bash" | "powershell" => {
+            if args["background"] == true {
+                let snap = crate::background_shells::manager().spawn(
+                    name == "powershell",
+                    shell,
+                    string(args, "command")?,
+                    args["label"].as_str(),
+                )?;
+                let msg = format!(
+                    "Started background shell {} ({}) — status: running. Inspect or stop anytime with /shells.",
+                    snap.id, snap.label
+                );
+                return Ok(object! {
+                    content: [object! { "type": "text", text: msg.as_str() }],
+                    details: object! { shellId: snap.id.as_str(), label: snap.label.as_str(), background: true },
+                });
+            }
             return crate::shell::tool(
                 name == "powershell",
                 shell,

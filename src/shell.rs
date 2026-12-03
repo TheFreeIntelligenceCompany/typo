@@ -325,6 +325,9 @@ pub(crate) fn test_settings(
 }
 
 impl Settings {
+    pub fn shell_path(&self) -> Option<&str> {
+        self.shell.as_deref()
+    }
     pub fn prefixed<'a>(&self, script: &'a str) -> std::borrow::Cow<'a, str> {
         match &self.prefix {
             Some(prefix) => std::borrow::Cow::Owned(format!("{prefix}\n{script}")),

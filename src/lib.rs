@@ -16,6 +16,7 @@ mod auto_update;
 mod secret_command;
 mod guide;
 mod azure;
+pub mod background_shells;
 mod bedrock;
 #[cfg(any(unix, windows))]
 mod bug_report;

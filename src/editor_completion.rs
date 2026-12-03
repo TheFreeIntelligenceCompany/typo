@@ -35,6 +35,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("usage", "Alias for /session (token usage and cost)"),
     ("tasks", "Open 3-pane subagent & peer task browser"),
     ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
+    ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|stop — Run a verified completion loop"),
     ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),

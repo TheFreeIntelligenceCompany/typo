@@ -16,6 +16,8 @@ pub(crate) mod settings;
 #[cfg(any(unix, windows))]
 mod settings_thinking;
 mod share;
+#[cfg(any(unix, windows))]
+mod shells;
 mod startup;
 pub(crate) mod transcript;
 #[cfg(any(unix, windows))]
@@ -1008,6 +1010,10 @@ fn command(
         #[cfg(any(unix, windows))]
         "/peers" => {
             let _ = tasks::peers_command(agent, arg, fullscreen)?;
+        }
+        #[cfg(any(unix, windows))]
+        "/shells" => {
+            shells::run(agent, arg, fullscreen)?;
         }
         "/fast" => {
             fast_command(agent, arg, fullscreen, sink)?;
@@ -2157,6 +2163,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
     row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
     row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
+    row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
     row(&mut out, "/fast [off|fast|ultrafast]", "Toggle Codex/Anthropic fast or priority speed tier");
     section(&mut out, "Tools, Shortcuts & Utilities");
@@ -3188,6 +3195,7 @@ pub fn run(
                                         | "/tree"
                                         | "/tasks"
                                         | "/subagents"
+                                        | "/shells"
                                         | "/peers"
                                         | "/agent"
                                         | "/mode"
@@ -3278,6 +3286,7 @@ pub fn run(
                                     | "/tree"
                                     | "/tasks"
                                     | "/subagents"
+                                    | "/shells"
                                     | "/peers"
                                     | "/agent"
                                     | "/mode"
@@ -3325,6 +3334,7 @@ pub fn run(
                                 | "usage"
                                 | "tasks"
                                 | "subagents"
+                                | "shells"
                                 | "peers"
                                 | "fast"
                                 | "agent"
@@ -3542,6 +3552,7 @@ pub fn run(
     )?;
     #[cfg(any(unix, windows))]
     drop(editor);
+    crate::background_shells::manager().stop_all();
     // Upstream signal shutdown exits after terminal restore without the
     // resume hint or exit transcript printed by an interactive quit.
     let signalled = crate::terminal::process_signal() != 0;

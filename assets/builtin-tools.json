@@ -203,6 +203,14 @@
           "timeout": {
             "type": "number",
             "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Run the command in the background and return immediately with a shell ID inspectable via /shells (default: false)"
+          },
+          "label": {
+            "type": "string",
+            "description": "Optional short display title shown in the /shells inspector when background=true"
           }
         }
       }
@@ -226,6 +234,14 @@
           "timeout": {
             "type": "number",
             "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Run the command in the background and return immediately with a shell ID inspectable via /shells (default: false)"
+          },
+          "label": {
+            "type": "string",
+            "description": "Optional short display title shown in the /shells inspector when background=true"
           }
         }
       }

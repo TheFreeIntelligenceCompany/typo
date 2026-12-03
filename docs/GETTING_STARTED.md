@@ -101,7 +101,7 @@ typo
 - **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn, `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn, or `Ctrl+C` twice to exit.
 - **Editor shortcuts:** `Ctrl+J` or `Shift+Enter` or `\`+`Enter` for newline, `Ctrl+G` for external `$EDITOR`, `Ctrl+L` model picker, `Ctrl+P` cycle models, `Shift+Tab` cycle thinking level, `Ctrl+O` toggle expanded tool output, `Ctrl+U`/`Ctrl+K`/`Ctrl+Y`/`Alt+Y` kill ring, `Ctrl+-` undo.
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.
-- **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/hotkeys`, `/copy`, `/quit`.
+- **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
 
 ### Print Mode (`-p`)
 

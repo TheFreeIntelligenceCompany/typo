@@ -220,7 +220,19 @@ Values are stored in `secrets.json` (mode 0600, written atomically under a lock)
 
 The agent cannot read `secrets.json` or run `typo secret get` while permissions are active (`ask`, `auto`, `read-only`); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
 
-`typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `tools`, `mcp`, `skills`, `secrets`, `subagents`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
+`typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `settings`, `tools`, `mcp`, `skills`, `secrets`, `subagents`, `hooks`, `schedule`, `statusline`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
+
+## The built-in `typo` skill and `/dream`
+
+Typo keeps a `typo` skill in the skill list of every session. It teaches the agent to change settings (which key, which file, `/reload` afterwards), to pick the smallest mechanism for a new capability (setting, MCP server, skill, hook, schedule, extension) and to follow the secrets rule. Its guide topics are written beside it as files, so the agent reads text that matches the running version and does not depend on the `typo` found on the PATH.
+
+`/dream` reviews how agents have been working. It runs `typo dream`, a digest of your recorded sessions (tools that fail, shell commands and file reads that repeat, the largest tool outputs, how sessions start, where you corrected the agent), then looks at the few most expensive signals in the session files and proposes changes: better prompts or `AGENTS.md` rules, new skills, scripts that return less output, settings. It changes nothing until you say which suggestions to apply. `/dream 7d` limits the period (`24h`, `7d`, `all`; default 14 days).
+
+```sh
+typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
+```
+
+Output is shortened and has vault values replaced by their names. `--no-skills` leaves out the `typo` skill and `--no-prompt-templates` leaves out `/dream`. Both are kept in `<agent folder>/builtin/` and rewritten when Typo is updated, so do not edit them: to change one, create your own skill named `typo` or template named `dream`, which wins.
 
 ## Context Files, Templates, and Skills
 

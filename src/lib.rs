@@ -16,6 +16,8 @@ mod auto_update;
 mod automation;
 mod clock;
 mod secret_command;
+mod builtin_files;
+mod dream;
 mod guide;
 mod deferred_tools;
 mod fsutil;
@@ -687,6 +689,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "cron") {
         args.next();
         automation::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "dream") {
+        args.next();
+        dream::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "guide") {
         args.next();
         guide::run(args.collect())
@@ -1265,6 +1270,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
             { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
+            { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
             { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },

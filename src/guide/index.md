@@ -3,6 +3,7 @@
 Typo is a coding agent for the terminal. This guide is built into the program, so it always matches the version you are running. Read a topic with `typo guide <topic>`.
 
 Topics:
+- `settings`: read and change `settings.json` (model, theme, permissions and the rest)
 - `tools`: the built-in tools and how to choose them
 - `mcp`: add MCP servers (stdio or HTTP) and control how their tools are shown
 - `skills`: write or install skills, prompt templates, agents and extensions

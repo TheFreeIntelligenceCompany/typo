@@ -191,6 +191,14 @@ impl Templates {
         templates
     }
 
+    /// Add the built-in `/dream` template from `path` (see `builtin_files`). A template of that name that the
+    /// user wrote wins.
+    pub(crate) fn add_builtin(&mut self, path: &Path) {
+        if !self.commands.iter().any(|command| command["name"] == "dream") {
+            self.add_discovered(path, "typo", None);
+        }
+    }
+
     /// Add a prompt-template file or directory returned by an extension's
     /// `resources_discover` handler. Pi scans discovered directories one level
     /// deep, without descending into subdirectories.

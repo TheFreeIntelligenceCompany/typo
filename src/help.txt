@@ -10,6 +10,7 @@ Usage: typo [options] [@file ...] [message ...]
        typo mcp --help
        typo secret --help
        typo guide [topic]
+       typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
        typo cron --help
        typo trigger --help
        typo classify --help

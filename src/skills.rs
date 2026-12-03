@@ -116,6 +116,13 @@ impl Skills {
         *self = discovery.skills;
     }
 
+    /// Add Typo's own `typo` skill from `path` (see `builtin_files`). A skill of that name that the user wrote wins.
+    pub(crate) fn add_builtin(&mut self, path: &Path) {
+        if !self.by_name.contains_key("typo") {
+            self.add_discovered(path, "typo", None);
+        }
+    }
+
     pub(crate) fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
     }

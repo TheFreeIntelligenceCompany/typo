@@ -723,9 +723,17 @@ impl PromptResources {
         })
         .map(|(name, _)| name)
         .collect();
-        let templates =
+        let mut templates =
             templates::Templates::load(resources, args.no_prompt_templates, &args.prompt_template);
-        let skills = skills::Skills::load(resources, args.no_skills, &args.skill);
+        let mut skills = skills::Skills::load(resources, args.no_skills, &args.skill);
+        if let Some(builtin) = crate::builtin_files::sync(&resources.agent) {
+            if !args.no_skills {
+                skills.add_builtin(&builtin.skill);
+            }
+            if !args.no_prompt_templates {
+                templates.add_builtin(&builtin.dream);
+            }
+        }
         let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
         let freepi_tools_active = !args.no_tools

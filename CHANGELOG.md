@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Added:** a built-in `typo` skill that shows the agent how to use, configure and extend Typo (changing settings, choosing between a setting, MCP server, skill, hook, schedule or extension, the secrets rule). Its guide topics, including the new `settings` topic, are written beside it so the agent reads text for the running version.
+- **Added:** `/dream` and `typo dream`: a digest of recorded sessions (failing tools, repeated commands and reads, the largest outputs, user corrections) and a prompt that turns it into suggested prompt, skill and script changes without reading raw traces.
 - **Added:** config hooks. Shell commands at `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification` and `SessionEnd`, configured under `hooks` in settings.json in Claude Code's format. They can block, ask, rewrite tool input or add context, and project hooks only run in trusted projects. `/hooks` lists them and `typo guide hooks` documents them.
 - **Added:** `typo cron`, durable scheduled jobs that run headless on a schedule even when no Typo is open (`add`, `list`, `show`, `run`, `pause`, `resume`, `rm`, `logs`, `next`, `install`), with per-job working directory, model, permission mode and timeout, overlap protection, run logs, and launchd/cron integration. The agent gets a matching `scheduled_job` tool whose jobs can never be more permissive than its own session.
 - **Added:** `typo trigger`, a local HTTP endpoint other apps can call (`POST /trigger/<name>`) to start a run, authenticated by a bearer token or an HMAC-SHA256 signature, with a prompt template filled from the request.

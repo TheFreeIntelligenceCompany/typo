@@ -846,7 +846,7 @@ pub fn select_model(
 
         if has_scope {
             let scope_plain = format!(
-                "Scope: {}  ({} switch)",
+                "Scope: {}   {} switch",
                 if only_scoped { "scoped" } else { "all" },
                 term.scope_key_label()
             );

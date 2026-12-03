@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.4
 
 - **Added:** a built-in `typo` skill that shows the agent how to use, configure and extend Typo (changing settings, choosing between a setting, MCP server, skill, hook, schedule or extension, the secrets rule). Its guide topics, including the new `settings` topic, are written beside it so the agent reads text for the running version.
 - **Added:** `/dream` and `typo dream`: a digest of recorded sessions (failing tools, repeated commands and reads, the largest outputs, user corrections) and a prompt that turns it into suggested prompt, skill and script changes without reading raw traces.

@@ -93,7 +93,7 @@ pub(crate) fn docs_section_body_for(found: &PackageDocs) -> String {
         ));
     }
     body.push_str(
-        "Typo guide (built in, always matches this version): run `typo guide` for the topics, or `typo guide <topic>` for tools, mcp, skills, secrets, subagents, hooks, permissions or automation. Use it when asked how to extend or configure Typo.\n\
+        "Typo guide (built in, always matches this version): run `typo guide` for the topics, or `typo guide <topic>` for tools, mcp, skills, secrets, subagents, hooks, schedule, permissions or automation. Use it when asked how to extend or configure Typo.\n\
          Secrets: never ask the user to paste a password, token or API key into the chat, and never write one into a file, command line or config. Run `typo guide secrets` first: the user pastes it into the vault (`typo secret set NAME`), or you write a script that reads it from the clipboard and sends it straight to where it belongs.",
     );
     body

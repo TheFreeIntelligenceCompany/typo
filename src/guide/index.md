@@ -9,6 +9,7 @@ Topics:
 - `secrets`: store tokens and passwords safely (read this before asking for one)
 - `subagents`: run work in parallel and the limits
 - `hooks`: run your own commands before and after tools, on prompts, and when the agent stops
+- `schedule`: run Typo on a schedule (`typo cron`) or when another app calls in (`typo trigger`)
 - `permissions`: when Typo asks before acting
 - `automation`: scripts, editors, RPC, scheduled work
 

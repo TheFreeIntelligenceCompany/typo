@@ -168,6 +168,14 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+## Scheduled jobs and triggers (`typo cron`, `typo trigger`)
+
+`typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/`, a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.
+
+`typo trigger serve` listens on loopback (default `127.0.0.1:7717`) and starts a run for `POST /trigger/<name>`. Triggers live in `triggers.json`; each needs a bearer token (`tokenSecret`) or an HMAC-SHA256 signature secret (`hmacSecret`) from the vault, and a trigger with neither is refused at startup. The prompt template fills in `{{body}}`, `{{body.a.b}}`, `{{header.x}}` and `{{query.x}}`. Runs default to the read-only permission mode because the payload is untrusted. See `typo guide schedule`.
+
+Scheduled runs set `TYPO_AUTOMATION=1` and `TYPO_AUTO_UPDATE=off`, and do not inherit your shell environment: keep API keys in `/login` or the vault.
+
 ## Hooks (`hooks`)
 
 Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. Commands for an event run in parallel, time out after 60 seconds by default, and cannot override the hard safety floor or a `deny` rule. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.

@@ -430,8 +430,10 @@ fn is_credential_path(path: &str, recursive: bool) -> bool {
 pub fn credential_violation(tool_name: &str, arguments: &Value) -> Option<String> {
     let blocked = |what: &str| Some(format!("Blocked by hard safety floor: direct access to {what}"));
     match tool_name {
-        "read" | "write" | "edit" | "grep" | "find" | "ls" => {
-            let recursive = matches!(tool_name, "grep" | "find");
+        // Tools that return or change file contents. `find` and `ls` only show names, which is
+        // not a secret, and blocking them would stop anyone working inside the agent folder.
+        "read" | "write" | "edit" | "grep" => {
+            let recursive = tool_name == "grep";
             for key in ["path", "file_path", "directory", "dir", "cwd"] {
                 if let Some(path) = arguments[key].as_str()
                     && is_credential_path(path, recursive)
@@ -908,8 +910,8 @@ mod tests {
         // Searching tools, custom folders and tricky shell lines are covered too, in every mode.
         for (tool, args) in [
             ("grep", object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" }),
-            ("find", object! { path: "/Users/me/.pi/agent/auth.json" }),
-            ("ls", object! { path: "/Users/me/.typo/agent/secrets.json" }),
+            ("edit", object! { path: "/Users/me/.pi/agent/auth.json" }),
+            ("write", object! { path: "/Users/me/.typo/agent/secrets.json" }),
             ("bash", object! { command: "cd ~/.typo/agent && cat secrets.json" }),
             ("bash", object! { command: "cat ~/.typo/agent/secr*" }),
             ("bash", object! { command: "cat $TYPO_AGENT_DIR/secrets.json" }),
@@ -922,6 +924,8 @@ mod tests {
             ("bash", object! { command: "cat config/secrets.json" }),
             ("bash", object! { command: "cargo test" }),
             ("read", object! { path: "README.md" }),
+            ("find", object! { path: "/Users/me/.typo/agent" }),
+            ("ls", object! { path: "/Users/me/.typo/agent/secrets.json" }),
         ] {
             assert!(credential_violation(tool, &args).is_none(), "{tool} {}", args.dump());
         }

@@ -497,7 +497,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                 }
             }
         }
-        freepi::catalog::refresh_background(args.offline);
     }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
@@ -550,6 +549,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         std::mem::take(&mut args.messages),
     );
     if interactive {
+        freepi::catalog::refresh_background(args.offline);
         #[cfg(any(unix, windows))]
         if !deprecation_warnings.is_empty() {
             for warning in deprecation_warnings {

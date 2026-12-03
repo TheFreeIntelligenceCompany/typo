@@ -162,11 +162,14 @@ def main():
             cn, _ = tokens(normalize(rendered(system), pkg))
             check("normalized prompt token estimate matches Pi", rn == cn, f"pi={rn} rust={cn}")
             print(f"INFO  reference tokens normalized={rn} candidate normalized={cn}")
-        # A standalone binary still names its own package directory.
+        # A standalone binary without staged docs beside it omits nonexistent
+        # file paths and falls back to the built-in Typo guide.
         alone = tmp / "alone"; alone.mkdir(); shutil.copy2(binary, alone / exe_name)
         s2, _ = run(alone / exe_name, tmp / "run-alone")
-        check("standalone resolves docs beside executable",
-              normalize(docs_body(s2), alone) == normalize(body, pkg), docs_body(s2)[:200])
+        alone_docs = docs_body(s2)
+        check("standalone resolves built-in guide without broken doc paths",
+              "Typo guide (built in" in alone_docs and "- Main documentation:" not in alone_docs,
+              alone_docs[:200])
     finally:
         if args.keep: print(f"kept: {tmp}")
         else: shutil.rmtree(tmp, ignore_errors=True)

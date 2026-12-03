@@ -45,3 +45,5 @@ curl -X POST 'http://127.0.0.1:7717/trigger/deploy?wait=1' \
 - The body is untrusted text going into a prompt. Keep triggers read-only unless the caller is trusted.
 
 `typo trigger fire NAME --data '{...}'` runs one without HTTP, for testing.
+
+To keep the listener running, `typo trigger install` registers it with launchd (macOS) or as a systemd user unit (Linux): it starts at login and is restarted if it stops, with output in `automation/trigger.log`. Pass `--port N` or `--bind ADDR` to `install` to change where it listens. `typo trigger status` and `typo trigger uninstall` do what they say.

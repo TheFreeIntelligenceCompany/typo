@@ -27,6 +27,7 @@ const HELP: &str = "Usage:
   typo trigger rm <name>                       Delete one
   typo trigger fire <name> [--data JSON|-]     Run one now, as a request would (no HTTP, no auth)
   typo trigger serve [--port N] [--bind ADDR]  Listen for requests (default 127.0.0.1:7717)
+  typo trigger install | uninstall | status    Keep the listener running: at login, restarted if it stops
 
 A request is `POST /trigger/<name>` with a JSON body and `Authorization: Bearer <token>` (or an
 `X-Hub-Signature-256: sha256=<hmac>` header, as GitHub sends). It answers 202 and runs in the
@@ -434,6 +435,134 @@ fn serve(args: &[String]) -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Run `typo trigger serve` as a background service: launchd on macOS, a systemd user unit on Linux.
+mod service {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    const LABEL: &str = "com.typo.trigger";
+
+    /// The extra arguments to `serve`, validated here so a bad value fails now, not at login.
+    fn serve_arguments(args: &[String]) -> Result<Vec<String>, Error> {
+        let mut out = Vec::new();
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            match arg.as_str() {
+                "--port" => {
+                    let port = iter.next().filter(|p| p.parse::<u16>().is_ok_and(|n| n > 0)).ok_or("--port needs a number from 1 to 65535")?;
+                    out.extend(["--port".to_owned(), port.clone()]);
+                }
+                "--bind" => out.extend(["--bind".to_owned(), iter.next().cloned().ok_or("--bind needs an address")?]),
+                other => return Err(format!("Unknown option {other}\n\n{HELP}").into()),
+            }
+        }
+        Ok(out)
+    }
+
+    fn environment() -> Vec<(String, String)> {
+        ["PATH", "TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"].iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect()
+    }
+
+    fn log() -> Result<PathBuf, Error> {
+        Ok(automation::dir()?.join("trigger.log"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn plist_path() -> Result<PathBuf, Error> {
+        let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+        Ok(PathBuf::from(home).join("Library/LaunchAgents").join(format!("{LABEL}.plist")))
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn unit_path() -> Result<PathBuf, Error> {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).ok_or("HOME is not set")?;
+        Ok(config.join("systemd/user/typo-trigger.service"))
+    }
+
+    pub(super) fn install(args: &[String]) -> Result<ExitCode, Error> {
+        let extra = serve_arguments(args)?;
+        let program = automation::scheduled_program()?;
+        if load()?.iter().any(|t| t.token_secret.is_none() && t.hmac_secret.is_none()) {
+            return Err("Some triggers have no credentials, so the listener would refuse to start. Fix them first (see `typo trigger list`).".into());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let arguments: String = ["trigger", "serve"].iter().map(|s| s.to_string()).chain(extra).map(|a| format!("<string>{}</string>", automation::xml(&a))).collect();
+            let environment: String = environment().iter().map(|(k, v)| format!("<key>{k}</key><string>{}</string>", automation::xml(v))).collect();
+            let log = automation::xml(&log()?.to_string_lossy());
+            let text = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array><string>{}</string>{arguments}</array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>{log}</string>\n<key>StandardErrorPath</key><string>{log}</string>\n<key>EnvironmentVariables</key><dict>{environment}</dict>\n</dict></plist>\n",
+                automation::xml(&program.to_string_lossy())
+            );
+            let path = plist_path()?;
+            fs::create_dir_all(path.parent().ok_or("No LaunchAgents folder")?)?;
+            fs::write(&path, text)?;
+            let target = format!("gui/{}", rustix::process::getuid().as_raw());
+            let _ = Command::new("launchctl").args(["bootout", &format!("{target}/{LABEL}")]).stderr(Stdio::null()).status();
+            if !Command::new("launchctl").args(["bootstrap", &target]).arg(&path).status().map_err(|e| format!("launchctl failed: {e}"))?.success() {
+                return Err(format!("launchctl could not load the service. The file is at {}", path.display()).into());
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+            let command = [program.to_string_lossy().into_owned(), "trigger".into(), "serve".into()].into_iter().chain(extra).map(|a| quote(&a)).collect::<Vec<_>>().join(" ");
+            let environment: String = environment().iter().map(|(k, v)| format!("Environment={}\n", quote(&format!("{k}={v}")))).collect();
+            let text = format!("[Unit]\nDescription=Typo trigger listener\n\n[Service]\nExecStart={command}\n{environment}Restart=always\nRestartSec=3\nStandardOutput=append:{0}\nStandardError=append:{0}\n\n[Install]\nWantedBy=default.target\n", log()?.display());
+            let path = unit_path()?;
+            fs::create_dir_all(path.parent().ok_or("No systemd user folder")?)?;
+            fs::write(&path, text)?;
+            for args in [&["--user", "daemon-reload"][..], &["--user", "enable", "--now", "typo-trigger.service"]] {
+                if !Command::new("systemctl").args(args).status().map_err(|e| format!("systemctl failed: {e}"))?.success() {
+                    return Err(format!("systemctl {} failed. The unit is at {}", args.join(" "), path.display()).into());
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (&extra, &program);
+            return Err("`typo trigger install` supports macOS and Linux.".into());
+        }
+        #[cfg(unix)]
+        {
+            println!("Installed. The listener starts at login and restarts if it stops; its output goes to {}.\nRemove it with: typo trigger uninstall", log()?.display());
+            println!("Scheduled and triggered runs do not see your shell's environment: keep API keys in /login or the vault.");
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+
+    pub(super) fn uninstall() -> Result<ExitCode, Error> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = Command::new("launchctl").args(["bootout", &format!("gui/{}/{LABEL}", rustix::process::getuid().as_raw())]).stderr(Stdio::null()).status();
+            println!("{}", if fs::remove_file(plist_path()?).is_ok() { "Uninstalled." } else { "It was not installed." });
+            return Ok(ExitCode::SUCCESS);
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let _ = Command::new("systemctl").args(["--user", "disable", "--now", "typo-trigger.service"]).stderr(Stdio::null()).status();
+            let existed = fs::remove_file(unit_path()?).is_ok();
+            let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).stderr(Stdio::null()).status();
+            println!("{}", if existed { "Uninstalled." } else { "It was not installed." });
+            return Ok(ExitCode::SUCCESS);
+        }
+        #[allow(unreachable_code)]
+        Err("Nothing to uninstall on this platform.".into())
+    }
+
+    pub(super) fn status() -> Result<ExitCode, Error> {
+        #[cfg(target_os = "macos")]
+        let installed = plist_path().is_ok_and(|p| p.is_file());
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let installed = unit_path().is_ok_and(|p| p.is_file());
+        #[cfg(not(unix))]
+        let installed = false;
+        println!("service     {}", if installed { "installed (starts at login, restarted if it stops)" } else { "not installed: run `typo trigger install`" });
+        println!("log         {}", log()?.display());
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------------------------
@@ -579,6 +708,9 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         }
         "fire" | "test" => fire(rest),
         "serve" => serve(rest),
+        "install" => service::install(rest),
+        "uninstall" => service::uninstall(),
+        "status" => service::status(),
         other => Err(format!("Unknown trigger command `{other}`\n\n{HELP}").into()),
     }
 }

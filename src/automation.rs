@@ -878,7 +878,7 @@ const CRON_MARK: &str = "# typo-cron";
 
 /// The program to schedule: the `typo` on PATH when there is one (it survives updates, as a
 /// managed install's shim does), otherwise this executable.
-fn scheduled_program() -> Result<PathBuf, Error> {
+pub(crate) fn scheduled_program() -> Result<PathBuf, Error> {
     let name = if cfg!(windows) { "typo.exe" } else { "typo" };
     if let Some(found) = std::env::var_os("PATH")
         .and_then(|path| std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file()))
@@ -894,7 +894,7 @@ fn plist_path() -> Result<PathBuf, Error> {
     Ok(PathBuf::from(home).join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist")))
 }
 
-fn xml(text: &str) -> String {
+pub(crate) fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 

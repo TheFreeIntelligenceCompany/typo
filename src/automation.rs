@@ -895,6 +895,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
 
 const ENVIRONMENT_NOTE: &str = "Scheduled runs do not see your shell's environment variables. Keep API keys where Typo finds them without it: /login (auth.json), or `typo secret set NAME` for a `$NAME` in models.json.";
 const LAUNCHD_LABEL: &str = "com.typo.cron";
+#[cfg(all(unix, not(target_os = "macos")))]
 const CRON_MARK: &str = "# typo-cron";
 
 /// The program to schedule: the `typo` on PATH when there is one (it survives updates, as a
@@ -936,6 +937,7 @@ fn plist(program: &Path) -> Result<String, Error> {
     ))
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
 fn crontab_line(program: &Path) -> Result<String, Error> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
     let mut env = format!("PATH={}", quote(&std::env::var("PATH").unwrap_or_default()));
@@ -950,6 +952,7 @@ fn crontab_line(program: &Path) -> Result<String, Error> {
     Ok(line.replace('%', "\\%"))
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
 fn crontab(args: &[&str], input: Option<&str>) -> Result<(bool, String, String), Error> {
     let mut child = Command::new("crontab").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("crontab is not available: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {

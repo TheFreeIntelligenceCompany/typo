@@ -35,3 +35,5 @@ Ask the user to copy the value first, then run the command. Do not read the clip
 - `typo secret list` shows names and lengths only. `typo secret rm NAME` deletes one.
 
 Do not run `typo secret get`, print a secret, or write one to a file. If a tool needs a secret in a file, generate the file with `typo secret run` and a script that writes it with owner-only permissions, and tell the user where it is.
+
+Typing `typo secret run NAME -- printenv NAME` does not show the value: any vault value that appears in a tool's output is replaced by `[secret NAME]` before the model sees it. Direct access to `secrets.json` and `auth.json` (read, grep, find, ls, or a shell command naming them) is refused in every permission mode, `unrestricted` included. That is a guard against accidents and prompt injection, not a sandbox: a shell can do many things, so run untrusted work somewhere that holds no secrets.

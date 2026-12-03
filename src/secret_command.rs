@@ -130,23 +130,34 @@ fn read_stdin() -> Result<String, Error> {
     Ok(text)
 }
 
-/// A line from the terminal with echo off, so a pasted secret is not shown.
+/// A line from the terminal with echo off, so a pasted secret is not shown. Echo and Ctrl+C
+/// handling are restored however the read ends; Ctrl+C is read as a cancel, not a signal, so the
+/// restore cannot be skipped.
 #[cfg(unix)]
 fn read_hidden(prompt: &str) -> Result<String, Error> {
-    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+    struct Restore<'a>(&'a fs::File, Termios);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let _ = tcsetattr(self.0, OptionalActions::Now, &self.1);
+        }
+    }
     let tty = fs::OpenOptions::new().read(true).write(true).open("/dev/tty")?;
     let saved = tcgetattr(&tty)?;
     let mut quiet = saved.clone();
-    quiet.local_modes.remove(LocalModes::ECHO);
+    quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
     tcsetattr(&tty, OptionalActions::Flush, &quiet)?;
+    let _restore = Restore(&tty, saved);
     let mut tty_out = &tty;
     write!(tty_out, "{prompt}")?;
     tty_out.flush()?;
     let mut line = String::new();
     let read = io::BufRead::read_line(&mut io::BufReader::new(&tty), &mut line);
-    let _ = tcsetattr(&tty, OptionalActions::Now, &saved);
     let _ = writeln!(tty_out);
     read?;
+    if line.contains('\u{3}') {
+        return Err("Cancelled.".into());
+    }
     Ok(line)
 }
 

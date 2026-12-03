@@ -33,9 +33,11 @@ impl Mode {
     pub fn resolve(setting: Option<&str>) -> Self {
         let env = std::env::var("TYPO_AUTO_UPDATE").ok();
         match env.as_deref().or(setting).map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-            Some("off" | "false" | "0" | "no" | "never") => Self::Off,
-            Some("notify" | "check" | "ask") => Self::Notify,
-            _ => Self::Install,
+            None | Some("" | "install" | "on" | "true" | "1" | "yes" | "auto") => Self::Install,
+            Some("off" | "false" | "0" | "no" | "never" | "disabled" | "disable" | "none") => Self::Off,
+            // Anything else, a typo included, never installs: replacing the program is the one
+            // thing a misspelled "off" must not do.
+            Some(_) => Self::Notify,
         }
     }
 }
@@ -255,6 +257,8 @@ mod tests {
         assert_eq!(Mode::resolve(Some("off")), Mode::Off);
         assert_eq!(Mode::resolve(Some("false")), Mode::Off);
         assert_eq!(Mode::resolve(Some("notify")), Mode::Notify);
+        assert_eq!(Mode::resolve(Some("disabled")), Mode::Off);
+        assert_eq!(Mode::resolve(Some("of")), Mode::Notify, "a misspelling must not install");
         assert_eq!(Mode::resolve(Some("install")), Mode::Install);
     }
 

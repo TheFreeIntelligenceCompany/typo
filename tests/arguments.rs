@@ -919,6 +919,7 @@ fn describe_cli_schema_is_valid_json_and_matches_parser() {
                 "--service-tier" => "fast",
                 "--max-subagent-depth" => "3",
                 "--hot-reload-policy" => "auto",
+                "--permission-mode" => "read-only",
                 _ if val.starts_with('[') => "",
                 _ => "sample",
             };

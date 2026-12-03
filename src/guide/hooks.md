@@ -41,10 +41,10 @@ Standard input is one JSON object: `session_id`, `transcript_path`, `cwd`, `hook
 - Any other exit: a warning for the user; nothing is blocked.
 - A JSON object on standard output (exit 0) can say more:
   - `{"decision": "block", "reason": "..."}` blocks.
-  - `{"hookSpecificOutput": {"permissionDecision": "allow" | "ask" | "deny", "permissionDecisionReason": "...", "updatedInput": {...}, "additionalContext": "..."}}` for `PreToolUse`: `allow` skips the approval prompt, `ask` forces it, `deny` refuses, `updatedInput` replaces the tool's arguments. A hook can never allow what the hard safety floor or a `deny` rule refuses.
+  - `{"hookSpecificOutput": {"permissionDecision": "allow" | "ask" | "deny", "permissionDecisionReason": "...", "updatedInput": {...}, "additionalContext": "..."}}` for `PreToolUse`: `allow` skips the approval prompt, `ask` forces it, `deny` refuses, `updatedInput` replaces the tool's arguments. A hook can never allow what a `deny` rule, the hard safety floor or the credential-file guard refuses, but its `allow` does skip the approval prompt, so only trusted projects' hooks should be able to say it.
   - `{"systemMessage": "..."}` shows the user a message.
 
-Commands for one event run at the same time. A command that runs past its `timeout` (default 60 seconds) is killed and reported. If hooks disagree the strictest wins (`deny`, then `ask`, then `allow`).
+A hook that fails to start, times out, or exits with anything but 0 or 2 does not block: it only warns. A security check must exit 2 to enforce anything. Commands for one event run at the same time. A command that runs past its `timeout` (default 60 seconds) is killed and reported. If hooks disagree the strictest wins (`deny`, then `ask`, then `allow`).
 
 ## Tips
 

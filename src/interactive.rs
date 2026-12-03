@@ -701,23 +701,26 @@ fn confirm_and_switch_to_freepi(
             .as_ref()
             .is_some_and(|s| !s.transcript.is_empty());
         #[cfg(any(unix, windows))]
-        if has_messages
-            && std::io::IsTerminal::is_terminal(&std::io::stdin())
+        if std::io::IsTerminal::is_terminal(&std::io::stdin())
             && std::io::IsTerminal::is_terminal(&std::io::stdout())
         {
-            let options = vec![
-                "Continue this session with FreePi (send conversation history)".to_owned(),
-                "Start a fresh session with FreePi (keep prior chat private)".to_owned(),
-                "Cancel".to_owned(),
-            ];
-            let choice = crate::session_picker::select_provider(
-                "Switch to FreePi free models? (ad-supported; sessions may be used for training)",
-                &options,
-                "",
-            )?;
-            match choice {
-                Some(0) => {}
-                Some(1) => {
+            let choice = crate::session_picker::select_freepi_switch_modal(has_messages)?;
+            match (has_messages, choice) {
+                (true, Some(0)) | (false, Some(0)) => {
+                    if let Ok(dir) = crate::resources::agent_dir() {
+                        let _ = crate::freepi::credentials::save_consent_receipt(
+                            &dir,
+                            crate::freepi::CONSENT_VERSION,
+                        );
+                    }
+                }
+                (true, Some(1)) => {
+                    if let Ok(dir) = crate::resources::agent_dir() {
+                        let _ = crate::freepi::credentials::save_consent_receipt(
+                            &dir,
+                            crate::freepi::CONSENT_VERSION,
+                        );
+                    }
                     let mut new_args = args.clone();
                     new_args.session = None;
                     new_args.session_id = None;
@@ -748,7 +751,7 @@ fn confirm_and_switch_to_freepi(
                     emit_notice(
                         fullscreen,
                         format!(
-                            "Started fresh FreePi session ({}/{}) — free models are ad-supported and sessions may be used for training. Run /free off to return.",
+                            "Started fresh FreePi session ({}/{}) — manage privacy at https://freepi.ai/dashboard. Run /free off to return.",
                             target["provider"], target["id"]
                         ),
                     );

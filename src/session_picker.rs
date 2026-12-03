@@ -950,6 +950,177 @@ pub fn select_model(
     }
 }
 
+/// Centered floating confirmation modal shown when switching from a private
+/// provider into FreePi Mode. Never clears the underlying screen.
+///
+/// When `has_messages` is `true`, returns:
+/// - `Some(0)` -> Continue this session with FreePi (send conversation history)
+/// - `Some(1)` -> Start a fresh session with FreePi (keep prior chat private)
+/// - `Some(2)` or `None` -> Cancel
+///
+/// When `has_messages` is `false`, returns:
+/// - `Some(0)` -> Switch to FreePi (I consent)
+/// - `Some(1)` or `None` -> Cancel
+pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, Error> {
+    let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    let options: Vec<&str> = if has_messages {
+        vec![
+            "Continue this session with FreePi (send conversation history)",
+            "Start a fresh session with FreePi (keep prior chat private)",
+            "Cancel",
+        ]
+    } else {
+        vec!["Switch to FreePi (I consent)", "Cancel"]
+    };
+    let mut cursor: usize = 0;
+
+    loop {
+        let box_w = term.width.saturating_sub(4).clamp(54, 82);
+        let inner_w = box_w.saturating_sub(4);
+
+        let pad_to = |plain: &str, width: usize| -> String {
+            let c = clipped(plain, width);
+            let w = crate::width::visible_width(&c);
+            format!("{c}{}", " ".repeat(width.saturating_sub(w)))
+        };
+
+        let no_color = std::env::var_os("NO_COLOR").is_some();
+        let lav = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
+        let bold = if no_color { "" } else { "\x1b[1m" };
+        let reset = if no_color { "" } else { "\x1b[0m" };
+        let border_ch = |s: &str| format!("{lav}{s}{reset}");
+
+        let link = |label: &str, url: &str| -> String {
+            format!(
+                "{}{}",
+                crate::canvas::muted(label),
+                crate::canvas::accent(&crate::freepi::ads::osc8(url, url, None))
+            )
+        };
+
+        let mut modal_lines: Vec<String> = Vec::new();
+
+        // Top border
+        let title_plain = " Switch to FreePi Mode ";
+        let top_dashes = box_w
+            .saturating_sub(2)
+            .saturating_sub(crate::width::visible_width(title_plain));
+        modal_lines.push(format!(
+            "{}{lav}{bold}{title_plain}{reset}{}{}",
+            border_ch("╭"),
+            border_ch(&"─".repeat(top_dashes)),
+            border_ch("╮"),
+        ));
+
+        let push_plain = |lines: &mut Vec<String>, text: &str, dim: bool| {
+            let cell = pad_to(text, inner_w);
+            let styled = if dim {
+                crate::canvas::muted(&cell)
+            } else {
+                cell
+            };
+            lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
+        };
+
+        push_plain(&mut modal_lines, "", false);
+        push_plain(
+            &mut modal_lines,
+            "FreePi models are free and ad-supported; sessions may be used for training.",
+            false,
+        );
+        push_plain(
+            &mut modal_lines,
+            "By switching to FreePi, you consent to FreePi's Terms and Privacy Policy.",
+            true,
+        );
+        push_plain(
+            &mut modal_lines,
+            "You can manage your privacy settings anytime on the FreePi Dashboard.",
+            true,
+        );
+        push_plain(&mut modal_lines, "", false);
+
+        // Clickable links row 1: Terms & Privacy
+        let row1_plain = "Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy";
+        let row1_pad = " ".repeat(inner_w.saturating_sub(crate::width::visible_width(row1_plain)));
+        let row1_styled = format!(
+            "{}   {}{row1_pad}",
+            link("Terms: ", "https://freepi.ai/terms"),
+            link("Privacy: ", "https://freepi.ai/privacy"),
+        );
+        modal_lines.push(format!(
+            "{} {row1_styled} {}",
+            border_ch("│"),
+            border_ch("│")
+        ));
+
+        // Clickable links row 2: Dashboard
+        let row2_plain = "Dashboard: https://freepi.ai/dashboard";
+        let row2_pad = " ".repeat(inner_w.saturating_sub(crate::width::visible_width(row2_plain)));
+        let row2_styled = format!(
+            "{}{row2_pad}",
+            link("Dashboard: ", "https://freepi.ai/dashboard"),
+        );
+        modal_lines.push(format!(
+            "{} {row2_styled} {}",
+            border_ch("│"),
+            border_ch("│")
+        ));
+
+        push_plain(&mut modal_lines, "", false);
+
+        // Divider above choices
+        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
+
+        // Choices
+        for (i, opt) in options.iter().enumerate() {
+            let is_sel = i == cursor;
+            let prefix = if is_sel { "▸ " } else { "  " };
+            let cell = pad_to(&format!("{prefix}{opt}"), inner_w);
+            let styled = if is_sel {
+                crate::canvas::selected_row(&cell)
+            } else {
+                cell
+            };
+            modal_lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
+        }
+
+        // Divider above hint
+        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
+
+        let hint = "↑↓ select · Enter confirm · Esc cancel";
+        modal_lines.push(format!(
+            "{} {} {}",
+            border_ch("│"),
+            crate::canvas::dim(&pad_to(hint, inner_w)),
+            border_ch("│"),
+        ));
+
+        // Bottom border
+        modal_lines.push(border_ch(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2)))));
+
+        let modal_h = modal_lines.len();
+        let top_row = term.height.saturating_sub(modal_h) / 2 + 1;
+        let left_col = term.width.saturating_sub(box_w) / 2 + 1;
+
+        let mut frame = String::from("\x1b[?25l");
+        for (i, line) in modal_lines.iter().enumerate() {
+            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+        }
+        term.output.write_all(frame.as_bytes())?;
+        term.output.flush()?;
+
+        match term.key()? {
+            Key::Up | Key::Text('k') => cursor = (cursor + options.len() - 1) % options.len(),
+            Key::Down | Key::Text('j') => cursor = (cursor + 1) % options.len(),
+            Key::Enter => return Ok(Some(cursor)),
+            Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
+            Key::Resize => continue,
+            _ => {}
+        }
+    }
+}
+
 pub fn select_thinking(
     labels: &[String],
     current: Option<usize>,

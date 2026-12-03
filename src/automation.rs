@@ -273,13 +273,21 @@ fn log_name(started_ms: u64) -> String {
 /// Start `typo -p` headless with the prompt on standard input. All output goes to a log file, so it
 /// survives the parent. A run of the same key that is still going makes this one a skip.
 pub(crate) fn execute(spec: &RunSpec) -> Result<RunRecord, Error> {
+    execute_with_start(spec, |_| {})
+}
+
+/// Like `execute`, telling `started` the log path once the run really begins, or `None` when it
+/// was skipped because the previous run of the same key is still going.
+pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<PathBuf>)) -> Result<RunRecord, Error> {
     let runs = dir()?.join("runs").join(&spec.key);
     fs::create_dir_all(&runs)?;
     let started_ms = crate::session::millis();
     let log_path = runs.join(log_name(started_ms));
     let Some(_running) = lock(&runs.join(".running"), false)? else {
+        started(None);
         return Ok(RunRecord { status: "skipped (previous run still going)".into(), exit_code: None, duration_ms: 0, log: log_path });
     };
+    started(Some(log_path.clone()));
     let mut log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
     writeln!(log, "# {} · {} · {}", spec.key, crate::clock::short(started_ms), spec.cwd.display())?;
     writeln!(log, "# permission mode: {} · timeout: {}s", spec.permission_mode, spec.timeout.as_secs())?;

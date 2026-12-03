@@ -10,6 +10,7 @@ Usage: typo [options] [@file ...] [message ...]
        typo secret --help
        typo guide [topic]
        typo cron --help
+       typo trigger --help
        typo classify --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]

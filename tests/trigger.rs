@@ -1,0 +1,189 @@
+//! `typo trigger serve` through the real binary and real sockets. A run needs no model: a
+//! `UserPromptSubmit` hook records the rendered prompt and blocks it.
+#![cfg(unix)]
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+
+struct Env {
+    dir: std::path::PathBuf,
+}
+
+impl Env {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("typo-trigger-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("agent")).unwrap();
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+        Self { dir }
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_typo"));
+        command
+            .args(args)
+            .current_dir(self.dir.join("work"))
+            .env("TYPO_AGENT_DIR", self.dir.join("agent"))
+            .env("HOME", &self.dir)
+            .env("TYPO_OFFLINE", "1")
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn secret(&self, name: &str, value: &str) {
+        let mut child = self.command(&["secret", "set", name, "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(value.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
+    /// Record every prompt a run is asked to send, wait `delay` seconds, then refuse it.
+    fn record_prompts(&self, delay: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = self.dir.join("record.sh");
+        let log = self.dir.join("prompts.jsonl");
+        std::fs::write(&script, format!("#!/bin/sh\ncat >> {0}\necho >> {0}\nsleep {delay}\necho refused >&2\nexit 2\n", log.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            self.dir.join("agent/settings.json"),
+            format!(r#"{{"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"command":"{}"}}]}}]}}}}"#, script.display()),
+        )
+        .unwrap();
+    }
+
+    fn prompts(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("prompts.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| json::parse(l).unwrap()["prompt"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn serve(&self) -> (Server, u16) {
+        let mut child = self.command(&["trigger", "serve", "--port", "0"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let port = line.split("127.0.0.1:").nth(1).and_then(|r| r.split_whitespace().next()).and_then(|p| p.parse().ok()).unwrap_or_else(|| panic!("no port in {line:?}"));
+        (Server(child), port)
+    }
+}
+
+/// Stops the listener even when an assertion fails, so a failing test cannot leave it running.
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn request(port: u16, method: &str, target: &str, headers: &[(&str, &str)], body: &str) -> (u16, json::JsonValue) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+    let mut text = format!("{method} {target} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n", body.len());
+    for (key, value) in headers {
+        text.push_str(&format!("{key}: {value}\r\n"));
+    }
+    write!(stream, "{text}\r\n{body}").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let code = response.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let body = response.split("\r\n\r\n").nth(1).unwrap_or("");
+    (code, json::parse(body).unwrap_or(json::JsonValue::Null))
+}
+
+fn hmac_header(key: &str, body: &str) -> String {
+    // The same construction GitHub documents; computed here with the system's openssl so the test
+    // does not check the implementation against itself.
+    let mut child = Command::new("openssl").args(["dgst", "-sha256", "-hmac", key]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    format!("sha256={}", out.trim().rsplit(' ').next().unwrap())
+}
+
+#[test]
+fn a_trigger_without_credentials_is_refused_at_startup() {
+    let env = Env::new("open");
+    std::fs::write(env.dir.join("agent/triggers.json"), format!(r#"{{"triggers":{{"open":{{"prompt":"p","cwd":"{}"}}}}}}"#, env.dir.display())).unwrap();
+    let out = env.run(&["trigger", "serve", "--port", "0"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no credentials"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn requests_are_authenticated_rendered_and_run_through_the_engine() {
+    let env = Env::new("flow");
+    env.record_prompts(0);
+    env.secret("DEPLOY_TOKEN", "tok-123");
+    let added = env.run(&["trigger", "add", "deploy", "Deploy of {{body.service}} finished: {{body.status}} (env {{query.env}}, event {{header.x-event}})", "--token-secret", "DEPLOY_TOKEN"]);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    assert!(String::from_utf8_lossy(&env.run(&["trigger", "list"]).stdout).contains("token DEPLOY_TOKEN"));
+    let (_server, port) = env.serve();
+
+    assert_eq!(request(port, "GET", "/health", &[], "").0, 200);
+    let body = r#"{"service":"api","status":"failed"}"#;
+    for (name, headers) in [
+        ("no credentials", vec![]),
+        ("wrong token", vec![("Authorization", "Bearer nope")]),
+    ] {
+        assert_eq!(request(port, "POST", "/trigger/deploy", &headers, body).0, 401, "{name}");
+    }
+    assert_eq!(request(port, "POST", "/trigger/missing", &[("Authorization", "Bearer tok-123")], body).0, 401, "an unknown trigger looks like a failed login");
+    assert_eq!(request(port, "GET", "/trigger/deploy", &[("Authorization", "Bearer tok-123")], "").0, 405);
+    assert_eq!(request(port, "POST", "/nope", &[], "").0, 404);
+    assert!(env.prompts().is_empty(), "nothing ran for a refused request");
+
+    let (code, reply) = request(port, "POST", "/trigger/deploy?wait=1&env=prod", &[("Authorization", "Bearer tok-123"), ("X-Event", "deploy")], body);
+    assert_eq!(code, 200, "{reply}");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    assert!(reply["output"].as_str().unwrap().contains("Prompt blocked by a hook"), "{reply}");
+    assert_eq!(env.prompts(), ["Deploy of api finished: failed (env prod, event deploy)"]);
+
+    let (code, reply) = request(port, "POST", "/trigger/deploy", &[("Authorization", "Bearer tok-123")], body);
+    assert_eq!(code, 202, "{reply}");
+    assert!(reply["log"].as_str().unwrap().contains("/runs/trigger-deploy/"));
+}
+
+#[test]
+fn a_run_that_is_still_going_answers_409_and_signatures_are_verified() {
+    let env = Env::new("busy");
+    env.record_prompts(3);
+    env.secret("HOOK_KEY", "shared-secret");
+    assert!(env.run(&["trigger", "add", "gh", "Event: {{body.action}}", "--hmac-secret", "HOOK_KEY"]).status.success());
+    let (_server, port) = env.serve();
+    let body = r#"{"action":"opened"}"#;
+    let good = hmac_header("shared-secret", body);
+    let bad = hmac_header("other-secret", body);
+    assert_eq!(request(port, "POST", "/trigger/gh", &[("X-Hub-Signature-256", &bad)], body).0, 401);
+    assert_eq!(request(port, "POST", "/trigger/gh", &[], body).0, 401);
+    let (first, _) = request(port, "POST", "/trigger/gh", &[("X-Hub-Signature-256", &good)], body);
+    assert_eq!(first, 202);
+    let (second, reply) = request(port, "POST", "/trigger/gh", &[("X-Hub-Signature-256", &good)], body);
+    assert_eq!(second, 409, "{reply}");
+    // Once it finishes, the next request is accepted again.
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert_eq!(request(port, "POST", "/trigger/gh", &[("X-Hub-Signature-256", &good)], body).0, 202);
+    assert_eq!(env.prompts()[0], "Event: opened");
+}
+
+#[test]
+fn oversized_and_chunked_requests_are_refused() {
+    let env = Env::new("limits");
+    env.secret("K", "k");
+    assert!(env.run(&["trigger", "add", "t", "x", "--token-secret", "K"]).status.success());
+    let (_server, port) = env.serve();
+    let huge = "x".repeat(1024 * 1024 + 1);
+    assert_eq!(request(port, "POST", "/trigger/t", &[("Authorization", "Bearer k")], &huge).0, 413);
+    assert_eq!(request(port, "POST", "/trigger/t", &[("Transfer-Encoding", "chunked"), ("Authorization", "Bearer k")], "0\r\n\r\n").0, 411);
+}

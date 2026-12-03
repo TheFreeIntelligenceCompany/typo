@@ -18,6 +18,7 @@ mod clock;
 mod secret_command;
 mod guide;
 mod hooks;
+mod trigger;
 mod azure;
 mod bedrock;
 #[cfg(any(unix, windows))]
@@ -631,6 +632,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "secret") {
         args.next();
         secret_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "trigger") {
+        args.next();
+        trigger::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "cron") {
         args.next();
         automation::run(args.collect())
@@ -1189,6 +1193,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
+            { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve", "help": "typo trigger --help" },
             { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },

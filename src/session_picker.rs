@@ -671,33 +671,36 @@ pub fn select_model(
         .and_then(|cur| items.get(cur))
         .and_then(|it| tabs.iter().position(|(k, _)| k == &it.provider_key))
         .unwrap_or(0);
+    let mut auto_tab = !initial.is_empty();
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
     loop {
         let filter = Query::parse_filter(&query);
-        // When a search query is active and the current tab has no matches,
-        // automatically jump to the first provider tab that does match.
-        if !query.is_empty() {
-            let cur_key = tabs.get(active_tab).map(|(k, _)| k.as_str()).unwrap_or("");
-            let cur_has_match = cur_key != ADD_TAB_KEY
-                && search.iter().enumerate().any(|(i, s)| {
-                    items[i].provider_key == cur_key
-                        && (!only_scoped || items[i].scoped)
-                        && filter.score(s).is_some()
-                });
-            if !cur_has_match
-                && let Some(idx) = tabs.iter().position(|(k, _)| {
-                    k != ADD_TAB_KEY
-                        && search.iter().enumerate().any(|(i, s)| {
-                            items[i].provider_key == *k
-                                && (!only_scoped || items[i].scoped)
-                                && filter.score(s).is_some()
+        // When a search query is active, jump to the provider tab containing
+        // the highest-ranked match across all tabs (unless the user manually
+        // switched tabs with ←/→).
+        if auto_tab && !query.is_empty() {
+            if let Some((best_tab, _)) = tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, (k, _))| k != ADD_TAB_KEY)
+                .filter_map(|(tab_idx, (k, _))| {
+                    let best_score = search
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| {
+                            items[*i].provider_key == *k && (!only_scoped || items[*i].scoped)
                         })
+                        .filter_map(|(_, s)| filter.score(s))
+                        .min()?;
+                    Some((tab_idx, best_score))
                 })
+                .min_by_key(|&(_, score)| score)
             {
-                active_tab = idx;
+                active_tab = best_tab;
             }
+            auto_tab = false;
         }
         let is_add_tab = tabs
             .get(active_tab)
@@ -970,10 +973,12 @@ pub fn select_model(
             }
             Key::Left => {
                 active_tab = (active_tab + tabs.len() - 1) % tabs.len();
+                auto_tab = false;
                 cursor = 0;
             }
             Key::Right => {
                 active_tab = (active_tab + 1) % tabs.len();
+                auto_tab = false;
                 cursor = 0;
             }
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
@@ -999,24 +1004,29 @@ pub fn select_model(
             Key::WordErase => {
                 if !query.is_empty() {
                     erase_word(&mut query);
+                    auto_tab = !query.is_empty();
                     cursor = 0;
                 }
             }
             Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
+                auto_tab = true;
                 cursor = 0;
             }
             Key::Erase => {
                 query.pop();
+                auto_tab = !query.is_empty();
                 cursor = 0;
             }
             Key::Clear => {
                 query.clear();
+                auto_tab = false;
                 cursor = 0;
             }
             Key::Paste => {
                 query.push_str(&term.paste()?);
+                auto_tab = !query.is_empty();
                 cursor = 0;
             }
             _ => {}

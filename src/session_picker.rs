@@ -931,10 +931,10 @@ pub fn select_model(
         )));
 
         // Hint footer
-        let hint = if inner_w >= 70 {
-            "←→ provider tab · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel"
+        let hint = if inner_w >= 72 {
+            "←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel"
         } else {
-            "←→ tab · ↑↓ · Enter · Esc cancel"
+            "←→ tab · ↑↓ · Enter · Ctrl+S set default · Esc cancel"
         };
         modal_lines.push(format!(
             "{} {} {}",

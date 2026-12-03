@@ -312,7 +312,8 @@ fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
     fs::write(source.join("src/main.rs"), r#"#[cfg(not(feature="fixture"))] compile_error!("lost original feature"); fn main(){println!("{}",env!("CARGO_PKG_VERSION"));}"#).unwrap();
     let manifest = |version: &str| {
         format!(
-            concat!("[package]\nname='", env!("CARGO_PKG_NAME"), "'\nversion='{version}'\nedition='2021'\n[[bin]]\nname='typo'\npath='src/main.rs'\n[features]\nfixture=[]\n")
+            "[package]\nname='{pkg}'\nversion='{version}'\nedition='2021'\n[[bin]]\nname='typo'\npath='src/main.rs'\n[features]\nfixture=[]\n",
+            pkg = env!("CARGO_PKG_NAME")
         )
     };
     let current = env!("CARGO_PKG_VERSION");

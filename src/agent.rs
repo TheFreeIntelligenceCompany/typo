@@ -246,6 +246,8 @@ pub struct Agent {
     pub active_agent: Option<crate::agents_mode::AgentMode>,
     /// Queued in-place binary hot-reload requested by `reload_harness(mode: "exec")`.
     pub(crate) pending_hot_reload: Option<crate::hot_reload::HotReloadRequest>,
+    /// Text from SessionStart hooks, delivered with the next prompt.
+    pub(crate) hook_context: Vec<String>,
     /// The running executable as it was at startup; `/reload` switches to a newer build on disk.
     pub(crate) binary_fingerprint: Option<crate::hot_reload::BinaryFingerprint>,
     /// Sliding 5-minute circuit-breaker window for autonomous hot-reloads.
@@ -1340,6 +1342,7 @@ impl Agent {
             prompt_resources: prompt_resources.into(),
             active_agent: None,
             pending_hot_reload: None,
+            hook_context: Vec::new(),
             binary_fingerprint: None,
             reload_window: Default::default(),
             session_hot_reload_approved: false,
@@ -1710,6 +1713,30 @@ impl Agent {
     }
 
     pub fn session_event(&mut self, event: Value, sink: &Events) -> Result<(), Error> {
+        // A reload re-fires both events; hooks should see the session begin and end once.
+        if event["reason"] != "reload" {
+            let reason = event["reason"].as_str().unwrap_or("startup").to_owned();
+            match event["type"].as_str() {
+                Some("session_start") => {
+                    let outcome = self.run_config_hooks(
+                        crate::hooks::Event::SessionStart,
+                        Some(&reason),
+                        object! { source: reason.as_str() },
+                        sink,
+                    );
+                    self.hook_context.extend(outcome.context);
+                }
+                Some("session_shutdown") => {
+                    self.run_config_hooks(
+                        crate::hooks::Event::SessionEnd,
+                        None,
+                        object! { reason: reason.as_str() },
+                        sink,
+                    );
+                }
+                _ => {}
+            }
+        }
         if event["type"] == "session_shutdown" {
             self.cache_warmer.cancel("inactive");
             self.mcp.shutdown();
@@ -5695,6 +5722,12 @@ impl Agent {
                 }
             }
         };
+        self.run_config_hooks(
+            crate::hooks::Event::Notification,
+            Some("permission_prompt"),
+            object! { message: format!("Typo needs your permission to use {tool_name}: {escalation_reason}"), notification_type: "permission_prompt" },
+            &Events::new(false),
+        );
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             prompter(tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
@@ -5905,15 +5938,19 @@ impl Agent {
             fields,
         });
         for notice in &outcome.notices {
-            if matches!(sink.mode(), "rpc" | "tui") {
-                let _ = session::uuid().map(|id| {
-                    sink.emit(object! {"type":"extension_ui_request", id:id, method:"notify", message:notice.as_str(), notifyType:"warning"})
-                });
-            } else {
-                eprintln!("{notice}");
-            }
+            Self::warn_user(sink, notice);
         }
         outcome
+    }
+
+    fn warn_user(sink: &Events, message: &str) {
+        if matches!(sink.mode(), "rpc" | "tui") {
+            let _ = session::uuid().map(|id| {
+                sink.emit(object! {"type":"extension_ui_request", id:id, method:"notify", message:message, notifyType:"warning"})
+            });
+        } else {
+            eprintln!("{message}");
+        }
     }
 
     fn result_hook_input(outcome: Result<Value, Error>, event: &mut Value) -> Value {
@@ -7057,11 +7094,26 @@ impl Agent {
         if expand && self.handle_prompt_command(&prompt.0, sink)? {
             return Ok(String::new());
         }
-        let Some((text, images)) =
+        let Some((mut text, images)) =
             self.intercept_prompt(prompt, source, &Value::Null, false, sink)?
         else {
             return Ok(String::new());
         };
+        let outcome = self.run_config_hooks(
+            crate::hooks::Event::UserPromptSubmit,
+            None,
+            object! { prompt: text.as_str() },
+            sink,
+        );
+        if let Some(reason) = outcome.block {
+            Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
+            return Ok(String::new());
+        }
+        let mut context = std::mem::take(&mut self.hook_context);
+        context.extend(outcome.context);
+        if !context.is_empty() {
+            text = format!("{text}\n\n{}", context.join("\n\n"));
+        }
         self.prompt_ready_with_expansion(text, images, expand, sink)
     }
 
@@ -8361,6 +8413,7 @@ impl Agent {
             }
         }
         let mut result = self.run_turns(Some(input), before_start, sink, true);
+        let mut stop_continues = 0u8;
         while !sink.cancel.aborted() {
             // Input may arrive during automatic compaction after the turn's
             // last queue check. Deliver it before the agent_before_settle hook.
@@ -8373,6 +8426,26 @@ impl Agent {
                     .as_ref()
                     .is_some_and(|queue| queue.lock().unwrap().has_messages());
             if !pending {
+                // A Stop hook that blocks keeps the agent working, with its reason as the
+                // next instruction. Three rounds at most, so a hook cannot loop forever.
+                if stop_continues < 3
+                    && result.is_ok()
+                    && self.prompt_resources.hooks.has(crate::hooks::Event::Stop)
+                {
+                    let outcome = self.run_config_hooks(
+                        crate::hooks::Event::Stop,
+                        None,
+                        object! { stop_hook_active: stop_continues > 0 },
+                        sink,
+                    );
+                    if let Some(reason) = outcome.block {
+                        stop_continues += 1;
+                        let mut ignored = Value::new_array();
+                        self.user(format!("[Stop hook] {reason}"), Vec::new(), sink, &mut ignored)?;
+                        result = self.run_turns(None, before_start, sink, false);
+                        continue;
+                    }
+                }
                 if !self.extensions.listens("agent_before_settle") {
                     break;
                 }

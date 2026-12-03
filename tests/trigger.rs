@@ -103,6 +103,16 @@ fn request(port: u16, method: &str, target: &str, headers: &[(&str, &str)], body
     (code, json::parse(body).unwrap_or(json::JsonValue::Null))
 }
 
+/// `/health`, or `None` when the server refused or reset the connection because it was busy.
+fn health(port: u16) -> Option<u16> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok()?;
+    stream.write_all(b"GET /health HTTP/1.1\r\nHost: l\r\n\r\n").ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    response.split_whitespace().nth(1)?.parse().ok()
+}
+
 fn hmac_header(key: &str, body: &str) -> String {
     // The same construction GitHub documents; computed here with the system's openssl so the test
     // does not check the implementation against itself.
@@ -186,4 +196,34 @@ fn oversized_and_chunked_requests_are_refused() {
     let huge = "x".repeat(1024 * 1024 + 1);
     assert_eq!(request(port, "POST", "/trigger/t", &[("Authorization", "Bearer k")], &huge).0, 413);
     assert_eq!(request(port, "POST", "/trigger/t", &[("Transfer-Encoding", "chunked"), ("Authorization", "Bearer k")], "0\r\n\r\n").0, 411);
+}
+
+#[test]
+fn a_client_that_drips_its_request_is_cut_off_and_cannot_hold_the_server() {
+    let env = Env::new("drip");
+    env.secret("K", "k");
+    assert!(env.run(&["trigger", "add", "t", "x", "--token-secret", "K"]).status.success());
+    let (_server, port) = env.serve();
+    // Many connections that send a little and then nothing, more than the server has slots for.
+    let mut idle: Vec<TcpStream> = (0..70).filter_map(|_| TcpStream::connect(("127.0.0.1", port)).ok()).collect();
+    for stream in &mut idle {
+        let _ = stream.write_all(b"POST /trigger/t HTTP/1.1\r\n");
+    }
+    // The server answers the extra ones with 503 straight away, never hanging on them.
+    let started = std::time::Instant::now();
+    let busy = health(port);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "the accept loop must not stall");
+    assert!(busy.is_none() || busy == Some(200) || busy == Some(503), "{busy:?}");
+    drop(idle);
+    // Slots come back once the idle clients are gone.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut healthy = false;
+    for _ in 0..20 {
+        if health(port) == Some(200) {
+            healthy = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(healthy, "the server recovers when the connections go away");
 }

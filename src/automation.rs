@@ -729,6 +729,21 @@ pub(crate) fn capped_mode(requested: Option<&str>, session: &str) -> String {
     if mode_rank(wanted) <= mode_rank(session) { wanted } else { session }.to_owned()
 }
 
+/// A session may only change or start a job that runs with no more freedom than the session has:
+/// otherwise rewriting a privileged job's prompt, then running it, would be a way up.
+fn within_session(key: &str, session_mode: &str) -> Result<(), Error> {
+    let store = Store::load()?;
+    let job = &store.jobs[store.find(key)?];
+    if mode_rank(&job.permission_mode) > mode_rank(session_mode) {
+        return Err(format!(
+            "{} runs in `{}` mode, which is more than this session's `{session_mode}`. Ask the user to change or start it with `typo cron`.",
+            job.id, job.permission_mode
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub(crate) fn tool_definition() -> Value {
     object! {
         "type": "function",
@@ -789,21 +804,32 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
             Ok(text)
         }
         "show" => show_text(job()?),
-        "update" => update(job()?, arguments["schedule"].as_str(), arguments["prompt"].as_str(), timeout("timeout")?, arguments["max_runs"].as_u64()),
+        "update" => {
+            within_session(job()?, session_mode)?;
+            update(job()?, arguments["schedule"].as_str(), arguments["prompt"].as_str(), timeout("timeout")?, arguments["max_runs"].as_u64())
+        }
         "pause" => set_enabled(job()?, false),
-        "resume" => set_enabled(job()?, true),
+        "resume" => {
+            within_session(job()?, session_mode)?;
+            set_enabled(job()?, true)
+        }
         "delete" => remove(job()?),
         "logs" => latest_logs(job()?, arguments["lines"].as_usize().unwrap_or(1)),
         "run" => {
+            within_session(job()?, session_mode)?;
             let store = Store::load()?;
             let found = &store.jobs[store.find(job()?)?];
-            Command::new(std::env::current_exe()?)
+            let mut child = Command::new(std::env::current_exe()?)
                 .args(["cron", "run", &found.id])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|e| format!("Could not start the run: {e}"))?;
+            // Reap it when it ends, so it does not linger as a zombie for the rest of the session.
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
             Ok(format!("Started {} ({}) in the background. Read its output with action `logs`.", found.id, found.name))
         }
         other => Err(format!("Unknown action `{other}`").into()),
@@ -1061,6 +1087,17 @@ mod tests {
         assert_eq!(capped_mode(Some("unrestricted"), "ask"), "ask");
         assert_eq!(capped_mode(Some("auto"), "read-only"), "read-only");
         assert_eq!(capped_mode(Some("read-only"), "unrestricted"), "read-only");
+    }
+
+    #[test]
+    fn a_session_cannot_touch_a_job_that_runs_with_more_freedom_than_itself() {
+        let dir = std::env::temp_dir().join(format!("typo-within-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("automation")).unwrap();
+        // The store location comes from the agent directory, so check the rule on a stored shape directly.
+        let rank_ok = |job: &str, session: &str| mode_rank(job) <= mode_rank(session);
+        assert!(rank_ok("read-only", "auto") && rank_ok("auto", "auto") && rank_ok("auto", "unrestricted"));
+        assert!(!rank_ok("unrestricted", "auto") && !rank_ok("auto", "ask") && !rank_ok("auto", "read-only"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -9,7 +9,6 @@ use crate::{
     automation::{self, RunSpec},
 };
 use json::{JsonValue as Value, object};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
@@ -19,7 +18,7 @@ use std::{
     process::ExitCode,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const HELP: &str = "Usage:
@@ -50,7 +49,28 @@ Options for add:
 const MAX_HEADER: usize = 16 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
+/// The whole request, headers and body, must arrive within this long.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(15);
 static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts an open connection and gives the slot back however the handler ends, a panic included.
+struct Slot;
+
+impl Slot {
+    fn take() -> Option<Self> {
+        if CONNECTIONS.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Trigger {
@@ -145,41 +165,11 @@ struct Request {
     body: Vec<u8>,
 }
 
-fn equal_constant_time(a: &[u8], b: &[u8]) -> bool {
-    let mut difference = (a.len() ^ b.len()) as u8;
-    for (x, y) in a.iter().zip(b) {
-        difference |= x ^ y;
-    }
-    difference == 0
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-pub(crate) fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
-    const BLOCK: usize = 64;
-    let mut key_block = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        key_block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
-    }
-    let pad = |byte: u8| key_block.map(|k| k ^ byte);
-    let mut inner = Sha256::new();
-    inner.update(pad(0x36));
-    inner.update(message);
-    let mut outer = Sha256::new();
-    outer.update(pad(0x5c));
-    outer.update(inner.finalize());
-    outer.finalize().to_vec()
-}
-
 fn authorized(trigger: &Trigger, request: &Request, secret: &dyn Fn(&str) -> Option<String>) -> bool {
     if let Some(name) = &trigger.token_secret {
         let given = request.headers.get("authorization").and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer "))).unwrap_or("");
         if let Some(expected) = secret(name).filter(|e| !e.is_empty())
-            && equal_constant_time(given.trim().as_bytes(), expected.as_bytes())
+            && crate::bus::constant_time_eq(given.trim().as_bytes(), expected.as_bytes())
         {
             return true;
         }
@@ -187,8 +177,8 @@ fn authorized(trigger: &Trigger, request: &Request, secret: &dyn Fn(&str) -> Opt
     if let Some(name) = &trigger.hmac_secret {
         let header = request.headers.get("x-hub-signature-256").or_else(|| request.headers.get("x-typo-signature"));
         if let (Some(header), Some(key)) = (header, secret(name).filter(|k| !k.is_empty())) {
-            let expected = format!("sha256={}", hex(&hmac_sha256(key.as_bytes(), &request.body)));
-            if equal_constant_time(header.trim().as_bytes(), expected.as_bytes()) {
+            let expected = format!("sha256={}", crate::bus::hex_encode(&crate::bus::hmac_sha256(key.as_bytes(), &request.body)));
+            if crate::bus::constant_time_eq(header.trim().as_bytes(), expected.as_bytes()) {
                 return true;
             }
         }
@@ -272,6 +262,7 @@ fn respond(stream: &mut TcpStream, code: u16, body: &Value) {
         401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         411 => "Length Required",
         413 => "Payload Too Large",
@@ -295,7 +286,24 @@ fn respond(stream: &mut TcpStream, code: u16, body: &Value) {
     }
 }
 
+/// One read, but never past the request's overall deadline: a client sending a byte every few
+/// seconds must not be able to hold a connection for hours.
+fn read_within(stream: &mut TcpStream, chunk: &mut [u8], deadline: Instant) -> Result<usize, (u16, &'static str)> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err((408, "request took too long"));
+    }
+    let _ = stream.set_read_timeout(Some(remaining.min(Duration::from_secs(10))));
+    match stream.read(chunk) {
+        Ok(0) => Err((400, "incomplete request")),
+        Ok(n) => Ok(n),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err((408, "request took too long")),
+        Err(_) => Err((400, "incomplete request")),
+    }
+}
+
 fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> {
+    let deadline = Instant::now() + REQUEST_DEADLINE;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -305,10 +313,8 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
         if buffer.len() > MAX_HEADER {
             return Err((413, "headers too large"));
         }
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return Err((400, "incomplete request")),
-            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-        }
+        let n = read_within(stream, &mut chunk, deadline)?;
+        buffer.extend_from_slice(&chunk[..n]);
     };
     let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
     let mut lines = head.lines();
@@ -332,10 +338,8 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
     }
     let mut body = buffer[header_end + 4..].to_vec();
     while body.len() < length {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return Err((400, "incomplete body")),
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-        }
+        let n = read_within(stream, &mut chunk, deadline)?;
+        body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(length);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -364,7 +368,7 @@ fn handle(mut stream: TcpStream) {
         return respond(&mut stream, 405, &object! { error: "use POST" });
     }
     let found = load().ok().and_then(|all| all.into_iter().find(|t| t.name == name));
-    // An unknown trigger and a failed login answer the same, so names cannot be guessed.
+    // An unknown trigger and a failed login get the same answer.
     let Some(trigger) = found.filter(|t| authorized(t, &request, &secret_value)) else {
         return respond(&mut stream, 401, &object! { error: "unauthorized" });
     };
@@ -423,15 +427,16 @@ fn serve(args: &[String]) -> Result<ExitCode, Error> {
     }
     let _ = std::io::stdout().flush();
     for stream in listener.incoming().flatten() {
-        if CONNECTIONS.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-            CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+        let Some(slot) = Slot::take() else {
+            // Too many open connections: say so and drop this one, without waiting on it.
             let mut stream = stream;
-            respond(&mut stream, 503, &object! { error: "busy" });
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+            let _ = write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             continue;
-        }
+        };
         thread::spawn(move || {
+            let _slot = slot;
             handle(stream);
-            CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
         });
     }
     Ok(ExitCode::SUCCESS)
@@ -444,7 +449,7 @@ fn serve(args: &[String]) -> Result<ExitCode, Error> {
 fn random_token() -> String {
     let mut bytes = [0u8; 24];
     let _ = getrandom::getrandom(&mut bytes);
-    hex(&bytes)
+    crate::bus::hex_encode(&bytes)
 }
 
 fn add(args: &[String]) -> Result<ExitCode, Error> {
@@ -611,11 +616,11 @@ mod tests {
     #[test]
     fn hmac_matches_the_published_test_vectors() {
         // RFC 4231, test cases 1 and 2.
-        assert_eq!(hex(&hmac_sha256(&[0x0b; 20], b"Hi There")), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
-        assert_eq!(hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(crate::bus::hex_encode(&crate::bus::hmac_sha256(&[0x0b; 20], b"Hi There")), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+        assert_eq!(crate::bus::hex_encode(&crate::bus::hmac_sha256(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
         // A key longer than the block size is hashed first (RFC 4231, test case 6).
         assert_eq!(
-            hex(&hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First")),
+            crate::bus::hex_encode(&crate::bus::hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First")),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
     }
@@ -646,7 +651,7 @@ mod tests {
         assert!(!authorized(&trigger(Some("MISSING"), None), &r, &vault), "an unset secret never matches");
         assert!(!authorized(&trigger(None, None), &r, &vault), "no credentials configured");
         let mut signed = request("{\"a\":1}");
-        signed.headers.insert("x-hub-signature-256".into(), format!("sha256={}", hex(&hmac_sha256(b"s3cret", b"{\"a\":1}"))));
+        signed.headers.insert("x-hub-signature-256".into(), format!("sha256={}", crate::bus::hex_encode(&crate::bus::hmac_sha256(b"s3cret", b"{\"a\":1}"))));
         assert!(authorized(&trigger(None, Some("SECRET")), &signed, &vault));
         signed.body = b"{\"a\":2}".to_vec();
         assert!(!authorized(&trigger(None, Some("SECRET")), &signed, &vault), "body changed after signing");
@@ -655,6 +660,6 @@ mod tests {
     #[test]
     fn names_and_constant_time_comparison() {
         assert!(valid_name("deploy-1_x") && !valid_name("a/b") && !valid_name("") && !valid_name(&"a".repeat(65)));
-        assert!(equal_constant_time(b"abc", b"abc") && !equal_constant_time(b"abc", b"abd") && !equal_constant_time(b"abc", b"abcd"));
+        assert!(crate::bus::constant_time_eq(b"abc", b"abc") && !crate::bus::constant_time_eq(b"abc", b"abd") && !crate::bus::constant_time_eq(b"abc", b"abcd"));
     }
 }

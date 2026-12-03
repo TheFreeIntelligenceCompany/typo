@@ -764,6 +764,9 @@ pub struct Editor {
     widget_data: json::JsonValue,
     footer: Option<crate::footer::Footer>,
     widgets: crate::editor_layout::Widgets,
+    freepi_ad_hovered: bool,
+    freepi_ad_rows: Option<std::ops::Range<usize>>,
+    freepi_ui_revision: u64,
     viewport: Option<crate::editor_viewport::Viewport>,
     /// The view must be drawn before the next wait for input: it was just
     /// created, or a turn added lines to it.
@@ -864,6 +867,9 @@ impl Editor {
             widget_data: json::JsonValue::Null,
             footer: None,
             widgets: Default::default(),
+            freepi_ad_hovered: false,
+            freepi_ad_rows: None,
+            freepi_ui_revision: 0,
             viewport: None,
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -920,6 +926,9 @@ impl Editor {
             widget_data: json::JsonValue::Null,
             footer: None,
             widgets: Default::default(),
+            freepi_ad_hovered: false,
+            freepi_ad_rows: None,
+            freepi_ui_revision: 0,
             viewport: None,
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -1479,7 +1488,30 @@ impl Editor {
         // buttons and motion reports without a press are ignored.
         let row = mouse.y;
         let column = mouse.x;
-        if mouse.left_press() && row < viewport.height() {
+        let vp_height = viewport.height();
+        if let Some(ref rel) = self.freepi_ad_rows {
+            let ad_start = vp_height + rel.start;
+            let ad_end = vp_height + rel.end;
+            let over_ad = row >= ad_start && row < ad_end;
+            if over_ad && mouse.left_press() {
+                if let Some(url) = crate::freepi::ads::active_banner_url() {
+                    let _ = crate::freepi::auth::open_browser(&url);
+                }
+                if self.freepi_ad_hovered {
+                    self.freepi_ad_hovered = false;
+                    self.rebuild_widgets();
+                }
+                return Ok(());
+            }
+            if !mouse.release && (mouse.button & 32 != 0 || over_ad != self.freepi_ad_hovered) {
+                if over_ad != self.freepi_ad_hovered {
+                    self.freepi_ad_hovered = over_ad;
+                    self.rebuild_widgets();
+                    return Ok(());
+                }
+            }
+        }
+        if mouse.left_press() && row < vp_height {
             viewport.start_selection(row, column);
         } else if viewport.selecting() {
             if mouse.release && matches!(mouse.button & 3, 0 | 3) {
@@ -1593,6 +1625,19 @@ impl Editor {
         let footer = self.default_footer();
         let mut widgets =
             crate::editor_layout::Widgets::new(&self.widget_data, self.term.width, &footer);
+        if self.footer.as_ref().is_some_and(|f| f.is_freepi()) {
+            let (freepi_rows, ad_range) = crate::freepi::ads::render_above_editor_widget(
+                self.term.width,
+                self.freepi_ad_hovered,
+            );
+            self.freepi_ad_rows = ad_range;
+            if !freepi_rows.is_empty() {
+                widgets = widgets.prepend_above(freepi_rows);
+            }
+        } else {
+            self.freepi_ad_rows = None;
+            self.freepi_ad_hovered = false;
+        }
         if self.term.is_fullscreen() && self.bottom_margin > 0 && self.term.height >= 12 {
             widgets.append_below_margin(self.bottom_margin.min(2));
         }
@@ -1600,18 +1645,27 @@ impl Editor {
     }
 
     fn refresh_widgets(&mut self) -> bool {
-        let Some((revision, data)) = self
+        let mut changed = false;
+        let freepi_rev = crate::freepi::ui_revision();
+        if freepi_rev != self.freepi_ui_revision {
+            self.freepi_ui_revision = freepi_rev;
+            self.header_changed = true;
+            changed = true;
+        }
+        if let Some((revision, data)) = self
             .widget_host
             .as_ref()
             .and_then(|host| host.widget_layout(self.widget_revision))
-        else {
-            return false;
-        };
-        self.widget_revision = revision;
-        self.header_changed |= self.widget_data["header"] != data["header"];
-        self.widget_data = data;
-        self.rebuild_widgets();
-        true
+        {
+            self.widget_revision = revision;
+            self.header_changed |= self.widget_data["header"] != data["header"];
+            self.widget_data = data;
+            changed = true;
+        }
+        if changed {
+            self.rebuild_widgets();
+        }
+        changed
     }
     pub fn sync_header(&mut self) -> bool {
         self.refresh_widgets();
@@ -1752,11 +1806,18 @@ impl Editor {
         self.term.set_shortcuts(shortcuts);
     }
 
-    /// Border for the current prompt: the bash-mode color while it starts with `!`.
+    /// Border for the current prompt: bash-mode color when starting with `!`,
+    /// distinct FreePi lavender when connected to a FreePi provider, or the
+    /// standard theme border in normal (own-provider) mode.
     fn frame_border(&self, text: &str) -> Option<(String, String)> {
         let base = self.border_color.as_ref()?;
         if text.starts_with('!') {
             return Some(crate::canvas::bash_border_pair().unwrap_or_else(|| base.clone()));
+        }
+        if self.footer.as_ref().is_some_and(|f| f.is_freepi())
+            && std::env::var_os("NO_COLOR").is_none()
+        {
+            return Some(("\x1b[38;2;167;152;226m".to_owned(), "\x1b[39m".to_owned()));
         }
         Some(base.clone())
     }

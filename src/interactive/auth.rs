@@ -337,6 +337,9 @@ pub(super) fn login(
                         }
                         Ok(())
                     })?
+            } else if p.id == "free-pi" {
+                let token = crate::freepi::auth::run_login(&dir, args.device_login, || false)?;
+                Some(object! {"type": "api_key", "key": token})
             } else if p.id == "anthropic" {
                 crate::anthropic_oauth::login()?
             } else if p.id == "openrouter" {
@@ -382,6 +385,9 @@ pub(super) fn login(
         Some(&provider.id),
         args.offline,
     );
+    if crate::freepi::is_freepi_provider(&provider.id) {
+        crate::freepi::catalog::refresh_background(args.offline);
+    }
     if provider.id == crate::llama::ID && !resources::offline(args.offline) {
         crate::llama::refresh_stored(&agent.prompt_resources.providers)?;
     }
@@ -480,6 +486,12 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         return Ok(());
     };
     let (id, name, oauth) = stored[index];
+    if crate::freepi::is_freepi_provider(id) {
+        let msg = crate::freepi::auth::run_logout(&dir)?;
+        refresh_current(agent, id)?;
+        super::emit_notice(agent.settings.fullscreen, msg);
+        return Ok(());
+    }
     resources::update_json(&dir, "auth.json", |doc| {
         doc.remove(id);
         Ok(())

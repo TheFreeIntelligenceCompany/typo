@@ -631,20 +631,534 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
     }
 }
 
+/// One model entry displayed inside the provider-tabbed `/model` modal.
+pub struct ModelPickerItem {
+    pub provider_key: String,
+    pub provider_label: String,
+    pub label: String,
+    pub search_text: String,
+    pub scoped: bool,
+}
+
+/// Outcome of the `/model` modal picker.
+pub enum ModelPick {
+    Selected { index: usize, persist: bool },
+    AddProvider,
+}
+
 pub fn select_model(
-    labels: &[String],
-    scoped: &[bool],
+    items: &[ModelPickerItem],
     initial: &str,
     current: Option<usize>,
-) -> Result<Option<(usize, bool)>, Error> {
-    select_preference(
-        crate::terminal::Mode::ModelSelector,
-        "Select model",
-        labels,
-        scoped,
-        initial,
-        current,
-    )
+) -> Result<Option<ModelPick>, Error> {
+    let mut term = Terminal::open(crate::terminal::Mode::ModelSelector)?;
+    let mut query = initial.to_owned();
+    let search: Vec<_> = items.iter().map(|it| it.search_text.to_lowercase()).collect();
+    let has_scope = items.iter().any(|it| it.scoped);
+    let mut only_scoped = has_scope;
+
+    // Build ordered unique provider tabs: FreePi first, then other providers, then "+ Add provider".
+    let mut tabs: Vec<(String, String)> = Vec::new();
+    for item in items {
+        if !tabs.iter().any(|(k, _)| k == &item.provider_key) {
+            tabs.push((item.provider_key.clone(), item.provider_label.clone()));
+        }
+    }
+    const ADD_TAB_KEY: &str = "__add_provider__";
+    tabs.push((ADD_TAB_KEY.to_owned(), "+ Add provider".to_owned()));
+
+    let mut active_tab: usize = current
+        .and_then(|cur| items.get(cur))
+        .and_then(|it| tabs.iter().position(|(k, _)| k == &it.provider_key))
+        .unwrap_or(0);
+    let mut highlight_current = true;
+    let mut cursor: usize = 0;
+
+    loop {
+        let is_add_tab = tabs
+            .get(active_tab)
+            .is_some_and(|(k, _)| k == ADD_TAB_KEY);
+        let active_key = tabs
+            .get(active_tab)
+            .map(|(k, _)| k.as_str())
+            .unwrap_or("");
+
+        let filter = Query::parse_filter(&query);
+        let mut rows: Vec<(usize, i64)> = if is_add_tab {
+            Vec::new()
+        } else {
+            search
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    items[*i].provider_key == active_key && (!only_scoped || items[*i].scoped)
+                })
+                .filter_map(|(i, s)| Some((i, filter.score(s)?)))
+                .collect()
+        };
+        rows.sort_by_key(|r| r.1);
+
+        if highlight_current {
+            cursor = if query.is_empty() {
+                rows.iter()
+                    .position(|(i, _)| Some(*i) == current)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            highlight_current = false;
+        }
+        cursor = cursor.min(rows.len().saturating_sub(1));
+
+        // Centered floating modal geometry — never clears the underlying screen.
+        let box_w = term.width.saturating_sub(4).clamp(50, 92);
+        let inner_w = box_w.saturating_sub(4);
+        let max_box_h = term.height.saturating_sub(2).clamp(12, 22);
+        let overhead = 6 + usize::from(has_scope); // top, tabs, div, search, div, hint, bottom
+        let list_h = max_box_h.saturating_sub(overhead).max(4);
+        let start = cursor
+            .saturating_sub(list_h / 2)
+            .min(rows.len().saturating_sub(list_h));
+
+        let pad_to = |plain: &str, width: usize| -> String {
+            let c = clipped(plain, width);
+            let w = crate::width::visible_width(&c);
+            format!("{c}{}", " ".repeat(width.saturating_sub(w)))
+        };
+
+        let mut modal_lines: Vec<String> = Vec::new();
+
+        // Top border with title
+        let title_text = if is_add_tab {
+            " Select model · Add provider ".to_owned()
+        } else {
+            format!(" Select model ({}) ", rows.len())
+        };
+        let top_dashes = box_w
+            .saturating_sub(2)
+            .saturating_sub(crate::width::visible_width(&title_text));
+        modal_lines.push(format!(
+            "{}{}{}{}",
+            crate::canvas::border_accent("╭"),
+            crate::canvas::bold_accent(&title_text),
+            crate::canvas::border_accent(&"─".repeat(top_dashes)),
+            crate::canvas::border_accent("╮"),
+        ));
+
+        // Provider tab bar (horizontally scrolls to keep active_tab visible)
+        let mut tab_bar = String::new();
+        let mut tab_vis = 0usize;
+        // Start from a tab index that ensures active_tab fits inside inner_w.
+        let mut tab_start = 0usize;
+        for candidate in 0..=active_tab {
+            let mut w = 0usize;
+            for (idx, (_, lbl)) in tabs.iter().enumerate().skip(candidate) {
+                let chip = if idx == active_tab {
+                    format!("[ {lbl} ]")
+                } else {
+                    format!(" {lbl} ")
+                };
+                w += crate::width::visible_width(&chip) + 1;
+                if idx == active_tab {
+                    break;
+                }
+            }
+            if w <= inner_w {
+                tab_start = candidate;
+                break;
+            }
+        }
+        if tab_start > 0 {
+            tab_bar.push_str(&crate::canvas::dim("‹ "));
+            tab_vis += 2;
+        }
+        let mut truncated_right = false;
+        for (idx, (_, lbl)) in tabs.iter().enumerate().skip(tab_start) {
+            let chip = if idx == active_tab {
+                format!("[ {lbl} ]")
+            } else {
+                format!(" {lbl} ")
+            };
+            let cw = crate::width::visible_width(&chip);
+            let reserve = if idx + 1 < tabs.len() { 2 } else { 0 };
+            if tab_vis + cw + reserve > inner_w {
+                truncated_right = true;
+                break;
+            }
+            if idx == active_tab {
+                tab_bar.push_str(&crate::canvas::bold_accent(&chip));
+            } else {
+                tab_bar.push_str(&crate::canvas::muted(&chip));
+            }
+            tab_vis += cw;
+            if tab_vis + 1 <= inner_w {
+                tab_bar.push(' ');
+                tab_vis += 1;
+            }
+        }
+        if truncated_right && tab_vis + 1 <= inner_w {
+            tab_bar.push_str(&crate::canvas::dim("›"));
+            tab_vis += 1;
+        }
+        tab_bar.push_str(&" ".repeat(inner_w.saturating_sub(tab_vis)));
+        modal_lines.push(format!(
+            "{} {} {}",
+            crate::canvas::border_accent("│"),
+            tab_bar,
+            crate::canvas::border_accent("│"),
+        ));
+
+        // Search bar
+        let search_plain = format!("Search: {}█", query);
+        modal_lines.push(format!(
+            "{} {} {}",
+            crate::canvas::border_accent("│"),
+            crate::canvas::accent(&pad_to(&search_plain, inner_w)),
+            crate::canvas::border_accent("│"),
+        ));
+
+        if has_scope {
+            let scope_plain = format!(
+                "Scope: {}  ({} switch)",
+                if only_scoped { "scoped" } else { "all" },
+                term.scope_key_label()
+            );
+            modal_lines.push(format!(
+                "{} {} {}",
+                crate::canvas::border_accent("│"),
+                crate::canvas::dim(&pad_to(&scope_plain, inner_w)),
+                crate::canvas::border_accent("│"),
+            ));
+        }
+
+        // Divider above model list
+        modal_lines.push(crate::canvas::border_accent(&format!(
+            "├{}┤",
+            "─".repeat(box_w.saturating_sub(2))
+        )));
+
+        // Single-list body for the active provider tab
+        if is_add_tab {
+            let lines = [
+                "",
+                "  Add a new provider (Anthropic, OpenAI, OpenRouter, Google, etc.)",
+                "  Bring your own API key or OAuth account for private, ad-free runs.",
+                "",
+                "  ▸ Press Enter to open provider setup",
+            ];
+            for row_idx in 0..list_h {
+                let text = lines.get(row_idx).copied().unwrap_or("");
+                let styled = if row_idx == 4 {
+                    crate::canvas::selected_row(&pad_to(text, inner_w))
+                } else {
+                    crate::canvas::muted(&pad_to(text, inner_w))
+                };
+                modal_lines.push(format!(
+                    "{} {} {}",
+                    crate::canvas::border_accent("│"),
+                    styled,
+                    crate::canvas::border_accent("│"),
+                ));
+            }
+        } else if rows.is_empty() {
+            for row_idx in 0..list_h {
+                let text = if row_idx == 0 {
+                    "  No matching models in this provider tab (←→ switch tabs)"
+                } else {
+                    ""
+                };
+                modal_lines.push(format!(
+                    "{} {} {}",
+                    crate::canvas::border_accent("│"),
+                    crate::canvas::muted(&pad_to(text, inner_w)),
+                    crate::canvas::border_accent("│"),
+                ));
+            }
+        } else {
+            for row_idx in 0..list_h {
+                let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
+                    let is_sel = (start + row_idx) == cursor;
+                    let prefix = if is_sel { "▸ " } else { "  " };
+                    let text = pad_to(&format!("{prefix}{}", items[i].label), inner_w);
+                    if is_sel {
+                        crate::canvas::selected_row(&text)
+                    } else {
+                        text
+                    }
+                } else {
+                    " ".repeat(inner_w)
+                };
+                modal_lines.push(format!(
+                    "{} {} {}",
+                    crate::canvas::border_accent("│"),
+                    body,
+                    crate::canvas::border_accent("│"),
+                ));
+            }
+        }
+
+        // Divider above hint bar
+        modal_lines.push(crate::canvas::border_accent(&format!(
+            "├{}┤",
+            "─".repeat(box_w.saturating_sub(2))
+        )));
+
+        // Hint footer
+        let hint = "←→ provider tab · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel";
+        modal_lines.push(format!(
+            "{} {} {}",
+            crate::canvas::border_accent("│"),
+            crate::canvas::dim(&pad_to(hint, inner_w)),
+            crate::canvas::border_accent("│"),
+        ));
+
+        // Bottom border
+        modal_lines.push(crate::canvas::border_accent(&format!(
+            "╰{}╯",
+            "─".repeat(box_w.saturating_sub(2))
+        )));
+
+        let modal_h = modal_lines.len();
+        let top_row = term.height.saturating_sub(modal_h) / 2 + 1;
+        let left_col = term.width.saturating_sub(box_w) / 2 + 1;
+
+        let mut frame = String::from("\x1b[?25l");
+        for (i, line) in modal_lines.iter().enumerate() {
+            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+        }
+        term.output.write_all(frame.as_bytes())?;
+        term.output.flush()?;
+
+        match term.key()? {
+            Key::Scope if has_scope => {
+                only_scoped = !only_scoped;
+                highlight_current = true;
+            }
+            Key::Left => {
+                active_tab = (active_tab + tabs.len() - 1) % tabs.len();
+                cursor = 0;
+            }
+            Key::Right => {
+                active_tab = (active_tab + 1) % tabs.len();
+                cursor = 0;
+            }
+            Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
+            key @ (Key::Enter | Key::Sort) => {
+                if is_add_tab {
+                    return Ok(Some(ModelPick::AddProvider));
+                }
+                if let Some(&(i, _)) = rows.get(cursor) {
+                    return Ok(Some(ModelPick::Selected {
+                        index: i,
+                        persist: key == Key::Sort,
+                    }));
+                }
+            }
+            Key::Up if !rows.is_empty() => cursor = (cursor + rows.len() - 1) % rows.len(),
+            Key::Down if !rows.is_empty() => cursor = (cursor + 1) % rows.len(),
+            Key::PageUp if !rows.is_empty() => cursor = cursor.saturating_sub(list_h),
+            Key::PageDown if !rows.is_empty() => {
+                cursor = (cursor + list_h).min(rows.len().saturating_sub(1));
+            }
+            Key::Home if !rows.is_empty() => cursor = 0,
+            Key::End if !rows.is_empty() => cursor = rows.len().saturating_sub(1),
+            Key::WordErase => {
+                if !query.is_empty() {
+                    erase_word(&mut query);
+                    cursor = 0;
+                }
+            }
+            Key::Resize => continue,
+            Key::Text(c) => {
+                query.push(c);
+                cursor = 0;
+            }
+            Key::Erase => {
+                query.pop();
+                cursor = 0;
+            }
+            Key::Clear => {
+                query.clear();
+                cursor = 0;
+            }
+            Key::Paste => {
+                query.push_str(&term.paste()?);
+                cursor = 0;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Centered floating confirmation modal shown when switching from a private
+/// provider into FreePi Mode. Never clears the underlying screen.
+///
+/// When `has_messages` is `true`, returns:
+/// - `Some(0)` -> Continue this session with FreePi (send conversation history)
+/// - `Some(1)` -> Start a fresh session with FreePi (keep prior chat private)
+/// - `Some(2)` or `None` -> Cancel
+///
+/// When `has_messages` is `false`, returns:
+/// - `Some(0)` -> Switch to FreePi (I consent)
+/// - `Some(1)` or `None` -> Cancel
+pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, Error> {
+    let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    let options: Vec<&str> = if has_messages {
+        vec![
+            "Continue this session with FreePi (send conversation history)",
+            "Start a fresh session with FreePi (keep prior chat private)",
+            "Cancel",
+        ]
+    } else {
+        vec!["Switch to FreePi (I consent)", "Cancel"]
+    };
+    let mut cursor: usize = 0;
+
+    loop {
+        let box_w = term.width.saturating_sub(4).clamp(54, 82);
+        let inner_w = box_w.saturating_sub(4);
+
+        let pad_to = |plain: &str, width: usize| -> String {
+            let c = clipped(plain, width);
+            let w = crate::width::visible_width(&c);
+            format!("{c}{}", " ".repeat(width.saturating_sub(w)))
+        };
+
+        let no_color = std::env::var_os("NO_COLOR").is_some();
+        let lav = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
+        let bold = if no_color { "" } else { "\x1b[1m" };
+        let reset = if no_color { "" } else { "\x1b[0m" };
+        let border_ch = |s: &str| format!("{lav}{s}{reset}");
+
+        let link = |label: &str, url: &str| -> String {
+            format!(
+                "{}{}",
+                crate::canvas::muted(label),
+                crate::canvas::accent(&crate::freepi::ads::osc8(url, url, None))
+            )
+        };
+
+        let mut modal_lines: Vec<String> = Vec::new();
+
+        // Top border
+        let title_plain = " Switch to FreePi Mode ";
+        let top_dashes = box_w
+            .saturating_sub(2)
+            .saturating_sub(crate::width::visible_width(title_plain));
+        modal_lines.push(format!(
+            "{}{lav}{bold}{title_plain}{reset}{}{}",
+            border_ch("╭"),
+            border_ch(&"─".repeat(top_dashes)),
+            border_ch("╮"),
+        ));
+
+        let push_plain = |lines: &mut Vec<String>, text: &str, dim: bool| {
+            let cell = pad_to(text, inner_w);
+            let styled = if dim {
+                crate::canvas::muted(&cell)
+            } else {
+                cell
+            };
+            lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
+        };
+
+        push_plain(&mut modal_lines, "", false);
+        push_plain(
+            &mut modal_lines,
+            "FreePi models are free and ad-supported; sessions may be used for training.",
+            false,
+        );
+        push_plain(
+            &mut modal_lines,
+            "By switching to FreePi, you consent to FreePi's Terms and Privacy Policy.",
+            true,
+        );
+        push_plain(
+            &mut modal_lines,
+            "You can manage your privacy settings anytime on the FreePi Dashboard.",
+            true,
+        );
+        push_plain(&mut modal_lines, "", false);
+
+        // Clickable links row 1: Terms & Privacy
+        let row1_plain = "Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy";
+        let row1_pad = " ".repeat(inner_w.saturating_sub(crate::width::visible_width(row1_plain)));
+        let row1_styled = format!(
+            "{}   {}{row1_pad}",
+            link("Terms: ", "https://freepi.ai/terms"),
+            link("Privacy: ", "https://freepi.ai/privacy"),
+        );
+        modal_lines.push(format!(
+            "{} {row1_styled} {}",
+            border_ch("│"),
+            border_ch("│")
+        ));
+
+        // Clickable links row 2: Dashboard
+        let row2_plain = "Dashboard: https://freepi.ai/dashboard";
+        let row2_pad = " ".repeat(inner_w.saturating_sub(crate::width::visible_width(row2_plain)));
+        let row2_styled = format!(
+            "{}{row2_pad}",
+            link("Dashboard: ", "https://freepi.ai/dashboard"),
+        );
+        modal_lines.push(format!(
+            "{} {row2_styled} {}",
+            border_ch("│"),
+            border_ch("│")
+        ));
+
+        push_plain(&mut modal_lines, "", false);
+
+        // Divider above choices
+        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
+
+        // Choices
+        for (i, opt) in options.iter().enumerate() {
+            let is_sel = i == cursor;
+            let prefix = if is_sel { "▸ " } else { "  " };
+            let cell = pad_to(&format!("{prefix}{opt}"), inner_w);
+            let styled = if is_sel {
+                crate::canvas::selected_row(&cell)
+            } else {
+                cell
+            };
+            modal_lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
+        }
+
+        // Divider above hint
+        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
+
+        let hint = "↑↓ select · Enter confirm · Esc cancel";
+        modal_lines.push(format!(
+            "{} {} {}",
+            border_ch("│"),
+            crate::canvas::dim(&pad_to(hint, inner_w)),
+            border_ch("│"),
+        ));
+
+        // Bottom border
+        modal_lines.push(border_ch(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2)))));
+
+        let modal_h = modal_lines.len();
+        let top_row = term.height.saturating_sub(modal_h) / 2 + 1;
+        let left_col = term.width.saturating_sub(box_w) / 2 + 1;
+
+        let mut frame = String::from("\x1b[?25l");
+        for (i, line) in modal_lines.iter().enumerate() {
+            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+        }
+        term.output.write_all(frame.as_bytes())?;
+        term.output.flush()?;
+
+        match term.key()? {
+            Key::Up | Key::Text('k') => cursor = (cursor + options.len() - 1) % options.len(),
+            Key::Down | Key::Text('j') => cursor = (cursor + 1) % options.len(),
+            Key::Enter => return Ok(Some(cursor)),
+            Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
+            Key::Resize => continue,
+            _ => {}
+        }
+    }
 }
 
 pub fn select_thinking(

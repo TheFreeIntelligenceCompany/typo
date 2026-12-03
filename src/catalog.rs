@@ -148,6 +148,7 @@ impl ProviderRegistrations {
         let cache = cached_catalogs(dir);
         remote_cache::restore(&cache, &mut config);
         crate::radius_catalog::restore(dir, &cache, &mut config)?;
+        crate::freepi::catalog::restore(dir, &cache, &mut config)?;
         let registrations = self.entries.read().unwrap().clone();
         if self.llama && !registrations.has_key(crate::llama::ID) {
             crate::llama::restore(dir, &cache, &mut config)?;
@@ -272,11 +273,15 @@ pub(crate) fn missing_api_key(provider: &str) -> String {
 
 pub fn env_name(provider_id: &str) -> Option<String> {
     if chat_group(provider_id).is_none()
-        && !matches!(provider_id, "github-copilot" | "radius" | "typesafe")
+        && !matches!(
+            provider_id,
+            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense"
+        )
     {
         return None;
     }
     Some(match provider_id {
+        "free-pi" | "free-pi-defense" => "FREEPI_API_KEY".into(),
         "github-copilot" => "COPILOT_GITHUB_TOKEN".into(),
         "amazon-bedrock" => "AWS_BEARER_TOKEN_BEDROCK".into(),
         "azure-openai-responses" => "AZURE_OPENAI_API_KEY".into(),
@@ -326,6 +331,7 @@ fn apply_model_override(model: &mut Value, config: &Value) {
 
 // Priority order from Pi 1.0's defaultModelPerProvider.
 pub(crate) const DEFAULT_MODELS: &[(&str, &str)] = &[
+    ("free-pi", crate::freepi::DEFAULT_MODEL_ID),
     ("amazon-bedrock", "us.anthropic.claude-opus-4-6-v1"),
     ("ant-ling", "Ring-2.6-1T"),
     ("anthropic", "claude-opus-4-8"),
@@ -481,6 +487,16 @@ pub fn available(extensions: &ProviderRegistrations) -> Result<Vec<Value>, Error
     Ok(enumerate(true, extensions)?.0)
 }
 pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_commands: bool) -> bool {
+    if crate::freepi::is_freepi_provider(p)
+        && crate::resources::agent_dir()
+            .ok()
+            .and_then(|dir| {
+                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+            })
+            .is_some()
+    {
+        return true;
+    }
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return crate::llama::Client::configured(auth)
             .ok()
@@ -1146,6 +1162,7 @@ pub(crate) fn resolve_refreshed_models(
     let cache = cached_catalogs(&dir);
     remote_cache::restore(&cache, &mut configs);
     crate::radius_catalog::restore(&dir, &cache, &mut configs)?;
+    crate::freepi::catalog::restore(&dir, &cache, &mut configs)?;
     resolve_provider_models(provider, models, &registration, &configs, registry)
 }
 
@@ -1463,6 +1480,9 @@ pub(crate) fn refresh_providers_with_counts(
         }
     });
     errors.extend(crate::radius_catalog::refresh_scoped(
+        &dir, providers, registry, cancel,
+    )?);
+    errors.extend(crate::freepi::catalog::refresh_scoped(
         &dir, providers, registry, cancel,
     )?);
     Ok((refreshed_counts, errors))

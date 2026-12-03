@@ -1,0 +1,483 @@
+//! FreePi ads integration: `/ads/next`, `/ads/impression`, OSC 8 rendering,
+//! and client-side secret-redacted `x-ad-context` generation.
+
+use crate::{
+    Error,
+    freepi::{
+        self,
+        http::{HttpRequest, send},
+    },
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use json::object;
+use regex::Regex;
+use std::sync::OnceLock;
+
+/// Opt-out header value telling the FreePi API to retain no conversation copy for ads.
+pub const AD_CONTEXT_OPT_OUT: &str = "none";
+/// Maximum character length of each field inside `x-ad-context` after redaction.
+const MAX_AD_CONTEXT_CHARS: usize = 1000;
+
+/// Ad creative returned by `GET /ads/next?slot=banner|inline`.
+#[derive(Debug, Clone)]
+pub struct AdCreative {
+    pub ad_id: String,
+    pub click_token: Option<String>,
+    pub ad_token: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub url: Option<String>,
+    pub cta: Option<String>,
+    pub sponsor: Option<String>,
+}
+
+/// Redact likely API keys, bearer tokens, JWTs, private keys, and secrets BEFORE
+/// truncating conversation text for `x-ad-context`.
+pub fn redact_secrets(input: &str) -> String {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        [
+            // Bearer / JWT tokens
+            r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{16,}",
+            r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+            // Common vendor API key prefixes
+            r"\b(?:sk|pk|rk|ak|ghp|gho|ghu|ghs|ghr|github_pat|xoxb|xoxp|xapp|AIza|AKIA|ASIA)[A-Za-z0-9_-]{12,}\b",
+            // Generic key=value / token: value assignments
+            r"(?i)(?:api[_-]?key|secret|token|password|passwd|auth)\s*[:=]\s*['\x22]?[A-Za-z0-9._~+/=-]{12,}['\x22]?",
+            // PEM private key blocks
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+        ]
+        .iter()
+        .filter_map(|p| Regex::new(p).ok())
+        .collect()
+    });
+
+    let mut out = input.to_owned();
+    for re in patterns {
+        out = re.replace_all(&out, "[redacted]").into_owned();
+    }
+    out
+}
+
+/// Build the `x-ad-context` header value (base64url JSON `{"user"?, "assistant"?}`),
+/// or `"none"` when opted out or without current consent.
+pub fn build_ad_context_header(
+    user_text: Option<&str>,
+    assistant_text: Option<&str>,
+    consent_current: bool,
+) -> String {
+    if !consent_current || freepi::ad_context_opted_out() {
+        return AD_CONTEXT_OPT_OUT.to_owned();
+    }
+    let mut obj = object! {};
+    if let Some(u) = user_text.filter(|s| !s.trim().is_empty()) {
+        let redacted = redact_secrets(u);
+        let clipped: String = redacted.chars().take(MAX_AD_CONTEXT_CHARS).collect();
+        obj["user"] = clipped.into();
+    }
+    if let Some(a) = assistant_text.filter(|s| !s.trim().is_empty()) {
+        let redacted = redact_secrets(a);
+        let clipped: String = redacted.chars().take(MAX_AD_CONTEXT_CHARS).collect();
+        obj["assistant"] = clipped.into();
+    }
+    if obj.is_empty() {
+        return AD_CONTEXT_OPT_OUT.to_owned();
+    }
+    URL_SAFE_NO_PAD.encode(obj.dump().as_bytes())
+}
+
+/// Fetch the next ad creative for `slot` (`"banner"` or `"inline"`).
+/// Returns `Ok(None)` on `204 No Content`.
+pub fn fetch_ad_next(
+    base_url: &str,
+    jwt: &str,
+    slot: &str,
+    trigger: &str,
+) -> Result<Option<AdCreative>, Error> {
+    let url = format!("{}/ads/next?slot={slot}", base_url.trim_end_matches('/'));
+    let (session_id, turn_id, ad_ctx) = {
+        let st = freepi::state().lock().map_err(|_| "FreePi state poisoned")?;
+        let ctx = build_ad_context_header(
+            st.last_user_text.as_deref(),
+            st.last_assistant_text.as_deref(),
+            st.consent_current,
+        );
+        (st.session_id.clone(), st.turn_id.clone(), ctx)
+    };
+    let ver = freepi::client_version();
+    let headers = [
+        ("x-session-id", session_id.as_str()),
+        ("x-turn-id", turn_id.as_str()),
+        ("x-client-version", ver),
+        ("x-client-os", std::env::consts::OS),
+        ("x-client-arch", std::env::consts::ARCH),
+        ("x-ad-layout", "2"),
+        ("x-ad-context", ad_ctx.as_str()),
+        ("x-ad-trigger", trigger),
+    ];
+    let resp = send(&HttpRequest {
+        method: "GET",
+        url: &url,
+        bearer: Some(jwt),
+        headers: &headers,
+        body: None,
+        timeout_secs: 5,
+        follow_redirects: false,
+    })?;
+    if resp.status == 204 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&resp.status) {
+        return Ok(None);
+    }
+    let val = resp.json();
+    let Some(ad_id) = val["ad_id"]
+        .as_str()
+        .or_else(|| val["id"].as_str())
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let creative_obj = if val["creative"].is_object() {
+        &val["creative"]
+    } else {
+        &val
+    };
+    let click_token = val["click_token"].as_str().map(str::to_owned);
+    let creative = AdCreative {
+        ad_id,
+        ad_token: val["ad_token"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| click_token.clone()),
+        click_token,
+        title: creative_obj["headline"]
+            .as_str()
+            .or_else(|| creative_obj["title"].as_str())
+            .unwrap_or("")
+            .to_owned(),
+        body: creative_obj["body"]
+            .as_str()
+            .or_else(|| creative_obj["copy"].as_str())
+            .unwrap_or("")
+            .to_owned(),
+        url: val["click_url"]
+            .as_str()
+            .or_else(|| val["url"].as_str())
+            .map(str::to_owned),
+        cta: creative_obj["cta"].as_str().map(str::to_owned),
+        sponsor: creative_obj["brand_name"]
+            .as_str()
+            .or_else(|| creative_obj["sponsor"].as_str())
+            .map(str::to_owned),
+    };
+    if let Ok(mut st) = freepi::state().lock() {
+        if let Some(ref tok) = creative.ad_token {
+            st.active_ad_token = Some(tok.clone());
+        }
+        if slot == "banner" {
+            st.latest_banner_ad = Some(creative.clone());
+        } else {
+            st.latest_inline_ad = Some(creative.clone());
+        }
+        freepi::bump_ui_revision();
+    }
+    Ok(Some(creative))
+}
+
+/// Record an ad render impression (`POST /ads/impression`). Best-effort.
+pub fn post_impression(base_url: &str, jwt: &str, ad: &AdCreative) {
+    let url = format!("{}/ads/impression", base_url.trim_end_matches('/'));
+    let mut body = object! {
+        ad_id: ad.ad_id.as_str(),
+        imp_fired: true,
+    };
+    if let Some(ref tok) = ad.click_token {
+        body["click_token"] = tok.as_str().into();
+    }
+    let body_str = body.dump();
+    let _ = send(&HttpRequest {
+        method: "POST",
+        url: &url,
+        bearer: Some(jwt),
+        headers: &[("x-client-version", freepi::client_version())],
+        body: Some(&body_str),
+        timeout_secs: 4,
+        follow_redirects: false,
+    });
+}
+
+/// Strip ANSI/OSC/C0/C1 control sequences from untrusted ad copy before rendering.
+pub fn sanitize_text(input: &str) -> String {
+    static OSC_RE: OnceLock<Regex> = OnceLock::new();
+    static CSI_RE: OnceLock<Regex> = OnceLock::new();
+    let osc = OSC_RE.get_or_init(|| Regex::new(r"\x1b\][\s\S]*?(?:\x07|\x1b\\)").unwrap());
+    let csi = CSI_RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap());
+    let no_osc = osc.replace_all(input, "");
+    let no_csi = csi.replace_all(&no_osc, "");
+    let mut out = String::with_capacity(no_csi.len());
+    let mut last_ws = false;
+    for ch in no_csi.chars() {
+        if ch == '\x1b' || ('\u{0080}'..='\u{009f}').contains(&ch) {
+            continue;
+        }
+        if matches!(ch, '\t' | '\r' | '\n') {
+            if !last_ws {
+                out.push(' ');
+                last_ws = true;
+            }
+            continue;
+        }
+        if (ch as u32) < 0x20 || ch == '\x7f' {
+            continue;
+        }
+        out.push(ch);
+        last_ws = false;
+    }
+    out.trim().to_owned()
+}
+
+/// Wrap `text` in an OSC 8 terminal hyperlink with optional `id` for hover grouping.
+pub fn osc8(text: &str, url: &str, id: Option<&str>) -> String {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return text.to_owned();
+    }
+    let params = id.map(|i| format!("id={i}")).unwrap_or_default();
+    format!("\x1b]8;{params};{url}\x07{text}\x1b]8;;\x07")
+}
+
+/// Stable 12-hex-char link ID from sha256(url) so terminals group all 5 card rows as one link.
+fn link_id(url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(url.as_bytes());
+    let mut hex = String::with_capacity(12);
+    for b in &digest[..6] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    hex
+}
+
+/// Fit plain sanitized text to `width` terminal cells (truncate with `…` or pad with spaces).
+fn fit_cells(text: &str, width: usize, right_align: bool) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let vis = crate::width::visible_width(text);
+    let clipped = if vis <= width {
+        text.to_owned()
+    } else if width == 1 {
+        "…".to_owned()
+    } else {
+        let target = width - 1;
+        let mut out = String::new();
+        let mut used = 0usize;
+        for ch in text.chars() {
+            let w = crate::width::visible_width(&ch.to_string());
+            if used + w > target {
+                break;
+            }
+            out.push(ch);
+            used += w;
+        }
+        out.push('…');
+        out
+    };
+    let clipped_w = crate::width::visible_width(&clipped);
+    let pad = " ".repeat(width.saturating_sub(clipped_w));
+    if right_align {
+        format!("{pad}{clipped}")
+    } else {
+        format!("{clipped}{pad}")
+    }
+}
+
+/// Render the 5-row framed FreePi ad card (matching `packages/pi-ads/src/style.ts`).
+///
+/// - Normal state: lavender accent (`#a798e2`) with 3-step lavender gradient blocks
+/// - Hovered state: warm amber/gold highlight (`#d9a441`) across the entire frame & text
+/// - Every row (including borders) carries the same OSC 8 `id` hyperlink so the
+///   whole banner is one clickable link.
+pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<String> {
+    let headline = sanitize_text(&ad.title);
+    let body = sanitize_text(&ad.body);
+    let cta = sanitize_text(ad.cta.as_deref().unwrap_or("Learn More"));
+    let url = ad.url.as_deref().map(sanitize_text).unwrap_or_default();
+    let id = (!url.is_empty()).then(|| link_id(&url));
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+
+    let (fg, b1, b2, b3) = if no_color {
+        ("", "", "", "")
+    } else if hovered {
+        (
+            "\x1b[38;2;217;164;65m",
+            "\x1b[38;2;92;72;32m",
+            "\x1b[38;2;148;114;46m",
+            "\x1b[38;2;217;164;65m",
+        )
+    } else {
+        (
+            "\x1b[38;2;167;152;226m",
+            "\x1b[38;2;82;75;108m",
+            "\x1b[38;2;122;111;164m",
+            "\x1b[38;2;167;152;226m",
+        )
+    };
+    let reset = if no_color { "" } else { "\x1b[39m" };
+    let bold_on = if no_color { "" } else { "\x1b[1m" };
+    let bold_off = if no_color { "" } else { "\x1b[22m" };
+
+    // Narrow fallback below 25 columns.
+    if columns < 25 {
+        let plain = fit_cells(
+            &format!("AD ▚ {headline} — {cta}"),
+            columns.saturating_sub(2),
+            false,
+        );
+        let linked = osc8(&plain, &url, id.as_deref());
+        return vec![format!(" {fg}{linked}{reset}")];
+    }
+
+    // Leave 1 leading space + 1 trailing safety column so closing │ never wraps.
+    let inner_width = columns.saturating_sub(6).max(20);
+    // " AD ███ " is 8 visible cells wide.
+    let dashes = "─".repeat((inner_width + 2).saturating_sub(8));
+    let top_styled = format!(
+        "{fg}┌ AD {b1}█{b2}█{b3}█{fg} {dashes}┐{reset}"
+    );
+    let bottom_styled = format!("{fg}└{}┘{reset}", "─".repeat(inner_width + 2));
+
+    let make_row = |text: &str, bold: bool, right: bool| -> String {
+        let plain = fit_cells(text, inner_width, right);
+        let styled = if bold {
+            format!("{fg}{bold_on}{plain}{bold_off}{reset}")
+        } else {
+            format!("{fg}{plain}{reset}")
+        };
+        let row = format!("{fg}│{reset} {styled} {fg}│{reset}");
+        format!(" {}", osc8(&row, &url, id.as_deref()))
+    };
+
+    let cta_right = !headline.starts_with('░');
+    vec![
+        format!(" {}", osc8(&top_styled, &url, id.as_deref())),
+        make_row(&headline, true, false),
+        make_row(&body, false, false),
+        make_row(&format!("▸ {cta}"), false, cta_right),
+        format!(" {}", osc8(&bottom_styled, &url, id.as_deref())),
+    ]
+}
+
+/// Build the FreePi above-editor widget lines:
+/// - Optional meter notice line (e.g. `Unlimited (owner account)` or low-credit warning)
+/// - 5-row framed ad card (lavender normally, amber when hovered, fully clickable)
+///
+/// Returns `(lines, ad_row_range)` where `ad_row_range` is the index range of the
+/// ad card rows within `lines`.
+pub fn render_above_editor_widget(
+    columns: usize,
+    hovered: bool,
+) -> (Vec<String>, Option<std::ops::Range<usize>>) {
+    let Ok(st) = freepi::state().lock() else {
+        return (Vec::new(), None);
+    };
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+    let lavender = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
+    let warn_fg = if no_color { "" } else { "\x1b[38;2;217;164;65m" };
+    let reset = if no_color { "" } else { "\x1b[39m" };
+
+    let mut lines = Vec::new();
+    if let Some(ref me) = st.latest_me {
+        if let Some(ref notice) = me.notice {
+            let clean = sanitize_text(notice);
+            if !clean.is_empty() {
+                lines.push(format!(" {lavender}{clean}{reset}"));
+            }
+        } else if let Some(warn) = freepi::credits::low_credit_warning(me) {
+            lines.push(format!(" {warn_fg}{warn}{reset}"));
+        }
+    }
+
+    let ad_range = if let Some(ref ad) = st.latest_banner_ad {
+        let start = lines.len();
+        lines.extend(render_ad_card(ad, columns, hovered));
+        let end = lines.len();
+        Some(start..end)
+    } else {
+        None
+    };
+
+    (lines, ad_range)
+}
+
+/// Return the currently displayed banner ad click URL, if any.
+pub fn active_banner_url() -> Option<String> {
+    let st = freepi::state().lock().ok()?;
+    st.latest_banner_ad
+        .as_ref()
+        .and_then(|ad| ad.url.clone())
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
+/// Format a single-line ad banner (legacy helper kept for tests/fallback).
+pub fn format_banner_line(ad: &AdCreative) -> String {
+    let headline = sanitize_text(&ad.title);
+    let body = sanitize_text(&ad.body);
+    let cta = sanitize_text(ad.cta.as_deref().unwrap_or("Learn More"));
+    let copy = if !headline.is_empty() && !body.is_empty() {
+        format!("{headline} — {body}")
+    } else if !headline.is_empty() {
+        headline
+    } else {
+        body
+    };
+    if let Some(ref url) = ad.url
+        && (url.starts_with("https://") || url.starts_with("http://"))
+    {
+        format!("[AD] {copy} · {}", osc8(&cta, url, None))
+    } else {
+        format!("[AD] {copy}")
+    }
+}
+
+/// Spawn a non-blocking background fetch for a banner ad and report its impression.
+pub fn refresh_banner_background(jwt: String) {
+    let base = freepi::base_url();
+    let _ = std::thread::Builder::new()
+        .name("freepi-ads".into())
+        .spawn(move || {
+            if let Ok(Some(ad)) = fetch_ad_next(&base, &jwt, "banner", "turn") {
+                post_impression(&base, &jwt, &ad);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redact_secrets_scrubs_keys_and_jwts() {
+        let text = "my token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.abcdefghijklmnop and sk-1234567890abcdef";
+        let out = redact_secrets(text);
+        assert!(!out.contains("eyJhbGci"));
+        assert!(!out.contains("sk-1234567890abcdef"));
+        assert!(out.contains("[redacted]"));
+    }
+
+    #[test]
+    fn ad_context_returns_none_without_consent() {
+        assert_eq!(
+            build_ad_context_header(Some("hello"), None, false),
+            AD_CONTEXT_OPT_OUT
+        );
+    }
+
+    #[test]
+    fn ad_context_encodes_redacted_base64url_json() {
+        let encoded = build_ad_context_header(Some("fix bug with sk-abcdef1234567890"), None, true);
+        assert_ne!(encoded, AD_CONTEXT_OPT_OUT);
+        let bytes = URL_SAFE_NO_PAD.decode(encoded).unwrap();
+        let val = json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        assert_eq!(val["user"], "fix bug with [redacted]");
+    }
+}

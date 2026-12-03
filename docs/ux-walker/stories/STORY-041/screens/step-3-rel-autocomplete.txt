@@ -1,0 +1,36 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+EXT_ALT_R_TRIGGERED
+EXT_CTRL_Y_TRIGGERED
+Switched to Mock Fast
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/rel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  reload            Reload keybindings, extensions, skills, prompts, themes, and context files
+→ release-check     [t] Run interactive release readiness check
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_v041_up7i9h9m/ws
+0.0%/64k (auto)                                                                                                mock-fast
+
+
+

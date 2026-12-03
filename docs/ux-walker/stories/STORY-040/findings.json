@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F-040-01",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Whitespace normalization in composed system prompt",
+    "score": "warn",
+    "description": "When composing `--system-prompt <file>` with repeatable `--append-system-prompt <file>` and inline text, trailing newlines from file contents combine with the `\\n\\n` separator to produce triple newlines (`\\n\\n\\n`) between the base prompt and `<addendum>` and between consecutive addenda.",
+    "expected": "Trimming trailing newlines on loaded prompt files before joining with `\\n\\n` yields clean, uniform double-newline separation.",
+    "actual": "MockOpenAIServer received `CUSTOM_BASE_SYSTEM: Strict billing auditor.\\n\\n\\n<addendum>\\nSECURITY_ADDENDUM: Never log PII.\\n\\n\\nAlways cite line numbers.\\n</addendum>`.",
+    "screenshot": "docs/ux-walker/stories/STORY-040/screens/step-5-system-prompts-received.txt",
+    "suggested_fix": "Call `.trim_end()` on loaded prompt file contents prior to joining with `\\n\\n`.",
+    "files_likely_involved": ["src/system_prompt.rs"]
+  },
+  {
+    "id": "F-040-02",
+    "severity": "low",
+    "category": "layout",
+    "criterion": "Verbose startup viewport overflow when user skills are numerous",
+    "score": "warn",
+    "description": "Under `typo --verbose` in a 36-row terminal, the expanded `[Skills]` list below `[Context]` pushes the top half of the Welcome Card off-screen and triggers blank-line wrapping on long paths (shared with F-039-01).",
+    "expected": "Startup details should remain neatly aligned and preserve visual hierarchy even in `--verbose` mode.",
+    "actual": "In `step-1-context-discovery.txt`, `[Context]` lists all 3 `AGENTS.md` files accurately, but the Welcome Card's top 6 lines are scrolled off-screen and long skill paths leave blank lines.",
+    "screenshot": "docs/ux-walker/stories/STORY-040/screens/step-1-context-discovery.txt",
+    "suggested_fix": "Fix hanging-indent wrapping on long paths (F-039-01) so verbose output stays compact and readable.",
+    "files_likely_involved": ["src/interactive/startup.rs"]
+  }
+]

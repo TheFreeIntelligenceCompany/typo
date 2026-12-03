@@ -1,0 +1,5 @@
+=== Step 3: Automatic non-TTY print mode (no -p) ===
+rc=0
+stdout='Image received and analyzed.\n'
+stderr=''
+has_ansi=False

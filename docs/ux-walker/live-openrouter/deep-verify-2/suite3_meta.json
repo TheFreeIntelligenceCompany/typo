@@ -1,0 +1,678 @@
+[
+  {
+    "capture": "09a_settings_open",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09a_settings_open.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4298
+        ],
+        [
+          "rgb(21,37,54)",
+          22
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09e0_search_thinking",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09e0_search_thinking.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4296
+        ],
+        [
+          "rgb(21,37,54)",
+          24
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09b1_editor_padding_1",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09b1_editor_padding_1.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4299
+        ],
+        [
+          "rgb(21,37,54)",
+          21
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09b2_editor_padding_2",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09b2_editor_padding_2.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4299
+        ],
+        [
+          "rgb(21,37,54)",
+          21
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09c_quiet_startup_true",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09c_quiet_startup_true.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4297
+        ],
+        [
+          "rgb(21,37,54)",
+          23
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09d_double_escape_fork",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09d_double_escape_fork.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4290
+        ],
+        [
+          "rgb(21,37,54)",
+          30
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09e1_per_model_thinking_selected",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09e1_per_model_thinking_selected.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4278
+        ],
+        [
+          "rgb(21,37,54)",
+          42
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09e2_per_model_thinking_step1",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09e2_per_model_thinking_step1.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09e4_per_model_thinking_step2",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09e4_per_model_thinking_step2.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09e5_per_model_thinking_level_pick",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09e5_per_model_thinking_level_pick.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09e6_per_model_thinking_applied",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09e6_per_model_thinking_applied.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09f1_search_theme",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09f1_search_theme.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4301
+        ],
+        [
+          "rgb(21,37,54)",
+          19
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09f2_theme_submenu_open",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09f2_theme_submenu_open.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4247
+        ],
+        [
+          "rgb(21,37,54)",
+          73
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09f3_theme_automatic_highlighted",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09f3_theme_automatic_highlighted.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4247
+        ],
+        [
+          "rgb(21,37,54)",
+          73
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09f4_theme_automatic_config",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09f4_theme_automatic_config.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4297
+        ],
+        [
+          "rgb(21,37,54)",
+          23
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09f5_theme_automatic_apply",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09f5_theme_automatic_apply.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4289
+        ],
+        [
+          "rgb(21,37,54)",
+          31
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09f6_theme_automatic_done",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09f6_theme_automatic_done.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4292
+        ],
+        [
+          "rgb(21,37,54)",
+          28
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09g1_tui_mode_regular_in_settings",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09g1_tui_mode_regular_in_settings.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4299
+        ],
+        [
+          "rgb(21,37,54)",
+          21
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09g2_regular_mode_active",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09g2_regular_mode_active.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": false,
+      "kitty_pushed": true,
+      "kitty_popped": true,
+      "cursor_visible": false,
+      "mouse_modes": [],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "default",
+          4218
+        ],
+        [
+          "rgb(0,0,0)",
+          102
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09g3_regular_mode_command",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09g3_regular_mode_command.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": false,
+      "kitty_pushed": true,
+      "kitty_popped": true,
+      "cursor_visible": false,
+      "mouse_modes": [],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "default",
+          4218
+        ],
+        [
+          "rgb(0,0,0)",
+          102
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09h1_tui_mode_fullscreen_in_settings",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09h1_tui_mode_fullscreen_in_settings.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": false,
+      "kitty_pushed": true,
+      "kitty_popped": true,
+      "cursor_visible": false,
+      "mouse_modes": [],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "default",
+          4218
+        ],
+        [
+          "rgb(0,0,0)",
+          102
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "09h2_fullscreen_restored",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/09h2_fullscreen_restored.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": true,
+      "cursor_visible": false,
+      "mouse_modes": [],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "default",
+          4298
+        ],
+        [
+          "rgb(21,37,54)",
+          22
+        ]
+      ],
+      "total_cells": 4320
+    }
+  }
+]

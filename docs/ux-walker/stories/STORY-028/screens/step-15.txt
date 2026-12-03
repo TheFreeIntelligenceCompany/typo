@@ -1,0 +1,36 @@
+Automatic Theme
+
+Choose themes for terminal light and dark appearance.
+Light/dark detection requires terminal support.
+
+  Light theme  paper
+→ Dark theme   nord
+  Apply        save and go back
+  Change mode  switch to single theme
+
+  Theme to use in automatic mode when the terminal is dark
+  Enter/Space to change · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

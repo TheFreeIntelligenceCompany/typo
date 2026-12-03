@@ -1,0 +1,36 @@
+Theme
+
+Select a theme, or choose automatic to follow terminal appearance.
+
+    system      Theme created from your terminal's colors
+    automatic   Use separate themes for light and dark terminal appearance
+    obsidian    Pure black canvas with crisp off-white text & cyan accents
+    ember       Deep warm espresso canvas with cream text & amber accents
+    nord        Cool polar night slate with frost white text & glacier blue
+    paper       Warm off-white daylight canvas with charcoal ink & cobalt
+    dark        Classic dark palette on terminal background
+    light       Classic light palette on terminal background
+→ ✓ solar-mist
+
+  Enter to select · Esc to go back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

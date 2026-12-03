@@ -1,0 +1,44 @@
+[
+  {
+    "id": "F-STORY-016-001",
+    "story_id": "STORY-016",
+    "severity": "medium",
+    "category": "flow",
+    "criterion": "Step count",
+    "score": "fail",
+    "description": "Accepting a slash command with Tab (e.g. typing '/th' then pressing Tab to insert '/theme ') does not automatically trigger argument completion, whereas typing '/theme ' directly does.",
+    "expected": "Pressing Tab to accept a slash command that supports argument completion (like /theme or /thinking) should immediately open its argument completion popup.",
+    "actual": "Editor updates to '/theme ' with the autocomplete popup closed until the user types an additional character.",
+    "screenshot": "screens/step-4.txt",
+    "suggested_fix": "Re-evaluate argument completion immediately after Tab-accepting a slash command into the editor buffer.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-016-002",
+    "story_id": "STORY-016",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Viewport usage",
+    "score": "fail",
+    "description": "Applying a theme via autocomplete submission ('/theme no' + Enter -> nord) leaves the editor box and 2-line footer floating 4 rows above the bottom edge of the terminal (rows 27-30 completely blank) and displays no 'Theme: nord' confirmation message.",
+    "expected": "Submitting '/theme nord' should print 'Theme: nord' and redraw the fullscreen viewport anchored cleanly to the bottom row.",
+    "actual": "Rows 27-30 are blank below the footer after '/theme nord' executes, and no confirmation message appears.",
+    "screenshot": "screens/step-5.txt",
+    "suggested_fix": "After /theme applies a new palette and closes the completion popup, recalculate bottom-anchored frame height without stale popup row height and print the 'Theme: <name>' notice.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-016-003",
+    "story_id": "STORY-016",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Information density",
+    "score": "warn",
+    "description": "Typing '/theme no' ranks 'nord' first but continues showing non-matching theme names ('system', 'paper', 'obsidian') in the dropdown.",
+    "expected": "Argument completion should filter out items that do not match the typed query ('no'), showing only matching candidates like 'nord'.",
+    "actual": "Four themes (nord, system, paper, obsidian) remain visible when filtering with 'no', likely matching against description text rather than theme name.",
+    "screenshot": "screens/step-4c-theme-no-popup.txt",
+    "suggested_fix": "Filter theme argument suggestions against theme names/aliases rather than full prose descriptions.",
+    "files_likely_involved": []
+  }
+]

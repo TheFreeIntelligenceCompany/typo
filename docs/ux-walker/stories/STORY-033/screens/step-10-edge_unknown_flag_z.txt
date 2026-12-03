@@ -1,0 +1,11 @@
+# edge_unknown_flag_z
+$ typo --mode json --no-session -z -p Hi
+exit_code=1
+http_req_count=0
+http_tools=null
+session_tools_added=null
+stderr:
+Error: Unknown option: -z
+
+system_prompt_excerpt:
+

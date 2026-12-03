@@ -1,0 +1,36 @@
+Select provider to log in:
+Search:
+> Anthropic (anthropic)
+  GitHub Copilot (github-copilot)
+  Kimi For Coding (kimi-coding)
+  Meta (Muse subscription) (meta)
+  OpenAI (openai)
+  OpenAI Codex (openai-codex)
+  OpenRouter (openrouter)
+  Radius (radius)
+  xAI (xai)
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

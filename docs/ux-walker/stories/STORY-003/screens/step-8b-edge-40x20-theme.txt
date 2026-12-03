@@ -1,0 +1,20 @@
+Theme
+
+Select a theme, or choose automatic to f
+
+    system
+    automatic
+→ ✓ obsidian
+    ember
+    nord
+    paper
+    dark
+    light
+
+  Enter to select · Esc to go back
+
+
+
+
+
+

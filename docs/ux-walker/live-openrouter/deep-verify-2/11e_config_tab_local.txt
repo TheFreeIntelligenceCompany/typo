@@ -1,0 +1,36 @@
+Project Local Resources   Tab switch mode · Space cycle inherit/+/- · Esc close
+.pi/settings.json · inherited global resources are dimmed
+>
+
+  ../../../../../../../private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/work/local-pkg (user
+    Skills
+>     [ ] demo-skill  inherited global
+    Prompts
+      [x] demo-prompt.md  inherited global
+  User (~/.agents/) · inherited global
+    Skills
+      [x] canvas-design  inherited global
+      [x] docs  inherited global
+      [x] docx  inherited global
+      [x] import-memory  inherited global
+      [x] instabox  inherited global
+      [x] instabox-basic-setup  inherited global
+      [x] instabox-move-repo  inherited global
+      [x] instabox-snapshots  inherited global
+      [x] lilygo-t-display-s3-amoled  inherited global
+      [x] mcp-builder  inherited global
+      [x] morning  inherited global
+      [x] pdf  inherited global
+      [x] pptx  inherited global
+      [x] skill-creator  inherited global
+      [x] skill-learner  inherited global
+      [x] solidity-security-audit  inherited global
+      [x] xlsx  inherited global
+  Built-in · inherited global
+    Extensions
+      [x] codemode  inherited global
+      [x] llama.cpp  inherited global
+  (1/23)
+
+
+

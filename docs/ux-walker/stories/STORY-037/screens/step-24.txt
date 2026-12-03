@@ -1,0 +1,21 @@
+=== typo update --help ===
+$ typo update --help
+exit=0
+--- stdout ---
+Usage:
+  typo update [source|self|pi] [--self|--extensions|--models|--all] [--extension <source>] [--approve|--no-approve] [--force]
+
+Update typo, installed packages, or model catalogs.
+
+  --self                  Update typo only (the default)
+  --extensions            Update installed packages only
+  --models                Refresh model catalogs only
+  --all                   Update typo and installed packages
+  --extension <source>    Update one package only
+  --force                 Reinstall typo even if the current version is latest
+
+  -a, --approve     Trust project-local files for this command
+  -na, --no-approve Ignore project-local files for this command
+
+--- stderr ---
+

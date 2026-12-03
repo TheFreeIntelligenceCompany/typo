@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_021_29b6d4l6/payments-api                  │
+│  Model:      ● mock/mock-model                                                                                       │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰───────────���────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+ SLOW_STREAM audit src/retry.rs
+ chunk-0 chunk-1 chunk-2 chunk-3 chunk-4 chunk-5 chunk-6 chunk-7 chunk-8 chunk-9 chunk-10 chunk-11
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_021_29b6d4l6/payments-api (feat/retry) • Retry backoff +...
+↑42 ↓12 0.0%/128k (auto)                                                                             mock-model • medium

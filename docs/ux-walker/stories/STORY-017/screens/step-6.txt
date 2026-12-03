@@ -1,0 +1,30 @@
+7a24-ba67-826554674180.jsonl
+ID: 01a22427-71be-7a24-ba67-826554674180
+
+Messages
+Total: 2
+User: 1
+Assistant: 0
+Tools: 0 calls, 0 results
+
+Tokens
+Input: 0
+Output: 0
+Total: 0
+
+Cache Warming
+Mode: streaming
+Status: Inactive (cache lifetime unavailable)
+
+
+ Restored 2 queued messages to editor
+ Step 5 streaming...
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Focus only on OAuth token refresh.
+
+Then list unit tests covering refresh expiry.
+
+Also check clock skew
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_017_hl2smldf/ws (main)
+0.0%/128k (auto)                                                                   mock-gpt • medium

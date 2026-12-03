@@ -1,0 +1,9 @@
+# 15: login_unknown
+$ typo mcp login unknown
+exit_code=1
+
+--- STDOUT ---
+
+--- STDERR ---
+No MCP server named "unknown". /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/untrusted-project/.pi/mcp.json is ignored because the project is not trusted. Start typo in the project to trust it. Configured: tracker, linear-oauth.
+

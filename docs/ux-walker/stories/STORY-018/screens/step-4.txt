@@ -1,0 +1,30 @@
+│  Theme:      obsidian  (run /theme to change)                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo,
+instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator,
+skill-learner, solidity-security-audit, xlsx
+ !
+ Mock reply to: [{"type": "text", "text": "!"}]
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────���─────────────────────────────────
+!ls nonexistent_xyz_999
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ls: nonexistent_xyz_999: No such file or directory
+
+(exit 1)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_018_bj4ii7ua/ws (main)
+↑42 ↓12 $0.000 0.1%/128k (auto)                                                    mock-gpt • medium

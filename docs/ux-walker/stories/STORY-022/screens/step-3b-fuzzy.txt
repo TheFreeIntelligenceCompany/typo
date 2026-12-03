@@ -1,0 +1,36 @@
+Select session   All folders   Fuzzy   All names
+Search:
+> Worktree hotfix
+  Obsolete stale draft to prune
+  Quick unnamed scratchpad query
+  Child experiment
+  Parent thread
+  PG migration thread
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

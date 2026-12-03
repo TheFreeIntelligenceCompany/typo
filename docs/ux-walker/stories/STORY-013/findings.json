@@ -1,0 +1,26 @@
+[
+  {
+    "id": "F-STORY-013-01",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Error messages",
+    "score": "warn",
+    "description": "`typo auth print-api-key --model <id>` reports `Error: Model \"<id>\" not found. Use --list-models to see available models.` when the model is defined in `models.json` with an inline `apiKey` (and no separate `auth.json` entry), even though `typo --list-models` lists it.",
+    "expected": "`typo auth print-api-key --model <id>` either resolves inline `models.json` API keys (or reports a clear message explaining that credentials are in `models.json` rather than `auth.json`) instead of claiming the model does not exist.",
+    "actual": "`typo --list-models` prints both `prov-a shared-model` and `prov-b shared-model`, while `typo auth print-api-key --model shared-model` exits `1` with `Error: Model \"shared-model\" not found. Use --list-models to see available models.` (only reporting `Multiple configured providers matched` after adding `auth.json` entries).",
+    "screenshot": "docs/ux-walker/stories/STORY-013/screens/step-4-auth-print.txt",
+    "suggested_fix": "Resolve `--model` against the full catalog (including `models.json` providers) before checking `auth.json`, and clearly distinguish missing `auth.json` credentials from unknown model IDs."
+  },
+  {
+    "id": "F-STORY-013-02",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Error handling",
+    "score": "warn",
+    "description": "Launching interactive `typo --models ...` on a fresh `settings.json` still writes `\"lastChangelogVersion\": \"1.0.0\"` into `settings.json` (while correctly leaving `enabledModels` untouched).",
+    "expected": "Mentioned for awareness: CI or fixture checks expecting byte-identical `settings.json` after `--models` will observe the one-time `lastChangelogVersion` stamp on first interactive launch.",
+    "actual": "`settings.json` gained `\"lastChangelogVersion\": \"1.0.0\"` after launching with `--models`.",
+    "screenshot": "docs/ux-walker/stories/STORY-013/screens/step-6-cli-models-scope.txt",
+    "suggested_fix": "No breaking issue; document or skip writing `lastChangelogVersion` when running in read-only/ephemeral modes."
+  }
+]

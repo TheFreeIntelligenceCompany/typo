@@ -1,0 +1,30 @@
+Project trust
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s52_7s81yblo/work
+Saved decision: none
+Current session: trusted
+→   Trust
+    Trust parent folder (/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s52_7s81yblo)
+    Do not trust
+↑↓ select   Enter save   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

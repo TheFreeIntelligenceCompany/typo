@@ -1,0 +1,165 @@
+{
+  "1_get_state": {
+    "success": true,
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-chat",
+    "sessionId": "01a2251e-b1eb-77b6-869f-5d235c0a0f24",
+    "sessionFile": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/tmp7fw1pc9f/agent/sessions/--private-var-folders-9p-36kvv42n3nl4p20d9c2v3pym0000gn-T-tmp7fw1pc9f-work--/2026-11-29T02-24-58-347Z_01a2251e-b1eb-77b6-869f-5d235c0a0f24.jsonl",
+    "isStreaming": false
+  },
+  "2_set_session_name": {
+    "success": true,
+    "events_before_response": [
+      "session_info_changed",
+      "response(id=nm1,cmd=set_session_name,ok=True)"
+    ]
+  },
+  "3_prompt_basic": {
+    "elapsed_s": 1.716,
+    "response": {
+      "type": "response",
+      "success": true,
+      "id": "p1",
+      "command": "prompt",
+      "data": {
+        "disposition": "started"
+      }
+    },
+    "text_delta_count": 14,
+    "combined_text": "Rust is a systems programming language that emphasizes safety, concurrency, and performance. It achieves memory safety without garbage collection through its ownership model and borrow checker.",
+    "settled": true
+  },
+  "4_steer_and_followup": {
+    "elapsed_s": 4.821,
+    "responses": [
+      {
+        "id": "p2",
+        "cmd": "prompt",
+        "success": true,
+        "data": {
+          "disposition": "started"
+        },
+        "error": null
+      },
+      {
+        "id": "steer1",
+        "cmd": "steer",
+        "success": true,
+        "data": {
+          "disposition": "queued"
+        },
+        "error": null
+      },
+      {
+        "id": "fu1",
+        "cmd": "follow_up",
+        "success": true,
+        "data": {
+          "disposition": "queued"
+        },
+        "error": null
+      }
+    ],
+    "queue_update_count": 4,
+    "assistant_turn_count": 3,
+    "assistant_turns_preview": [
+      "Here is the list of 25 European cities with their countries, numbered:  \n\n1. Paris, France  \n2. Berlin, Germany  \n3. Rome, Italy  \n4. Madrid, Spain  \n5. London, United Kingdom  \n6. Amsterdam, Netherlands  \n7. Brussels, Belgium  \n8. Vienna, Austria  \n",
+      "1. Paris, France  \n2. Berlin, Germany  \n3. Rome, Italy  \n\nSTEERED_DONE",
+      "FOLLOWUP_OK"
+    ],
+    "saw_STEERED_DONE": true,
+    "saw_FOLLOWUP_OK": true
+  },
+  "5_mid_turn_abort": {
+    "abort_to_settled_ms": 6.3,
+    "abort_to_response_ms": 6.3,
+    "saw_settled_idx": 5,
+    "saw_ab1_idx": 6,
+    "response_before_settled": false,
+    "stop_reasons": [
+      "aborted"
+    ],
+    "post_abort_sequence": [
+      "message_update:text_delta",
+      "message_update:text_end",
+      "message_end:assistant(aborted)",
+      "turn_end",
+      "agent_end",
+      "agent_settled",
+      "response(id=ab1,cmd=abort,ok=True)"
+    ]
+  },
+  "6_get_messages": {
+    "success": true,
+    "count": 11,
+    "roles": [
+      "system",
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant"
+    ]
+  },
+  "7_get_session_stats": {
+    "success": true,
+    "data": {
+      "sessionId": "01a2251e-b1eb-77b6-869f-5d235c0a0f24",
+      "totalMessages": 11,
+      "userMessages": 5,
+      "assistantMessages": 5,
+      "toolCalls": 0,
+      "toolResults": 0,
+      "tokens": {
+        "input": 3955,
+        "output": 242,
+        "cacheRead": 3072,
+        "cacheWrite": 0,
+        "total": 7269
+      },
+      "cost": 0.0012669624000000003,
+      "sessionFile": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/tmp7fw1pc9f/agent/sessions/--private-var-folders-9p-36kvv42n3nl4p20d9c2v3pym0000gn-T-tmp7fw1pc9f-work--/2026-11-29T02-24-58-347Z_01a2251e-b1eb-77b6-869f-5d235c0a0f24.jsonl",
+      "contextUsage": {
+        "contextWindow": 128000,
+        "tokens": 1940,
+        "percent": 1.515625
+      }
+    }
+  },
+  "8_compact": {
+    "success": true,
+    "elapsed_s": 6.685,
+    "error": null,
+    "data_keys": [
+      "summary",
+      "firstKeptEntryId",
+      "tokensBefore",
+      "usage",
+      "details",
+      "estimatedTokensAfter"
+    ],
+    "summary_preview": "## Goal  \n- Write 2 short sentences about Rust.  \n- List 25 European cities (task adjusted to stop after 3 cities).  \n\n## Constraints & Preferences  \n- Stop after 3 cities and say STEERED_DONE.  \n- Follow-up confirmation with FOLLOWUP_OK.  \n\n## Progress  \n### Done  \n- [x] Written 2 sentences about R",
+    "events_during_compact": [
+      "compaction_start",
+      "compaction_end",
+      "response(id=cmp1,cmd=compact,ok=True)"
+    ]
+  },
+  "9_export_html": {
+    "success": true,
+    "returned_path": "rpc-live-or.html",
+    "returned_path_is_abs": false,
+    "file_exists_in_cwd": true,
+    "file_size_bytes": 310108
+  },
+  "10_shutdown": {
+    "exit_code": 0,
+    "stderr": "",
+    "invalid_frames": []
+  }
+}

@@ -1,0 +1,7 @@
+=== Step 1: Single-shot -p with read+write tools ===
+rc=0
+has_ansi=False
+stdout='Wrote uppercased content to output.txt.\n'
+stderr=''
+output.txt='HELLO TYPO PRINT MODE\n'
+requests_count=3

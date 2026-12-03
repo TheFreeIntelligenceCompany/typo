@@ -1,0 +1,40 @@
+MATCH  state
+    {"replies": [{"success": true, "prompt_reply": true, "isStreaming": false, "isCompacting": true, "messageCount": 4, "pendingMessageCount": 0}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCom
+MATCH  messages
+    {"replies": [{"success": true, "prompt_reply": true, "messages": ["user", "assistant", "user", "assistant"]}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 
+MATCH  stats
+    {"replies": [{"success": true, "prompt_reply": true, "tokens": {"input": 2, "output": 2, "cacheRead": 0, "cacheWrite": 0, "total": 4}}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting
+MATCH  abort
+    {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":true}"], "summaries": 0, "requests": 1, "session_unchanged": true, "after_abort": {"notes": ["JUMP {\"cancelled\":false}"], "summaries": 1}, "final_state": {"success": true, "isStreaming": fa
+MATCH  abort_twice
+    {"replies": [{"success": true, "prompt_reply": true}, {"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":true}"], "summaries": 0, "requests": 1, "session_unchanged": true, "after_abort": {"notes": ["JUMP {\"cancelled\":false}"], "summaries": 1}, "final_st
+MATCH  second_jump
+    {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP-ERROR Wait for the current compaction or tree navigation to finish before navigating the session tree."], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting"
+DIFFER plain_prompt
+    pi   {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 2, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 0}}
+    rust {"replies": [{"success": false, "prompt_reply": true, "error": "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 0}}
+MATCH  steer
+    {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 1}}
+MATCH  compact
+    {"replies": [{"success": false, "prompt_reply": true, "error": "Nothing to compact (session too small)"}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":true}"], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 4, "p
+DIFFER new_session
+    pi   {"replies": [{"success": true, "prompt_reply": true, "data": {"cancelled": false}}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":true}"], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 0, "pendingMessageCount": 0}}
+    rust {"replies": [{"success": true, "prompt_reply": false, "data": {"cancelled": false}}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 0, "pendingMessageCount": 0}}
+MATCH  bash
+    {"replies": [{"success": true, "prompt_reply": true, "data": {"cancelled": false, "exitCode": 0, "output": "during-summary\n"}}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": fals
+MATCH  thinking
+    {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 0}}
+MATCH  session_name
+    {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 0}}
+MATCH  retry_state
+    {"replies": [{"success": true, "prompt_reply": true, "isStreaming": false, "isCompacting": true, "messageCount": 4, "pendingMessageCount": 0}], "jump_finished": false, "notes": [], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": true, "messageCou
+MATCH  retry_abort
+    {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":true}"], "summaries": 0, "requests": 1, "session_unchanged": true, "after_abort": {"notes": ["JUMP {\"cancelled\":false}"], "summaries": 1}, "final_state": {"success": true, "isStreaming": fa
+DIFFER retry_abort_retry
+    pi   {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": false, "notes": [], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": true, "messageCount": 4, "pendingMessageCount": 0}}
+    rust {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP-ERROR Branch summarization failed: 503: {\"type\":\"api_error\",\"message\":\"service unavailable\"}"], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 4, "pendingMessageCount": 0}}
+MATCH  sigterm
+    {"replies": [], "exit": 143, "exited_before_reply": true, "summaries": 0}
+MATCH  eof
+    {"replies": [], "exit": 0, "exited_before_reply": true, "summaries": 0}
+15 of 18 scenarios match

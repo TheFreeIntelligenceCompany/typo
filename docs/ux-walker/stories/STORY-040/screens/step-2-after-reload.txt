@@ -1,0 +1,36 @@
+[Context]
+  /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s040_evmr7vln/agent/AGENTS.md
+  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s040_evmr7vln/repo/AGENTS.md
+  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s040_evmr7vln/repo/services/billing/AGENTS.md
+[Skills]
+  user
+    ~/.agents/skills/instabox-basic-setup/SKILL.md
+    ~/.agents/skills/instabox-move-repo/SKILL.md
+    ~/.agents/skills/instabox-snapshots/SKILL.md
+    ~/.agents/skills/instabox/SKILL.md
+    ~/.agents/skills/lilygo-t-display-s3-amoled/SKILL.md
+    ~/.agents/skills/skill-learner/SKILL.md
+    ~/.agents/skills/solidity-security-audit/SKILL.md
+
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/canvas-design/SKILL.md
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/docs/SKILL.md
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/docx/SKILL.md
+
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/import-memory/SKILL.md
+
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/mcp-builder/SKILL.md
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/morning/SKILL.md
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/pdf/SKILL.md
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/pptx/SKILL.md
+
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/skill-creator/SKILL.md
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/xlsx/SKILL.md
+ ping v1
+ Mock reply to: [{"type": "text", "text": "ping v1"}]
+
+ Reloaded keybindings, extensions, skills, prompts, themes, and context files
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s040_evmr7vln/repo/services/billing
+↑42 ↓12 0.0%/128k (auto)                                                                             mock-model • medium

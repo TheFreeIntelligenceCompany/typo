@@ -1,0 +1,24 @@
+=== Step 11: new_session & EOF shutdown ===
+ns1=[
+  {
+    "type": "response",
+    "success": true,
+    "id": "ns1",
+    "command": "new_session",
+    "data": {
+      "cancelled": false
+    }
+  }
+]
+orig_session_id='01a22426-ba58-7ff4-a163-fdebd7caf797' new_session_id='01a22426-c1ed-7004-a2ad-565787f95fa1' changed=True
+gm2={
+  "type": "response",
+  "success": true,
+  "command": "get_messages",
+  "id": "gm2",
+  "data": {
+    "messages": []
+  }
+}
+eof_rc=0
+stderr_lines=[]

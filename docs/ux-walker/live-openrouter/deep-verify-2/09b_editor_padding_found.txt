@@ -1,0 +1,36 @@
+Settings
+Search: Editor padding
+> Editor padding    0
+Horizontal padding for input editor (0-3)
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

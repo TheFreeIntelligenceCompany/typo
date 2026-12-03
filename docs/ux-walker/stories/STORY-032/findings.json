@@ -1,0 +1,44 @@
+[
+  {
+    "id": "F-STORY-032-001",
+    "story_id": "STORY-032",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "warn",
+    "description": "Pressing `Ctrl+O` to toggle tool output expansion emits `Tool output: expanded` / `Tool output: collapsed` into the PTY stream, but the subsequent transcript redraw immediately overwrites/clears it before the screen settles, leaving no visible status confirmation in either fullscreen or regular TUI mode.",
+    "expected": "Pressing `Ctrl+O` should visibly display `Tool output: expanded` (or `Tool output: collapsed`) in the status/notification area after the redraw completes so the user knows the current expansion state.",
+    "actual": "Raw PTY verification shows `Tool output: expanded` and `Tool output: collapsed` are written transiently (`expanded_in_raw: true`) but absent from the settled rendered screen (`expanded_in_screen: false`) in both fullscreen (`screens/step-3.txt`, `screens/step-5.txt`) and regular (`screens/step-8-regular-expanded.txt`) modes.",
+    "screenshot": "screens/step-3.txt",
+    "suggested_fix": "Render the `Tool output: expanded` / `Tool output: collapsed` status message after the transcript redraw (or persist it in the notification slot / footer status indicator) so the redraw does not erase it.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-032-002",
+    "story_id": "STORY-032",
+    "severity": "low",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "warn",
+    "description": "The collapsed tool output indicator `... (N more lines)` over-counts remaining lines by 1 whenever a tool result ends with a trailing newline.",
+    "expected": "A 28-line file showing 10 preview lines should display `... (18 more lines)`, and a 17-line bash output showing 10 preview lines should display `... (7 more lines)`.",
+    "actual": "`read` on 28-line `src/calc.js` shows 10 lines plus `... (19 more lines)`, and `bash` emitting 17 lines shows 10 lines plus `... (8 more lines)`, counting the empty string after the final `\\n` as an extra line.",
+    "screenshot": "screens/step-2.txt",
+    "suggested_fix": "Strip a single trailing newline (or iterate with `.lines()` instead of `.split('\\n')`) when computing total line count for the collapsed `... (N more lines)` indicator.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-032-003",
+    "story_id": "STORY-032",
+    "severity": "suggestion",
+    "category": "happy-path",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "Collapsed tool results display `... (N more lines)` without indicating the keyboard shortcut (`Ctrl+O`) to expand them.",
+    "expected": "A subtle inline hint such as `... (18 more lines — Ctrl+O to expand)` helps naive users discover output expansion without reading documentation.",
+    "actual": "Only `... (19 more lines)` is shown with no mention of `Ctrl+O` anywhere on the screen.",
+    "screenshot": "screens/step-2.txt",
+    "suggested_fix": "Append a muted shortcut hint (e.g. `Ctrl+O to expand`) to the collapsed ellipsis line.",
+    "files_likely_involved": []
+  }
+]

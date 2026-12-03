@@ -1,0 +1,4 @@
+=== Step 3: -- sentinel & unknown long flag passthrough ===
+[-- sentinel] rc=0 stdout='GOT: [{"type": "text", "text": "keep literal"}]\n' stderr=''
+[-- sentinel] req_count=0 req_users=[[[{"type": "text", "text": "--not-a-flag"}]], [[{"type": "text", "text": "--not-a-flag"}], [{"type": "text", "text": "-x"}]], [[{"type": "text", "text": "--not-a-flag"}], [{"type": "text", "text": "-x"}], [{"type": "text", "text": "keep literal"}]]]
+[--custom-flag=val] rc=1 stdout='' stderr='Error: Unknown option: --custom-flag\n'

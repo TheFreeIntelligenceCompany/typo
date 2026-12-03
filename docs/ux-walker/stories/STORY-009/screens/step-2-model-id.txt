@@ -1,0 +1,36 @@
+Add model to Anthropic (anthropic) — Model ID
+Exact model identifier sent to the API (e.g. claude-sonnet-5, gpt-5.5, qwen3:32b)
+
+› model-id
+
+Enter save   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

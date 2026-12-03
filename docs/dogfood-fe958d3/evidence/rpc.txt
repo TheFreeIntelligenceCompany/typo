@@ -1,0 +1,44 @@
+PASS get_state 
+PASS get_available_models 
+PASS get_commands 
+PASS get_messages 
+PASS prompt 
+PASS set_session_name 
+PASS get_session_stats 
+PASS get_last_assistant_text 
+PASS set_thinking_level 
+PASS cycle_thinking_level 
+PASS get_available_thinking_levels 
+PASS set_model 
+PASS cycle_model 
+PASS set_model 
+PASS set_steering_mode 
+PASS set_follow_up_mode 
+PASS set_auto_compaction 
+PASS set_auto_retry 
+PASS abort_retry 
+PASS bash 
+PASS abort_bash 
+PASS get_fork_messages 
+PASS get_entries 
+PASS get_tree 
+PASS export_html 
+PASS prompt 
+PASS abort 
+PASS abort settled in 0.0s
+PASS abort kills tool process
+PASS prompt 
+PASS steer 
+PASS follow_up 
+PASS get_messages 
+PASS steer/follow_up delivered
+FAIL compact {"type": "response", "success": false, "id": "compact", "command": "compact", "error": "Nothing to compact (session too small)"}
+PASS clone 
+PASS fork 
+PASS get_state 
+PASS new_session 
+PASS switch_session 
+PASS clear_queue 
+unknown cmd -> {"type": "response", "success": false, "id": "bad", "command": "nonsense", "error": "Unknown command: nonsense"}
+bad json -> {"type": "response", "success": false, "command": "parse", "error": "Failed to parse command: Unexpected character: o at (1:2)"}
+exit 0

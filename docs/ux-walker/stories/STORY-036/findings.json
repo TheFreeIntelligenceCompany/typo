@@ -1,0 +1,58 @@
+[
+  {
+    "id": "F-STORY-036-001",
+    "story_id": "STORY-036",
+    "severity": "high",
+    "category": "visual",
+    "criterion": "Component consistency",
+    "score": "fail",
+    "description": "Pressing `Ctrl+O` to toggle tool output expansion re-renders completed `[codemode]` tool calls with the generic raw-JSON tool renderer instead of the custom Code Mode renderer, permanently replacing the readable multi-line JS script preview with a 160-char escaped JSON string and erasing nested tool call progress traces (`✓ mcp__docs__auth_guide`).",
+    "expected": "Toggling `Ctrl+O` should preserve the custom `[codemode]` script header and nested tool call status lines while expanding/collapsing only the script output body.",
+    "actual": "Before `Ctrl+O` (`screens/step-3-codemode-collapsed.txt`), `[codemode]` renders clean multi-line JS and `✓ mcp__docs__auth_guide {\"topic\":\"oauth\"}`. After `Ctrl+O` (`screens/step-4-codemode-expanded.txt`) and even after collapsing back (`screens/step-5-store-load-sandbox.txt`), it permanently degrades to `[codemode] {\"code\":\"// @options: {\\\"timeout_ms\\\": ...\"` plus raw `Script completed / Wall time 0.1 seconds / Output:` text with all nested call lines gone.",
+    "screenshot": "screens/step-4-codemode-expanded.txt",
+    "suggested_fix": "Use the same custom `[codemode]` renderer (with stored nested-call details) during transcript re-renders triggered by `Ctrl+O`, rather than falling back to the generic tool-call history renderer.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-036-002",
+    "story_id": "STORY-036",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "`tool_search` indexes and promotes tools from `codemode`-only MCP servers into direct model tool declarations, violating the server's configured `exposure: \"codemode\"` boundary.",
+    "expected": "`tool_search` should only discover and load tools from `deferred` (`tool_search`) servers, keeping `codemode`-exposed server tools callable strictly through `codemode` scripts as stated in the `<mcp_servers>` system prompt.",
+    "actual": "With `docs` configured as `\"exposure\": \"codemode\"` and `issues` as `\"exposure\": \"deferred\"`, calling `tool_search({\"query\": \"search issues\", \"limit\": 3})` returned and added `mcp__docs__search_docs` to the direct HTTP `tools` array on subsequent model calls.",
+    "screenshot": "screens/step-2-tool-search-and-resource.txt",
+    "suggested_fix": "Filter the `tool_search` BM25 index to exclude tools whose exposure mode is `codemode` (or `hidden`), indexing only `deferred` tools.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-036-003",
+    "story_id": "STORY-036",
+    "severity": "medium",
+    "category": "disclosure",
+    "criterion": "Help text",
+    "score": "warn",
+    "description": "When MCP servers advertising `resources` are configured with `exposure: \"deferred\"` or `\"codemode\"`, the MCP resource tools (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) are not declared directly and the `<mcp_servers>` system prompt gives no indication that resource tools exist or must be loaded via `tool_search` / called inside `codemode`.",
+    "expected": "Either declare MCP resource tools when any active server advertises `resources` capability (as documented in TMP-06-5), or explicitly inform the model in `<mcp_servers>` which servers expose resources and that `list_mcp_resources` / `read_mcp_resource` must be loaded via `tool_search` or called via `codemode`.",
+    "actual": "Calling `list_mcp_resources` or `read_mcp_resource` directly fails with `Tool list_mcp_resources not found`; follow-up verification (`screens/step-7-mcp-resources-exposure-check.txt`) showed resource tools are direct only when a server uses `exposure: \"direct\"`, deferred under `exposure: \"deferred\"`, and codemode-only under `exposure: \"codemode\"`, with zero mention in `<mcp_servers>`.",
+    "screenshot": "screens/step-2-tool-search-and-resource.txt",
+    "suggested_fix": "Either register MCP resource tools directly whenever a non-hidden server advertises resources, or annotate `<mcp_servers>` with `(resources)` and mention `list_mcp_resources` / `read_mcp_resource` discovery.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-036-004",
+    "story_id": "STORY-036",
+    "severity": "low",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "warn",
+    "description": "During live Code Mode execution, the running nested tool call line (`… mcp__docs__auth_guide ...`) is not replaced in-place when the nested call finishes, leaving both the `…` running line and the `✓` completed line in the transcript.",
+    "expected": "The single nested call progress line should transition in place from `…` to `✓` (or `✗`/`⊘`) upon completion.",
+    "actual": "Both `… mcp__docs__auth_guide {\"topic\":\"oauth\"}` (line 23) and `✓ mcp__docs__auth_guide {\"topic\":\"oauth\"}` (line 24) remain visible consecutively in `screens/step-3-codemode-collapsed.txt`.",
+    "screenshot": "screens/step-3-codemode-collapsed.txt",
+    "suggested_fix": "Update the in-flight nested tool call status row in place when its completion update arrives instead of appending a second line.",
+    "files_likely_involved": []
+  }
+]

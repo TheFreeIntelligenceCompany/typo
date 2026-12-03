@@ -1,0 +1,7 @@
+pass pi   L0 [openai-completions] inspect
+Warning: Could not restore model anthropic/test. Using fixture/summary-model
+pass rust L0 [openai-completions] inspect
+pass pi   L0 [openai-completions] abort
+Warning: Could not restore model anthropic/test. Using fixture/summary-model
+pass rust L0 [openai-completions] abort
+4 passed, 0 failed

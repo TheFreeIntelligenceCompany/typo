@@ -1,0 +1,36 @@
+
+ Unknown theme "bogus". Available themes: system, obsidian, ember, nord, paper, dark, light
+ /xyz
+ Error: 401: {"message":"User not found.","code":401}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite6_err_p8r1kcw3/work
+3.6%/128k (auto)                                                                                  deepseek/deepseek-chat

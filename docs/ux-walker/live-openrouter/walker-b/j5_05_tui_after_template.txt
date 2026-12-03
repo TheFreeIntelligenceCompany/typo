@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j5_work_1_ti4xuw                          │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Context]
+  AGENTS.md
+[Skills]
+  secret-handshake
+[Prompts]
+  /greet
+ /greet Bob
+ Hi Bob! [AGENTS_OK]
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j5_work_1_ti4xuw
+↑1.3k ↓9 R576 CH30.6% $0.000 1.5%/128k (auto)                                                     deepseek/deepseek-chat

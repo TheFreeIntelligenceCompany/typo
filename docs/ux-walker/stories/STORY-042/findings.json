@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F-042-01",
+    "severity": "high",
+    "category": "flow",
+    "criterion": "Offline delivery picker default CTA and wizard state preservation",
+    "score": "fail",
+    "description": "In `--offline` mode, Step 4 of `/bug` (`Bug report` delivery picker) still highlights `→ Upload Report` as the default primary option. Selecting it prints `Uploading bug reports requires online mode. Use Export as Zip instead.` and immediately exits the entire wizard, discarding the user's description, transcript consent, and any generated summary.",
+    "expected": "In offline mode, `Export as Zip` should be the default (and `Upload Report` disabled/hidden or marked unavailable); if `Upload Report` is rejected, the wizard should remain on the delivery picker so the user can select `Export as Zip` without redoing all 4 steps.",
+    "actual": "Pressing `Enter` on the default `Upload Report` option aborted `/bug` completely and dumped the user back to an empty prompt, forcing full re-entry from step 1.",
+    "screenshot": "docs/ux-walker/stories/STORY-042/screens/step-7-offline-upload-blocked.txt",
+    "suggested_fix": "When offline, default the delivery selector to `Export as Zip` (and omit or disable `Upload Report`), and keep the selector active on any non-fatal delivery error instead of discarding wizard state.",
+    "files_likely_involved": ["src/interactive/bug.rs"]
+  },
+  {
+    "id": "F-042-02",
+    "severity": "high",
+    "category": "visual",
+    "criterion": "Overflow/clipping of exported `.zip` archive path",
+    "score": "fail",
+    "description": "After selecting `Export as Zip`, the confirmation line `Bug report exported to: <path>` hard-clips at column 120 without wrapping or ellipsis, cutting off the `.zip` filename completely.",
+    "expected": "The exported zip file path should wrap cleanly onto a second line (or display a relative path when inside CWD) so the user can always read and copy the full archive filename.",
+    "actual": "Row 1 reads `Bug report exported to: /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s042_r45gwad7/workspace/pi-bug-rep`, truncating `ort-01a22427-983e-70da-bee8-d5d22ac37393.zip`.",
+    "screenshot": "docs/ux-walker/stories/STORY-042/screens/step-8-zip-exported.txt",
+    "suggested_fix": "Wrap long status messages (or print `./pi-bug-report-<id>.zip` on its own line) instead of single-line hard clipping.",
+    "files_likely_involved": ["src/interactive/bug.rs"]
+  },
+  {
+    "id": "F-042-03",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Viewport restoration and editor anchoring after dismissing `/bug` modal",
+    "score": "fail",
+    "description": "Upon completing, erroring out of, or cancelling `/bug`, all prior transcript content disappears from view and the prompt editor jumps to rows 2–6 at the top of the terminal with 31 empty rows underneath.",
+    "expected": "Closing the `/bug` wizard should restore the main viewport with previous transcript lines intact and the prompt editor anchored cleanly at the bottom.",
+    "actual": "`step-7-offline-upload-blocked.txt`, `step-8-zip-exported.txt`, and `step-9-bug-cancelled.txt` all show only the final status line at row 1 and the editor stranded at rows 2–6.",
+    "screenshot": "docs/ux-walker/stories/STORY-042/screens/step-9-bug-cancelled.txt",
+    "suggested_fix": "Force a full bottom-anchored viewport repaint after exiting fullscreen wizard modals.",
+    "files_likely_involved": ["src/interactive/bug.rs"]
+  },
+  {
+    "id": "F-042-04",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Changelog version ordering and divider spacing",
+    "score": "warn",
+    "description": "The startup `What's New` banner renders versions newest-first (`[0.1.0]` above `[0.0.9]`), whereas `/changelog` renders them oldest-first (`[0.0.9]` above `[0.1.0]`). Additionally, the bottom border of `/changelog` touches the top border of the prompt editor directly with no blank line between them (two consecutive `────` rules).",
+    "expected": "Consistent spacing (1 blank row) between the `/changelog` card bottom border and the editor top border, and clear visual cues if ordering differs intentionally.",
+    "actual": "Rows 33 and 34 of `step-2-changelog.txt` (and rows 25–26 of `step-10-missing-changelog.txt`) render back-to-back horizontal rules with zero gap.",
+    "screenshot": "docs/ux-walker/stories/STORY-042/screens/step-2-changelog.txt",
+    "suggested_fix": "Add a trailing blank line after `/changelog` output before the prompt editor divider.",
+    "files_likely_involved": ["src/interactive/changelog.rs"]
+  }
+]

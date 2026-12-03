@@ -67,6 +67,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "reload",
         "Reload keybindings, extensions, skills, prompts, themes, agents, and context files",
     ),
+    ("hooks", "List the configured hooks (see `typo guide hooks`)"),
     (
         "reload-app",
         "Hot-reload the Typo binary in-place while keeping running subagents alive",

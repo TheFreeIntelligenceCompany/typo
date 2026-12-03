@@ -1,0 +1,53 @@
+{
+  "rc": 0,
+  "tool_calls": [
+    {
+      "tool": "codemode",
+      "args": {
+        "code": "const ticket = await tools.mcp__tickets__lookup_ticket({ id: 42 }); ticket;"
+      }
+    },
+    {
+      "tool": "mcp__tickets__lookup_ticket",
+      "args": {
+        "id": 42
+      }
+    },
+    {
+      "tool": "codemode",
+      "args": {
+        "code": "const ticket = await tools.mcp__tickets__lookup_ticket({ id: 42 }); console.log(ticket);"
+      }
+    },
+    {
+      "tool": "mcp__tickets__lookup_ticket",
+      "args": {
+        "id": 42
+      }
+    }
+  ],
+  "tool_results": [
+    {
+      "tool": "mcp__tickets__lookup_ticket",
+      "isError": false,
+      "text": "TICKET-42: Fix fullscreen canvas"
+    },
+    {
+      "tool": "codemode",
+      "isError": false,
+      "text": "Script completed\nWall time 0.1 seconds\nOutput:\n(No output was printed. Call console.log(...) or return a value from the script to inspect tool results.)"
+    },
+    {
+      "tool": "mcp__tickets__lookup_ticket",
+      "isError": false,
+      "text": "TICKET-42: Fix fullscreen canvas"
+    },
+    {
+      "tool": "codemode",
+      "isError": false,
+      "text": "Script completed\nWall time 0.1 seconds\nOutput:\n{\"content\":[{\"type\":\"text\",\"text\":\"TICKET-42: Fix fullscreen canvas\"}],\"isError\":false}"
+    }
+  ],
+  "final_text": "The content of ticket with ID `42` is:\n\n\nTICKET-42: Fix fullscreen canvas\n",
+  "has_exact_ticket": true
+}

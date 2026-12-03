@@ -10,6 +10,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("skills", include_str!("guide/skills.md")),
     ("secrets", include_str!("guide/secrets.md")),
     ("subagents", include_str!("guide/subagents.md")),
+    ("hooks", include_str!("guide/hooks.md")),
     ("permissions", include_str!("guide/permissions.md")),
     ("automation", include_str!("guide/automation.md")),
 ];

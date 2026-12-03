@@ -1,0 +1,36 @@
+Add model (claude-sonnet-5-preview) — Context window tokens (optional)
+Press Enter for default 200000
+
+› 200000
+
+Enter save (or skip if blank)   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

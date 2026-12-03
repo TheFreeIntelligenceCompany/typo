@@ -1,0 +1,36 @@
+Select session   All folders   Threaded   All names
+Search: re:[
+No matching sessions
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

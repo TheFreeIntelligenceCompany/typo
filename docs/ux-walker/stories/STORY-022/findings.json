@@ -1,0 +1,67 @@
+[
+  {
+    "id": "F-STORY-022-01",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Overflow/clipping & long content",
+    "score": "fail",
+    "description": "In `/resume` / `typo -r`, toggling `Ctrl+P` (path display) hard-clips paths on the right at column 120 without ellipsis, hiding the `.jsonl` filename and session ID completely so every row renders identically.",
+    "expected": "Path rows middle-truncate or left-truncate (e.g., `.../<project>/<timestamp>_<id>.jsonl`) so the filename and session ID remain visible and distinguishable.",
+    "actual": "All 6 rows display the exact same clipped prefix `/var/folders/9p/.../agent/sessions/--private-var-folders-9p-36kvv42n3nl` with no filename visible.",
+    "screenshot": "docs/ux-walker/stories/STORY-022/screens/step-5.txt",
+    "suggested_fix": "Use left-truncation (`…` + trailing path/filename) or middle-truncation (head + `…` + basename) when rendering session file paths in the picker.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-022-02",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Destructive action confirmation clarity",
+    "score": "fail",
+    "description": "The inline `Ctrl+D` delete confirmation prompt hard-clips long `.jsonl` paths on the right, cutting off both the session filename and the trailing `?`.",
+    "expected": "The delete confirmation clearly identifies the target session (session name/ID and basename) and shows confirm/cancel key hints (`Enter` / `Esc`).",
+    "actual": "Prompt displays `Delete /var/folders/9p/.../agent/sessions/--private-var-folders-9p-36kvv4l`, making it impossible to verify which session is about to be deleted.",
+    "screenshot": "docs/ux-walker/stories/STORY-022/screens/step-11a-delete-confirm.txt",
+    "suggested_fix": "Display the session title and truncated basename (e.g., `Delete \"Obsolete stale draft\" (…_old-004.jsonl)? [Enter confirm / Esc cancel]`) instead of the raw full path.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-022-03",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Viewport usage & broken elements",
+    "score": "fail",
+    "description": "After resuming a session from `/resume` (confirming `Yes` on the missing-cwd dialog), the fullscreen TUI drops out of bottom-pinned layout—clustering the transcript, editor, and footer into rows 1–10 with rows 11–36 blank—and corrupts the wrapped `[Skills]` line into `..., instabox-snapshots, lilx`.",
+    "expected": "Resuming a session restores the full 36-row bottom-pinned fullscreen layout with properly wrapped header/skills lines.",
+    "actual": "Composer and footer sit at rows 6–10 leaving 26 blank rows below, and `[Skills]` line 2 overwrites/truncates `lilygo-...xlsx` into `lilx`.",
+    "screenshot": "docs/ux-walker/stories/STORY-022/screens/step-13.txt",
+    "suggested_fix": "Perform a full viewport-height fullscreen redraw (recomputing layout height and line wraps) when exiting the `/resume` modal back into the main TUI.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-022-04",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Heading structure & component consistency",
+    "score": "warn",
+    "description": "The startup `typo -r` missing-cwd dialog omits the `Session cwd not found` title header that is present in the in-session `/resume` dialog.",
+    "expected": "Both startup and in-session missing-cwd dialogs display the `Session cwd not found` heading.",
+    "actual": "In-session dialog starts with `Session cwd not found`, while startup `-r` begins directly with lowercase `cwd from session file does not exist`.",
+    "screenshot": "docs/ux-walker/stories/STORY-022/screens/step-7b-startup-missing-cwd.txt",
+    "suggested_fix": "Add the `Session cwd not found` heading to the startup missing-cwd selector for visual consistency.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-022-05",
+    "severity": "low",
+    "category": "happy-path",
+    "criterion": "Search precision",
+    "score": "warn",
+    "description": "Searching `Obsolete stale` also matched the unrelated session `Child experiment`, likely via loose fuzzy character subsequence matching across its full file path/metadata.",
+    "expected": "Searching `Obsolete stale` filters to sessions meaningfully matching those terms.",
+    "actual": "`Child experiment` appeared alongside `Obsolete stale draft to prune` and remained listed after the target session was trashed.",
+    "screenshot": "docs/ux-walker/stories/STORY-022/screens/step-11b-deleted.txt",
+    "suggested_fix": "Restrict non-regex search or raise subsequence scoring thresholds so incidental path characters do not match unrelated queries.",
+    "files_likely_involved": []
+  }
+]

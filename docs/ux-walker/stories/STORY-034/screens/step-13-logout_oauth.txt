@@ -1,0 +1,9 @@
+# 13: logout_oauth
+$ typo mcp logout linear-oauth
+exit_code=0
+
+--- STDOUT ---
+No stored credentials for MCP server "linear-oauth".
+
+--- STDERR ---
+

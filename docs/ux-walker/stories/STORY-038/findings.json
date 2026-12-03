@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F-038-01",
+    "severity": "medium",
+    "category": "consistency",
+    "criterion": "Clean settings persistence for project-local overrides",
+    "score": "warn",
+    "description": "Cycling an inherited global resource in `Project Local Resources` mode to `[-] project unload` or `[+] project load` writes both the bare path and the `-`/`+`-prefixed override into `.pi/settings.json`.",
+    "expected": "Unloading an inherited global skill should write a single concise entry `\"-<path>\"` (matching how global mode writes a single `\"-builtin:llama.cpp\"`), and loading should write `\"+<path>\"`.",
+    "actual": "Toggling `code-review` to `[-] project unload` wrote `\"skills\": [\"/.../code-review/SKILL.md\", \"-/.../code-review/SKILL.md\"]`; toggling to `[+] project load` wrote both the bare path and `\"+/.../code-review/SKILL.md\"`. Cycling back to inherit cleanly emptied the array (`[]`).",
+    "screenshot": "docs/ux-walker/stories/STORY-038/screens/step-8-project-unload.txt",
+    "suggested_fix": "Emit only the `-<path>` or `+<path>` override entry for inherited global resources in `.pi/settings.json` without duplicating the bare path.",
+    "files_likely_involved": ["src/package_config.rs", "src/package_config/settings.rs"]
+  },
+  {
+    "id": "F-038-02",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Trust gating consistency and `Esc cancel` behavior in `typo config`",
+    "score": "warn",
+    "description": "Untrusted trust behavior in `typo config` has two inconsistencies: (1) in an untrusted workspace with no `.pi/` directory yet, `typo config` opens with `Tab switch mode` enabled and allows switching into `Project Local Resources` without `--approve`, whereas `typo config -l` rejects the same directory as untrusted; (2) when `.pi/` exists and is untrusted, `typo config` shows a `Trust project folder?` dialog whose hint says `Esc cancel`, but pressing `Esc` falls through into `Global Resources` instead of exiting.",
+    "expected": "(1) Untrusted workspaces should consistently lock `Tab` / Project Local editing regardless of whether `.pi/` already exists; (2) `Esc` on the trust prompt should either clearly label `Esc continue untrusted` or exit cleanly.",
+    "actual": "No-`.pi` untrusted workspace allowed `Tab` into `Project Local Resources`; with `.pi/`, `Esc` dismissed the trust prompt and opened `Global Resources` (with `Tab` locked), requiring a second `Esc` to exit.",
+    "screenshot": "docs/ux-walker/stories/STORY-038/screens/step-1-untrusted.txt",
+    "suggested_fix": "Gate `Tab` on explicit project trust even when `.pi/` does not yet exist, and clarify the trust-prompt `Esc` hint (e.g. `Esc continue without project trust`).",
+    "files_likely_involved": ["src/package_config.rs"]
+  },
+  {
+    "id": "F-038-03",
+    "severity": "low",
+    "category": "hierarchy",
+    "criterion": "Default resource section ordering and discoverability",
+    "score": "warn",
+    "description": "In `typo config`, auto-discovered `User (~/.agents/)` skills are listed above `Built-in` extensions and `User ($TYPO_AGENT_DIR)` resources, pushing built-in toggles off-screen on standard 22-24 row terminals.",
+    "expected": "Core `Built-in` extensions and project/agent-dir resources should be immediately visible at the top (or grouped predictably with `Built-in` first as documented).",
+    "actual": "17 `~/.agents/` skills fill the entire initial viewport (`(1/37)`), requiring scrolling or typing a filter to discover `Built-in` extensions like `llama.cpp`.",
+    "screenshot": "docs/ux-walker/stories/STORY-038/screens/step-1.txt",
+    "suggested_fix": "Order groups with `Built-in` first, followed by installed packages, project resources, and user resources.",
+    "files_likely_involved": ["src/package_config.rs"]
+  }
+]

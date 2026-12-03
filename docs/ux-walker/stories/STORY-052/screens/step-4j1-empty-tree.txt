@@ -1,0 +1,30 @@
+Session Tree   default
+Search:
+No matching entries
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

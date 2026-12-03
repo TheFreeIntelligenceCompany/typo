@@ -1,0 +1,34 @@
+Bug report
+Description: none
+Transcript: not included
+Summary: written by Mock Model
+
+Upload sends the report to radius.pi.dev. Export writes a zip archive to the current directory instead.
+→ Upload Report
+  Export as Zip
+  Cancel
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

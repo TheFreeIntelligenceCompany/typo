@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F-STORY-025-01",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Interaction feedback / cost transparency",
+    "score": "warn",
+    "description": "No compaction usage/cost notice (`Compaction ... $X.XXXX`) was displayed after manual `/compact`, even though model pricing was configured and `showCacheMissNotices` was left at its default enabled state (total footer cost increased from `$1.827` to `$2.417`).",
+    "expected": "With `showCacheMissNotices` enabled and model cost metadata present, Typo prints a formatted compaction cost notice alongside the token reduction line.",
+    "actual": "Only `Compacted 100200 tokens to approximately 24717` printed; the `$0.590` compaction cost was silently rolled into the cumulative footer cost.",
+    "screenshot": "docs/ux-walker/stories/STORY-025/screens/step-4-after-compact.txt",
+    "suggested_fix": "Emit the compaction cost/token notice in the TUI after manual `/compact` completes whenever `showCacheMissNotices` is enabled.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-025-02",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Feedback / immediate state update",
+    "score": "warn",
+    "description": "Footer Line 2 displays `?/128k (auto)` immediately after `/compact` instead of reflecting the newly estimated post-compaction context percentage (~19.3%), only recovering after the next LLM turn completes.",
+    "expected": "Footer Line 2 updates immediately to the estimated post-compaction utilization (e.g., `~19.3%/128k (auto)`) so the user sees headroom restored right away.",
+    "actual": "Footer shows `↑747k ↓12k $2.417 ?/128k (auto)` directly beneath `Compacted 100200 tokens to approximately 24717`.",
+    "screenshot": "docs/ux-walker/stories/STORY-025/screens/step-4-after-compact.txt",
+    "suggested_fix": "Seed the footer context gauge with `estimatedTokensAfter` (prefixed with `~` if approximate) until the next API usage response arrives.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-025-03",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Progressive disclosure / inspectability",
+    "score": "warn",
+    "description": "Manual `/compact` prints only a single-line token delta without rendering a compaction boundary or collapsible summary preview in the transcript.",
+    "expected": "A subtle compaction divider or expandable summary preview lets users verify that custom instructions preserved key artifacts.",
+    "actual": "Only `Compacted 100200 tokens to approximately 24717` appears below the old pre-compaction scrollback.",
+    "screenshot": "docs/ux-walker/stories/STORY-025/screens/step-4-after-compact.txt",
+    "suggested_fix": "Render a visual compaction divider showing the token delta and a collapsible/toggleable view of the retained summary.",
+    "files_likely_involved": []
+  }
+]

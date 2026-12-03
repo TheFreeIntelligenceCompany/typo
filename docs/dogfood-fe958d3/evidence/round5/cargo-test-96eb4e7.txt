@@ -1,0 +1,1965 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.189
+   Compiling cfg-if v1.0.5
+   Compiling stable_deref_trait v1.2.1
+   Compiling version_check v0.9.5
+   Compiling autocfg v1.5.1
+   Compiling writeable v0.6.3
+   Compiling serde_core v1.0.229
+   Compiling memchr v2.8.3
+   Compiling litemap v0.8.2
+   Compiling zerocopy v0.8.65
+   Compiling utf8_iter v1.0.4
+   Compiling smallvec v1.15.1
+   Compiling num-traits v0.2.19
+   Compiling serde v1.0.229
+   Compiling generic-array v0.14.7
+   Compiling typenum v1.20.1
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling icu_properties_data v2.2.0
+   Compiling icu_normalizer_data v2.2.0
+   Compiling cc v1.11.3
+   Compiling num-integer v0.1.47
+   Compiling zmij v1.0.23
+   Compiling simd-adler32 v0.3.10
+   Compiling getrandom v0.4.3
+   Compiling itoa v1.0.19
+   Compiling getrandom v0.3.4
+   Compiling utf_types v1.0.0
+   Compiling utf16_iter v1.1.0
+   Compiling ring v0.17.14
+   Compiling num-bigint v0.4.8
+   Compiling synstructure v0.13.2
+   Compiling serde_derive v1.0.229
+   Compiling ahash v0.8.14
+   Compiling ref-cast v1.0.27
+   Compiling crc32fast v1.5.6
+   Compiling write16 v1.0.0
+   Compiling once_cell v1.21.4
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling zerovec-derive v0.11.3
+   Compiling displaydoc v0.2.6
+   Compiling regex-syntax v0.8.12
+   Compiling parking_lot_core v0.9.12
+   Compiling adler2 v2.0.1
+   Compiling icu_locale_data v2.2.0
+   Compiling zerofrom v0.1.8
+   Compiling serde_json v1.0.154
+   Compiling yoke v0.8.2
+   Compiling num-rational v0.4.2
+   Compiling zerovec v0.11.6
+   Compiling zerotrie v0.2.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling num-iter v0.1.46
+   Compiling num-complex v0.4.6
+   Compiling aho-corasick v1.1.5
+   Compiling core-foundation-sys v0.8.7
+   Compiling percent-encoding v2.3.2
+   Compiling zeroize v1.9.2
+   Compiling scopeguard v1.2.0
+   Compiling bitflags v2.13.2
+   Compiling num v0.4.3
+   Compiling lock_api v0.4.14
+   Compiling rustls-pki-types v1.16.0
+   Compiling digest v0.10.7
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_core v0.9.5
+   Compiling tinystr v0.8.3
+   Compiling potential_utf v0.1.5
+   Compiling icu_locale_core v2.2.0
+   Compiling icu_collections v2.2.0
+   Compiling regex-automata v0.4.19
+   Compiling miniz_oxide v0.9.1
+   Compiling cpufeatures v0.2.17
+   Compiling getrandom v0.2.17
+   Compiling errno v0.3.15
+   Compiling icu_segmenter_data v2.2.0
+   Compiling jsonschema-value v0.63.1
+   Compiling heck v0.5.0
+   Compiling bytecount v0.6.9
+   Compiling httparse v1.10.1
+   Compiling thiserror v2.0.21
+   Compiling bit-vec v0.8.0
+   Compiling borrow-or-share v0.2.4
+   Compiling adler2 v2.0.1 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/adler2)
+   Compiling untrusted v0.9.0
+   Compiling unicode-general-category v1.1.0
+   Compiling icu_collator_data v2.2.0
+   Compiling allocator-api2 v0.2.21
+   Compiling thiserror v1.0.69
+   Compiling foldhash v0.2.0
+   Compiling icu_provider v2.2.0
+   Compiling equivalent v1.0.3
+   Compiling flate2 v1.1.11
+   Compiling hashbrown v0.17.2
+   Compiling miniz_oxide v0.8.9 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/miniz_oxide)
+   Compiling icu_normalizer v2.2.0
+   Compiling icu_properties v2.2.0
+   Compiling icu_locale v2.2.0
+   Compiling fluent-uri v0.4.1
+   Compiling bit-set v0.8.0
+   Compiling strum_macros v0.28.0
+   Compiling parking_lot v0.12.5
+   Compiling rand_chacha v0.9.0
+   Compiling fraction v0.17.0
+   Compiling security-framework-sys v2.17.0
+   Compiling core-foundation v0.10.1
+   Compiling miniz_oxide v0.8.9
+   Compiling idna_adapter v1.2.2
+   Compiling miette-derive v7.6.0
+   Compiling thiserror-impl v1.0.69
+   Compiling thiserror-impl v2.0.21
+   Compiling fdeflate v0.3.7
+   Compiling rustix v1.1.6
+   Compiling num-cmp v0.1.0
+   Compiling vsimd v0.8.0
+   Compiling json v0.12.4 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/json)
+   Compiling rustls v0.23.46
+warning: unnecessary parentheses around match arm expression
+   --> vendor/json/src/parser.rs:423:28
+    |
+423 |             b'0'..=b'9' => (ch - b'0'),
+    |                            ^         ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+423 -             b'0'..=b'9' => (ch - b'0'),
+423 +             b'0'..=b'9' => ch - b'0',
+    |
+
+warning: unnecessary parentheses around match arm expression
+   --> vendor/json/src/parser.rs:424:28
+    |
+424 |             b'a'..=b'f' => (ch + 10 - b'a'),
+    |                            ^              ^
+    |
+help: remove these parentheses
+    |
+424 -             b'a'..=b'f' => (ch + 10 - b'a'),
+424 +             b'a'..=b'f' => ch + 10 - b'a',
+    |
+
+warning: unnecessary parentheses around match arm expression
+   --> vendor/json/src/parser.rs:425:28
+    |
+425 |             b'A'..=b'F' => (ch + 10 - b'A'),
+    |                            ^              ^
+    |
+help: remove these parentheses
+    |
+425 -             b'A'..=b'F' => (ch + 10 - b'A'),
+425 +             b'A'..=b'F' => ch + 10 - b'A',
+    |
+
+   Compiling data-encoding v2.11.1
+   Compiling unicode-width v0.1.14
+   Compiling minimal-lexical v0.2.1
+   Compiling bitflags v1.3.2
+   Compiling signal-hook v0.3.18 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/signal-hook)
+warning: unnecessary transmute
+  --> vendor/json/src/util/diyfp.rs:53:22
+   |
+53 |         let u: u64 = mem::transmute(d);
+   |                      --------------^^^
+   |                      |
+   |                      help: replace this with: `f64::to_bits`
+   |
+   = note: `#[warn(unnecessary_transmutes)]` on by default
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:445:20
+    |
+445 |     pub fn members(&self) -> Members {
+    |                    ^^^^^     ^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+445 |     pub fn members(&self) -> Members<'_> {
+    |                                     ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:454:24
+    |
+454 |     pub fn members_mut(&mut self) -> MembersMut {
+    |                        ^^^^^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                        |
+    |                        the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+454 |     pub fn members_mut(&mut self) -> MembersMut<'_> {
+    |                                                ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:463:20
+    |
+463 |     pub fn entries(&self) -> Entries {
+    |                    ^^^^^     ^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+463 |     pub fn entries(&self) -> Entries<'_> {
+    |                                     ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:473:24
+    |
+473 |     pub fn entries_mut(&mut self) -> EntriesMut {
+    |                        ^^^^^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                        |
+    |                        the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+473 |     pub fn entries_mut(&mut self) -> EntriesMut<'_> {
+    |                                                ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/object.rs:484:17
+    |
+484 |     pub fn iter(&self) -> Iter {
+    |                 ^^^^^     ^^^^ the same lifetime is hidden here
+    |                 |
+    |                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+484 |     pub fn iter(&self) -> Iter<'_> {
+    |                               ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/object.rs:491:21
+    |
+491 |     pub fn iter_mut(&mut self) -> IterMut {
+    |                     ^^^^^^^^^     ^^^^^^^ the same lifetime is hidden here
+    |                     |
+    |                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+491 |     pub fn iter_mut(&mut self) -> IterMut<'_> {
+    |                                          ++++
+
+   Compiling outref v0.5.2
+   Compiling color_quant v1.1.0
+   Compiling weezl v0.1.12
+   Compiling bytes v1.12.2
+   Compiling micromap v0.3.0
+   Compiling nom v7.1.3
+warning: `json` (lib) generated 10 warnings (run `cargo fix --lib -p json` to apply 10 suggestions)
+   Compiling pi-port v0.1.0 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test)
+   Compiling referencing v0.63.1
+   Compiling gif v0.13.3
+   Compiling http v1.5.0
+   Compiling uuid-simd v0.8.0
+   Compiling png v0.17.16
+   Compiling miette v7.6.0
+   Compiling strum v0.28.0
+   Compiling regex v1.13.2
+   Compiling fancy-regex v0.20.2
+   Compiling rustls-webpki v0.103.17
+   Compiling security-framework v3.7.0
+   Compiling idna v1.1.0
+   Compiling rand v0.9.4
+   Compiling signal-hook-registry v1.4.8
+   Compiling sha1 v0.10.6 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/sha1)
+   Compiling email_address v0.2.10
+   Compiling jsonschema-regex v0.63.1
+   Compiling form_urlencoded v1.2.3
+   Compiling jpeg-decoder v0.3.2
+   Compiling log v0.4.35
+   Compiling subtle v2.6.1
+   Compiling unicase v2.10.0
+   Compiling bytemuck v1.25.2
+   Compiling byteorder v1.5.0
+   Compiling linked-hash-map v0.5.6 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/linked-hash-map)
+warning: unexpected `cfg` condition value: `serde_impl`
+  --> vendor/linked-hash-map/src/lib.rs:34:7
+   |
+34 | #[cfg(feature = "serde_impl")]
+   |       ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: expected values for `feature` are: `nightly`
+   = help: consider adding `serde_impl` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+   = note: `#[warn(unexpected_cfgs)]` on by default
+
+warning: unexpected `cfg` condition value: `heapsize_impl`
+  --> vendor/linked-hash-map/src/lib.rs:37:7
+   |
+37 | #[cfg(feature = "heapsize_impl")]
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: expected values for `feature` are: `nightly`
+   = help: consider adding `heapsize_impl` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+   Compiling rustls-native-certs v0.8.5
+warning: unused return value of `Box::<T>::from_raw` that must be used
+   --> vendor/linked-hash-map/src/lib.rs:165:13
+    |
+165 |             Box::from_raw(cur);
+    |             ^^^^^^^^^^^^^^^^^^
+    |
+    = note: call `drop(Box::from_raw(ptr))` if you intend to drop the `Box`
+    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+    |
+165 |             let _ = Box::from_raw(cur);
+    |             +++++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:251:18
+    |
+251 |     pub fn entry(&mut self, k: K) -> Entry<K, V, S> {
+    |                  ^^^^^^^^^           ^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                  |
+    |                  the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+251 |     pub fn entry(&mut self, k: K) -> Entry<'_, K, V, S> {
+    |                                            +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:287:20
+    |
+287 |     pub fn entries(&mut self) -> Entries<K, V, S> {
+    |                    ^^^^^^^^^     ^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+287 |     pub fn entries(&mut self) -> Entries<'_, K, V, S> {
+    |                                          +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:650:17
+    |
+650 |     pub fn iter(&self) -> Iter<K, V> {
+    |                 ^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                 |
+    |                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+650 |     pub fn iter(&self) -> Iter<'_, K, V> {
+    |                                +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:684:21
+    |
+684 |     pub fn iter_mut(&mut self) -> IterMut<K, V> {
+    |                     ^^^^^^^^^     ^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                     |
+    |                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+684 |     pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    |                                           +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:710:18
+    |
+710 |     pub fn drain(&mut self) -> Drain<K, V> {
+    |                  ^^^^^^^^^     ^^^^^^^^^^^ the same lifetime is hidden here
+    |                  |
+    |                  the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+710 |     pub fn drain(&mut self) -> Drain<'_, K, V> {
+    |                                      +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:769:17
+    |
+769 |     pub fn keys(&self) -> Keys<K, V> {
+    |                 ^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                 |
+    |                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+769 |     pub fn keys(&self) -> Keys<'_, K, V> {
+    |                                +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:790:19
+    |
+790 |     pub fn values(&self) -> Values<K, V> {
+    |                   ^^^^^     ^^^^^^^^^^^^ the same lifetime is hidden here
+    |                   |
+    |                   the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+790 |     pub fn values(&self) -> Values<'_, K, V> {
+    |                                    +++
+
+warning: unused return value of `Box::<T>::from_raw` that must be used
+    --> vendor/linked-hash-map/src/lib.rs:1300:17
+     |
+1300 |                 Box::from_raw(self.tail);
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: call `drop(Box::from_raw(ptr))` if you intend to drop the `Box`
+help: use `let _ = ...` to ignore the resulting value
+     |
+1300 |                 let _ = Box::from_raw(self.tail);
+     |                 +++++++
+
+warning: `linked-hash-map` (lib) generated 11 warnings (run `cargo fix --lib -p linked-hash-map` to apply 7 suggestions)
+   Compiling yaml-rust v0.4.5 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/yaml-rust)
+warning: unexpected `cfg` condition value: `cargo-clippy`
+  --> vendor/yaml-rust/src/lib.rs:40:13
+   |
+40 | #![cfg_attr(feature = "cargo-clippy", allow(renamed_and_removed_lints))]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+   |
+   = note: no expected values for `feature`
+   = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+   = note: `#[warn(unexpected_cfgs)]` on by default
+
+warning: unexpected `cfg` condition value: `cargo-clippy`
+  --> vendor/yaml-rust/src/lib.rs:41:13
+   |
+41 | #![cfg_attr(feature = "cargo-clippy", warn(cyclomatic_complexity))]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+   |
+   = note: no expected values for `feature`
+   = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+warning: unexpected `cfg` condition value: `cargo-clippy`
+  --> vendor/yaml-rust/src/lib.rs:43:5
+   |
+43 |     feature = "cargo-clippy",
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+   |
+   = note: no expected values for `feature`
+   = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+warning: unexpected `cfg` condition value: `cargo-clippy`
+   --> vendor/yaml-rust/src/yaml.rs:285:12
+    |
+285 | #[cfg_attr(feature = "cargo-clippy", allow(should_implement_trait))]
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+    |
+    = note: no expected values for `feature`
+    = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+   Compiling pulldown-cmark v0.13.0 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/pulldown-cmark)
+   Compiling jsonschema v0.63.1
+   Compiling tungstenite v0.29.0 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/tungstenite)
+   Compiling url v2.5.9
+warning: field `marks` is never read
+  --> vendor/yaml-rust/src/parser.rs:70:5
+   |
+66 | pub struct Parser<T> {
+   |            ------ field in this struct
+...
+70 |     marks: Vec<Marker>,
+   |     ^^^^^
+   |
+   = note: `Parser` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: hiding a lifetime that's named elsewhere is confusing
+   --> vendor/yaml-rust/src/emitter.rs:107:51
+    |
+107 |     pub fn new(writer: &'a mut dyn fmt::Write) -> YamlEmitter {
+    |                         --                        ^^^^^^^^^^^ the same lifetime is hidden here
+    |                         |
+    |                         the lifetime is named here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: consistently use `'a`
+    |
+107 |     pub fn new(writer: &'a mut dyn fmt::Write) -> YamlEmitter<'a> {
+    |                                                              ++++
+
+   Compiling image v0.24.9
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/signal-hook/src/iterator/mod.rs:268:20
+    |
+268 |     pub fn forever(&mut self) -> Forever<E> {
+    |                    ^^^^^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+268 |     pub fn forever(&mut self) -> Forever<'_, E> {
+    |                                          +++
+
+warning: `yaml-rust` (lib) generated 6 warnings (run `cargo fix --lib -p yaml-rust` to apply 1 suggestion)
+warning: `signal-hook` (lib) generated 1 warning (run `cargo fix --lib -p signal-hook` to apply 1 suggestion)
+   Compiling icu_collator v2.2.0
+   Compiling icu_segmenter v2.2.0
+   Compiling node-semver v2.2.0
+   Compiling sha2 v0.10.9
+   Compiling terminal_size v0.1.17 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/terminal_size)
+   Compiling popol v3.0.1 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/popol)
+   Compiling unicode-segmentation v1.12.0 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/unicode-segmentation)
+   Compiling regex-lite v0.1.8 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/regex-lite)
+   Compiling unicode-normalization v0.1.24 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/unicode-normalization)
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:251:18
+    |
+251 |     fn graphemes(&self, is_extended: bool) -> Graphemes {
+    |                  ^^^^^                        ^^^^^^^^^ the same lifetime is hidden here
+    |                  |
+    |                  the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+251 |     fn graphemes(&self, is_extended: bool) -> Graphemes<'_> {
+    |                                                        ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:256:25
+    |
+256 |     fn grapheme_indices(&self, is_extended: bool) -> GraphemeIndices {
+    |                         ^^^^^                        ^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                         |
+    |                         the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+256 |     fn grapheme_indices(&self, is_extended: bool) -> GraphemeIndices<'_> {
+    |                                                                     ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:261:22
+    |
+261 |     fn unicode_words(&self) -> UnicodeWords {
+    |                      ^^^^^     ^^^^^^^^^^^^ the same lifetime is hidden here
+    |                      |
+    |                      the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+261 |     fn unicode_words(&self) -> UnicodeWords<'_> {
+    |                                            ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:266:29
+    |
+266 |     fn unicode_word_indices(&self) -> UnicodeWordIndices {
+    |                             ^^^^^     ^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                             |
+    |                             the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+266 |     fn unicode_word_indices(&self) -> UnicodeWordIndices<'_> {
+    |                                                         ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:271:26
+    |
+271 |     fn split_word_bounds(&self) -> UWordBounds {
+    |                          ^^^^^     ^^^^^^^^^^^ the same lifetime is hidden here
+    |                          |
+    |                          the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+271 |     fn split_word_bounds(&self) -> UWordBounds<'_> {
+    |                                               ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:276:33
+    |
+276 |     fn split_word_bound_indices(&self) -> UWordBoundIndices {
+    |                                 ^^^^^     ^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                                 |
+    |                                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+276 |     fn split_word_bound_indices(&self) -> UWordBoundIndices<'_> {
+    |                                                            ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:281:26
+    |
+281 |     fn unicode_sentences(&self) -> UnicodeSentences {
+    |                          ^^^^^     ^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                          |
+    |                          the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+281 |     fn unicode_sentences(&self) -> UnicodeSentences<'_> {
+    |                                                    ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:286:30
+    |
+286 |     fn split_sentence_bounds(&self) -> USentenceBounds {
+    |                              ^^^^^     ^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                              |
+    |                              the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+286 |     fn split_sentence_bounds(&self) -> USentenceBounds<'_> {
+    |                                                       ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:291:37
+    |
+291 |     fn split_sentence_bound_indices(&self) -> USentenceBoundIndices {
+    |                                     ^^^^^     ^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                                     |
+    |                                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+291 |     fn split_sentence_bound_indices(&self) -> USentenceBoundIndices<'_> {
+    |                                                                    ++++
+
+warning: `unicode-segmentation` (lib) generated 9 warnings (run `cargo fix --lib -p unicode-segmentation` to apply 9 suggestions)
+   Compiling similar v2.7.0 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/similar)
+   Compiling unicode-width v0.2.2 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/unicode-width)
+   Compiling glob v0.3.3 (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/src-test/vendor/glob)
+   Compiling base64 v0.22.1
+warning: hiding a lifetime that's elided elsewhere is confusing
+  --> vendor/similar/src/algorithms/utils.rs:68:28
+   |
+68 | pub fn unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<Idx>>
+   |                            ^^^^ the lifetime is elided here  ^^^^^^^^^^^^^^^ the same lifetime is hidden here
+   |
+   = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+   = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+   |
+68 | pub fn unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<'_, Idx>>
+   |                                                                         +++
+
+warning: `similar` (lib) generated 1 warning (run `cargo fix --lib -p similar` to apply 1 suggestion)
+warning: unused doc comment
+  --> src/stdin_buffer.rs:69:1
+   |
+69 | / /// Counts `scan_escape` calls in tests so an accidental return to rescanning
+70 | | /// every prefix of an unbounded OSC/paste does not go unnoticed.
+   | |_----------------------------------------------------------------^
+   |   |
+   |   rustdoc does not generate documentation for macro invocations
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pi-port` (bin "pi-port" test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 2m 34s
+     Running unittests src/lib.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/pi_port-bb85bf76f8658e79)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/pi_port-64b1d0319af3659e)
+
+running 510 tests
+test anthropic::tests::whitespace_blocks_drop_and_signed_empty_thinking_survives ... ok
+test anthropic::tests::tool_streaming_compatibility_matches_anthropic_request_headers ... ok
+test anthropic::subscription::tests::converts_only_known_api_names_and_tracks_tool_changes ... ok
+test azure::tests::azure_hosts_and_proxy_paths ... ok
+test anthropic::tests::fallback_usage_applies_tier_prices_and_long_cache_writes ... ok
+test bedrock::auth::tests::routes_regional_fips_china_custom_and_arn_models ... ok
+test anthropic::tests::stop_reasons_and_usage_delta_noop_match_upstream ... ok
+test bedrock::stream::tests::http_failures_decode_aws_exception_names_and_request_diagnostics ... ok
+test bedrock::stream::tests::distinguishes_output_limits_missing_stops_and_unmodeled_errors ... ok
+test bedrock::stream::tests::verifies_crc_and_rejects_partial_or_malformed_frames ... ok
+test cache_warmer::tests::refresh_delay_and_decisions_match_the_source_thresholds ... ok
+test bug_report::metadata::tests::diagnostics_keep_errors_and_crashes_without_turn_content ... ok
+test bedrock::stream::tests::finalizes_partial_reasoning_on_exception_and_preserves_diagnostics ... ok
+test cache_warmer::tests::safety_windows_are_anchored_to_the_real_request ... ok
+test bedrock::stream::tests::maps_interleaved_blocks_usage_and_tool_results ... ok
+test cache_warmer::tests::renders_cache_warming_usage_and_override ... ok
+test catalog::availability::tests::cancelled_lookup_exits_before_reading_credentials ... ok
+test bug_report::metadata::tests::redacts_recursive_settings_and_preserves_counts ... ok
+test catalog::bundled_tests::virtual_catalog_updates_share_state_and_keep_physical_auth_on_existing_providers ... ok
+test bug_report::metadata::tests::strips_userinfo_and_secret_query_parameters_including_package_urls ... ok
+test bedrock::auth::tests::signing_respects_profile_precedence_bearer_and_skip_auth ... ok
+test catalog::remote_http::tests::remote_responses_filter_types_and_preserve_the_cache_on_revalidation ... ok
+test catalog::tests::qualified_model_references_take_precedence_over_unqualified_model_ids ... ok
+test catalog::remote_cache::tests::new_user_model_inherits_endpoint_for_a_transport_added_by_the_remote_catalog ... ok
+test catalog::upstream_suite_tests::upstream_suite_adapter ... ignored, driven by tests/reference/vitest-json-suite.py on the pinned Pi checkout
+test catalog::remote_cache::tests::only_newer_provider_entries_overlay_bundled_models_and_yield_to_user_definitions ... ok
+test chatgpt_oauth::tests::manual_redirect_requires_origin_path_state_and_issued_client_id ... ok
+test catalog::upstream_suite_tests::tests::catalog_levels_follow_the_mapped_effort_metadata ... ok
+test classifier::llama::tests::rejects_colliding_labels_and_reports_missing_and_underflowed_probabilities ... ok
+test classifier::llama::tests::plain_labels_are_used_when_newline_changes_token_boundaries ... ok
+test codemode::tests::structured_tool_failures_remain_readable_to_scripts_and_visible_in_details ... ok
+test classifier::tests::cloudflare_unwraps_completed_runs_and_surfaces_service_errors ... ok
+test codemode::tests::validates_directives_before_running_scripts ... ok
+test codex_responses::socket::proxy::tests::selection_matches_protocol_environment_precedence_and_bypass ... ok
+test codex_responses::socket::proxy::tests::failed_connect_returns_http_status_and_keeps_proxy_credentials_out_of_errors ... ok
+test codex_responses::socket::tests::rejects_untrusted_certificates_and_wrong_hostnames ... ok
+test catalog::availability::tests::availability_uses_the_provider_auth_method_and_the_resolved_stored_key ... ok
+test codex_responses::tests::sse_endpoint_accepts_service_roots_and_full_paths ... ok
+test codex_responses::tests::usage_limits_and_invalid_tokens_report_upstream_messages ... ok
+test catalog::bundled_tests::refresh_output_honors_deadline_after_the_transport_exits ... ok
+test codex_responses::websocket::tests::cached_turn_sends_only_new_input_over_same_socket ... ok
+test codex_responses::socket::tests::secure_upgrade_exchanges_text_and_control_frames ... ok
+test codex_responses::websocket::tests::continuation_requires_identical_options_and_full_prefix ... ok
+test compaction::overflow_tests::overflow_detects_ds4_configured_context_size_errors ... ok
+test compaction::overflow_tests::overflow_detects_explicit_ollama_prompt_too_long_errors ... ok
+test compaction::overflow_tests::overflow_detects_openai_compatible_parenthesized_maximum_context_length_errors ... ok
+test compaction::overflow_tests::overflow_detects_litellm_wrapped_openai_maximum_context_length_errors ... ok
+test codex_responses::websocket::tests::socket_loss_after_first_event_preserves_failure_without_replay ... ok
+test compaction::overflow_tests::overflow_detects_silent_successful_usage_above_the_context_window ... ok
+test compaction::overflow_tests::overflow_detects_together_ai_context_length_errors ... ok
+test compaction::overflow_tests::overflow_detects_openrouter_poolside_maximum_allowed_input_length_errors ... ok
+test compaction::overflow_tests::overflow_detects_xiaomi_style_length_stop_with_zero_output_and_filled_context ... ok
+test compaction::overflow_tests::overflow_detects_z_ai_cn_endpoint_prompt_exceeds_max_length_errors ... ok
+test compaction::overflow_tests::overflow_does_not_treat_bedrock_throttling_too_many_tokens_as_overflow ... ok
+test compaction::overflow_tests::overflow_detects_z_ai_prompt_too_long_errors ... ok
+test compaction::overflow_tests::overflow_does_not_treat_bedrock_service_unavailable_as_overflow ... ok
+test compaction::overflow_tests::overflow_does_not_treat_generic_rate_limit_errors_as_overflow ... ok
+test compaction::overflow_tests::overflow_does_not_treat_generic_non_overflow_ollama_errors_as_overflow ... ok
+test compaction::overflow_tests::overflow_does_not_treat_http_429_style_errors_as_overflow ... ok
+test compaction::overflow_tests::overflow_does_not_treat_normal_length_stops_with_output_as_context_overflow ... ok
+test compaction::overflow_tests::overflow_does_not_treat_zero_output_length_stops_far_below_context_as_overflow ... ok
+test compaction::overflow_tests::recoverable_length_accepts_a_length_stop_below_the_desired_output_limit ... ok
+test compaction::overflow_tests::recoverable_length_accepts_zero_output_length_stops_without_context_metadata ... ok
+test compaction::overflow_tests::recoverable_length_rejects_a_length_stop_that_reached_the_desired_output_limit ... ok
+test compaction::overflow_tests::recoverable_length_rejects_non_length_and_unknown_output_messages ... ok
+test compaction::overflow_tests::overflow_only_treats_bodyless_400_and_413_errors_as_overflow_for_cerebras ... ok
+test compaction::tests::checkpoint_stops_before_hooks_when_cancelled_at_start ... ok
+test compaction::tests::cut_advances_past_input_for_omitted_assistant_suffix ... ok
+test compaction::tests::cut_keeps_tool_call_before_oversized_tool_result ... ok
+test compaction::tests::cut_budgets_custom_messages ... ok
+test compaction::tests::failure_text_does_not_determine_whether_compaction_was_cancelled ... ok
+test compaction::tests::model_token_settings_validate_both_levels_and_accept_integral_json_numbers ... ok
+test compaction::tests::cut_moves_back_over_context_invisible_label ... ok
+test compaction::tests::omitted_custom_message_alone_has_nothing_to_compact ... ok
+test context::tests::context_usage_reestimates_edited_history_and_only_counts_the_selected_branch ... ok
+test context::tests::counts_utf16_images_thinking_and_tool_arguments ... ok
+test compaction::tests::cut_does_not_advance_past_replaced_or_unsent_input ... ok
+test context::tests::skips_stale_aborted_and_errored_usage_after_a_summary ... ok
+test context::tests::projected_usage_respects_latest_context_edit_and_compaction ... ok
+test context::tests::stale_usage_after_inserted_summary_is_ignored_until_next_response ... ok
+test copilot_oauth::tests::picker_models_disable_policy_fallback_and_exclude_non_tool_models ... ok
+test copilot_oauth::tests::proxy_token_takes_precedence_over_enterprise_domain ... ok
+test display_rows::tests::bel_hyperlink_reopens_and_closes_with_bel_on_each_row ... ok
+test display_rows::tests::each_wrapped_link_row_has_a_complete_hyperlink ... ok
+test display_rows::tests::isolated_regional_indicator_wraps_as_two_cells ... ok
+test display_rows::tests::osc_and_apc_sequences_do_not_count_toward_row_width ... ok
+test display_rows::tests::raw_tab_counts_three_cells_when_wrapping ... ok
+test display_rows::tests::plugin_colors_wrap_at_visible_columns_and_resume_on_scrolled_rows ... ok
+test edit::tests::accepts_wrapped_and_legacy_arguments ... ok
+test edit::tests::diff_keeps_the_same_repeated_line_as_pi ... ok
+test edit::tests::fuzzy_edits_preserve_nel_and_validate_all_empty_old_texts_first ... ok
+test edit::tests::fuzzy_edits_preserve_the_correct_original_lines ... ok
+test edit::tests::generates_context_and_patch_for_distant_changes ... ok
+test edit::tests::upstream_edits_all_match_the_original_snapshot ... ok
+test editor::tests::paste_size_uses_utf16_and_counts_trailing_lines ... ok
+test editor::tests::valid_paste_markers_are_atomic_in_both_directions ... ok
+test editor::tests::vertical_navigation_preserves_column_through_wrapped_paste_markers ... ok
+test editor::tests::vertical_navigation_recovers_unsnapped_grapheme_column ... ok
+test editor::tests::word_navigation_stops_at_punctuation_and_skips_whitespace ... ok
+test editor::tests::word_navigation_treats_paste_markers_as_atomic_segments ... ok
+test editor_completion::tests::ranked_splits_slash_queries_into_independent_tokens ... ok
+test editor_completion::tests::upstream_suite_adapter ... ignored, driven by tests/reference/editor-autocomplete-suite.py
+test edit::tests::concurrent_disjoint_edits_compose_without_losing_updates ... ok
+test editor_layout::tests::moves_through_every_wrapped_row_and_clamps_across_empty_rows ... ok
+test editor_layout::tests::extension_footer_truncates_one_line_at_grapheme_boundaries ... ok
+test editor_layout::tests::wraps_at_word_boundaries_and_counts_display_cells ... ok
+test editor_layout::tests::vertical_column_tracks_clamping_across_resizes ... ok
+test editor_viewport::tests::always_scrollbar_is_visible_for_short_transcripts ... ok
+test editor_viewport::tests::flashes_paint_top_right_and_expire ... ok
+test editor_viewport::tests::auto_scrollbar_appears_on_scroll_and_hides_after_one_second ... ok
+test editor_viewport::tests::hidden_scrollbar_never_paints ... ok
+test editor_viewport::tests::replacing_messages_preserves_scroll_position ... ok
+test editor_viewport::tests::scrollbar_preserves_transcript_background ... ok
+test editor_viewport::tests::selection_across_rows_joins_trimmed_lines ... ok
+test extensions::execution_mode_tests::execution_mode_is_recorded_without_leaking_into_provider_definitions ... ok
+test editor_viewport::tests::wheel_scrolling_moves_rows_and_keeps_following_at_the_bottom ... ok
+test extensions::upstream_suite_adapter::run ... ignored, invoked with fixture input by extensions-discovery-suite.py
+test faux::tests::concurrent_streams_keep_independent_plans_and_state ... ok
+test faux::tests::empty_text_still_emits_one_empty_chunk ... ok
+test faux::tests::injected_chunk_plan_controls_javascript_slicing_and_bounds ... ok
+test faux::tests::released_streams_leave_no_records ... ok
+test faux::tests::registrations_are_keyed_by_identity_not_api ... ok
+test faux::tests::serialize_context_matches_pinned_layout ... ok
+test faux::tests::token_chunks_use_javascript_utf16_units ... ok
+test faux::tests::usage_estimate_matches_ceil_four ... ok
+test faux::tests::unplanned_streams_seed_fresh_random_chunks ... ok
+test file_mutation::tests::different_files_do_not_wait ... ok
+test file_mutation::tests::dropping_a_reservation_releases_the_next_waiter ... ok
+test file_mutation::tests::edit_and_write_share_the_queue ... ok
+test codex_responses::socket::tests::idle_socket_observes_deadlines_and_abort ... ok
+test file_mutation::tests::missing_files_fall_back_to_the_resolved_path ... ok
+test file_mutation::tests::cancelling_a_waiter_leaves_the_active_mutation_ahead_of_every_successor ... ok
+test connection::tests::credential_commands_require_nonempty_successful_output_before_deadline ... ok
+test file_mutation::tests::resolution_failures_report_the_reference_lstat_error ... ok
+test file_mutation::tests::edit_keeps_the_queue_until_an_aborted_write_settles ... ok
+test catalog::bundled_tests::indexed_groups_and_selector_summaries_match_the_original_catalogs ... ok
+test footer::tests::abbreviates_only_descendants_of_home ... ok
+test file_mutation::tests::parallel_edits_preserve_both_changes ... ok
+test footer::tests::kimi_coding_is_subscription_backed_without_oauth_metadata ... ok
+test footer::tests::null_context_percent_is_question_mark_without_auto_suffix ... ok
+test footer::tests::renders_pwd_stats_and_model_like_pi ... ok
+test footer::tests::shows_provider_when_the_scope_has_more_than_one ... ok
+test footer::tests::branch_reader_handles_regular_and_detached_heads ... ok
+test footer::tests::statuses_are_truncated_with_an_ellipsis ... ok
+test footer::tests::subscription_cost_and_routed_models_use_pi_suffixes ... ok
+test footer::tests::truncation_tracks_wide_graphemes_and_ansi ... ok
+test footer::tests::wide_session_and_model_names_stay_within_width ... ok
+test fuzzy::tests::scores_positions_and_consecutive_matches_in_utf16_units ... ok
+test fuzzy::tests::tokens_fold_and_split_whitespace_and_slashes_like_pi ... ok
+test fuzzy::tests::upstream_filter_empty_query_returns_all_items_unchanged ... ok
+test fuzzy::tests::upstream_filter_filters_out_non_matching_items ... ok
+test fuzzy::tests::upstream_filter_matches_slash_separated_provider_model_queries_against_reordered_text ... ok
+test fuzzy::tests::upstream_filter_prioritizes_exact_matches_over_longer_prefix_matches ... ok
+test fuzzy::tests::upstream_filter_scores_match_pinned_tenths ... ok
+test fuzzy::tests::upstream_filter_sorts_results_by_match_quality ... ok
+test fuzzy::tests::upstream_filter_works_with_custom_get_text_function ... ok
+test fuzzy::tests::upstream_match_case_insensitive_matching ... ok
+test fuzzy::tests::upstream_match_characters_must_appear_in_order ... ok
+test fuzzy::tests::upstream_match_consecutive_matches_score_better_than_scattered_matches ... ok
+test fuzzy::tests::upstream_match_empty_query_matches_everything_with_score_0 ... ok
+test fuzzy::tests::upstream_match_exact_match_has_good_score ... ok
+test fuzzy::tests::upstream_match_matches_swapped_alpha_numeric_tokens ... ok
+test fuzzy::tests::upstream_match_query_longer_than_text_does_not_match ... ok
+test fuzzy::tests::upstream_match_scores_match_pinned_tenths ... ok
+test fuzzy::tests::upstream_match_word_boundary_matches_score_better ... ok
+test fuzzy::tests::upstream_matching_and_ranking_cases ... ok
+test google::tests::finish_reasons_and_usage_match_upstream ... ok
+test google::tests::google_model_ids_select_the_replay_and_thinking_formats ... ok
+test google::tests::system_text_accepts_block_arrays ... ok
+test google::tests::signed_empty_blocks_survive_only_for_same_model ... ok
+test google::tests::vertex_custom_collection_urls_keep_version_and_publisher_scope ... ok
+test image::tests::excludes_animated_png ... ok
+test image::tests::image_base64_accepts_wrapped_url_safe_and_partial_input ... ok
+test image::tests::normalizes_tool_images_without_discarding_failed_conversions ... ok
+test image::tests::read_image_coordinate_hints_match_pi_at_decimal_rounding_ties ... ok
+test image::tests::sniffs_content_instead_of_filename ... ok
+test image::tests::webp_exif_follows_padded_chunks_and_reads_big_endian_tiff ... ok
+test image_generation::tests::image_cost_counts_cache_writes_once_and_prices_each_category ... ok
+test input::tests::initial_message_cases_from_pi ... ok
+test interactive::changelog::tests::presents_versioned_sections_in_reverse_file_order ... ok
+test interactive::codemode_tests::preview_limits_wrapped_rows_and_preserves_grapheme_clusters ... ok
+test interactive::codemode_tests::script_result_shows_output_without_the_wire_header ... ok
+test interactive::llama::download::hub::tests::aggregates_shard_sizes_omits_projectors_and_ranks_recommended_quantization_first ... ok
+test interactive::markdown::tests::paint_matches_file_theme_and_system_theme_fg_semantics ... ok
+test interactive::markdown::tests::table_columns_fit_terminal_cells_and_fall_back_at_tiny_widths ... ok
+test interactive::markdown::tests::user_and_thinking_messages_apply_their_component_options ... ok
+test interactive::markdown::upstream::upstream_suite_adapter ... ignored, driven by tests/reference/run-markdown-suite.mjs on the pinned Pi checkout
+test interactive::transcript::tests::a_closing_delimiter_repaints_only_the_changed_streamed_row ... ok
+test interactive::transcript::tests::fullscreen_replaces_tool_renderer_rows_as_progress_arrives ... ok
+test interactive::transcript::tests::iterm2_uses_the_last_reserved_row_and_is_hidden_in_fullscreen ... ok
+test interactive::transcript::tests::kitty_reserves_one_empty_row_per_image_row ... ok
+test interactive::transcript::tests::thinking_runs_match_in_replay_streams_and_buffered_responses ... ok
+test file_mutation::tests::write_keeps_the_queue_until_an_aborted_write_settles ... ok
+test interactive::transcript::tests::tool_results_show_a_fallback_only_when_images_are_hidden ... ok
+test file_mutation::tests::symlink_aliases_share_one_queue ... ok
+test keybinding_config::tests::migration_keeps_explicit_names_and_orders_custom_bindings_last ... ok
+test mcp::arguments::tests::plain_schema_does_not_apply_typebox_scalar_or_case_conversions ... ok
+test mcp::arguments::tests::constraints_local_references_and_exclusive_unions_reject_invalid_inputs ... ok
+test mcp::arguments::tests::optional_nulls_unions_and_nested_coercion_match_plain_pi_schemas ... ok
+test file_mutation::tests::reservations_run_in_registration_order ... ok
+test mcp::http::events::tests::event_stream_tracks_cursor_and_dispatches_final_unterminated_reply ... ok
+test mcp::http::events::tests::incomplete_frame_advances_the_cursor_and_empty_id_is_preserved ... ok
+test mcp::oauth_login::tests::browser_callback_accepts_only_the_registered_path_and_state ... ok
+test mcp::oauth_login::tests::dynamic_registration_and_code_exchange_bind_to_the_same_verifier_and_redirect ... ok
+test codemode::tests::truncation_spills_full_output_and_preserves_partial_error_text ... ok
+test image::tests::jpeg_quality_retries_keep_the_dimensions_when_a_lower_quality_fits ... ok
+test mcp::oauth_login::tests::rejects_a_callback_from_another_login_or_issuer_before_code_exchange ... ok
+test mcp::oauth_refresh::tests::token_response_validates_before_rotating_credentials ... ok
+test mcp::oauth_store::tests::validates_callback_ports_and_metadata_origins ... ok
+test mcp::registry::extension_suite::config_rejects_server_names_differing_only_in_dash_and_underscore ... ok
+test mcp::registry::extension_suite::config_merges_global_and_trusted_project_servers ... ok
+test mcp::registry::extension_suite::config_resolves_per_tool_exposure_from_exact_names_then_patterns ... ok
+test mcp::registry::extension_suite::config_validates_exposure_and_auto_enable_codemode ... ok
+test mcp::oauth_store::tests::competing_accounts_claim_legacy_credentials_once ... ok
+test mcp::registry::extension_suite::config_validates_oauth_callback_url_scope_and_client_name ... ok
+test mcp::registry::extension_suite::config_validates_provider_auth_global_only ... ok
+test mcp::registry::extension_suite::multibyte_truncation_uses_character_boundaries ... ok
+test mcp::client::batch_tests::routes_out_of_order_responses_and_progress_past_invalid_frames ... ok
+test mcp::client::batch_tests::cancelling_a_pending_batch_keeps_the_connection_usable ... ok
+test mcp::registry::extension_suite::dropped_connection_reconnects_on_next_call ... ok
+test mcp::registry::extension_suite::resource_links_and_binary_resources ... ok
+test mcp::registry::extension_suite::connects_without_tools_capability_without_listing ... ok
+test mcp::client::batch_tests::a_slow_result_handler_does_not_expire_a_buffered_reply ... ok
+test mcp::registry::extension_suite::servers_section_lists_reachable_servers ... ok
+test mcp::registry::extension_suite::servers_section_omits_servers_that_do_not_fit ... ok
+test mcp::registry::extension_suite::servers_section_shortens_descriptions_to_fit ... ok
+test mcp::registry::extension_suite::oauth_rejection_asks_for_sign_in ... ok
+test mcp::registry::extension_suite::server_log_messages_are_appended ... ok
+test mcp::registry::extension_suite::tool_names_are_provider_safe ... ok
+test mcp::registry::extension_suite::tool_result_conversion_preserves_structured_content ... ok
+test mcp::registry::extension_suite::provider_auth_asks_for_the_provider_login ... ok
+test mcp::registry::extension_suite::truncation_saves_full_output_and_keeps_images ... ok
+test mcp::registry::extension_suite::oauth_client_secret_is_resolved_lazily ... ok
+test codemode::tests::isolates_scripts_and_reports_timeout_and_unsettled_promises ... ok
+test mcp::registry::tests::enabling_codemode_only_preserves_discovery_and_model_only_tools ... ok
+test mcp::registry::tests::search_requires_query_and_positive_integer_limit ... ok
+test mcp::registry::tests::background_connection_failure_is_recorded_without_blocking_others ... ok
+test mcp::registry::extension_suite::stdio_expands_home_in_command_arguments_and_cwd ... ok
+test mcp::registry::tests::startup_waits_for_direct_but_not_codemode_servers ... ok
+test mcp::registry::tests::background_codemode_waits_only_for_the_server_its_script_names ... ok
+test mcp::registry::tests::transient_http_error_text_matches_pi_retry_bounds ... ok
+test mcp::result::tests::model_receives_placeholders_while_scripts_keep_original_blocks ... ok
+test mcp::result::tests::truncation_keeps_images_and_saves_complete_multibyte_output ... ok
+test mcp::search::tests::upstream_relevance_and_schema_cases ... ok
+test mcp::search::tests::upstream_tokenization_cases ... ok
+test mcp::stdio::tests::stdio_framing_enforces_limit_before_allocating_whole_line ... ok
+test mistral::tests::call_id_normalizes_to_nine_alphanumerics ... ok
+test mistral::tests::stream_error_and_missing_finish_reason_are_errors ... ok
+test mistral::tests::stream_text_and_usage_finish_as_stop ... ok
+test mistral::tests::stream_tool_call_finishes_as_tool_calls ... ok
+test mistral::tests::wire_renames_camel_case_fields_to_mistral_snake_case ... ok
+test model_config::tests::comments_and_trailing_commas_preserve_escaped_strings ... ok
+test model_config::tests::validates_nested_overrides_without_coercing_provider_data ... ok
+test mcp::registry::extension_suite::session_expiry_recovers_concurrent_calls ... ok
+test model_scope::tests::scope_resolves_patterns_levels_and_literal_model_suffixes ... ok
+test nested_calls::tests::a_record_without_a_finished_call_is_incomplete ... ok
+test nested_calls::tests::drops_the_arguments_of_oversized_calls_and_marks_the_record_incomplete ... ok
+test nested_calls::tests::finished_roots_release_child_ids_and_bound_errors_in_utf16 ... ok
+test nested_calls::tests::nested_usage_combines_only_pi_fields_and_preserves_optional_zeroes ... ok
+test model_resolver_cases::model_resolver_cases_match_pi_1_0_0 ... ok
+test nested_calls::tests::records_calls_and_shares_the_recorder_with_nested_tools ... ok
+test openrouter_oauth::tests::browser_and_manual_grants_use_the_original_pkce_verifier ... ok
+test openrouter_oauth::tests::invalid_grants_and_responses_report_the_reason ... ok
+test package_docs::tests::env_override_wins_and_is_made_absolute ... ok
+test package_docs::tests::a_standalone_binary_uses_its_own_directory ... ok
+test package_docs::tests::finds_docs_next_to_the_executable_and_above_bin ... ok
+test package_glob::tests::agrees_with_pinned_minimatch_on_package_paths ... ok
+test packages::source::tests::temporary_paths_separate_pins_and_settings_identity_ignores_git_transport ... ok
+test mcp::registry::tests::stdio_discovery_failure_makes_one_handshake_attempt ... ok
+test packages::transport::tests::npm_version_ranges_use_npm_semantics_for_bare_versions_and_comparators ... ok
+test package_glob::tests::bounds_expansion_depth_ranges_and_nested_empty_groups ... ok
+test path_input::tests::home_lookup_prefers_explicit_home_and_falls_back_to_the_platform_home ... ok
+test path_input::tests::shell_drive_prefixes_are_case_insensitive ... ok
+test path_input::tests::windows_file_urls_are_decoded_without_a_filesystem_lookup ... ok
+test path_input::tests::windows_shell_paths_match_upstream_conversion_table ... ok
+test pi_messages::tests::error_terminal_and_http_error_carry_diagnostics ... ok
+test pi_messages::tests::text_stream_finishes_as_stop ... ok
+test pi_messages::tests::tool_stream_finishes_as_tool_calls ... ok
+test provider::classifier_http::tests::honors_fractional_delays_milliseconds_precedence_and_http_dates ... ok
+test provider::http_idle::tests::validates_defaults_custom_values_and_provider_overrides ... ok
+test provider::transcript_tests::chat_omits_empty_text_in_user_image_messages ... ok
+test provider::transcript_tests::copilot_marks_tool_followups_and_images_and_keeps_overrides ... ok
+test provider::http_idle::tests::progress_extends_only_the_body_deadline ... ok
+test provider::transcript_tests::filters_pi_image_blocks_for_text_only_extension_providers ... ok
+test provider::transcript_tests::midconversation_sections_and_tools_follow_model_capabilities ... ok
+test provider::upstream_tool_choice_tests::accepts_streams_without_finish_reason_when_compat_disables_it ... ok
+test provider::upstream_tool_choice_tests::coalesces_tool_call_deltas_by_stable_index_when_provider_mutates_ids_mid_stream ... ok
+test provider::upstream_tool_choice_tests::accumulates_mixed_content_reasoning_and_parallel_tool_call_deltas_independently ... ok
+test provider::upstream_tool_choice_tests::defaults_unknown_openai_compatible_endpoints_to_non_strict_tools ... ok
+test provider::upstream_tool_choice_tests::does_not_double_count_reasoning_tokens_in_completion_usage ... ok
+test provider::upstream_tool_choice_tests::errors_when_a_stream_ends_after_only_null_finish_reason_chunks ... ok
+test provider::upstream_tool_choice_tests::enables_tool_stream_for_supported_zai_models_with_tools ... ok
+test provider::upstream_tool_choice_tests::forwards_tool_choice_from_simple_options_to_payload ... ok
+test provider::upstream_tool_choice_tests::ignores_empty_custom_objects_on_function_tool_call_deltas ... ok
+test provider::upstream_tool_choice_tests::ignores_null_stream_chunks_from_openai_compatible_providers ... ok
+test provider::transcript_tests::cancellation_tracks_each_concurrent_transport_until_it_exits ... ok
+test provider::upstream_tool_choice_tests::includes_tool_choice_when_no_tools_are_provided ... ok
+test provider::upstream_tool_choice_tests::keeps_developer_messages_for_openai_and_anthropic_openrouter_batch_instructions ... ok
+test provider::upstream_tool_choice_tests::keeps_disabled_thinking_for_moonshot_kimi_k2_6_when_thinking_is_off ... ok
+test provider::upstream_tool_choice_tests::keeps_developer_messages_for_openai_reasoning_model_instructions ... ok
+test provider::upstream_tool_choice_tests::keeps_normal_reasoning_effort_for_groq_models_without_compat_mapping ... ok
+test provider::upstream_tool_choice_tests::keeps_non_opencode_go_reasoning_deltas_on_the_original_reasoning_field ... ok
+test provider::upstream_tool_choice_tests::maps_groq_qwen_reasoning_levels_to_default_reasoning_effort ... ok
+test provider::upstream_tool_choice_tests::maps_zai_glm_5_2_thinking_levels_to_reasoning_effort ... ok
+test provider::upstream_tool_choice_tests::maps_non_standard_provider_finish_reason_values_to_stopreason_error ... ok
+test provider::upstream_tool_choice_tests::normalizes_opencode_go_reasoning_deltas_to_reasoning_content_for_replay ... ok
+test provider::upstream_tool_choice_tests::omits_ant_ling_reasoning_for_unmapped_direct_reasoning_efforts_and_non_reasoning_models ... ok
+test provider::upstream_tool_choice_tests::omits_disabled_thinking_for_moonshot_kimi_k2_7_code_models ... ok
+test provider::upstream_tool_choice_tests::omits_reasoning_effort_for_opencode_grok_build ... ok
+test provider::upstream_tool_choice_tests::omits_strict_when_compat_disables_strict_mode ... ok
+test provider::upstream_tool_choice_tests::omits_tool_stream_when_no_tools_are_provided ... ok
+test provider::upstream_tool_choice_tests::omits_zai_glm_5_2_reasoning_effort_when_thinking_is_off ... ok
+test provider::upstream_tool_choice_tests::preserves_strict_tools_for_capable_builtin_chat_completions_models ... ok
+test provider::upstream_tool_choice_tests::preserves_prompt_tokens_details_cache_read_write_fields_from_chunk_usage ... ok
+test provider::upstream_tool_choice_tests::preserves_prompt_tokens_details_cache_read_write_fields_from_choice_usage_fallback ... ok
+test provider::upstream_tool_choice_tests::replays_opencode_go_reasoning_thinking_blocks_as_reasoning_content ... ok
+test provider::upstream_tool_choice_tests::replays_xiaomi_mimo_assistant_tool_calls_with_empty_reasoning_content_when_thinking_is_missing ... ok
+test provider::upstream_tool_choice_tests::preserves_zai_thinking_when_replaying_reasoning_content ... ok
+test provider::upstream_tool_choice_tests::respects_explicit_zai_tool_stream_compat_override ... ok
+test provider::upstream_tool_choice_tests::sends_max_tokens_for_builtin_and_custom_deepseek_api_models ... ok
+test provider::upstream_tool_choice_tests::sends_max_tokens_for_opencode_completions_models ... ok
+test provider::upstream_tool_choice_tests::sends_thinking_disabled_for_opencode_kimi_k2_6_when_thinking_is_off ... ok
+test provider::upstream_tool_choice_tests::sends_max_tokens_for_zai_completions_models ... ok
+test provider::upstream_tool_choice_tests::sends_thinking_enabled_for_opencode_kimi_k2_6_when_thinking_is_enabled ... ok
+test provider::upstream_tool_choice_tests::stores_openrouter_kimi_k2_6_reasoning_replay_compat_in_builtin_metadata ... ok
+test provider::upstream_tool_choice_tests::stores_xiaomi_mimo_reasoning_replay_compat_in_builtin_metadata ... ok
+test provider::upstream_tool_choice_tests::stores_qwen_token_plan_reasoning_replay_compat_in_builtin_metadata ... ok
+test provider::upstream_tool_choice_tests::stores_zai_effort_metadata ... ok
+test provider::upstream_tool_choice_tests::stores_zai_tool_stream_support_in_model_compat_metadata ... ok
+test provider::upstream_tool_choice_tests::uses_ant_ling_compatibility_metadata ... ok
+test provider::upstream_tool_choice_tests::uses_configurable_chat_template_effort_kwargs_with_static_kwargs ... ok
+test provider::upstream_tool_choice_tests::uses_configurable_chat_template_boolean_thinking_kwargs ... ok
+test provider::upstream_tool_choice_tests::uses_openrouter_reasoning_object_instead_of_reasoning_effort ... ok
+test provider::upstream_tool_choice_tests::uses_qwen_chat_template_thinking_kwargs ... ok
+test provider::upstream_tool_choice_tests::uses_system_messages_for_non_openai_anthropic_openrouter_reasoning_model_instructions ... ok
+test radius_oauth::interactive::radius_browser_url_encodes_complete_challenge_and_fresh_state ... ok
+test radius_oauth::interactive::radius_callback_checks_state_route_and_exchange_before_reporting_success ... ok
+test read_tool::tests::byte_boundary_preserves_whole_utf8_lines_and_flags_oversized_first_line ... ok
+test radius_catalog::tests::restore_filters_by_provider_and_preserves_user_definitions ... ok
+test read_tool::tests::numeric_read_bounds_match_pi_slice_and_continuation ... ok
+test read_tool::tests::upstream_line_truncation_and_offsets ... ok
+test resources::auth_storage_tests::upstream_creates_new_auth_files_with_owner_only_permissions ... ok
+test resources::auth_storage_tests::upstream_credential_scoped_env_takes_precedence_and_remains_inspectable ... ok
+test mcp::registry::tests::stdio_batch_after_peer_exit_reconnects_for_the_next_batch ... ok
+test resources::auth_storage_tests::upstream_delete_removes_one_credential_while_preserving_others ... ok
+test mcp::registry::tests::stdio_call_after_peer_exit_reconnects_with_a_fresh_handshake ... ok
+test mcp::registry::extension_suite::resource_reads_retry_after_transient_http_errors_but_tool_calls_do_not ... ok
+test resources::auth_storage_tests::upstream_does_not_overwrite_malformed_auth_files ... ok
+test resources::auth_storage_tests::upstream_modify_with_undefined_leaves_current_credential_unchanged ... ok
+test resources::auth_storage_tests::upstream_does_not_write_after_lock_failure_and_recovers_on_retry ... ok
+test resources::auth_storage_tests::upstream_modify_persists_credential_while_preserving_external_edits ... ok
+test resources::auth_storage_tests::upstream_returns_oauth_credentials_unchanged ... ok
+test resources::auth_storage_tests::upstream_preserves_mode_of_existing_auth_file ... ok
+test resources::tests::frontmatter_errors_match_pi_carets_and_clipped_context ... ok
+test resources::tests::migrating_settings_keeps_explicit_modern_fields_and_skill_directories ... ok
+test resources::tests::frontmatter_matches_upstream_fields_newlines_and_body_boundaries ... ok
+test resources::tests::nested_settings_inherit_fields_and_replace_arrays_and_nulls ... ok
+test resources::tests::null_project_retry_group_overrides_disabled_global_retry ... ok
+test responses::tests::azure_final_response_backfills_encrypted_reasoning_for_replay ... ok
+test resources::auth_storage_tests::upstream_reads_and_resolves_stored_api_key_credentials ... ok
+test responses::tests::closed_output_indices_can_be_reused_without_reopening_previous_content ... ok
+test responses::tests::custom_input_rejects_rewrites_and_keeps_partial_arguments_on_abort ... ok
+test responses::tests::deferred_tool_search_replays_at_the_position_it_was_discovered ... ok
+test responses::tests::explicit_custom_close_can_replace_input_before_the_first_delta ... ok
+test resources::auth_storage_tests::upstream_resolves_command_backed_api_key_credentials ... ok
+test responses::tests::raw_script_input_streams_as_json_arguments_and_survives_replay ... ok
+test responses::tests::empty_tool_results_keep_a_provider_compatible_placeholder ... ok
+test resources::auth_storage_tests::upstream_serializes_concurrent_modifications ... ok
+test search::tests::byte_limit_reports_complete_lines_and_counts_utf8_bytes ... ok
+test responses::tests::terminal_snapshot_preserves_streamed_partial_text_and_distinguishes_truncation_from_failure ... ok
+test responses::tests::terminal_status_keeps_provider_metadata_separate_from_the_stop_decision ... ok
+test session::discovery_tests::blank_session_info_clears_the_previous_title ... ok
+test search::tests::ls_checks_cancellation_before_reading_the_path ... ok
+test retry::tests::backoff_obeys_project_overrides_attempt_limits_and_permanent_errors ... ok
+test session::discovery_tests::branch_uses_latest_duplicate_even_when_records_are_out_of_order ... ok
+test session::discovery_tests::branched_labels_keep_map_order_after_updates_and_removals ... ok
+test session::discovery_tests::branching_repairs_checkpoint_boundaries_and_uses_latest_labels ... ok
+test session::discovery_tests::custom_entry_between_messages_retains_identity_and_stays_out_of_model_context ... ok
+test search::tests::ls_collates_names_and_applies_numeric_limits_like_pi ... ok
+test session::discovery_tests::competing_import_preserves_existing_file_and_checks_the_next_destination ... ok
+test session::discovery_tests::file_backed_load_preserves_tool_and_summary_usage ... ok
+test session::discovery_tests::forking_at_a_user_message_writes_only_that_branch_immediately ... ok
+test session::discovery_tests::session_header_uses_conventional_windows_paths ... ok
+test session::discovery_tests::tree_appends_navigation_and_effective_branch_match_pi ... ok
+test session::discovery_tests::recent_session_uses_file_mtime_and_skips_invalid_candidates ... ok
+test session::discovery_tests::header_discovery_accepts_eof_at_the_limit_and_rejects_oversized_input ... ok
+test session_message::tests::clipboard_text_uses_only_the_latest_assistant_text_blocks ... ok
+test session_message::tests::prices_signed_usage_with_the_first_matching_duplicate_tier ... ok
+test session_message::tests::replay_preserves_user_text_blocks_and_legacy_strings ... ok
+test session_message::tests::separates_cache_hits_writes_and_reasoning_and_prices_each_token_once ... ok
+test session_picker::tests::search_combines_terms_phrases_and_numeric_transpositions ... ok
+test session_picker::tests::preference_filter_splits_provider_model_queries_on_slashes ... ok
+test session::discovery_tests::setup_entries_wait_for_the_first_user_message_before_creating_a_file ... ok
+test resources::auth_storage_tests::upstream_retries_a_briefly_contended_file_lock ... ok
+test session_tree::tests::numeric_parent_ids_are_distinct_from_string_ids ... ok
+test session_tree::tests::numeric_labels_are_distinct_from_string_labels ... ok
+test session_picker::tests::threaded_families_sort_by_descendant_activity_and_include_cycles_once ... ok
+test session_tree::tests::duplicate_tree_nodes_reference_the_latest_entry ... ok
+test session_tree::tests::sorts_siblings_by_signed_timestamp_across_the_unix_epoch ... ok
+test shell::output_pipe::tests::a_quiet_pipe_gets_a_full_grace_period_after_exit ... ok
+test shell::output_pipe::tests::output_extends_the_idle_deadline_after_exit ... ok
+test shell::tests::bash_reports_a_missing_working_directory ... ok
+test shell::tests::decodes_character_and_escape_sequences_across_reads ... ok
+test shell::tests::cancelled_shell_calls_skip_setup ... ok
+test shell::tests::byte_limit_prefers_whole_lines_and_respects_utf8_boundaries ... ok
+test shell::tests::git_bash_candidates_follow_upstream_search_order ... ok
+test shell::tests::line_limit_ignores_final_newline_and_spools_complete_output ... ok
+test shell::tests::only_legacy_wsl_launchers_receive_shell_commands_on_stdin ... ok
+test shell::tests::shell_output_strips_split_initial_bom_and_only_tools_flush_incomplete_utf8 ... ok
+test shell::tests::shell_path_preserves_empty_entries_when_prepending_agent_bin ... ok
+test shell::tests::streamed_snapshots_share_final_truncation_and_output_file ... ok
+test shell::tests::strips_split_character_set_escapes_without_losing_plain_text ... ok
+test shell::tests::shell_tools_reject_invalid_timeouts_before_launch ... ok
+test shell::tests::tool_output_keeps_ansi_and_carriage_returns_while_user_output_strips_them ... ok
+test search::tests::fd_preserves_relative_paths_and_directory_suffixes ... ok
+test shell::tests::tool_spools_original_bytes_across_lossy_decoding ... ok
+test shell::tests::tool_snapshot_separates_display_and_structured_output_limits ... ok
+test shell::tests::successful_shell_leaves_background_jobs_running ... ok
+test skills::tests::upstream_suite_adapter ... ignored, run by tests/reference/run-vitest-suite.mjs through PI_UPSTREAM_INPUTS
+test stdin_buffer::tests::escape_timeout_matches_pi_environment_resolution ... ok
+test shell::tests::powershell_command_transport ... ok
+test stdin_buffer::tests::merges_escape_and_carriage_return_with_longer_timeout ... ok
+test stdin_buffer::tests::multi_chunk_paste_keeps_content_and_terminator_across_chunks ... ok
+test stdin_buffer::tests::multibyte_paste_content_across_chunks_keeps_exact_text ... ok
+test stdin_buffer::tests::multibyte_text_before_a_split_paste_opener_does_not_panic ... ok
+test stdin_buffer::tests::osc_with_multibyte_payload_across_chunks_is_not_split_mid_character ... ok
+test stdin_buffer::tests::incomplete_osc_resumes_instead_of_rescanning ... ok
+test stdin_buffer::tests::pastes_without_data_events ... ok
+test stdin_buffer::tests::reassembles_chunks_and_flushes_lone_escape ... ok
+test stdin_buffer::tests::scans_complete_and_partial_sequences_like_pi ... ok
+test stdin_buffer::tests::split_csi_mouse_resumes_and_completes_once ... ok
+test stdin_buffer_cases::upstream_suite_adapter ... ignored, driven by tests/reference/upstream-suites/stdin-buffer-suite.py
+test stream_json::tests::repairs_string_literals_without_accepting_incomplete_documents ... ok
+test stream_json::tests::keeps_complete_fields_and_the_available_prefix_of_nested_values ... ok
+test stream_json::tests::streamed_numbers_follow_javascript_recovery_and_rounding ... ok
+test system_prompt::tests::empty_tool_list_shows_none_like_pi ... ok
+test system_prompt::tests::extension_snippets_and_guidelines_match_pi_normalization ... ok
+test system_prompt::tests::shared_shell_guideline_is_not_duplicated ... ok
+test system_prompt::tests::shell_guidance_matches_pi_for_each_shell_combination ... ok
+test templates::tests::command_and_argument_separators_match_ecmascript_whitespace ... ok
+test templates::tests::upstream_template_examples ... ok
+test terminal::tests::coalesced_escape_and_kitty_release_starts_with_escape ... ok
+test terminal::tests::coalesced_escape_and_printable_is_alt_not_separate_keys ... ok
+test terminal::tests::fullscreen_editor_enables_mouse_reporting_and_disables_it_before_leaving ... ok
+test templates::tests::unterminated_defaults_preserve_literals_and_expand_later_positions ... ok
+test shell::tests::cancelled_shell_kills_its_process_group_and_held_child ... ok
+test terminal::tests::inline_editor_never_touches_mouse_reporting ... ok
+test shell::tests::tool_timeout_reports_partial_output ... ok
+test terminal::tests::lone_escape_times_out_before_a_later_printable ... ok
+test terminal::tests::poll_key_reads_available_bytes_without_a_timeout_wait ... ok
+test terminal::tests::sgr_mouse_reports_decode_only_in_the_fullscreen_editor ... ok
+test terminal::tests::idle_timeout_returns_none_and_eof_flushes_the_buffer ... ok
+test terminal::tests::multi_chunk_paste_arrives_as_one_event_with_its_content ... ok
+test terminal_image::tests::upstream_suite_adapter ... ignored, driven by tests/reference/terminal-image-suite.py on the pinned Pi checkout
+test thinking::tests::explicit_null_disables_a_level_and_clamping_prefers_the_next_higher_level ... ok
+test thinking::tests::reasoning_formats_use_their_provider_wire_fields ... ok
+test thinking::tests::template_budgets_reserve_room_for_the_answer ... ok
+test tool_arguments::tests::builtin_coercion_matches_pi_for_boolean_numeric_and_missing_fields ... ok
+test tool_history::tests::same_model_ids_survive_and_system_updates_follow_all_results ... ok
+test tools::tests::cancelled_write_does_not_create_its_parent_directory ... ok
+test tools::tests::file_tool_failures_report_pi_operations_and_paths ... ok
+test tools::tests::symlink_loop_and_long_names_report_node_error_codes ... ok
+test terminal::tests::split_utf8_code_point_is_not_replaced_at_chunk_boundaries ... ok
+test mcp::registry::extension_suite::transient_http_connections_retry_but_permanent_failures_do_not ... ok
+test tools_manager::tests::asset_names_match_pi_for_every_supported_platform ... ok
+test tools::tests::write_streams_to_a_named_pipe ... ok
+test terminal::tests::typeahead_and_extension_bytes_use_the_same_reassembler ... ok
+test tools_manager::tests::offline_mode_warns_without_network ... ok
+test tools_manager::tests::only_408_425_429_and_5xx_are_retried ... ok
+test terminal::tests::kitty_printable_suppresses_the_duplicate_raw_character ... ok
+test tools_manager::tests::release_tags_strip_a_v_prefix_and_query ... ok
+test turn_input::progress_rewrite_tests::replaces_progress_within_and_across_published_chunks ... ok
+test usage::tests::cache_misses_follow_activity_across_model_changes_and_reset_at_summaries ... ok
+test usage::tests::separates_routed_models_and_summarization_and_skips_empty_rows ... ok
+test wheel_scroll::tests::auto_accelerates_a_fast_spin_and_resets_between_gestures ... ok
+test wheel_scroll::tests::auto_never_exceeds_six_lines_and_keeps_fractional_carry ... ok
+test wheel_scroll::tests::auto_without_acceleration_moves_one_line ... ok
+test wheel_scroll::tests::explicit_lines_are_used_verbatim ... ok
+test wheel_scroll::tests::settings_round_trip_and_choices_match_upstream ... ok
+test width::tests::pi_visible_width_cases ... ok
+test width::tests::regional_indicators_and_streaming_emoji_match_pi ... ok
+test width::tests::upstream_suite_adapter ... ignored, driven by tests/reference/run-node-suite.mjs on the pinned Pi checkout
+test wrap::tests::plain_rows_match_the_string_wrapper ... ok
+test wrap::tests::upstream_wrap_ansi_background_survives_wraps_without_full_reset ... ok
+test wrap::tests::upstream_wrap_ansi_breaks_cjk_after_latin ... ok
+test wrap::tests::upstream_wrap_ansi_closes_hyperlink_before_breaks ... ok
+test wrap::tests::upstream_wrap_ansi_isolated_regional_indicator_is_two_cells ... ok
+test wrap::tests::upstream_wrap_ansi_keeps_color_across_cjk_runs ... ok
+test wrap::tests::upstream_wrap_ansi_keeps_color_across_wraps ... ok
+test wrap::tests::upstream_wrap_ansi_no_hyperlink_codes_outside_link ... ok
+test wrap::tests::upstream_wrap_ansi_no_whitespace_before_underline_reset ... ok
+test wrap::tests::upstream_wrap_ansi_osc133_markers_have_no_width ... ok
+test wrap::tests::upstream_wrap_ansi_osc_st_markers_have_no_width ... ok
+test wrap::tests::upstream_wrap_ansi_preserves_bel_terminator ... ok
+test wrap::tests::upstream_wrap_ansi_reopens_hyperlink_on_continuation ... ok
+test wrap::tests::upstream_wrap_ansi_splits_lf_crlf_and_cr ... ok
+test wrap::tests::upstream_wrap_ansi_state_survives_crlf_and_cr ... ok
+test wrap::tests::upstream_wrap_ansi_truncates_trailing_whitespace ... ok
+test wrap::tests::upstream_wrap_ansi_underline_is_not_applied_before_the_styled_text ... ok
+test wrap::tests::upstream_wrap_ansi_underline_reset_does_not_reach_padding ... ok
+test wrap::tests::upstream_wrap_ansi_underline_reset_keeps_background ... ok
+test wrap::tests::upstream_wrap_ansi_wraps_plain_text ... ok
+test xai_oauth::tests::refresh_token_rotation_and_malformed_expiry ... ok
+test tools_manager::tests::concurrent_ensure_downloads_once_and_installs_the_binary ... ok
+test tools_manager::tests::agent_bin_wins_over_path ... ok
+test session_tree::tests::serializes_deep_history_on_a_small_stack ... ok
+test bug_report::archive::tests::independent_reader_checks_crc_sizes_names_and_atomic_failure ... ok
+test tools_manager::tests::download_retries_twice_before_succeeding ... ok
+test tools_manager::tests::permanent_download_failure_reports_and_leaves_no_binary ... ok
+test shell::tests::tool_truncated_timeout_and_abort_keep_the_full_output_footer ... ok
+
+test result: ok. 502 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 3.30s
+
+     Running tests/agent.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/agent-897f4993168c944b)
+
+running 2 tests
+test openrouter_tool_round_trip ... ok
+test attachments_and_stdin_only_accompany_the_first_turn ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.94s
+
+     Running tests/arguments.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/arguments-2cae37f808b8fa5d)
+
+running 95 tests
+test _version_takes_precedence_over_other_args_3 ... ok
+test captures_unknown_boolean_long_flags_85 ... ok
+test captures_unknown_long_flags_with_equals_syntax_86 ... ok
+test captures_unknown_long_flags_with_string_values_84 ... ok
+test does_not_consume_another_option_as_a_mode_value_32 ... ok
+test does_not_consume_options_after_p_as_prompts_9 ... ok
+test does_not_recognize_the_old_ui_mode_flag_70 ... ok
+test empty_provider_and_model_values_are_treated_as_absent_for_truthiness_parity ... ok
+test end_of_options_stops_option_parsing_while_retaining_file_handling_89 ... ok
+test end_of_options_treats_dash_prompts_as_messages_88 ... ok
+test normalizes_display_names_and_rejects_whitespace_only_values_37 ... ok
+test parses_a_shorthand_61 ... ok
+test parses_api_key_16 ... ok
+test parses_append_system_prompt_18 ... ok
+test parses_approve_60 ... ok
+test parses_continue_flag_10 ... ok
+test parses_exclude_tools_flag_77 ... ok
+test parses_export_23 ... ok
+test parses_c_shorthand_11 ... ok
+test parses_e_shorthand_43 ... ok
+test parses_file_arguments_82 ... ok
+test parses_fork_22 ... ok
+test parses_fullscreen_mode_67 ... ok
+test parses_h_shorthand_5 ... ok
+test parses_help_flag_4 ... ok
+test parses_mixed_messages_and_file_args_83 ... ok
+test parses_mode_rpc_28 ... ok
+test parses_mode_text_26 ... ok
+test parses_mode_json_27 ... ok
+test parses_model_15 ... ok
+test parses_models_as_comma_separated_list_25 ... ok
+test parses_multiple_append_system_prompt_flags_19 ... ok
+test parses_multiple_extension_flags_44 ... ok
+test parses_multiple_prompt_template_flags_50 ... ok
+test parses_multiple_skill_flags_48 ... ok
+test parses_multiple_theme_flags_52 ... ok
+test parses_n_shorthand_35 ... ok
+test parses_na_shorthand_63 ... ok
+test parses_multiple_flags_together_87 ... ok
+test parses_name_flag_with_value_34 ... ok
+test parses_nbt_shorthand_74 ... ok
+test parses_nc_shorthand_59 ... ok
+test parses_no_builtin_tools_flag_73 ... ok
+test parses_no_approve_62 ... ok
+test parses_no_builtin_tools_with_explicit_tools_flags_80 ... ok
+test parses_no_context_files_flag_58 ... ok
+test parses_no_extensions_flag_45 ... ok
+test parses_no_extensions_with_explicit_e_flags_46 ... ok
+test parses_no_prompt_templates_flag_56 ... ok
+test parses_no_skills_flag_55 ... ok
+test parses_no_session_flag_40 ... ok
+test parses_no_themes_flag_57 ... ok
+test parses_no_tools_flag_71 ... ok
+test parses_nt_shorthand_72 ... ok
+test parses_offline_flag_65 ... ok
+test parses_plain_text_messages_81 ... ok
+test parses_print_flag_6 ... ok
+test parses_p_shorthand_7 ... ok
+test parses_no_tools_with_explicit_tools_flags_79 ... ok
+test parses_prompt_after_p_even_when_it_starts_with_yaml_frontmatter_8 ... ok
+test parses_provider_14 ... ok
+test parses_r_shorthand_13 ... ok
+test parses_regular_mode_66 ... ok
+test parses_resume_flag_12 ... ok
+test parses_session_20 ... ok
+test parses_session_id_21 ... ok
+test parses_single_extension_42 ... ok
+test parses_single_prompt_template_49 ... ok
+test parses_single_skill_47 ... ok
+test parses_single_theme_51 ... ok
+test parses_system_prompt_17 ... ok
+test parses_t_shorthand_76 ... ok
+test parses_thinking_24 ... ok
+test parses_tools_flag_75 ... ok
+test parses_use_theme_53 ... ok
+test parses_v_shorthand_2 ... ok
+test parses_verbose_flag_64 ... ok
+test parses_version_flag_1 ... ok
+test parses_xt_shorthand_78 ... ok
+test preserves_custom_session_ids_for_non_persisting_commands_41 ... ok
+test preserves_empty_values_for_main_validation_36 ... ok
+test rejects_invalid_mode_value_empty_30 ... ok
+test rejects_invalid_mode_value_yaml_29 ... ok
+test rejects_invalid_modes_68 ... ok
+test reports_a_missing_mode_value_31 ... ok
+test reports_an_invalid_mode_value_after_a_valid_one_33 ... ok
+test reports_missing_value_38 ... ok
+test reports_when_the_theme_name_value_is_missing_54 ... ok
+test requires_a_mode_69 ... ok
+test works_alongside_other_flags_39 ... ok
+test stable_entrypoint_treats_server_as_a_message_so_version_wins_90 ... ok
+test startup_reports_all_argument_diagnostics_in_command_line_order ... ok
+test help_and_version_are_available_without_provider_or_filesystem_setup ... ok
+test rejects_invalid_session_options_before_startup ... ok
+test session_and_export_errors_match_the_reference_messages ... ok
+
+test result: ok. 95 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/auth_command.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/auth_command-1e8db11a04603ecf)
+
+running 10 tests
+test no_refresh_returns_stored_command_references_verbatim ... ok
+test refresh_checks_match_legacy_partial_credential_records ... ok
+test model_only_credential_printing_requires_a_stored_provider ... ok
+test startup_consolidates_legacy_credentials_and_keeps_existing_auth ... ok
+test startup_initializes_private_empty_auth_storage ... ok
+test no_refresh_validates_every_stored_credential_record ... ok
+test check_and_print_resolve_models_and_explicit_credential_types ... ok
+test check_is_read_only_and_distinguishes_invalid_missing_and_unknown ... ok
+test refresh_checks_handle_partial_oauth_expiry_values_like_pi ... ok
+test bearer_minimum_validity_refreshes_and_persists_rotated_credentials ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+
+     Running tests/credential_lifecycle.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/credential_lifecycle-f6cb8633b16cdccc)
+
+running 8 tests
+test empty_auth_file_is_an_empty_store_for_refresh_but_invalid_when_read_only ... ok
+test stored_api_keys_fall_back_to_ambient_credentials_only ... ok
+test legacy_migration_spreads_strings_and_arrays_like_javascript ... ok
+test refresh_that_returns_a_token_below_minimum_validity_is_rejected ... ok
+test oauth_expiry_uses_javascript_number_coercion ... ok
+test stored_records_own_the_provider_before_ambient_credentials ... ok
+test credential_env_values_are_stringified_and_ambient_ignores_them ... ok
+test oauth_access_values_are_truthiness_checked_and_stringified ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+
+     Running tests/events.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/events-c81259fc90d3ef78)
+
+running 141 tests
+test anthropic_messages_streams_signed_thinking_then_replays_tool_results ... ok
+test anthropic_environment_bearer_takes_precedence_and_explicit_key_overrides_it ... ok
+test anthropic_budget_fits_remaining_answer_room_and_model_cap ... ok
+test anthropic_repairs_malformed_stream_string_literals ... ok
+test anthropic_sparse_overlapping_blocks_preserve_partial_tool_arguments ... ok
+test azure_requests_use_the_deployment_name_and_keep_the_catalog_model_in_history ... ok
+test anthropic_direct_temperature_respects_thinking_and_model_compatibility ... ok
+test bash_failure_returns_exit_status_full_output_and_display_truncation ... ok
+test bash_tool_timeout_kills_the_command_and_reports_partial_output ... ok
+test anthropic_usage_deltas_preserve_unreported_cache_and_reasoning_counts ... ok
+test bash_tool_streams_cumulative_output_before_completion ... ok
+test anthropic_stop_deltas_match_upstream_before_stream_close ... ok
+test anthropic_replays_system_updates_tool_availability_and_historical_effort ... ok
+test anthropic_closes_tools_with_reparsed_stream_arguments ... ok
+test bedrock_keeps_signed_and_bearer_credentials_off_curl_argv ... ok
+test bedrock_cli_streams_and_replays_a_tool_call_with_scoped_credentials ... ok
+test before_agent_start_chains_prompt_overrides_and_injects_custom_messages ... ok
+test bedrock_model_override_and_http_error_reach_cli_hooks ... ok
+test before_agent_start_controls_active_tools_and_prompt_guidelines ... ok
+test bedrock_gates_custom_strict_tools_on_model_capability ... ok
+test bedrock_direct_tool_choice_uses_native_tagged_unions ... ok
+test chat_completions_ignores_null_and_nonobject_stream_chunks ... ok
+test before_agent_start_reports_custom_prompt_context_files_and_skills ... ok
+test chat_completions_coalesces_tool_deltas_when_provider_mutates_ids ... ok
+test chat_completion_hooks_use_chat_finish_reasons ... ok
+test chat_completions_sends_configured_vllm_priority ... ok
+test builtin_tool_batches_complete_concurrently_but_record_results_in_call_order ... ok
+test chat_completions_reports_http_status_and_gateway_error_body ... ok
+test bedrock_live_partial_reports_stop_errors ... ok
+test before_agent_start_exposes_prompt_metadata_for_the_registered_tool_catalog ... ok
+test chat_tool_deltas_keep_the_first_identity_and_early_content_index ... ok
+test chat_completions_serializes_tools_added_mid_conversation ... ok
+test cloudflare_routes_merge_credential_fields_and_send_the_provider_auth_header ... ok
+test cli_selects_the_authenticated_model_and_preserves_custom_ids ... ok
+test chat_completions_direct_provider_retries_follow_retry_headers_and_cap ... ok
+test codex_unavailable_websocket_falls_back_to_sse_with_diagnostic ... ok
+test cloudflare_responses_honors_explicit_strict_tool_schemas ... ok
+test chat_completions_streams_and_replays_grammar_tools ... ok
+test codemode_classifies_questions_and_keeps_usage_for_malformed_answers ... ok
+test custom_pi_messages_endpoint_reports_http_diagnostic_and_keeps_credentials_in_headers ... ok
+test codemode_reports_nested_calls_and_keeps_completed_file_writes_on_failure ... ok
+test copilot_oauth_filters_models_and_routes_requests_to_the_account_proxy ... ok
+test custom_provider_requests_and_transcripts_use_configured_model ... ok
+test codex_responses_authenticates_replays_and_loads_late_tools ... ok
+test codemode_image_generation_uses_catalog_routing_and_records_nested_usage ... ok
+test context_hooks_change_each_outgoing_request_and_preserve_session_history ... ok
+test extension_reads_session_tree_and_edited_branch_projection ... ok
+test extension_loadout_controls_provider_tool_declarations ... ok
+test extension_hooks_control_direct_and_nested_tools_and_terminate_a_turn ... ok
+test direct_openai_sampling_parameters_override_model_defaults ... ok
+test explicitly_loaded_extension_tools_respect_model_and_script_exposure ... ok
+test extension_label_and_custom_entries_update_live_projection_and_persist ... ok
+test filtered_completion_preserves_partial_text_usage_and_failure_reason ... ok
+test file_mutations_across_separate_batches_keep_transcript_order ... ok
+test fragmented_tool_arguments_survive_a_second_turn ... ok
+test gemini_accepts_bom_and_cr_delimited_multiline_streams ... ok
+test extension_packages_run_pi_typescript_tools_and_stream_updates ... ok
+test gemini_streams_signed_tool_calls_and_replays_function_responses ... ok
+test gemini_provider_failure_preserves_partial_text_and_skips_pending_tool ... ok
+test global_proxy_fills_unset_environment_and_preserves_process_overrides ... ok
+test google_generation_config_retains_explicit_temperature ... ok
+test extension_tools_run_nested_extension_calls_and_honor_custom_signals ... ok
+test extension_tools_run_nested_builtin_calls_with_parent_events_and_records ... ok
+test grep_preserves_file_basenames_and_reports_silent_ripgrep_errors ... ok
+test incomplete_stream_reports_assistant_error_in_json_mode ... ok
+test extension_tools_run_nested_mcp_calls_with_progress_and_validation ... ok
+test google_tool_modes_respect_explicit_choice_and_strict_schema ... ok
+test extension_flags_apply_after_loading_and_appear_in_help ... ok
+test input_hook_transforms_before_template_expansion_and_preserves_extension_images ... ok
+test invalid_extension_header_is_rejected_before_opening_the_transport ... ok
+test json_deltas_are_delivered_before_provider_finishes ... ok
+test google_retries_only_the_initial_provider_request ... ok
+test gemini_extensions_see_provider_stop_states ... ok
+test json_mode_preprompt_compaction_delayed_followup_reaches_provider_after_settlement ... ok
+test message_end_can_recover_a_failed_provider_response ... ok
+test json_mode_preprompt_compaction_followup_rejects_original_prompt ... ok
+test json_multiple_compaction_followups_reject_original_and_pin_first_hook_only ... ok
+test lifecycle_hooks_replace_messages_before_tools_history_and_public_events ... ok
+test message_update_hooks_receive_partial_messages_while_the_provider_keeps_reading ... ok
+test missing_stream_finish_reason_follows_model_compatibility ... ok
+test json_mode_preprompt_compaction_delayed_original_runs_followup_first ... ok
+test message_update_tool_argument_edits_reach_the_tool_runner ... ok
+test mistral_direct_null_header_overrides_suppress_authorization_and_affinity ... ok
+test llama_classifier_reads_single_token_probabilities_through_code_mode ... ok
+test mistral_direct_options_reach_native_wire_fields ... ok
+test mistral_hooks_see_stop_errors_and_reparsed_tool_arguments ... ok
+test mistral_http_failure_preserves_status_and_truncates_provider_body ... ok
+test mistral_direct_tool_schemas_honor_explicit_constrained_sampling ... ok
+test mistral_hooks_receive_native_payload_and_only_valid_stream_packets ... ok
+test mistral_native_stream_replays_ordered_reasoning_and_tools ... ok
+test native_provider_http_errors_match_provider_specific_messages ... ok
+test native_stream_errors_follow_the_provider_sse_rules ... ok
+test one_shot_modes_process_the_next_prompt_after_an_assistant_failure ... ok
+test nested_sequential_tool_calls_serialize_without_deadlock ... ok
+test nested_calls_survive_the_sequential_dispatch_fallback ... ok
+test openai_direct_tool_choice_preserves_tool_definitions ... ok
+test opencode_dispatches_each_model_to_its_native_api ... ok
+test opencode_go_normalizes_reasoning_signature ... ok
+test openrouter_anthropic_caches_the_session_prefix_and_routes_followup_requests ... ok
+test interrupted_anthropic_stream_retains_partial_output_without_running_the_tool ... ok
+test native_chat_updates_follow_live_block_positions_and_close_inserted_blocks ... ok
+test openai_payload_hook_can_select_the_sdk_nonstream_response_path ... ok
+test output_limited_tool_batch_is_reported_without_executing_even_complete_arguments ... ok
+test parallel_extension_simultaneous_errors_keep_transcript_order ... ok
+test parallel_file_mutations_keep_same_file_order_across_symlinks ... ok
+test parallel_file_mutations_serialize_dotdot_and_absolute_aliases ... ok
+test parallel_extension_barriers_complete_out_of_order_and_keep_transcript_order ... ok
+test parallel_mutation_path_errors_do_not_block_siblings ... ok
+test parallel_file_mutations_serialize_nested_calls_across_symlinks ... ok
+test parallel_extension_tools_deliver_updates_and_session_actions ... ok
+test provider_stream_error_preserves_transcript_and_resumes_without_failed_tool_calls ... ok
+test parallel_file_mutations_serialize_top_level_and_nested_calls_across_symlinks ... ok
+test parallel_file_mutations_serialize_symlinked_directories_and_new_files ... ok
+test provider_hooks_edit_payload_and_observe_response_before_stream_deltas ... ok
+test provider_tool_schemas_follow_builtin_and_provider_strict_preferences ... ok
+test reasoning_and_visible_text_have_distinct_content_indices ... ok
+test recovered_chat_completion_keeps_earlier_finish_error ... ok
+test radius_uses_native_history_and_routes_balanced_and_fast_through_the_gateway ... ok
+test responses_argument_assignments_replace_live_hook_edits ... ok
+test responses_preserve_output_before_an_unrecognized_terminal_status ... ok
+test responses_direct_service_tier_sets_request_and_usage_rates ... ok
+test responses_direct_provider_retries_follow_retry_headers_and_cap ... ok
+test responses_replay_truncates_overlong_message_ids ... ok
+test responses_stream_errors_follow_the_sse_name_and_preserve_terminal_status ... ok
+test responses_live_partial_reports_terminal_provider_errors ... ok
+test responses_stream_replays_reasoning_and_pairs_tool_outputs_with_call_ids ... ok
+test sdk_streams_require_sse_even_when_the_json_body_has_output ... ok
+test responses_hooks_see_final_answer_phase_before_terminal_status ... ok
+test responses_rejects_unfinished_and_ambiguous_streamed_tool_calls ... ok
+test startup_uses_authenticated_defaults_and_recovers_when_a_model_disappears ... ok
+test tool_calls_validate_before_writing_and_preserve_original_event_arguments ... ok
+test single_shot_extension_commands_run_without_credentials_or_assistant_output ... ok
+test responses_uses_completed_argument_snapshots_before_tool_finalization ... ok
+test tool_edit_preserves_bom_crlf_and_failed_batch_leaves_original_intact ... ok
+test transcript_indices_match_interleaved_stream_updates ... ok
+test session_extensions_observe_startup_and_quit_even_when_print_fails ... ok
+test truncated_tool_calls_are_not_executed_and_the_model_can_retry ... ok
+test vertex_adc_refreshes_user_tokens_and_scopes_requests_to_the_project ... ok
+test vertex_express_streams_signed_tool_calls_and_replays_function_responses ... ok
+test vertex_discovers_default_adc_and_handles_helper_failure_before_inference ... ok
+test native_http_idle_deadlines_distinguish_progress_stalls_and_abort ... ok
+
+test result: ok. 141 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.79s
+
+     Running tests/filesystem_tools.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/filesystem_tools-550e7a425e8738dd)
+
+running 7 tests
+test edit_fuzzy_crlf_and_legacy_cases_match_upstream ... ok
+test write_cases_match_upstream ... ok
+test ls_find_grep_cases_match_upstream ... ok
+test read_cases_match_upstream ... ok
+test edit_cases_match_upstream ... ok
+test symlink_cases_match_upstream ... ok
+test large_output_limits_match_upstream ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+
+     Running tests/llama_router.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/llama_router-be2177c09e35cdf3)
+
+running 1 test
+test native_router_login_catalog_lifecycle_cancellation_and_offline_restore ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.58s
+
+     Running tests/mcp_login.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/mcp_login-d66bba92db8c0678)
+
+running 3 tests
+test login_validates_options_and_reports_configuration_before_timeout_errors ... ok
+test login_respects_project_trust_and_reports_connection_errors ... ok
+test login_probes_a_disabled_server_and_reports_discovered_tools ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+     Running tests/openrouter_live.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/openrouter_live-b27bb7f22391372d)
+
+running 2 tests
+test real_openrouter_streams_a_tool_round_trip_and_resumes ... ignored, requires network access and OPENROUTER_API_KEY
+test real_openrouter_text_completion ... ignored, requires network access and OPENROUTER_API_KEY
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package_config.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/package_config-21b155bbb8e6364b)
+
+running 2 tests
+test config_help_and_errors_follow_the_subcommand_parser ... ok
+test config_toggles_package_and_discovered_resources_across_scopes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+
+     Running tests/packages.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/packages-323a363ec66f41de)
+
+running 9 tests
+test package_commands_keep_reading_the_valid_scope_when_other_settings_are_invalid ... ok
+Updated packages
+test package_argument_errors_report_usage_before_reading_settings ... ok
+Project is not trusted. Use --approve to modify local package config.
+test mode_help_preserves_release_stdout_and_routes_package_progress_to_stderr ... ok
+test package_commands_stream_installer_output_and_preserve_settings_on_failure ... ok
+test bulk_update_batches_unpinned_npm_specs_and_preserves_settings ... ok
+Removing ./plugin.ts...
+No matching package found for ./plugin.ts
+Installing missing.ts...
+Error: Path does not exist: /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pi-packages-local-78465/work/missing.ts
+test local_lifecycle_preserves_paths_filters_and_trust_scopes ... ok
+test real_git_clone_change_pin_update_and_remove_use_local_remote ... ok
+test real_npm_installs_and_uninstalls_local_tarball_offline ... ok
+test cargo_path_install_self_update_reuses_the_original_source_and_features ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.21s
+
+     Running tests/resources.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/resources-cdb190437e81dacb)
+
+running 72 tests
+extra-loses: pi=('project skill', 'project', 'auto', 'top-level') rust=('project skill', 'project', 'auto', 'top-level')
+extra-unique-loads: pi=True rust=True
+fileurl-agent: pi=('package skill', 'user', 'pkgs/collide', 'package') rust=('package skill', 'user', 'pkgs/collide', 'package')
+invalid-settings-drops-global-packages: pi=None rust=None
+invalid-settings-reported: pi=True rust=True
+invalid-settings-still-loads: pi=True rust=True
+package-prompt: pi=('package prompt', 'user', 'pkgs/collide', 'package') rust=('package prompt', 'user', 'pkgs/collide', 'package')
+package-skill: pi=('package skill', 'user', 'pkgs/collide', 'package') rust=('package skill', 'user', 'pkgs/collide', 'package')
+project-prompt: pi=('project prompt', 'project', 'auto', 'top-level') rust=('project prompt', 'project', 'auto', 'top-level')
+project-skill: pi=('project skill', 'project', 'auto', 'top-level') rust=('project skill', 'project', 'auto', 'top-level')
+untrusted-skill: pi=('user skill', 'user', 'auto', 'top-level') rust=('user skill', 'user', 'auto', 'top-level')
+user-prompt: pi=('user prompt', 'user', 'auto', 'top-level') rust=('user prompt', 'user', 'auto', 'top-level')
+user-skill: pi=('user skill', 'user', 'auto', 'top-level') rust=('user skill', 'user', 'auto', 'top-level')
+OK: 26 case assertions matched Pi 1.0.0 precedence
+test config_resource_precedence_matches_pi_ranking ... ok
+test broken_template_frontmatter_leaves_the_command_unexpanded ... ok
+test custom_prompt_context_order_and_append_file ... ok
+test explicit_skill_fallbacks_follow_pi_source_roots ... ok
+test explicit_skills_inherit_discovered_provenance_and_report_bad_paths ... ok
+test codemode_only_calls_a_builtin_and_hides_its_direct_declaration ... ok
+test default_tool_modifiers_merge_trusted_settings_before_cli_selection ... ok
+test command_registry_is_available_after_extension_initialization ... ok
+test deferred_tool_declarations_stay_at_their_discovery_point_on_supported_models ... ok
+test direct_mcp_tool_round_trip_uses_discovered_schema_and_keeps_session ... ok
+test explicitly_selected_mcp_resource_respects_server_exposure ... ok
+test extension_before_settle_projects_drafts_and_continues_once ... ok
+test extension_before_settle_rejects_invalid_edits_and_unrunnable_continuations ... ok
+test codemode_runs_deferred_mcp_calls_and_commits_only_successful_store_writes ... ok
+test deferred_search_loads_tools_for_the_current_session ... ok
+test extension_arguments_are_prepared_once_and_validated_before_hooks_or_execution ... ok
+test extension_model_registry_resolves_provider_auth_without_a_model ... ok
+test extension_exec_captures_output_exit_and_cancellation ... ok
+test extension_mcp_servers_register_replace_and_withdraw_during_a_session ... ok
+test extension_model_registry_classifies_through_the_native_provider ... ok
+test extension_loads_multifile_typescript_packages ... ok
+test extension_model_registry_streams_native_chat_events ... ok
+test extension_trust_decision_controls_project_flags_in_help ... ok
+test extension_provider_refresh_publishes_models_and_persists_only_on_request ... ok
+test extension_refresh_revalidates_the_public_catalog_without_provider_credentials ... ok
+test extension_provider_registration_selects_and_updates_a_native_transport ... ok
+test extension_transcript_helpers_resolve_prompt_sections_and_tool_changes ... ok
+test extension_refresh_scopes_network_catalogs_and_reports_provider_errors ... ok
+test mcp_list_discovers_stdio_tools_and_respects_project_trust ... ok
+test ignore_files_apply_to_templates_and_nested_skills ... ok
+test legacy_commands_move_to_prompts_before_discovery ... ok
+test mcp_list_reports_invalid_entries_without_discarding_valid_neighbors ... ok
+test extension_tool_catalog_reports_schema_exposure_and_source ... ok
+test extension_provider_streams_tools_errors_and_usage_through_cli ... ok
+test mcp_list_reports_timed_out_and_missing_servers ... ok
+test idle_mcp_server_can_publish_its_first_tool_during_a_model_request ... ok
+test extension_turn_end_links_persisted_messages_and_controls_continuation ... ok
+test extension_turn_end_observes_error_and_preserves_terminal_decision ... ok
+test mcp_list_distinguishes_sign_in_challenges_and_invalid_provider_auth ... ok
+test mcp_shell_edits_selected_scope_without_starting_session ... ok
+test mcp_list_preserves_config_order_and_sessions_declare_both_concurrent_servers ... ok
+test mcp_shell_preserves_command_arguments_and_reports_scope_and_option_errors ... ok
+test mcp_validates_handshake_and_paginated_tool_responses ... ok
+test model_listing_accepts_commented_files_and_recovers_from_invalid_configuration ... ok
+test model_listing_uses_pi_collation_for_model_ids ... ok
+test mcp_times_out_tool_listing_and_notifies_the_peer ... ok
+test mcp_oauth_discards_only_credentials_rejected_by_the_issuer ... ok
+test mcp_notification_replaces_declarations_and_revokes_queued_calls ... ok
+test nearest_remembered_trust_decision_controls_project_configuration ... ok
+test optional_search_tools_execute_through_provider_loop ... ok
+test mcp_resource_discovery_pagination_partial_failures_and_read ... ok
+test mcp_provider_auth_refreshes_the_api_key_between_requests ... ok
+test rpc_starts_with_a_damaged_settings_scope_and_preserves_its_contents ... ok
+test powershell_is_opt_in_and_reports_the_windows_requirement ... ok
+test skill_metadata_warnings_preserve_usable_skills_and_skip_plain_markdown ... ok
+test shell_tool_sees_the_current_model_and_session ... ok
+test project_trust_controls_prompt_discovery_and_templates ... ok
+test startup_migrates_managed_binaries_without_replacing_installed_copies ... ok
+test prepares_missing_packages_and_preserves_trust_and_offline_mode ... ok
+test skills_use_yaml_metadata_xml_escaping_and_explicit_invocation ... ok
+test mcp_oauth_discovers_and_validates_the_token_issuer ... ok
+test mcp_oauth_legacy_state_is_claimed_once_and_logout_is_scoped ... ok
+test tool_selection_and_context_opt_out ... ok
+test packages_supply_scoped_extensions_prompts_skills_and_export_themes ... ok
+pi-port: verified caller-supplied models, routes and credentials
+test sdk_and_registry_stream_the_model_supplied_by_the_extension ... ok
+test stdio_mcp_reconnects_after_a_crash_and_publishes_the_new_catalog ... ok
+test update_models_waits_for_catalogs_and_preserves_cached_models_on_failure ... ok
+test trust_handler_can_defer_or_deny_for_one_run ... ok
+test trust_handlers_run_before_project_factories_and_retain_state ... ok
+test skills_match_reference_expectations ... ok
+test streamable_http_mcp_tool_round_trip_and_session_close ... ok
+test virtual_model_keeps_selection_and_routes_physical_requests_across_restart ... ok
+
+test result: ok. 72 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.11s
+
+     Running tests/rpc.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/rpc-5ff170e20d224aa2)
+
+running 163 tests
+test abort_bash_stops_children_and_retains_partial_output ... ok
+test abort_cancels_all_parallel_shell_calls ... ok
+test abort_retry_interrupts_backoff_and_leaves_the_session_usable ... ok
+test auto_compaction_toggle_persists_and_leaves_manual_compaction_available ... ok
+test abort_mixed_parallel_batch_ends_nested_calls_before_their_codemode_parent ... ok
+test bash_save_failure_returns_one_error_and_preserves_session_state ... ok
+test bash_stream_reports_a_chunk_even_when_its_content_is_sanitized_away ... ok
+test builtin_and_custom_llama_commands_have_distinct_rpc_aliases ... ok
+test builtin_mcp_command_is_discoverable_and_reports_configured_status ... ok
+test abort_during_tool_preparation_skips_unprepared_calls ... ok
+test automatic_compaction_observes_threshold_and_refreshes_visible_context ... ok
+test abort_cancels_all_inflight_stdio_mcp_tools ... ok
+test cli_fallback_uses_the_full_copilot_catalog_while_available_models_follow_oauth ... ok
+test abort_during_parallel_tool_preparation_finalizes_results_in_source_order ... ok
+test active_session_clone_and_fork_select_history_before_the_abort ... ok
+test abort_during_mixed_batch_preparation_skips_unprepared_calls ... ok
+test closing_rpc_input_releases_an_open_startup_dialog ... ok
+test checkpoint_replays_system_sections_and_tools_on_resume ... ok
+test compact_reports_empty_history_without_a_selected_model ... ok
+test builtin_mcp_reconnect_restarts_the_live_stdio_peer ... ok
+test commands_query_uses_enabled_templates_and_manually_invokable_skills ... ok
+test assistant_start_follows_provider_acceptance_or_final_error ... ok
+test command_waiting_during_a_run_observes_deferred_prompts_before_idle ... ok
+test custom_mcp_command_replaces_builtin_before_servers_connect ... ok
+test compaction_boundary_moves_back_over_label_using_captured_requests ... ok
+test clone_and_fork_select_distinct_positions_in_ephemeral_history ... ok
+test context_overflow_recovers_a_single_oversized_turn_and_retries_only_once ... ok
+test context_with_system_can_remove_the_prompt_and_tools_for_one_request ... ok
+test custom_model_definition_resets_builtin_metadata_and_merges_request_routing ... ok
+test extension_command_reads_live_model_and_thinking_level_after_rpc_changes ... ok
+test extension_command_reads_the_live_session_name_after_rpc_rename ... ok
+test explicit_api_key_only_authenticates_the_selected_provider ... ok
+test exporting_active_rpc_session_includes_live_agent_context ... ok
+test extension_commands_discover_collisions_and_handle_rpc_dialogs_without_a_model ... ok
+test extension_command_aborts_active_generation_and_leaves_next_prompt_usable ... ok
+test extension_context_reads_the_current_typed_model_catalog_and_auth_status ... ok
+test extension_command_can_release_a_running_tool_in_the_same_module ... ok
+test configured_shell_and_prefix_apply_to_rpc_and_model_tool_calls ... ok
+test extension_custom_message_during_preflight_is_visible_and_sent ... ok
+test extension_custom_messages_can_be_immediate_or_wait_for_the_next_prompt ... ok
+test extension_custom_messages_trigger_and_queue_real_turns ... ok
+test extension_input_selects_model_before_prompt_image_normalization ... ok
+test extension_settings_follow_trust_migrations_and_live_rpc_changes ... ok
+test extension_selects_model_before_prompt_image_normalization ... ok
+test failed_retry_settings_write_preserves_existing_configuration ... ok
+test extension_names_and_bookmarks_sessions_synchronously ... ok
+test extension_tool_and_hooks_can_select_the_model_for_the_next_request ... ok
+test follows_queued_input_after_stream_finishes ... ok
+test last_assistant_text_uses_ecmascript_whitespace_rules ... ok
+test manual_compaction_can_be_cancelled_without_appending_a_checkpoint ... ok
+test input_hooks_chain_transformations_and_intercept_rpc_before_authentication ... ok
+test extension_turns_requested_in_agent_settled_start_after_the_hook ... ok
+test extension_shutdown_flushes_command_or_turn_and_runs_quit_hook_with_stdin_open ... ok
+test extension_turn_completes_while_prompt_waits_for_preflight_dialog ... ok
+test model_hook_can_await_an_open_thinking_notification ... ok
+test extension_user_messages_preserve_source_content_and_streaming_delivery ... ok
+test parse_errors_leave_connection_open ... ok
+test manual_compaction_persists_only_complete_summaries_and_keeps_recent_messages ... ok
+test manual_compaction_hook_reports_rejected_prompt_and_keeps_its_checkpoint ... ok
+test preflight_failure_returns_a_prompt_error_without_starting_generation ... ok
+test mcp_stdio_batch_routes_out_of_order_results_and_progress ... ok
+test message_end_waits_for_rpc_dialog_before_publishing_and_saving ... ok
+test new_session_persists_the_supplied_parent_reference ... ok
+test pi_messages_discards_partial_content_when_the_stream_fails_before_a_terminal_event ... ok
+test pi_messages_keeps_partial_content_when_the_gateway_sends_a_terminal_error ... ok
+test preflight_finishing_during_a_second_rpc_turn_acknowledges_without_sending ... ok
+test preprompt_compaction_followup_delayed_followup ... ok
+test preprompt_compaction_followup_delayed_original ... ok
+test idle_cache_warming_replays_the_request_and_accounts_for_usage ... ok
+test preprompt_compaction_followup_no_listener ... ok
+test preprompt_compaction_followup_sync_hooks ... ok
+test prompts_during_settled_handler_wait_then_execute_in_order ... ok
+test repeated_zero_output_length_at_the_window_reports_context_overflow ... ok
+test request_headers_follow_the_selected_model_and_stay_out_of_rpc_descriptions ... ok
+test cache_warming_decision_extension_can_override_and_stop_the_timer ... ok
+test retries_transient_errors_without_resending_partial_assistant_messages ... ok
+test restored_v2_messages_keep_summary_and_custom_metadata_in_rpc ... ok
+test radius_rpc_refreshes_gateway_models_without_blocking_or_overwriting_other_providers ... ok
+test rpc_bash_decodes_utf8_like_pi ... ok
+test rpc_bash_gives_commands_an_immediate_stdin_eof ... ok
+test rpc_abort_signals_the_javascript_provider_and_keeps_the_host_available ... ok
+test rpc_bash_captures_output_written_by_descendants_after_shell_exit ... ok
+test rpc_bash_releases_idle_pipes_held_by_descendants ... ok
+test rpc_bash_accepts_a_custom_shell_file_url ... ok
+test rpc_bash_releases_quiet_descendants_and_drops_output_after_the_grace ... ok
+test rpc_bash_spills_large_raw_output_even_when_sanitized_output_fits ... ok
+test rpc_bash_strips_terminal_character_set_escapes_without_eating_text ... ok
+test rpc_bash_combines_streams_and_records_the_exit_code ... ok
+test rpc_clone_recovers_surviving_history_when_an_ancestor_is_missing ... ok
+test rpc_abort_reaches_an_extension_tool_and_preserves_its_module_state ... ok
+test rpc_compaction_hooks_cancel_or_supply_a_persisted_checkpoint_without_model_io ... ok
+test rpc_abort_delivers_cancelled_turn_end_before_agent_settles ... ok
+test rpc_get_entries_since_accepts_numeric_ids_and_reports_missing ... ok
+test rpc_html_export_follows_existing_and_dangling_destination_symlinks ... ok
+test rpc_html_export_defaults_to_the_current_directory_and_keeps_dotfile_names ... ok
+test rpc_jsonl_handles_crlf_unicode_separators_and_final_eof_line ... ok
+test rpc_bash_completed_during_prompt_preflight_is_in_the_first_request ... ok
+test rpc_loads_duplicate_session_entry_ids_using_the_last_record ... ok
+test rpc_loads_sessions_with_idless_entries ... ok
+test rpc_model_payloads_omit_the_implicit_chat_type_for_models_json ... ok
+test rpc_bash_is_visible_while_agent_settled_extension_waits ... ok
+test rpc_bash_validates_a_relative_shell_from_the_launch_directory ... ok
+test rpc_bash_records_history_while_manual_compaction_waits ... ok
+test rpc_html_export_preserves_custom_tool_renderers ... ok
+test rpc_protocol_malformed_frames_preserve_ids_and_stay_open ... ok
+test rpc_queue_modes_load_from_settings_and_persist_across_session_changes ... ok
+test rpc_replays_and_clones_a_branch_with_out_of_order_records ... ok
+test rpc_replays_numeric_session_parents ... ok
+test rpc_fork_past_compaction_boundary_label_keeps_first_kept_entry ... ok
+test rpc_session_names_trim_ecmascript_whitespace ... ok
+test rpc_reports_missing_custom_shell_and_keeps_the_session_available ... ok
+test rpc_thinking_controls_clamp_cycle_and_record_effective_changes ... ok
+test rpc_tree_sorts_legacy_iso_timestamps_chronologically ... ok
+test rpc_user_bash_hooks_select_local_results_or_custom_operations ... ok
+test rpc_lifecycle_and_transcript_queries ... ok
+test rpc_prompt_queued_during_streaming_gets_one_success_response ... ok
+test rpc_session_hooks_route_dialogs_to_the_active_session ... ok
+test scoped_models_control_startup_and_cycle_without_hiding_the_rpc_catalog ... ok
+test rpc_prompt_resizes_images_and_queue_commands_forward_original_attachments ... ok
+test rpc_tree_reads_do_not_move_the_leaf_while_manual_compaction_waits ... ok
+test rpc_protocol_every_command_responds_once_with_matching_id ... ok
+test rpc_with_no_model_can_select_one_after_local_configuration_changes ... ok
+test rpc_can_replace_an_active_session_after_veto_or_invalid_target ... ok
+test selecting_an_openrouter_model_preserves_the_provider_and_namespaced_id ... ok
+test session_name_notification_can_wait_for_input_after_rpc_command_completes ... ok
+test shell_signal_status_reaches_rpc_history_and_model_tools ... ok
+test silent_overflow_compacts_a_completed_response_without_retrying_it ... ok
+test silent_overflow_does_not_compact_when_auto_compaction_is_disabled ... ok
+test rpc_virtual_model_limits_follow_projected_session_history ... ok
+test startup_and_custom_model_fallback_follow_configuration_order ... ok
+test skill_read_failures_report_the_path_and_preserve_direct_and_queued_input ... ok
+test second_rpc_compaction_cancels_and_replaces_running_compaction ... ok
+test startup_session_directory_controls_rpc_descendants_until_explicit_switch ... ok
+test split_turn_compaction_keeps_call_results_with_the_call_and_combines_summary_usage ... ok
+test switch_session_preserves_structurally_compatible_newer_transcripts ... ok
+test streaming_state_and_abort_are_responsive ... ok
+test switch_session_reports_invalid_files_without_mutating_the_active_session ... ok
+test selection_hooks_see_updated_model_level_and_session_name ... ok
+test startup_extension_applies_a_preset_before_the_first_rpc_prompt ... ok
+test switch_session_to_missing_path_defers_persistence_until_a_prompt ... ok
+test switching_sessions_cancels_outgoing_shell_jobs_even_when_ids_match ... ok
+test running_session_connects_mcp_tools_after_external_oauth_sign_in ... ok
+test signals_run_shutdown_while_a_history_response_has_no_reader ... ok
+test switched_session_uses_its_workspace_for_tools_and_keeps_its_session_directory ... ok
+test switching_to_the_active_session_can_append_after_the_cancelled_turn ... ok
+test tree_resolves_labels_and_orders_siblings_by_instant ... ok
+test streaming_changes_persist_immediately_and_only_affect_subsequent_model_requests ... ok
+test terminating_tool_batch_still_delivers_a_queued_follow_up ... ok
+test trusted_project_settings_win_command_name_collisions ... ok
+test termination_signals_clean_up_rpc_children_and_run_shutdown_hooks ... ok
+test streaming_cache_warming_runs_during_generation_and_stops_on_settle ... ok
+test thinking_notification_from_prompt_hook_does_not_block_the_request ... ok
+test toggling_auto_retry_during_streaming_persists_for_the_next_process ... ok
+test truncated_output_does_not_recover_when_auto_compaction_is_disabled ... ok
+test truncated_output_retries_after_compaction_and_returns_the_completed_reply ... ok
+test upstream_auto_compaction_queue::compacts_only_once_after_overflow_recovery_already_attempted ... ok
+test turn_end_extension_saves_provider_capture_as_a_custom_entry ... ok
+test upstream_auto_compaction_queue::does_not_trigger_threshold_compaction_for_error_messages_without_prior_usage ... ok
+test upstream_auto_compaction_queue::does_not_trigger_threshold_compaction_for_errors_when_only_kept_pre_compaction_usage_exists ... ok
+test upstream_auto_compaction_queue::ignores_stale_pre_compaction_assistant_usage_on_pre_prompt_checks ... ok
+test switching_models_invalidates_a_pending_cache_refresh ... ok
+test upstream_auto_compaction_queue::triggers_threshold_compaction_for_error_messages_using_last_successful_usage ... ok
+test upstream_auto_compaction_queue::runs_custom_followup_sent_by_session_compact_after_threshold ... ok
+
+test result: ok. 163 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.62s
+
+     Running tests/sessions.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/sessions-7a61c273d88bd9df)
+
+running 34 tests
+test ephemeral_session_creates_no_file ... ok
+test empty_print_and_json_replay_the_saved_state_without_contacting_the_provider ... ok
+test export_accepts_file_urls_and_rejects_malformed_escapes ... ok
+test exported_html_uses_terminal_appearance_and_explicit_palettes ... ok
+test cross_project_session_confirmation_routes_the_question_to_stderr ... ok
+test compaction_uses_summary_kept_messages_and_latest_context_edits ... ok
+test html_exports_resolve_named_custom_theme_files_and_nested_colors ... ok
+test invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes ... ok
+test json_mode_keeps_stdout_empty_when_an_attachment_cannot_be_loaded ... ok
+test list_models_matches_reordered_tokens_and_swapped_numeric_suffixes ... ok
+test configured_chat_providers_receive_compatible_roles_and_routing ... ok
+test continue_uses_directory_scope_and_keeps_the_launch_workspace ... ok
+test damaged_jsonl_can_be_discovered_exported_forked_and_continued ... ok
+test refuses_invalid_session_id_before_contacting_provider ... ok
+test explicitly_opening_empty_file_initializes_it_but_rejects_an_invalid_header ... ok
+test failed_virtual_model_response_does_not_replace_the_saved_physical_selection ... ok
+test follows_leaf_ancestry_when_resuming_pi_file ... ok
+test fork_inherits_history_and_preserves_source ... ok
+test migrates_legacy_session_and_preserves_compaction_boundary ... ok
+test read_image_survives_resume_and_is_filtered_for_the_current_model ... ok
+test migrates_v2_session_preserving_ids_and_renaming_hook_messages ... ok
+test resume_prefix_prefers_message_activity_over_file_mtime ... ok
+test restores_reasoning_and_uses_per_model_defaults_for_new_sessions ... ok
+test standalone_html_export_preserves_branches_and_needs_no_agent_configuration ... ok
+test resumed_request_uses_reported_usage_to_limit_output_and_reasoning ... ok
+test resumes_by_exact_id_prefix_and_recency ... ok
+test unterminated_session_file_gains_newline_before_replay_appends ... ok
+test resumes_conversation_with_authenticated_default_when_original_model_is_removed ... ok
+test resuming_cross_provider_calls_pairs_results_and_repairs_an_interrupted_turn ... ok
+test saves_first_user_message_before_provider_starts ... ok
+test startup_ignores_saved_model_metadata_until_a_session_has_messages ... ok
+test session_paths_expand_home_and_resolve_file_urls_before_opening ... ok
+test startup_moves_legacy_agent_root_sessions_into_their_project ... ok
+test structured_reasoning_survives_resume_and_is_removed_from_cross_model_requests ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.27s
+
+     Running tests/terminal.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/terminal-cc0dccf228748b84)
+
+running 48 tests
+test bug_report_summary_consent_offline_and_cancellation ... ok
+test anthropic_subscription_grants_and_tool_round_trip ... ok
+test concurrent_extension_tools_render_updates_in_fullscreen ... ok
+ok
+test branch_summary_rejects_tool_calls_and_length_limited_replies ... ok
+test bug_reports_export_consented_session_and_upload_metadata_without_transcript ... ok
+test chatgpt_sign_in_uses_the_issued_client_and_direct_responses_token ... ok
+test codex_oauth_browser_device_and_refresh_on_a_pseudoterminal ... ok
+test extension_custom_editor_factory_preserves_draft_and_native_keybindings ... ok
+test extension_custom_components_render_and_process_terminal_input ... ok
+test completes_discovered_slash_commands_without_losing_the_draft ... ok
+test extension_header_replaces_the_document_banner_in_both_terminal_modes ... ok
+test extension_theme_catalog_named_selection_and_runtime_instance ... ok
+test extension_terminal_listeners_chain_consume_and_unsubscribe ... ok
+test copilot_device_authorization_discovers_models_and_refreshes_account_tokens ... ok
+test extension_oauth_login_cancellation_and_concurrent_refresh ... ok
+test extension_tool_renderers_update_live_and_replay_at_both_detail_levels ... ok
+pi-port regular passed
+test fullscreen_scrolls_the_session_transcript_and_preserves_the_draft ... ok
+test legacy_extension_warning_requires_one_key_before_startup ... ok
+test extension_widgets_follow_the_editor_and_dispose_replaced_components ... ok
+test fork_selects_a_message_and_opens_an_editable_draft ... ok
+test mcp_manager_enables_servers_and_saves_tool_exposure ... ok
+pi-port fullscreen passed
+test extension_dialogs_accept_keys_timeout_and_abort ... ok
+test mcp_sign_in_accepts_loopback_and_pasted_redirects_in_the_terminal ... ok
+test interactive_debug_stays_local_and_preserves_the_draft ... ok
+test native_path_attachments_and_command_arguments_complete_without_extensions ... ok
+test openrouter_permanent_keys_and_loopback_login ... ok
+test navigates_session_tree_without_forking ... ok
+test llama_download_searches_selects_and_cancels_with_isolated_credentials ... ok
+test provider_login_rotates_credentials_and_logout_removes_them_live ... ok
+test cross_workspace_session_startup_uses_the_saved_project_and_launcher_files ... ok
+test saved_assistant_markdown_renders_with_the_tui_theme_and_terminal_link_capabilities ... ok
+test scoped_models_edits_persistence_and_cycling ... ok
+test renders_streaming_and_saved_tool_and_assistant_messages ... ok
+test shares_session_via_gist_or_radius_and_can_cancel ... ok
+test startup_lists_the_loaded_resources_and_scoped_models ... ok
+test session_selection_on_a_pseudoterminal ... ok
+test kimi_oauth_device_refresh_and_model_bearer_header_on_a_pseudoterminal ... ok
+test radius_oauth_account_login_and_refresh_on_a_pseudoterminal ... ok
+test meta_oauth_device_login_key_mint_refresh_and_inference ... ok
+test startup_surfaces_ordered_skill_diagnostics_even_when_quiet ... ok
+test theme_discovery_keeps_cli_roots_shallow_and_uses_content_names ... ok
+test shell_hooks_render_and_persist_in_both_editor_modes ... ok
+test transport_setting_reaches_next_and_restarted_provider_requests ... ok
+test working_indicator_updates_in_both_modes_and_yields_to_streams_and_dialogs ... ok
+test xai_oauth_device_flow_refresh_and_inference ... ok
+terminal signal fixture ok
+test terminal_signals_restore_the_terminal_and_reap_shell_children ... ok
+test terminal_modes_editing_and_exit_output ... ok
+test interactive_conversation_on_a_pseudoterminal ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.93s
+
+     Running tests/tools_manager.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/tools_manager-c0ea3930c2dcde80)
+
+running 9 tests
+test missing_fd_reports_the_reference_tool_error ... ok
+test download_failure_reports_the_reference_tool_error ... ok
+test interactive_startup_fetches_both_tools_before_input ... ok
+test extension_search_tools_report_the_native_offline_failure ... ok
+test retryable_download_failures_are_retried_twice ... ok
+test preinstalled_agent_bin_wins_over_path_and_skips_downloads ... ok
+test downloads_missing_tools_then_runs_a_real_search ... ok
+test tools_already_on_path_are_used_without_downloading ... ok
+test extension_search_tools_share_the_native_download_cache ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.07s
+
+     Running tests/upstream_reconciliation.rs (/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/poll/target-test/debug/deps/upstream_reconciliation-5cf6d54905aafebf)
+
+running 2 tests
+test reconciliation_covers_every_indexed_package ... ok
+test unverified_list_matches_reconciliation_summary ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests pi_port
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

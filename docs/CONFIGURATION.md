@@ -168,6 +168,10 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+## Hooks (`hooks`)
+
+Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. Commands for an event run in parallel, time out after 60 seconds by default, and cannot override the hard safety floor or a `deny` rule. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.
+
 ## Auto-update (`autoUpdate`)
 
 An interactive Typo checks GitHub for a newer release at most every 12 hours, on a background thread a few seconds after start (never in `-p`, `--mode json` or `--mode rpc`, and never with `--offline`). What happens next depends on how Typo was installed:

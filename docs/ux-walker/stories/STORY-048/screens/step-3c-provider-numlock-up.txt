@@ -1,0 +1,30 @@
+Provider & Model Setup
+Search:
+  Add API key (Anthropic, OpenAI, OpenRouter, Gemini, xAI, Mistral, ...)
+> Sign in with account / OAuth (ChatGPT, Claude, OpenRouter, Copilot, ...)
+  Add custom provider (Ollama, LM Studio, vLLM, OpenAI/Anthropic compatible)
+  Add a model to an existing provider
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

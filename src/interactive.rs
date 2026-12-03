@@ -1012,6 +1012,19 @@ fn command(
         "/fast" => {
             fast_command(agent, arg, fullscreen, sink)?;
         }
+        "/hooks" if arg.trim().is_empty() => {
+            let hooks = &agent.prompt_resources.hooks;
+            let lines = hooks.describe();
+            let mut text = if lines.is_empty() {
+                "No hooks configured. Add a `hooks` section to settings.json; see `typo guide hooks`.".to_owned()
+            } else {
+                format!("{} hook{}:\n{}", lines.len(), if lines.len() == 1 { "" } else { "s" }, lines.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"))
+            };
+            for warning in &hooks.warnings {
+                text.push_str(&format!("\n{}", crate::canvas::warning(&format!("  ! {warning}"))));
+            }
+            emit_notice(fullscreen, printable(&text));
+        }
         "/agent" | "/mode" => {
             agent_command(agent, arg, fullscreen)?;
         }
@@ -2049,6 +2062,7 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "subagents"
             | "peers"
             | "fast"
+            | "hooks"
             | "clear"
             | "changelog"
             | "hotkeys"
@@ -2162,7 +2176,7 @@ fn slash_help_text() -> String {
     section(&mut out, "Tools, Shortcuts & Utilities");
     row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
-    row(&mut out, "/mcp, /reload", "Manage MCP servers or reload skills/extensions/settings");
+    row(&mut out, "/mcp, /reload, /hooks", "Manage MCP servers, reload settings, or list configured hooks");
     row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     out.trim_end().to_owned()
@@ -3340,6 +3354,7 @@ pub fn run(
                                 | "changelog"
                                 | "hotkeys"
                                 | "reload"
+                                | "hooks"
                                 | "reload-app"
                                 | "hot-reload"
                                 | "reexec"

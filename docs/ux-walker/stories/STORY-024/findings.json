@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F-STORY-024-01",
+    "severity": "high",
+    "category": "visual",
+    "criterion": "Happy path clarity / misleading UI state",
+    "score": "fail",
+    "description": "After using `/fork` to rewind to an earlier message (Message 2 of 3), submitting the next prompt causes the discarded pre-fork turns (Turn 2 and Turn 3) to reappear in the visible TUI transcript above the new turn.",
+    "expected": "The forked session transcript shows only Turn 1 followed by the new alternative Turn 2, matching the forked `.jsonl` and LLM context.",
+    "actual": "Although the forked `.jsonl` and LLM request correctly omit Turns 2–3, the TUI scrollback still retains them and re-displays `Implement parser using regex` and `Follow-up tests` once a new turn runs.",
+    "screenshot": "docs/ux-walker/stories/STORY-024/screens/step-6-alt-branch.txt",
+    "suggested_fix": "Rebuild/reset the TUI fullscreen transcript widget buffer from the newly forked session branch when `/fork` switches sessions.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-024-02",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Viewport usage & broken elements",
+    "score": "fail",
+    "description": "Exiting the `/fork` picker after confirming a fork breaks the fullscreen bottom-pinned layout—squishing the transcript, prefilled editor, and footer into rows 1–10 with rows 11–36 blank—and corrupts the wrapped `[Skills]` line to `..., instabox-snapshots, lilx`.",
+    "expected": "After `/fork`, the editor and footer remain pinned to the bottom of the 36-row fullscreen terminal and `[Skills]` wraps cleanly.",
+    "actual": "UI clusters at rows 1–10 with 26 empty rows below, and `[Skills]` line 2 collapses into `lilx`.",
+    "screenshot": "docs/ux-walker/stories/STORY-024/screens/step-5b-forked-draft.txt",
+    "suggested_fix": "Force a full fullscreen viewport layout recalculation and redraw after closing the `/fork` modal.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-024-03",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Copy consistency",
+    "score": "warn",
+    "description": "Empty-session guard messages differ in style between `/fork` (`No messages to fork from`) and `/clone` (`This session has not been saved yet. Send a message before cloning or forking it.`, differing from catalog's `Nothing to clone yet`).",
+    "expected": "Consistent, actionable empty-session guard copy across `/fork` and `/clone`.",
+    "actual": "`/fork` prints terse `No messages to fork from` while `/clone` prints a full sentence mentioning both cloning and forking.",
+    "screenshot": "docs/ux-walker/stories/STORY-024/screens/step-1b-clone-empty.txt",
+    "suggested_fix": "Standardize empty-session guidance across `/fork` and `/clone` (the actionable `/clone` phrasing is clearer for new users).",
+    "files_likely_involved": []
+  }
+]

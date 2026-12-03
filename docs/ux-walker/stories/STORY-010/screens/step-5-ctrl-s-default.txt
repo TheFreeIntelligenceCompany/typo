@@ -1,0 +1,36 @@
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots, lilx
+Default model: openrouter/qwen/qwen-2.5-72b-instruct
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s010_cwd_02r1oq9h
+0.0%/33k (auto)                                                                  (openrouter) qwen/qwen-2.5-72b-instruct
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

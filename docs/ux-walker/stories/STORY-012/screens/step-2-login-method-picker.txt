@@ -1,0 +1,36 @@
+Select authentication method:
+Search:
+> Sign in with an account
+  Sign in with an API key
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

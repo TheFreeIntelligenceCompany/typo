@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-STORY-007-01",
+    "severity": "high",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "fail",
+    "description": "The post-save confirmation message ('✓ Saved API key for Anthropic and selected anthropic/claude-opus-4-8.') is instantaneously erased by a full-screen Welcome Card redraw (ESC[H ESC[2J) on an empty session.",
+    "expected": "After saving an API key, the confirmation message remains visible to the user above the editor alongside the updated model/footer.",
+    "actual": "Typo emits the confirmation string and immediately clears the terminal to redraw the Welcome Card, leaving no visible confirmation banner on screen.",
+    "screenshot": "docs/ux-walker/stories/STORY-007/screens/step-12-saved-active.txt",
+    "suggested_fix": "Render slash-command status/confirmation lines below the Welcome Card (or inside the transcript/toast area) instead of clearing the screen to redraw an empty Welcome Card right after command output."
+  },
+  {
+    "id": "F-STORY-007-02",
+    "severity": "medium",
+    "category": "consistency",
+    "criterion": "Component consistency",
+    "score": "warn",
+    "description": "Activating a default reasoning model immediately after `/provider` API key setup sets thinking level to `thinking off`, whereas relaunching Typo with the exact same `settings.json` activates `medium`.",
+    "expected": "The newly activated Anthropic default model uses the same default thinking level (`medium`) immediately after setup as it does on next launch.",
+    "actual": "Footer shows `claude-opus-4-8 • thinking off` immediately after setup (step-12), but `claude-opus-4-8 • medium` on relaunch (step-16).",
+    "screenshot": "docs/ux-walker/stories/STORY-007/screens/step-12-saved-active.txt",
+    "suggested_fix": "Apply the model/settings default thinking level when activating a model from `no-model` inside `/provider`."
+  },
+  {
+    "id": "F-STORY-007-03",
+    "severity": "low",
+    "category": "hierarchy",
+    "criterion": "Information stated once",
+    "score": "warn",
+    "description": "The API key dialog title repeats the provider name (`Anthropic — Enter Anthropic API key`), and the 4-item `/provider` hub shows a `Search:` input above only 4 fixed options.",
+    "expected": "Title reads `Anthropic — Enter API key`, and short fixed menus (<=4 items) omit the search bar unless filtering is useful.",
+    "actual": "Title displays `Anthropic — Enter Anthropic API key` (step-7) and the 4-item hub displays an empty `Search:` row (step-2).",
+    "screenshot": "docs/ux-walker/stories/STORY-007/screens/step-7-key-dialog.txt",
+    "suggested_fix": "Avoid repeating the provider display name in the prompt title when it is already prefixed, and hide `Search:` for fixed menus with <=5 options."
+  }
+]

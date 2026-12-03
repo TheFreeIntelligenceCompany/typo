@@ -1,0 +1,56 @@
+{
+  "print_api_key": {
+    "cmd": "typo auth print-api-key --provider anthropic",
+    "returncode": 0,
+    "stdout": "sk-ant-cli-secret-42\n",
+    "stderr": ""
+  },
+  "print_api_key_by_model": {
+    "cmd": "typo auth print-api-key --model claude-sonnet-4-5",
+    "returncode": 0,
+    "stdout": "sk-ant-cli-secret-42\n",
+    "stderr": ""
+  },
+  "print_api_key_nosel": {
+    "cmd": "typo auth print-api-key",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Error: Credential printing requires --provider <provider> or --model <model>\n"
+  },
+  "print_api_key_on_oauth": {
+    "cmd": "typo auth print-api-key --provider openai-codex",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Error: Provider \"openai-codex\" is configured with OAuth, not an API key\n"
+  },
+  "print_api_key_json_err": {
+    "cmd": "typo auth print-api-key --provider anthropic --json",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Error: --json is only supported by auth check\n"
+  },
+  "print_bearer_token": {
+    "cmd": "typo auth print-bearer-token --provider openai-codex --min-expiry 45m",
+    "returncode": 0,
+    "stdout": "oauth-bearer-token-xyz\n",
+    "stderr": ""
+  },
+  "print_bearer_on_apikey": {
+    "cmd": "typo auth print-bearer-token --provider anthropic",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Error: Provider \"anthropic\" is not configured with an OAuth bearer token\n"
+  },
+  "print_bearer_bad_expiry": {
+    "cmd": "typo auth print-bearer-token --provider openai-codex --min-expiry 30x",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Error: --min-expiry must use a duration such as 30m or 1h\n"
+  },
+  "print_api_key_ambiguous": {
+    "cmd": "typo auth print-api-key --model shared-model",
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "Error: Model \"shared-model\" not found. Use --list-models to see available models.\n"
+  }
+}

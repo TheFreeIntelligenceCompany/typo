@@ -1,0 +1,36 @@
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5a_6m4ak3tc                          │
+│  Model:      ● openrouter/deepseek/deepseek-v3.2                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+
+ Session Info
+
+File:
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5a_6m4ak3tc/workspace-alpha-verification-directory/nested-sub
+project-beta-layer/deep-session-storage-gamma-folder/sessions-archive/2026-11-29T02-44-18-730Z_01a22530-66aa-7bbb-83ce-8
+09a7f15e589.jsonl
+ID: 01a22530-66aa-7bbb-83ce-809a7f15e589
+
+Messages
+Total: 0
+User: 0
+Assistant: 0
+Tools: 0 calls, 0 results
+
+Tokens
+Input: 0
+Output: 0
+Total: 0
+
+Cache Warming
+Mode: streaming
+Status: Inactive (waiting for first request)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5a_6m4ak3tc
+0.0%/131k (auto)                                                                   deepseek/deepseek-v3.2 • thinking off

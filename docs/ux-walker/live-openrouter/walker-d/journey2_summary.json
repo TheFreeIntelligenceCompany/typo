@@ -1,0 +1,238 @@
+{
+  "rc": 0,
+  "elapsed_s": 5.037,
+  "total_lines": 58,
+  "valid_json_lines": 58,
+  "invalid_lines": [],
+  "stderr": "",
+  "compact_sequence": [
+    {
+      "label": "session",
+      "count": 1
+    },
+    {
+      "label": "agent_start",
+      "count": 1
+    },
+    {
+      "label": "turn_start",
+      "count": 1
+    },
+    {
+      "label": "message_start:system",
+      "count": 1
+    },
+    {
+      "label": "message_end:system",
+      "count": 1
+    },
+    {
+      "label": "message_start:user",
+      "count": 1
+    },
+    {
+      "label": "message_end:user",
+      "count": 1
+    },
+    {
+      "label": "message_start:assistant",
+      "count": 1
+    },
+    {
+      "label": "message_update:thinking_start",
+      "count": 1
+    },
+    {
+      "label": "message_update:thinking_delta",
+      "count": 10
+    },
+    {
+      "label": "message_update:toolcall_start",
+      "count": 1
+    },
+    {
+      "label": "message_update:toolcall_delta",
+      "count": 2
+    },
+    {
+      "label": "message_update:thinking_end",
+      "count": 1
+    },
+    {
+      "label": "message_update:toolcall_end",
+      "count": 1
+    },
+    {
+      "label": "message_end:assistant",
+      "count": 1
+    },
+    {
+      "label": "tool_execution_start:read",
+      "count": 1
+    },
+    {
+      "label": "tool_execution_end:read",
+      "count": 1
+    },
+    {
+      "label": "message_start:toolResult",
+      "count": 1
+    },
+    {
+      "label": "message_end:toolResult",
+      "count": 1
+    },
+    {
+      "label": "turn_end",
+      "count": 1
+    },
+    {
+      "label": "turn_start",
+      "count": 1
+    },
+    {
+      "label": "message_start:assistant",
+      "count": 1
+    },
+    {
+      "label": "message_update:thinking_start",
+      "count": 1
+    },
+    {
+      "label": "message_update:thinking_delta",
+      "count": 10
+    },
+    {
+      "label": "message_update:text_start",
+      "count": 1
+    },
+    {
+      "label": "message_update:text_delta",
+      "count": 8
+    },
+    {
+      "label": "message_update:thinking_end",
+      "count": 1
+    },
+    {
+      "label": "message_update:text_end",
+      "count": 1
+    },
+    {
+      "label": "message_end:assistant",
+      "count": 1
+    },
+    {
+      "label": "turn_end",
+      "count": 1
+    },
+    {
+      "label": "agent_end",
+      "count": 1
+    },
+    {
+      "label": "agent_settled",
+      "count": 1
+    }
+  ],
+  "per_assistant_message": [
+    {
+      "subtypes_dedup": [
+        "thinking_start",
+        "thinking_delta",
+        "toolcall_start",
+        "toolcall_delta",
+        "thinking_end",
+        "toolcall_end"
+      ],
+      "stopReason": "toolUse",
+      "usage": {
+        "input": 1159,
+        "output": 106,
+        "cacheRead": 704,
+        "cacheWrite": 0,
+        "reasoning": 27,
+        "totalTokens": 1969,
+        "cost": {
+          "input": 0.00032452,
+          "output": 4.452e-05,
+          "cacheRead": 1.9712e-05,
+          "cacheWrite": 0,
+          "total": 0.000388752
+        }
+      },
+      "content_types": [
+        "thinking",
+        "toolCall"
+      ],
+      "text_preview": "",
+      "thinking_len": 100
+    },
+    {
+      "subtypes_dedup": [
+        "thinking_start",
+        "thinking_delta",
+        "text_start",
+        "text_delta",
+        "thinking_end",
+        "text_end"
+      ],
+      "stopReason": "stop",
+      "usage": {
+        "input": 549,
+        "output": 47,
+        "cacheRead": 1856,
+        "cacheWrite": 0,
+        "reasoning": 24,
+        "totalTokens": 2452,
+        "cost": {
+          "input": 0.00015372,
+          "output": 1.974e-05,
+          "cacheRead": 5.1968e-05,
+          "cacheWrite": 0,
+          "total": 0.000225428
+        }
+      },
+      "content_types": [
+        "thinking",
+        "text"
+      ],
+      "text_preview": "The package name is **`typo`** and version is **`0.1.0`**.",
+      "thinking_len": 68
+    }
+  ],
+  "ordering_checks": [
+    {
+      "assistant_msg_index": 0,
+      "subtypes": [
+        "thinking_start",
+        "thinking_delta",
+        "toolcall_start",
+        "toolcall_delta",
+        "thinking_end",
+        "toolcall_end"
+      ],
+      "thinking_end_idx": 4,
+      "text_start_idx": null,
+      "toolcall_start_idx": 2,
+      "thinking_end_before_text_start": null,
+      "thinking_end_before_toolcall_start": false
+    },
+    {
+      "assistant_msg_index": 1,
+      "subtypes": [
+        "thinking_start",
+        "thinking_delta",
+        "text_start",
+        "text_delta",
+        "thinking_end",
+        "text_end"
+      ],
+      "thinking_end_idx": 4,
+      "text_start_idx": 2,
+      "toolcall_start_idx": null,
+      "thinking_end_before_text_start": false,
+      "thinking_end_before_toolcall_start": null
+    }
+  ]
+}

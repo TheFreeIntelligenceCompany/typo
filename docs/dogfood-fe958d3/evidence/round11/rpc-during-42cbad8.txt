@@ -1,0 +1,42 @@
+MATCH get_state
+{
+ "pi": {
+  "answered_after_s": 0.0,
+  "answered_during_summary": true,
+  "success": true,
+  "summaries_saved": 1,
+  "notes": [
+   "JUMP {\"cancelled\":false}"
+  ]
+ },
+ "rust": {
+  "answered_after_s": 0.0,
+  "answered_during_summary": true,
+  "success": true,
+  "summaries_saved": 1,
+  "notes": [
+   "JUMP {\"cancelled\":false}"
+  ]
+ }
+}
+MATCH abort
+{
+ "pi": {
+  "answered_after_s": 0.0,
+  "answered_during_summary": true,
+  "success": true,
+  "summaries_saved": 0,
+  "notes": [
+   "JUMP {\"cancelled\":true}"
+  ]
+ },
+ "rust": {
+  "answered_after_s": 0.0,
+  "answered_during_summary": true,
+  "success": true,
+  "summaries_saved": 0,
+  "notes": [
+   "JUMP {\"cancelled\":true}"
+  ]
+ }
+}

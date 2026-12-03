@@ -1,0 +1,36 @@
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-027-7s9iz51f/work                   │
+│  Model:      ● mock/mock-model                                                                                       │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰───────────���────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+No messages to fork from
+ THINK_TEST
+ Thinking...
+
+ Final reasoned answer.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-027-7s9iz51f/work
+↑50 ↓20 0.1%/128k (auto)                                                                             mock-model • medium

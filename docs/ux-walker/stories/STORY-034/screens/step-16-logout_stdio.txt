@@ -1,0 +1,9 @@
+# 16: logout_stdio
+$ typo mcp logout docs2
+exit_code=1
+
+--- STDOUT ---
+
+--- STDERR ---
+MCP server "docs2" does not use OAuth. Only HTTP servers without an Authorization header do.
+

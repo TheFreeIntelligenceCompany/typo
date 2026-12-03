@@ -1,0 +1,36 @@
+Settings
+Search: Theme
+> Theme    paper/obsidian
+  Default thinking level per model    1 configured
+Color theme for the interface
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

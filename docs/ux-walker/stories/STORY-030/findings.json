@@ -1,0 +1,30 @@
+[
+  {
+    "id": "F-030-001",
+    "story_id": "STORY-030",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Overflow/clipping",
+    "score": "warn",
+    "description": "In /session output, long 'File:' session paths exceeding terminal width render with autowrap disabled, causing every character past the right edge to overwrite the final column cell and produce a garbled filename ending.",
+    "expected": "Long session file paths in /session should wrap cleanly onto continuation lines so the user can read and copy the complete path.",
+    "actual": "At 140 columns, the path prints as 'File: /private/var/.../sessions-cli/2026-11-28T21-55-26-648Z_01a22427-ef38-l' where the final 'l' of '.jsonl' overwrote column 139.",
+    "screenshot": "docs/ux-walker/stories/STORY-030/screens/step-05.txt",
+    "suggested_fix": "Wrap long lines in /session output (or re-enable autowrap for transcript/info block rendering) so long file paths are never truncated/overwritten at the right edge.",
+    "files_likely_involved": ["src/interactive.rs"]
+  },
+  {
+    "id": "F-030-002",
+    "story_id": "STORY-030",
+    "severity": "low",
+    "category": "error-handling",
+    "criterion": "Environment propagation parity",
+    "score": "warn",
+    "description": "When 'httpProxy' is configured in settings.json, child shell processes ('!!env') receive uppercase HTTP_PROXY and HTTPS_PROXY, but lowercase 'http_proxy' and 'https_proxy' are not injected.",
+    "expected": "Both uppercase (HTTP_PROXY/HTTPS_PROXY) and lowercase (http_proxy/https_proxy) proxy variables should be propagated when unset so tools like curl that prioritize lowercase http_proxy honor settings.json.",
+    "actual": "'!!env | grep -E \"^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy)=\"' only outputs HTTP_PROXY and HTTPS_PROXY.",
+    "screenshot": "docs/ux-walker/stories/STORY-030/walk-data.json",
+    "suggested_fix": "Also inject lowercase http_proxy/https_proxy in process_env::command when unset and httpProxy is configured.",
+    "files_likely_involved": ["src/process_env.rs"]
+  }
+]

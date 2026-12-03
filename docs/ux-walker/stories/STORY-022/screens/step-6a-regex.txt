@@ -1,0 +1,36 @@
+Select session   All folders   Threaded   All names
+Search: re:pg_stat|vacuum
+> PG migration thread
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,36 @@
+Session Tree   labeled-only
+Search:
+›   user: explore s3-fifo [baseline-bench · 2026-11-28T22:02:24.663Z]
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

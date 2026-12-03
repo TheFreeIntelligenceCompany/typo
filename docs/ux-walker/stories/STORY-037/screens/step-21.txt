@@ -1,0 +1,9 @@
+=== typo remove nonexistent (error prefix parity) ===
+$ typo remove ./does-not-exist
+exit=1
+--- stdout ---
+Removing ./does-not-exist...
+
+--- stderr ---
+No matching package found for ./does-not-exist
+

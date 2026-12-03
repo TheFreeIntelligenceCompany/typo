@@ -1,0 +1,9 @@
+=== typo remove ./local-pkg ===
+$ typo remove ./local-pkg
+exit=0
+--- stdout ---
+Removing ./local-pkg...
+Removed ./local-pkg
+
+--- stderr ---
+

@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┃
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      ┃
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      ┃
+│                                                                                                                      ┃
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5_xvsu5qs1                           ┃
+│  Model:      ● openrouter/deepseek/deepseek-v3.2                                                                     ┃
+│  Theme:      obsidian  (run /theme to change)                                                                        ┃
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┃
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell                                                   ┃
+                                                                                                                       ┃
+                                                                                                                       ┃
+ Quick Start & Appearance                                                                                              ┃
+  /provider         Guided setup: API key, OAuth, custom provider, or model                                            ┃
+  /setup            Alias for /provider                                                                                ┃
+  /login [name]     Sign in with OAuth or API key                                                                      ┃
+  /logout           Remove stored provider credentials                                                                 ┃
+  /model [ref|add]  Select active model or add a custom model ID                                                       ┃
+  /theme [name]     Switch color mode (obsidian, ember, nord, paper, system)                                           ┃
+  /settings         Open full settings menu                                                                            ┃
+                                                                                                                       ┃
+Session & Navigation                                                                                                   ┃
+  /new, /clear      Start a fresh session                                                                              ┃
+  /resume           Resume, search, rename, or delete saved sessions                                                   ┃
+  /session          Show session info, token counts, and cost                                                          ┃
+  /name <title>     Set session display name                                                                           ┃
+  /tree             Browse & switch conversation branches (Shift+L label)                                              │
+  /fork, /clone     Fork from a previous message or clone current session                                              │
+  /compact [hint]   Compact conversation context (optional focus hint)                                                 │
+  /export, /import  Export HTML/JSONL or import a session                                                              │
+                                                                                                                       │
+Shortcuts & Utilities                        ↓ Jump to latest message · End                                            │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5_xvsu5qs1
+0.0%/131k (auto)                                                                   deepseek/deepseek-v3.2 • thinking off

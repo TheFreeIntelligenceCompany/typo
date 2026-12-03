@@ -1,0 +1,58 @@
+[
+  {
+    "id": "F-027-001",
+    "story_id": "STORY-027",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Viewport usage / Scroll necessity",
+    "score": "warn",
+    "description": "In fullscreen mode after closing /settings, subsequent status lines and conversation turns append below a large empty gap (~21 blank rows) instead of immediately beneath the Welcome Card, pushing the top half of the Welcome Card off-screen until a full redraw (e.g. Ctrl+T) snaps everything back into place.",
+    "expected": "New notices and turns should render immediately below the Welcome Card/startup block so the Welcome Card stays intact while vertical space remains available.",
+    "actual": "In step-11 and step-12, 'No messages to fork from' and 'THINK_TEST' appeared at row 29 below 21 blank rows, scrolling the top of the Welcome Card off-screen (geometry_audit: Unmatched box borders: top=[], bot=[3]), before Ctrl+T redraw compacted them cleanly to rows 0-13.",
+    "screenshot": "docs/ux-walker/stories/STORY-027/screens/step-12.txt",
+    "suggested_fix": "Track logical transcript end row accurately when returning from /settings or appending inline notices in fullscreen mode instead of printing at the bottom cursor position.",
+    "files_likely_involved": ["src/interactive.rs"]
+  },
+  {
+    "id": "F-027-002",
+    "story_id": "STORY-027",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "warn",
+    "description": "Pressing Ctrl+T in fullscreen mode writes 'Thinking blocks: visible' / 'Thinking blocks: hidden' before triggering a fullscreen clear+redraw, immediately erasing the feedback message.",
+    "expected": "The user should see clear confirmation ('Thinking blocks: visible' or 'Thinking blocks: hidden') after pressing Ctrl+T, especially when no thinking blocks are currently on screen.",
+    "actual": "Raw PTY stream contains 'Thinking blocks:', but it is followed immediately by a fullscreen clear/redraw so the rendered screen never shows the confirmation message.",
+    "screenshot": "docs/ux-walker/stories/STORY-027/screens/step-13a.txt",
+    "suggested_fix": "Render the Ctrl+T toggle notice inside the fullscreen status/notice region after redrawing the transcript.",
+    "files_likely_involved": ["src/interactive.rs"]
+  },
+  {
+    "id": "F-027-003",
+    "story_id": "STORY-027",
+    "severity": "low",
+    "category": "happy-path",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "The /settings menu footer reads 'Esc cancel' even though cycling settings persists immediately to settings.json and Esc closes without reverting changes.",
+    "expected": "Footer should read 'Esc close' or 'Esc done' to accurately reflect instant-save behavior.",
+    "actual": "Footer displays '↑↓ select   Enter change   Esc cancel' while all toggles save immediately on Enter/Space.",
+    "screenshot": "docs/ux-walker/stories/STORY-027/screens/step-02.txt",
+    "suggested_fix": "Change the /settings footer hint from 'Esc cancel' to 'Esc close' (and optionally note 'Enter/Space change' when search is empty).",
+    "files_likely_involved": ["src/session_picker.rs"]
+  },
+  {
+    "id": "F-027-004",
+    "story_id": "STORY-027",
+    "severity": "low",
+    "category": "layout",
+    "criterion": "Indentation / Wrap quality",
+    "score": "warn",
+    "description": "Startup [Skills] lines wrap onto column 0 without preserving their 2-space (or 4-space in --verbose) indentation, and long skill paths in --verbose mode scroll the Welcome Card top off-screen.",
+    "expected": "Wrapped continuation lines under [Skills] should align with the item's indent level, and long verbose paths should wrap or truncate cleanly without breaking visual hierarchy.",
+    "actual": "In step-01, continuation skill names start at column 0 ('lilygo-t-display-s3-amoled...'), and in step-17 (--verbose) long paths start on a blank-preceded line at column 0 and push the Welcome Card top off the viewport.",
+    "screenshot": "docs/ux-walker/stories/STORY-027/screens/step-17.txt",
+    "suggested_fix": "Apply hanging indentation when wrapping [Skills] entries in both compact and verbose startup output.",
+    "files_likely_involved": ["src/startup_session.rs", "src/interactive.rs"]
+  }
+]

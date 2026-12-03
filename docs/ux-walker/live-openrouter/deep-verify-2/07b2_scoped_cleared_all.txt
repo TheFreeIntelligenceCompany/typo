@@ -1,0 +1,36 @@
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+Search:
+→   anthropic/claude-fable-5 [openrouter]
+    anthropic/claude-fable-5.1 [openrouter]
+    anthropic/claude-haiku-4.5 [openrouter]
+    anthropic/claude-opus-4.1 [openrouter]
+    anthropic/claude-opus-4.5 [openrouter]
+    anthropic/claude-opus-4.6 [openrouter]
+    anthropic/claude-opus-4.7 [openrouter]
+    anthropic/claude-opus-4.8 [openrouter]
+Model Name: Anthropic: Claude Fable 5
+Unsaved changes
+Enter toggle   Ctrl+A enable all   Ctrl+X clear all   Ctrl+P provider
+Alt+↑/Alt+↓ reorder   Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,26 @@
+╭──────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0  │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust codin… │
+│                                                  │
+230m│  Directory:  /private/var/folders/9p/36kvv42n│
+│  Model:      ● openai/gpt-4o                     │
+│34;228m  Theme:      obsidian  (run /theme to chan│
+╰──────────────────────────────────────────────────╯
+ /provider setup  2;225;230m/model switch/add  /thes
+@ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory,
+instabox, instabox-basic-setup, instabox-move-repo,
+instabox-snapshots, lilygo-t-display-s3-amoled,
+mcp-builder, morning, pdf, pptx, skill-creator,
+skill-learner, solidity-security-audit, xlsx;236;23m
+
+
+
+
+────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym00m.
+0.0%/128k (auto)            (openai) gpt-4o • medium

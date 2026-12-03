@@ -1,0 +1,36 @@
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_024_kety3k9f/parser-proj                   │
+│  Model:      ● mock/mock-model                                                                                       │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+ Repo overview
+ Mock reply to: [{"type": "text", "text": "Repo overview"}]
+ Implement parser using regex
+ Mock reply to: [{"type": "text", "text": "Implement parser using regex"}]
+ Follow-up tests
+ Mock reply to: [{"type": "text", "text": "Follow-up tests"}]
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/clone
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Cloned to new session
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_024_kety3k9f/parser-proj
+↑126 ↓36 0.0%/128k (auto)                                                                            mock-model • medium

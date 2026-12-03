@@ -1,0 +1,36 @@
+Tools of docs
+Search:
+> auth_guide
+  get_doc
+  list_endpoints
+  search_docs
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

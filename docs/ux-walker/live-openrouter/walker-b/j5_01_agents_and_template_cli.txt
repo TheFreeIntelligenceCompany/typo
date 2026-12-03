@@ -1,0 +1,6 @@
+RC=0 (1.31s)
+--- STDOUT ---
+Hi Alice! [AGENTS_OK]
+
+--- STDERR ---
+

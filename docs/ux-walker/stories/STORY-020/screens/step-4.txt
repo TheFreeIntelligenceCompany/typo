@@ -1,0 +1,32 @@
+Editing
+Enter                              Send message
+Shift+Enter/Ctrl+J                 New line
+Option+Enter                       Submit when idle
+Option+Up                          Restore queued messages
+Ctrl+W/Option+Backspace            Delete word backwards
+Option+D/Option+Delete             Delete word forwards
+Ctrl+U                             Delete to start of line
+Ctrl+K                             Delete to end of line
+Ctrl+Y                             Paste the most-recently-deleted text
+Option+Y                           Cycle through the deleted text after pasting
+Ctrl+-                             Undo
+
+Other
+Ctrl+C                             Clear editor / press twice to exit
+Ctrl+D                             Exit when editor is empty
+Shift+Tab                          Cycle thinking level
+Ctrl+T                             Toggle thinking block visibility
+Ctrl+O                             Toggle tool output expansion
+Ctrl+P                             Cycle models forward
+Ctrl+Shift+P                       Cycle models backward
+Ctrl+L                             Open model selector
+Ctrl+G                             Edit message in external editor
+Ctrl+X                             Copy last assistant message
+/                                  Slash commands
+!                                  Run bash command
+!!                                 Run bash command (excluded from context)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_020_ul4gjytl/ws (main)
+0.0%/0 (auto)                                                                               no-model

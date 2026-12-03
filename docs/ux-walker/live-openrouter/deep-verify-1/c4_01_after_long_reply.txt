@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c4_7srrrlqj                           │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+ Write a single continuous 3-sentence paragraph (over 220 characters) explaining how TCP congestion control adapts to
+ packet loss in modern computer networks.
+ TCP congestion control mechanisms dynamically adjust data transmission rates to optimize network performance and
+ prevent congestion collapse. When packet loss occurs, typically detected through acknowledgments or timeouts, TCP
+ reduces its sending rate using algorithms like AIMD (Additive Increase Multiplicative Decrease) to alleviate
+ congestion. Modern implementations, such as CUBIC and BBR, further refine this process by leveraging advanced metrics
+ like round-trip time and bandwidth estimation to achieve more efficient and fair resource utilization across diverse
+ network conditions.
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c4_7srrrlqj
+↑2.0k ↓98 $0.001 1.6%/128k (auto)                                                                 deepseek/deepseek-chat

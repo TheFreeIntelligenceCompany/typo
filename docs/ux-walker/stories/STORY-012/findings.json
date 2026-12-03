@@ -1,0 +1,50 @@
+[
+  {
+    "id": "F-STORY-012-01",
+    "severity": "high",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "fail",
+    "description": "All `/login` and `/logout` informational/confirmation messages (`No stored credentials to remove...`, `Logged in to...`, `Removed stored API key...`, `Logged out of OpenAI`) are immediately erased by `\u001b[H\u001b[2J` Welcome Card redraw on an empty session.",
+    "expected": "Empty-state explanations (e.g. `/logout` with empty `auth.json`) and credential save/removal confirmations remain visible to the user.",
+    "actual": "Raw PTY trace confirms the text is emitted and immediately cleared in the same frame by a full Welcome Card redraw, making `/logout` on an empty `auth.json` look completely unresponsive.",
+    "screenshot": "docs/ux-walker/stories/STORY-012/screens/step-1-logout-empty.txt",
+    "suggested_fix": "Render command output/notices in a persistent message area below the Welcome Card instead of redrawing an empty Welcome Card with ESC[2J."
+  },
+  {
+    "id": "F-STORY-012-02",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Feedback",
+    "score": "fail",
+    "description": "Removing the active provider's credentials via `/logout` deletes the entry from `auth.json` (`{}`) without updating the active connection, Welcome Card (`Model: ● openai/gpt-5.5`), or footer (`gpt-5.5 • medium`).",
+    "expected": "When `/logout` revokes credentials for the currently active provider (and no env var/fallback exists), Typo clears the active connection or switches to an available model and updates the Welcome Card and footer to `no-model`.",
+    "actual": "After logging out of `openai` (the sole configured provider), both Welcome Card and footer continue displaying `openai/gpt-5.5` as active.",
+    "screenshot": "docs/ux-walker/stories/STORY-012/screens/step-15-logout-oauth-removed.txt",
+    "suggested_fix": "Clear `agent.connection` (or fall back to another authenticated model) and refresh Welcome Card + footer state when `/logout` revokes the active provider's last credential."
+  },
+  {
+    "id": "F-STORY-012-03",
+    "severity": "medium",
+    "category": "consistency",
+    "criterion": "Component consistency",
+    "score": "warn",
+    "description": "Initial model selection after `/login openai` API-key sign-in activates with `thinking off` (step-5), whereas relaunching with the same saved settings activates `medium` (step-15).",
+    "expected": "First-time `/login` model activation uses the same default thinking level (`medium`) as startup.",
+    "actual": "Footer shows `gpt-5.5 • thinking off` after `/login openai`, then `gpt-5.5 • medium` on relaunch.",
+    "screenshot": "docs/ux-walker/stories/STORY-012/screens/step-5-login-openai-apikey-saved.txt",
+    "suggested_fix": "Initialize default thinking level consistently when `/login` activates a reasoning model from `no-model`."
+  },
+  {
+    "id": "F-STORY-012-04",
+    "severity": "low",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "warn",
+    "description": "Printing the corrupt `auth.json` error (`Expected auth.json to contain an object`) scrolls off the top of the Welcome Card, leaving unmatched box borders (`top=[], bot=[4]`).",
+    "expected": "Error output does not leave half-clipped Welcome Card box borders at the top of the viewport.",
+    "actual": "Rows 0–4 render partial side/bottom borders of the Welcome Card above `/logout` and the error line.",
+    "screenshot": "docs/ux-walker/stories/STORY-012/screens/step-16-logout-corrupt-auth.txt",
+    "suggested_fix": "Clear or re-layout the header cleanly when transitioning from the Welcome Card to command error output."
+  }
+]

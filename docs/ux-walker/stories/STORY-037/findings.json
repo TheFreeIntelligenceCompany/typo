@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F-037-01",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Untrusted project-local trust gating parity",
+    "score": "fail",
+    "description": "Running `typo install ./local-pkg -l` (or `typo install -l ./local-pkg`) in an untrusted workspace with no pre-existing `.pi/` directory succeeds without `--approve` and creates `.pi/settings.json`, whereas immediately running `typo remove ./local-pkg -l` in the exact same directory fails with `Project is not trusted. Use --approve to modify local package config.`",
+    "expected": "Both `typo install -l` and `typo remove -l` should enforce identical trust gating in untrusted workspaces (requiring `--approve` before creating or mutating `.pi/settings.json`), or allow removing what was just installed.",
+    "actual": "`typo install ./local-pkg -l` exited 0 and wrote `.pi/settings.json` (`{\"packages\": [\"../local-pkg\"]}`), while the immediately following `typo remove ./local-pkg -l` exited 1 with `Project is not trusted. Use --approve to modify local package config.` Passing `--no-approve` explicitly to `install -l` did block it.",
+    "screenshot": "docs/ux-walker/stories/STORY-037/screens/step-15.txt",
+    "suggested_fix": "Check project trust uniformly before any `-l`/`--local` mutation in `install`, `remove`, and `config`, even when `.pi/` does not yet exist on disk.",
+    "files_likely_involved": ["src/packages/cli.rs"]
+  },
+  {
+    "id": "F-037-02",
+    "severity": "medium",
+    "category": "consistency",
+    "criterion": "Local package path persistence in global settings",
+    "score": "warn",
+    "description": "Installing a relative local package (`typo install ./local-pkg`) into user global settings (`$TYPO_AGENT_DIR/settings.json`) persists a deep relative traversal path (`../../../../../../../private/var/folders/.../workspace/local-pkg`) computed from `TYPO_AGENT_DIR` instead of a canonical absolute path.",
+    "expected": "Global `settings.json` should store a canonical absolute path (or `~/...` shorthand) for local packages outside `TYPO_AGENT_DIR`, keeping `settings.json` and `typo list` readable and resilient to symlink or config-dir changes.",
+    "actual": "Global `settings.json` stored `\"../../../../../../../private/var/folders/9p/.../workspace/local-pkg\"`, which is also printed verbatim as the primary line in `typo list` above the resolved absolute path.",
+    "screenshot": "docs/ux-walker/stories/STORY-037/screens/step-3.txt",
+    "suggested_fix": "Store absolute (or `~`-prefixed) paths for local package sources in global user `settings.json`; keep relative paths only for project-local `.pi/settings.json`.",
+    "files_likely_involved": ["src/packages/cli.rs", "src/package_config/settings.rs"]
+  },
+  {
+    "id": "F-037-03",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Error prefix parity across package CLI subcommands",
+    "score": "warn",
+    "description": "Package CLI subcommands format failure diagnostics inconsistently: `typo install` and `typo update` prefix errors with `Error: `, whereas `typo remove` prints its error bare without a prefix, and `typo update` self-update errors use lowercase `error: `.",
+    "expected": "All package CLI subcommands (`install`, `remove`, `uninstall`, `update`, `list`) should use one consistent error prefix format on stderr.",
+    "actual": "`typo install ./does-not-exist` outputs `Error: Path does not exist: ...`; `typo update --extension nonexistent` outputs `Error: No matching package found for nonexistent`; `typo remove ./does-not-exist` outputs bare `No matching package found for ./does-not-exist`; bare `typo update` outputs `error: typo cannot self-update this installation.`",
+    "screenshot": "docs/ux-walker/stories/STORY-037/screens/step-21.txt",
+    "suggested_fix": "Standardize stderr error formatting across all CLI subcommands.",
+    "files_likely_involved": ["src/packages/cli.rs"]
+  },
+  {
+    "id": "F-037-04",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Filtered package path resolution visibility in `typo list`",
+    "score": "warn",
+    "description": "When a filtered package entry (`{\"source\": \"./local-pkg\", \"skills\": [...]}`) appears in global `settings.json` with a path that does not resolve relative to `TYPO_AGENT_DIR`, `typo list` displays `  ./local-pkg (filtered)` with no resolved path or warning that the path is missing.",
+    "expected": "`typo list` should either display the resolved filesystem path or indicate `(not found)` if the local package path cannot be resolved.",
+    "actual": "`typo list` silently omits the second resolved-path line for unresolved local package entries.",
+    "screenshot": "docs/ux-walker/stories/STORY-037/screens/step-23.txt",
+    "suggested_fix": "Render a dimmed `(path not found)` hint beneath unresolved local package sources in `typo list`.",
+    "files_likely_involved": ["src/packages/cli.rs"]
+  }
+]

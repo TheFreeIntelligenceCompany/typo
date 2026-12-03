@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-002-1",
+    "story": "STORY-002",
+    "severity": "medium",
+    "category": "consistency",
+    "title": "Welcome Card displays 'Theme: obsidian' when PI_CODING_AGENT_DIR disables default_obsidian",
+    "description": "When launching with PI_CODING_AGENT_DIR set (alone or alongside TYPO_AGENT_DIR) and no saved theme, Typo correctly disables the opaque #000000 obsidian canvas and inherits the terminal's native background palette, yet the Welcome Card metadata row still prints 'Theme: obsidian  (run /theme to change)'.",
+    "expected": "When default_obsidian is disabled and Typo renders using the terminal's native palette, the Welcome Card should display 'Theme: system' (or the actual active theme name) so the label matches the rendered appearance.",
+    "actual": "ANSI capture shows no canvas background fill (native terminal palette), while the Welcome Card displays 'Theme: obsidian  (run /theme to change)'.",
+    "evidence": "docs/ux-walker/stories/STORY-002/screens/step-2-pi-coding-dir.txt",
+    "suggested_fix": "Derive the Welcome Card's Theme label from the resolved active theme (which is 'system' when default_obsidian is false and settings.theme is unset) rather than hardcoding 'obsidian' as the fallback display string."
+  },
+  {
+    "id": "F-002-2",
+    "story": "STORY-002",
+    "severity": "low",
+    "category": "error-handling",
+    "title": "Invalid settings.json startup warning is printed before entering alternate screen and immediately hidden",
+    "description": "When settings.json contains malformed JSON, Typo emits 'Warning: Invalid settings file ...' to stderr prior to switching into the fullscreen alternate screen (\\x1b[?1049h). As a result, fullscreen users see no startup warning and only learn about the corrupt file if they later attempt a setting change.",
+    "expected": "The invalid settings warning should remain visible inside the fullscreen TUI startup transcript so the user knows their settings file failed to load.",
+    "actual": "The warning is written to the primary screen buffer before \\x1b[?1049h and does not appear anywhere on the fullscreen Welcome screen.",
+    "evidence": "docs/ux-walker/stories/STORY-002/screens/step-5-edge-corrupt-settings.txt",
+    "suggested_fix": "Queue startup settings parse warnings to be rendered inside the TUI transcript/header after entering fullscreen mode, alongside or below the Welcome Card."
+  },
+  {
+    "id": "F-002-3",
+    "story": "STORY-002",
+    "severity": "low",
+    "category": "consistency",
+    "title": "Fresh launch with TYPO_SKIP_ONBOARDING=1 still creates settings.json with lastChangelogVersion",
+    "description": "Even when launching with TYPO_SKIP_ONBOARDING=1 and making no configuration changes, Typo creates <agent_dir>/settings.json containing {\"lastChangelogVersion\": \"1.0.0\"}. While no \"theme\" key is persisted (so onboarding is not prematurely bypassed on later non-env launches), automated/ephemeral runs still mutate the fresh config directory.",
+    "expected": "Launching with TYPO_SKIP_ONBOARDING=1 without changing settings should avoid creating settings.json (or document that lastChangelogVersion is always persisted).",
+    "actual": "/tmp/typo-skip-02/settings.json was created on startup with {\"lastChangelogVersion\": \"1.0.0\"}.",
+    "evidence": "docs/ux-walker/stories/STORY-002/screens/step-1-skip-onboarding.txt",
+    "suggested_fix": "Skip writing lastChangelogVersion on first-run bypass when no changelog is shown, or update expectations if persisting lastChangelogVersion on first run is intentional."
+  }
+]

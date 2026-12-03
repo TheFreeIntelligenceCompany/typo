@@ -1,0 +1,30 @@
+│                                                                                                  │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s52_empty_md0pmrzo    │
+│  Model:      not set — run /provider or /login                                                   │
+│  Theme:      obsidian  (run /theme to change)                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo,
+instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator,
+skill-learner, solidity-security-audit, xlsx
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/clone
+────────────────────────────────────────────────────────────────────────────────────────────────���─
+This session has not been saved yet. Send a message before cloning or forking it.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s52_empty_md0pmrzo
+0.0%/0 (auto)                                                                               no-model

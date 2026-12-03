@@ -1,0 +1,33 @@
+PASS print_reply                          0.7s
+PASS kimi_reply                           1.7s
+PASS agent_fixes_bug                      3.6s
+PASS session_recall                       2.1s
+PASS stdin_and_attachment                 0.9s
+FAIL search_tools                         3.7s
+     grep
+PASS context_file_toggle                  1.4s
+PASS template_skill_and_trust             4.8s
+PASS mcp_exposures                        4.9s
+PASS local_package                        0.4s
+PASS export_html                          0.7s
+PASS errors_exit_nonzero                  0.1s
+PASS rpc_commands_abort_steer            11.2s
+PASS tui_menus                           22.3s
+PASS tui_user_bash_and_cancel             3.9s
+PASS tui_self_extension                  11.7s
+PASS tui_permission_dialog                2.7s
+PASS tui_tree_fork_compact               15.3s
+FAIL tui_escape_aborts_turn               7.7s
+     tool still running 4s after Escape
+FAIL tui_editor_visible_while_busy        3.9s
+     typed text is not shown during a turn
+FAIL tui_footer_shows_model_and_usage     3.6s
+     no footer under the editor
+FAIL tui_debug_command                    7.8s
+     /debug wrote no pi-debug.log
+FAIL tui_theme_setting                    2.3s
+     /settings has no theme entry
+FAIL extension_public_exports             2.6s
+     missing exports: BorderedLoader, DEFAULT_MAX_BYTES, VERSION, convertToLlm, createBashTool, createBashToolDefinition, withFileMutationQueue, Input, Markdown, SettingsList, fuzzyFilter
+
+17 passed, 7 failed

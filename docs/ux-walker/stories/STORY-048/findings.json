@@ -1,0 +1,30 @@
+[
+  {
+    "id": "F-048-001",
+    "story_id": "STORY-048",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Loading states",
+    "score": "warn",
+    "description": "On first launch with an empty agent directory, downloading missing managed tools (ripgrep and fd) prints plain text lines at the bottom of the screen while withholding the prompt editor and footer, with no spinner or indication that input is temporarily unavailable.",
+    "expected": "Either render the prompt editor immediately while downloading tools in the background, or show an explicit spinner/status banner indicating initialization progress.",
+    "actual": "Rows 28-29 show 'ripgrep not found. Downloading...' and 'fd not found. Downloading...' with no editor box or footer until downloads complete; keystrokes sent during this window are delayed or missed.",
+    "screenshot": "screens/step-2d-editor-after-onboarding.txt",
+    "suggested_fix": "Run managed-tool downloads asynchronously after the interactive editor mounts, or display a clear status spinner while blocking startup.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-048-002",
+    "story_id": "STORY-048",
+    "severity": "low",
+    "category": "layout",
+    "criterion": "Viewport usage",
+    "score": "warn",
+    "description": "Immediately after selecting a model in /model and returning to the fullscreen editor, the editor and 2-line footer render 2 rows above the bottom of the 30-row terminal (leaving rows 29-30 empty) until the next keypress.",
+    "expected": "The fullscreen editor and footer should immediately anchor to the bottom rows (rows 29-30) upon returning from /model.",
+    "actual": "Footer renders at rows 27-28 with two blank rows below it until subsequent input forces a full redraw.",
+    "screenshot": "screens/step-6c-model-selected.txt",
+    "suggested_fix": "Recalculate fullscreen bottom-anchor padding when popping a modal selector back to the editor.",
+    "files_likely_involved": []
+  }
+]

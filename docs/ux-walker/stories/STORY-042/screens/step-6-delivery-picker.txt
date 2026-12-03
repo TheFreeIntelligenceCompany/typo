@@ -1,0 +1,38 @@
+Bug report
+Description: Editor flickers on resize
+Transcript: not included
+Summary: none
+
+Upload sends the report to radius.pi.dev. Export writes a zip archive to the current directory instead.
+→ Upload Report
+  Export as Zip
+  Cancel
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

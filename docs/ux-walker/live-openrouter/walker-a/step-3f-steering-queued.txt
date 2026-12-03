@@ -1,0 +1,36 @@
+Session Info
+
+Name: live-or-test
+File:
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a3_28vesmby/agent/sessions/--private-var-folders-9p-36kvv4
+2n3nl4p20d9c2v3pym0000gn-T-typo_live_or_a3_28vesmby-work--/2026-11-29T02-26-12-042Z_01a2251f-d1ca-7b6a-bf76-1ef5e64bc381
+.jsonl
+ID: 01a2251f-d1ca-7b6a-bf76-1ef5e64bc381
+
+Messages
+Total: 2
+User: 1
+Assistant: 0
+Tools: 0 calls, 0 results
+
+Tokens
+Input: 0
+Output: 0
+Total: 0
+
+Cache Warming
+Mode: streaming
+Status: Inactive (cache lifetime unavailable)
+ and lifetimes. Before writing the guide, I'll need to know if you
+ want examples written to a specific Rust file, or if this should just be a textual guide. Let me know!
+ I can create a detailed Rust ownership/lifetimes guide with code snippets but need to know if it should be written to
+ a specific file or just as a text response.
+ Write a comprehensive 20-item numbered list of Linux command-line tools with examples for each.
+⠼ Working
+Steering: Actually stop that list and just say STEERED_OK.
+↳ Alt+Up to edit all queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+─────────────────────────────────────────────────────────────────────��─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a3_28vesmby/work • live-or-test
+↑11k ↓84 $0.003 4.4%/128k (auto)                                                                  deepseek/deepseek-chat

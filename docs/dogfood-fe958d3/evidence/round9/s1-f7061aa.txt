@@ -1,0 +1,26 @@
+PASS print_reply                              0.3s
+PASS kimi_reply                               4.5s
+PASS agent_fixes_bug                          2.2s
+PASS session_recall                           1.5s
+PASS stdin_and_attachment                     1.1s
+PASS search_tools                             1.9s
+PASS context_file_toggle                      0.7s
+PASS template_skill_and_trust                 2.2s
+PASS mcp_exposures                            5.0s
+PASS local_package                            0.4s
+PASS export_html                              0.3s
+PASS errors_exit_nonzero                      0.1s
+PASS rpc_commands_abort_steer                10.7s
+PASS tui_menus                               22.8s
+PASS tui_user_bash_and_cancel                 3.9s
+PASS tui_self_extension                      11.7s
+PASS tui_permission_dialog                    2.4s
+PASS tui_tree_fork_compact                   15.3s
+PASS tui_escape_aborts_turn                   7.8s
+PASS tui_editor_visible_while_busy            3.4s
+PASS tui_footer_shows_model_and_usage         3.8s
+PASS tui_debug_command                        8.0s
+PASS tui_theme_setting                        2.5s
+PASS extension_public_exports                 2.4s
+
+24 passed, 0 failed

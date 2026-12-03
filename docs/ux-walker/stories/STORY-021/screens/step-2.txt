@@ -1,0 +1,36 @@
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+ SLOW_STREAM audit src/retry.rs
+ chunk-0
+Session Info
+
+File:
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_021_29b6d4l6/payments-api/tmp/sessions/2026-11-28T21-53-25-
+648Z_pay-402.jsonl
+ID: pay-402
+
+Messages
+Total: 2
+User: 1
+Assistant: 0
+Tools: 0 calls, 0 results
+
+Tokens
+Input: 0
+Output: 0
+Total: 0
+
+Cache Warming
+Mode: streaming
+Status: Inactive (cache lifetime unavailable)
+ chunk-1
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_021_29b6d4l6/payments-api (feat/retry) • Retry backoff a...
+0.0%/128k (auto)                                                                                     mock-model • medium

@@ -1,0 +1,38 @@
+Report a bug
+This independent Rust port can send a private report to the Pi developers at Earendil. It includes the version,
+operating system, model and provider configuration (without API keys), loaded extensions, settings, and session error
+diagnostics.
+
+What went wrong? (optional)
+Enter submit   Esc cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Editor flickers on resize
+─────────────────────────────────────────────────────────────────────────────────────────────────────��─────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

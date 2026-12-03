@@ -1,0 +1,22 @@
+Global Resources   Tab switch mode · Space toggle · Esc close
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s038_d5jt6chc/agent/settings.json
+>
+
+  User (~/.agents/)
+    Skills
+>     [x] canvas-design
+      [x] docs
+      [x] docx
+      [x] import-memory
+      [x] instabox
+      [x] instabox-basic-setup
+      [x] instabox-move-repo
+      [x] instabox-snapshots
+      [x] lilygo-t-display-s3-amoled
+      [x] mcp-builder
+      [x] morning
+      [x] pdf
+  (1/37)
+
+
+

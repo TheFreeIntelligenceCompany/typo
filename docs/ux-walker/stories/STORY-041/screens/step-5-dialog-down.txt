@@ -1,0 +1,36 @@
+Select release channel:
+  canary
+→ beta
+  stable
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

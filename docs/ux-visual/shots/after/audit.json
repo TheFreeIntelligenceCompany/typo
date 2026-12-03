@@ -1,0 +1,262 @@
+{
+ "1440x900 home": {
+  "metrics": {
+   "height": 1126,
+   "overflowX": 0,
+   "words": 148,
+   "proseWords": 72,
+   "sections": 0,
+   "consoles": 1,
+   "code": 1,
+   "actions": 10
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1440,\\n  \\\"height\\\": 900,\\n  \\\"pageScrollY\\\": 226,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   4,\\n   8,\\n   12,\\n   16,\\n   24,\\n   40\\n  ],\\n  \\\"offScale\\\": [],\\n  \\\"nearDupes\\\": []\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"14px\\\",\\n   \\\"40px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"15px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"14px/400\\\": 8,\\n   \\\"40px/700\\\": 1,\\n   \\\"16px/400\\\": 6,\\n   \\\"11px/400\\\": 2,\\n   \\\"14px/700\\\": 1,\\n   \\\"12px/400\\\": 1,\\n   \\\"15px/700\\\": 1,\\n   \\\"15px/400\\\": 60,\\n   \\\"16px/700\\\": 3\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"install on Windows\\\\\\\"\\\",\\n   \\\"w\\\": 120,\\n   \\\"h\\\": 17\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"change that\\\\\\\"\\\",\\n   \\\"w\\\": 86,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "1440x900 docs-index": {
+  "metrics": {
+   "height": 1422,
+   "overflowX": 0,
+   "words": 176,
+   "proseWords": 59,
+   "sections": 2,
+   "consoles": 1,
+   "code": 6,
+   "actions": 17
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1440,\\n  \\\"height\\\": 900,\\n  \\\"pageScrollY\\\": 522,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"15px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 11,\\n   \\\"21px/700\\\": 2,\\n   \\\"11px/400\\\": 12,\\n   \\\"12px/400\\\": 1,\\n   \\\"15px/700\\\": 1,\\n   \\\"15px/400\\\": 60\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Permissions\\\\\\\"\\\",\\n   \\\"w\\\": 87,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 204,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1440x900 docs-using": {
+  "metrics": {
+   "height": 1862,
+   "overflowX": 0,
+   "words": 202,
+   "proseWords": 151,
+   "sections": 4,
+   "consoles": 0,
+   "code": 4,
+   "actions": 14
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1440,\\n  \\\"height\\\": 900,\\n  \\\"pageScrollY\\\": 962,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 25,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"13px/700\\\": 6,\\n   \\\"13px/400\\\": 15,\\n   \\\"15px/400\\\": 16,\\n   \\\"16px/400\\\": 7,\\n   \\\"11px/400\\\": 8\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 204,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1440x900 docs-models": {
+  "metrics": {
+   "height": 1591,
+   "overflowX": 0,
+   "words": 125,
+   "proseWords": 78,
+   "sections": 2,
+   "consoles": 0,
+   "code": 4,
+   "actions": 15
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1440,\\n  \\\"height\\\": 900,\\n  \\\"pageScrollY\\\": 691,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"11px\\\",\\n   \\\"21px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 7,\\n   \\\"13px/700\\\": 2,\\n   \\\"15px/400\\\": 5,\\n   \\\"13px/400\\\": 5,\\n   \\\"11px/400\\\": 8,\\n   \\\"21px/700\\\": 2\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"configuration reference\\\\\\\"\\\",\\n   \\\"w\\\": 169,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 204,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1440x900 docs-automation": {
+  "metrics": {
+   "height": 1086,
+   "overflowX": 0,
+   "words": 143,
+   "proseWords": 51,
+   "sections": 4,
+   "consoles": 0,
+   "code": 3,
+   "actions": 13
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1440,\\n  \\\"height\\\": 900,\\n  \\\"pageScrollY\\\": 186,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"16px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 16,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"11px/400\\\": 6,\\n   \\\"16px/400\\\": 5\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"embedding guide\\\\\\\"\\\",\\n   \\\"w\\\": 127,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 204,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1920x1080 home": {
+  "metrics": {
+   "height": 1126,
+   "overflowX": 0,
+   "words": 148,
+   "proseWords": 72,
+   "sections": 0,
+   "consoles": 1,
+   "code": 1,
+   "actions": 10
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1920,\\n  \\\"height\\\": 1080,\\n  \\\"pageScrollY\\\": 46,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   4,\\n   8,\\n   12,\\n   16,\\n   24,\\n   40\\n  ],\\n  \\\"offScale\\\": [],\\n  \\\"nearDupes\\\": []\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"14px\\\",\\n   \\\"40px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"15px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"14px/400\\\": 8,\\n   \\\"40px/700\\\": 1,\\n   \\\"16px/400\\\": 6,\\n   \\\"11px/400\\\": 2,\\n   \\\"14px/700\\\": 1,\\n   \\\"12px/400\\\": 1,\\n   \\\"15px/700\\\": 1,\\n   \\\"15px/400\\\": 60,\\n   \\\"16px/700\\\": 3\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"install on Windows\\\\\\\"\\\",\\n   \\\"w\\\": 120,\\n   \\\"h\\\": 17\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"change that\\\\\\\"\\\",\\n   \\\"w\\\": 86,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "1920x1080 docs-index": {
+  "metrics": {
+   "height": 1422,
+   "overflowX": 0,
+   "words": 176,
+   "proseWords": 59,
+   "sections": 2,
+   "consoles": 1,
+   "code": 6,
+   "actions": 17
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1920,\\n  \\\"height\\\": 1080,\\n  \\\"pageScrollY\\\": 342,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"15px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 11,\\n   \\\"21px/700\\\": 2,\\n   \\\"11px/400\\\": 12,\\n   \\\"12px/400\\\": 1,\\n   \\\"15px/700\\\": 1,\\n   \\\"15px/400\\\": 60\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Permissions\\\\\\\"\\\",\\n   \\\"w\\\": 87,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 444,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1920x1080 docs-using": {
+  "metrics": {
+   "height": 1862,
+   "overflowX": 0,
+   "words": 202,
+   "proseWords": 151,
+   "sections": 4,
+   "consoles": 0,
+   "code": 4,
+   "actions": 14
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1920,\\n  \\\"height\\\": 1080,\\n  \\\"pageScrollY\\\": 782,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 25,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"13px/700\\\": 6,\\n   \\\"13px/400\\\": 15,\\n   \\\"15px/400\\\": 16,\\n   \\\"16px/400\\\": 7,\\n   \\\"11px/400\\\": 8\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 444,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1920x1080 docs-models": {
+  "metrics": {
+   "height": 1591,
+   "overflowX": 0,
+   "words": 125,
+   "proseWords": 78,
+   "sections": 2,
+   "consoles": 0,
+   "code": 4,
+   "actions": 15
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1920,\\n  \\\"height\\\": 1080,\\n  \\\"pageScrollY\\\": 511,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"11px\\\",\\n   \\\"21px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 7,\\n   \\\"13px/700\\\": 2,\\n   \\\"15px/400\\\": 5,\\n   \\\"13px/400\\\": 5,\\n   \\\"11px/400\\\": 8,\\n   \\\"21px/700\\\": 2\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"configuration reference\\\\\\\"\\\",\\n   \\\"w\\\": 169,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 444,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "1920x1080 docs-automation": {
+  "metrics": {
+   "height": 1086,
+   "overflowX": 0,
+   "words": 143,
+   "proseWords": 51,
+   "sections": 4,
+   "consoles": 0,
+   "code": 3,
+   "actions": 13
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 1920,\\n  \\\"height\\\": 1080,\\n  \\\"pageScrollY\\\": 6,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"16px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 16,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"11px/400\\\": 6,\\n   \\\"16px/400\\\": 5\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"embedding guide\\\\\\\"\\\",\\n   \\\"w\\\": 127,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": [\\n  {\\n   \\\"el\\\": \\\"nav.side \\\\\\\"Documentation\\\\\\\"\\\",\\n   \\\"x\\\": 444,\\n   \\\"y\\\": 81,\\n   \\\"w\\\": 200,\\n   \\\"h\\\": 134\\n  }\\n ]\\n}\""
+ },
+ "768x1024 home": {
+  "metrics": {
+   "height": 1124,
+   "overflowX": 0,
+   "words": 148,
+   "proseWords": 72,
+   "sections": 0,
+   "consoles": 1,
+   "code": 1,
+   "actions": 10
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 768,\\n  \\\"height\\\": 1024,\\n  \\\"pageScrollY\\\": 100,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   4,\\n   8,\\n   12,\\n   16,\\n   24,\\n   40\\n  ],\\n  \\\"offScale\\\": [],\\n  \\\"nearDupes\\\": []\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"14px\\\",\\n   \\\"38px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"15px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"14px/400\\\": 8,\\n   \\\"38px/700\\\": 1,\\n   \\\"16px/400\\\": 6,\\n   \\\"11px/400\\\": 2,\\n   \\\"14px/700\\\": 1,\\n   \\\"12px/400\\\": 1,\\n   \\\"15px/700\\\": 1,\\n   \\\"15px/400\\\": 60,\\n   \\\"16px/700\\\": 3\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"install on Windows\\\\\\\"\\\",\\n   \\\"w\\\": 120,\\n   \\\"h\\\": 17\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"change that\\\\\\\"\\\",\\n   \\\"w\\\": 86,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "768x1024 docs-index": {
+  "metrics": {
+   "height": 1504,
+   "overflowX": 0,
+   "words": 176,
+   "proseWords": 59,
+   "sections": 2,
+   "consoles": 1,
+   "code": 6,
+   "actions": 17
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 768,\\n  \\\"height\\\": 1024,\\n  \\\"pageScrollY\\\": 480,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"15px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 11,\\n   \\\"21px/700\\\": 2,\\n   \\\"11px/400\\\": 12,\\n   \\\"12px/400\\\": 1,\\n   \\\"15px/700\\\": 1,\\n   \\\"15px/400\\\": 60\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Permissions\\\\\\\"\\\",\\n   \\\"w\\\": 87,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "768x1024 docs-using": {
+  "metrics": {
+   "height": 1944,
+   "overflowX": 0,
+   "words": 202,
+   "proseWords": 151,
+   "sections": 4,
+   "consoles": 0,
+   "code": 4,
+   "actions": 14
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 768,\\n  \\\"height\\\": 1024,\\n  \\\"pageScrollY\\\": 920,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 25,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"13px/700\\\": 6,\\n   \\\"13px/400\\\": 15,\\n   \\\"15px/400\\\": 16,\\n   \\\"16px/400\\\": 7,\\n   \\\"11px/400\\\": 8\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "768x1024 docs-models": {
+  "metrics": {
+   "height": 1673,
+   "overflowX": 0,
+   "words": 125,
+   "proseWords": 78,
+   "sections": 2,
+   "consoles": 0,
+   "code": 4,
+   "actions": 15
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 768,\\n  \\\"height\\\": 1024,\\n  \\\"pageScrollY\\\": 649,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [\\n  {\\n   \\\"el\\\": \\\"code \\\\\\\"{ \\\\\\\"providers\\\\\\\": { \\\\\\\"local\\\\\\\": { \\\\\\\"b\\\\\\\"\\\",\\n   \\\"w\\\": 358,\\n   \\\"h\\\": 204,\\n   \\\"fillPct\\\": 0,\\n   \\\"pctOfViewport\\\": 9\\n  }\\n ],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"11px\\\",\\n   \\\"21px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 7,\\n   \\\"13px/700\\\": 2,\\n   \\\"15px/400\\\": 5,\\n   \\\"13px/400\\\": 5,\\n   \\\"11px/400\\\": 8,\\n   \\\"21px/700\\\": 2\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"configuration reference\\\\\\\"\\\",\\n   \\\"w\\\": 169,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "768x1024 docs-automation": {
+  "metrics": {
+   "height": 1193,
+   "overflowX": 0,
+   "words": 143,
+   "proseWords": 51,
+   "sections": 4,
+   "consoles": 0,
+   "code": 3,
+   "actions": 13
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 768,\\n  \\\"height\\\": 1024,\\n  \\\"pageScrollY\\\": 169,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"16px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 16,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"11px/400\\\": 6,\\n   \\\"16px/400\\\": 5\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"embedding guide\\\\\\\"\\\",\\n   \\\"w\\\": 127,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "375x812 home": {
+  "metrics": {
+   "height": 1256,
+   "overflowX": 0,
+   "words": 148,
+   "proseWords": 72,
+   "sections": 0,
+   "consoles": 1,
+   "code": 1,
+   "actions": 10
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 375,\\n  \\\"height\\\": 812,\\n  \\\"pageScrollY\\\": 444,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [\\n  {\\n   \\\"el\\\": \\\"ul.points \\\\\\\"Light. Starts in 8 ms and uses\\\\\\\"\\\",\\n   \\\"w\\\": 327,\\n   \\\"h\\\": 254,\\n   \\\"fillPct\\\": 11,\\n   \\\"pctOfViewport\\\": 27\\n  },\\n  {\\n   \\\"el\\\": \\\"footer \\\\\\\"MIT licensed. Started as a Rus\\\\\\\"\\\",\\n   \\\"w\\\": 375,\\n   \\\"h\\\": 144,\\n   \\\"fillPct\\\": 4,\\n   \\\"pctOfViewport\\\": 18\\n  }\\n ],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   4,\\n   8,\\n   12,\\n   16,\\n   24,\\n   40\\n  ],\\n  \\\"offScale\\\": [],\\n  \\\"nearDupes\\\": []\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"14px\\\",\\n   \\\"28px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"9px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"14px/400\\\": 8,\\n   \\\"28px/700\\\": 1,\\n   \\\"16px/400\\\": 6,\\n   \\\"11px/400\\\": 2,\\n   \\\"14px/700\\\": 1,\\n   \\\"12px/400\\\": 1,\\n   \\\"9px/700\\\": 1,\\n   \\\"9px/400\\\": 60,\\n   \\\"16px/700\\\": 3\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"install on Windows\\\\\\\"\\\",\\n   \\\"w\\\": 120,\\n   \\\"h\\\": 17\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"How we measured\\\\\\\"\\\",\\n   \\\"w\\\": 133,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"change that\\\\\\\"\\\",\\n   \\\"w\\\": 86,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "375x812 docs-index": {
+  "metrics": {
+   "height": 1632,
+   "overflowX": 0,
+   "words": 176,
+   "proseWords": 59,
+   "sections": 2,
+   "consoles": 1,
+   "code": 6,
+   "actions": 17
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 375,\\n  \\\"height\\\": 812,\\n  \\\"pageScrollY\\\": 820,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [\\n  {\\n   \\\"el\\\": \\\"footer \\\\\\\"MIT licensed. Started as a Rus\\\\\\\"\\\",\\n   \\\"w\\\": 375,\\n   \\\"h\\\": 144,\\n   \\\"fillPct\\\": 4,\\n   \\\"pctOfViewport\\\": 18\\n  }\\n ],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"12px\\\",\\n   \\\"9px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 11,\\n   \\\"21px/700\\\": 2,\\n   \\\"11px/400\\\": 12,\\n   \\\"12px/400\\\": 1,\\n   \\\"9px/700\\\": 1,\\n   \\\"9px/400\\\": 60\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Permissions\\\\\\\"\\\",\\n   \\\"w\\\": 87,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "375x812 docs-using": {
+  "metrics": {
+   "height": 2407,
+   "overflowX": 0,
+   "words": 202,
+   "proseWords": 151,
+   "sections": 4,
+   "consoles": 0,
+   "code": 4,
+   "actions": 14
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 375,\\n  \\\"height\\\": 812,\\n  \\\"pageScrollY\\\": 1595,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [\\n  {\\n   \\\"el\\\": \\\"footer \\\\\\\"MIT licensed. Started as a Rus\\\\\\\"\\\",\\n   \\\"w\\\": 375,\\n   \\\"h\\\": 144,\\n   \\\"fillPct\\\": 4,\\n   \\\"pctOfViewport\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"code \\\\\\\"{ \\\\\\\"mode\\\\\\\": \\\\\\\"ask\\\\\\\", \\\\\\\"deny\\\\\\\": [{ \\\\\\\"t\\\\\\\"\\\",\\n   \\\"w\\\": 284,\\n   \\\"h\\\": 142,\\n   \\\"fillPct\\\": 0,\\n   \\\"pctOfViewport\\\": 13\\n  }\\n ],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"16px\\\",\\n   \\\"11px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 25,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"13px/700\\\": 6,\\n   \\\"13px/400\\\": 15,\\n   \\\"15px/400\\\": 16,\\n   \\\"16px/400\\\": 7,\\n   \\\"11px/400\\\": 8\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "375x812 docs-models": {
+  "metrics": {
+   "height": 1966,
+   "overflowX": 0,
+   "words": 125,
+   "proseWords": 78,
+   "sections": 2,
+   "consoles": 0,
+   "code": 4,
+   "actions": 15
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 375,\\n  \\\"height\\\": 812,\\n  \\\"pageScrollY\\\": 1154,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [\\n  {\\n   \\\"el\\\": \\\"code \\\\\\\"{ \\\\\\\"providers\\\\\\\": { \\\\\\\"local\\\\\\\": { \\\\\\\"b\\\\\\\"\\\",\\n   \\\"w\\\": 276,\\n   \\\"h\\\": 246,\\n   \\\"fillPct\\\": 0,\\n   \\\"pctOfViewport\\\": 22\\n  },\\n  {\\n   \\\"el\\\": \\\"footer \\\\\\\"MIT licensed. Started as a Rus\\\\\\\"\\\",\\n   \\\"w\\\": 375,\\n   \\\"h\\\": 144,\\n   \\\"fillPct\\\": 4,\\n   \\\"pctOfViewport\\\": 18\\n  }\\n ],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32,\\n   40\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"16px\\\",\\n   \\\"13px\\\",\\n   \\\"15px\\\",\\n   \\\"11px\\\",\\n   \\\"21px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 20,\\n   \\\"30px/700\\\": 1,\\n   \\\"16px/400\\\": 7,\\n   \\\"13px/700\\\": 2,\\n   \\\"15px/400\\\": 5,\\n   \\\"13px/400\\\": 5,\\n   \\\"11px/400\\\": 8,\\n   \\\"21px/700\\\": 2\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ },
+ "375x812 docs-automation": {
+  "metrics": {
+   "height": 1569,
+   "overflowX": 0,
+   "words": 143,
+   "proseWords": 51,
+   "sections": 4,
+   "consoles": 0,
+   "code": 3,
+   "actions": 13
+  },
+  "audit": "\"{\\n \\\"viewport\\\": {\\n  \\\"width\\\": 375,\\n  \\\"height\\\": 812,\\n  \\\"pageScrollY\\\": 757,\\n  \\\"pageScrollX\\\": 0\\n },\\n \\\"offscreenPrimary\\\": [],\\n \\\"scrollers\\\": [],\\n \\\"deadSpace\\\": [\\n  {\\n   \\\"el\\\": \\\"footer \\\\\\\"MIT licensed. Started as a Rus\\\\\\\"\\\",\\n   \\\"w\\\": 375,\\n   \\\"h\\\": 144,\\n   \\\"fillPct\\\": 4,\\n   \\\"pctOfViewport\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"code \\\\\\\"git diff | typo -p \\\\\\\"Review thi\\\\\\\"\\\",\\n   \\\"w\\\": 350,\\n   \\\"h\\\": 142,\\n   \\\"fillPct\\\": 0,\\n   \\\"pctOfViewport\\\": 16\\n  },\\n  {\\n   \\\"el\\\": \\\"code \\\\\\\"{ \\\\\\\"agent_servers\\\\\\\": { \\\\\\\"Typo\\\\\\\": {\\\\\\\"\\\",\\n   \\\"w\\\": 293,\\n   \\\"h\\\": 121,\\n   \\\"fillPct\\\": 0,\\n   \\\"pctOfViewport\\\": 12\\n  }\\n ],\\n \\\"spacing\\\": {\\n  \\\"observed\\\": [\\n   1,\\n   2,\\n   4,\\n   5,\\n   8,\\n   12,\\n   16,\\n   24,\\n   32\\n  ],\\n  \\\"offScale\\\": [\\n   5\\n  ],\\n  \\\"nearDupes\\\": [\\n   [\\n    4,\\n    5\\n   ]\\n  ]\\n },\\n \\\"type\\\": {\\n  \\\"distinctFontSizes\\\": [\\n   \\\"20px\\\",\\n   \\\"14px\\\",\\n   \\\"30px\\\",\\n   \\\"21px\\\",\\n   \\\"11px\\\",\\n   \\\"16px\\\"\\n  ],\\n  \\\"sizes\\\": {\\n   \\\"20px/700\\\": 1,\\n   \\\"14px/400\\\": 16,\\n   \\\"30px/700\\\": 1,\\n   \\\"21px/700\\\": 4,\\n   \\\"11px/400\\\": 6,\\n   \\\"16px/400\\\": 5\\n  }\\n },\\n \\\"alignment\\\": {\\n  \\\"nearMissEdges\\\": []\\n },\\n \\\"smallTargets\\\": [\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"embedding guide\\\\\\\"\\\",\\n   \\\"w\\\": 127,\\n   \\\"h\\\": 18\\n  },\\n  {\\n   \\\"el\\\": \\\"a \\\\\\\"Pi\\\\\\\"\\\",\\n   \\\"w\\\": 12,\\n   \\\"h\\\": 30\\n  }\\n ],\\n \\\"lowContrast\\\": [],\\n \\\"overlaps\\\": [],\\n \\\"fixedOverlays\\\": []\\n}\""
+ }
+}

@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┃
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      ┃
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      ┃
+│                                                                                                                      ┃
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j1_work_ai0yy74p                          ┃
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     ┃
+│  Theme:      obsidian  (run /theme to change)                                                                        ┃
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┃
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell                                                   ┃
+                                                                                                                       ┃
+[Skills]                                                                                                               ┃
+  user                                                                                                                 ┃
+    ~/.agents/skills/instabox-basic-setup/SKILL.md                                                                     ┃
+    ~/.agents/skills/instabox-move-repo/SKILL.md                                                                       │
+    ~/.agents/skills/instabox-snapshots/SKILL.md                                                                       │
+    ~/.agents/skills/instabox/SKILL.md                                                                                 │
+    ~/.agents/skills/lilygo-t-display-s3-amoled/SKILL.md                                                               │
+    ~/.agents/skills/skill-learner/SKILL.md                                                                            │
+    ~/.agents/skills/solidity-security-audit/SKILL.md                                                                  │
+                                                                                                                       │
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/canvas-design/SKILL.m│
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/docs/SKILL.md    │
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/docx/SKILL.md    │
+                                                                                                                       │
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/import-memory/SKILL.m│
+                                                                                                                       │
+~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/mcp-builder/SKILL.md │
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/morning/SKILL.md │
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/pdf/SKILL.md     │
+    ~/.agents/skills/synced/28d6441f-9c30-48e0-8d66-90e81e1cb8be_9f8bb9b2-142b-4855-98fd-781b66fc9a1c/pptx/SKILL.md    │
+                                             ↓ Jump to latest message · End                                            │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j1_work_ai0yy74p
+↑17k ↓218 $0.005 4.5%/128k (auto)                                                                 deepseek/deepseek-chat

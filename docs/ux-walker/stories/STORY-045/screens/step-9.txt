@@ -1,0 +1,11 @@
+=== Step 9: export_html ===
+response={
+  "type": "response",
+  "success": true,
+  "id": "ex1",
+  "command": "export_html",
+  "data": {
+    "path": "rpc-export.html"
+  }
+}
+exp_path='rpc-export.html' exists=False size=0

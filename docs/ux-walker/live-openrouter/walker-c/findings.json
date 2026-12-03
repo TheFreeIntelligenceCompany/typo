@@ -1,0 +1,204 @@
+{
+  "walker": "live-openrouter-walker-c",
+  "provider": "openrouter",
+  "model": "deepseek/deepseek-chat",
+  "protocol": "kitty",
+  "terminal_size": {
+    "cols": 120,
+    "rows": 36
+  },
+  "binary": "/Users/dennison/develop/pi-port/target/release/typo",
+  "captures_dir": "docs/ux-walker/live-openrouter/walker-c",
+  "journeys": [
+    {
+      "id": "J1",
+      "stories": ["STORY-021", "STORY-024"],
+      "name": "Multi-Turn Real Session + /name + /session + /fork (Zero Zombie Turns)",
+      "status": "PASS",
+      "verified_fixes": ["F-STORY-024-01"],
+      "checks": {
+        "name_persisted_and_footer_updated": true,
+        "session_shows_real_tokens_and_cost": true,
+        "fork_draft_populated_with_turn2": true,
+        "deepseek_remembers_only_orbit_alpha": true,
+        "zero_zombie_turn2_messages_in_tui": true,
+        "fullscreen_geometry_clean": true
+      },
+      "captures": [
+        "j1_01_startup.txt",
+        "j1_02_turn1.txt",
+        "j1_03_turn2.txt",
+        "j1_04_name.txt",
+        "j1_05_session.txt",
+        "j1_06_fork_menu.txt",
+        "j1_07_after_fork_draft.txt",
+        "j1_08_after_ctrl_u.txt",
+        "j1_09_fork_followup.txt"
+      ]
+    },
+    {
+      "id": "J2",
+      "stories": ["STORY-023"],
+      "name": "Real /tree Under Kitty Protocol + Real LLM Branch Summarization",
+      "status": "PASS_WITH_ISSUES",
+      "verified_fixes": ["F-STORY-023-01"],
+      "checks": {
+        "kitty_shift_l_opens_label_prompt_and_saves_jsonl": true,
+        "kitty_shift_t_toggles_label_timestamps": true,
+        "label_visible_on_short_node": true,
+        "label_visible_on_long_assistant_node": false,
+        "live_branch_summarization_succeeded": true,
+        "branch_summary_in_jsonl_mentions_redis": true,
+        "tui_redraw_clean_and_shows_navigated": true,
+        "followup_recalls_abandoned_branch_redis": true,
+        "streaming_markdown_clean_without_duplication": false
+      },
+      "captures": [
+        "j2_01_before_tree.txt",
+        "j2_02_tree_open.txt",
+        "j2_03_tree_t1_selected.txt",
+        "j2_04_tree_shift_l_prompt.txt",
+        "j2_05_tree_after_label.txt",
+        "j2_05b_short_node_label.txt",
+        "j2_06_tree_shift_t_timestamps.txt",
+        "j2_06b_short_node_shift_t.txt",
+        "j2_07_branch_action_menu.txt",
+        "j2_08_summarize_highlighted.txt",
+        "j2_09_after_branch_summarize.txt",
+        "j2_10_abandoned_branch_followup.txt"
+      ]
+    },
+    {
+      "id": "J3",
+      "stories": ["STORY-025"],
+      "name": "Real /compact With Custom Instructions",
+      "status": "PASS_WITH_ISSUES",
+      "verified_fixes": [],
+      "checks": {
+        "short_4_turn_session_compacted": false,
+        "short_4_turn_message": "Nothing to compact (session too small)",
+        "above_threshold_compact_succeeded": true,
+        "compacted_banner_visible": true,
+        "compacted_banner_text": "Compacted 31928 tokens to approximately 15353",
+        "compaction_entry_in_jsonl": true,
+        "followup_recalls_8443_and_friday": true,
+        "streaming_markdown_clean_without_duplication": false
+      },
+      "captures": [
+        "j3_01_before_compact.txt",
+        "j3_02_after_compact.txt",
+        "j3_03_compact_followup.txt",
+        "j3b_01_before_compact.txt",
+        "j3b_02_after_compact.txt",
+        "j3b_03_compact_followup.txt"
+      ]
+    },
+    {
+      "id": "J4",
+      "stories": ["STORY-022", "STORY-026"],
+      "name": "Real /resume (Ctrl+P & Ctrl+D) + /export HTML/JSONL + /import",
+      "status": "PASS",
+      "verified_fixes": ["F-STORY-022-01", "F-STORY-022-02"],
+      "checks": {
+        "ctrl_p_middle_truncated_shows_prefix_and_jsonl": true,
+        "ctrl_d_confirm_shows_jsonl_and_question_mark": true,
+        "esc_cancels_delete_without_removing_file": true,
+        "enter_resumes_cleanly_fullscreen_intact": true,
+        "export_html_valid_and_contains_turns": true,
+        "export_jsonl_valid_and_contains_turns": true,
+        "import_jsonl_switches_cleanly_fullscreen_intact": true
+      },
+      "captures": [
+        "j4_01_resume_open.txt",
+        "j4_02_resume_ctrl_p_paths.txt",
+        "j4_02b_resume_inactive_selected.txt",
+        "j4_03_resume_ctrl_d_confirm.txt",
+        "j4_04_resume_after_esc.txt",
+        "j4_05_after_resume.txt",
+        "j4_06_export_html.txt",
+        "j4_07_export_jsonl.txt",
+        "j4_08_after_new_before_import.txt",
+        "j4_09_import_confirm.txt",
+        "j4_10_after_import_confirmed.txt"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F-LIVE-C-01",
+      "severity": "high",
+      "category": "rendering/streaming",
+      "stories": ["STORY-023", "STORY-025"],
+      "title": "Live token-by-token streaming of markdown bold (**...**) causes severe inline text duplication in TUI",
+      "summary": "When DeepSeek streams markdown containing bold (**...**) spans across SSE chunks (both in numbered lists and plain paragraphs), Typo's incremental TUI renderer repeatedly duplicates line prefixes and leaves raw partial '**' markers visible on screen even after streaming completes.",
+      "repro_steps": [
+        "Launch typo against live OpenRouter deepseek/deepseek-chat in a 120x36 Kitty PTY or native tmux pane.",
+        "Send a prompt whose response contains **bold** spans inside wrapped lines or numbered lists.",
+        "Observe the rendered assistant message during and after live streaming."
+      ],
+      "observed": "In j2_10_abandoned_branch_followup.txt: '- **Redis     - Redis was chosen for its fast,     - Redis was chosen for its fast, in-memory caching capabilities...' and '4. **Next Steps ( 4. Next Steps (from the branch):'. In j3b_03_compact_followup.txt: 'The production TLS server will listen on port **844 The production TLS server will listen on port 8443, and the hard release deadline is The production TLS server will listen on port 8443...'. Independently verified in native tmux (not an AnsiScreen artifact). The underlying JSONL assistant text is completely clean.",
+      "expected": "Incremental streaming redraws should cleanly replace/re-render wrapped markdown lines without duplicating prefixes or leaving stale partial '**' fragments.",
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-c/j2_10_abandoned_branch_followup.txt",
+        "docs/ux-walker/live-openrouter/walker-c/j3_03_compact_followup.txt",
+        "docs/ux-walker/live-openrouter/walker-c/j3b_03_compact_followup.txt"
+      ]
+    },
+    {
+      "id": "F-LIVE-C-02",
+      "severity": "medium",
+      "category": "ux/tree",
+      "stories": ["STORY-023"],
+      "title": "/tree appends [label] and [label · timestamp] at end of line where long real-LLM replies clip them completely off-screen",
+      "summary": "Kitty Shift+L and Shift+T both work functionally and persist labels to JSONL, but because '[label]' and '[label · timestamp]' are appended after the message preview before terminal-width truncation, any typical real-LLM assistant reply (>100 chars) pushes the label badge and timestamp past column 120, making Shift+L and Shift+T appear to have no visual effect.",
+      "repro_steps": [
+        "Have a 2-turn conversation with normal-length DeepSeek replies (~130+ chars).",
+        "Open /tree, select Turn 1's assistant row, press Shift+L, type 'pg-choice', press Enter.",
+        "Press Shift+T to toggle label timestamps."
+      ],
+      "observed": "The label entry is saved to JSONL, but line 5 of /tree stays '› assistant: OK. PostgreSQL is a great choice for ensuring ACID compliance in your transactions. Let me know if you need' with no '[pg-choice]' or timestamp visible. On a shorter 61-char user row, '[pg-user]' and '[pg-user · 2026-11-29T02:26:21.065Z]' render immediately.",
+      "expected": "Render '[label]' / '[label · timestamp]' before the truncated message preview (or reserve right-side space before truncating the preview) so labels are always visible regardless of reply length.",
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-c/j2_05_tree_after_label.txt",
+        "docs/ux-walker/live-openrouter/walker-c/j2_06_tree_shift_t_timestamps.txt",
+        "docs/ux-walker/live-openrouter/walker-c/j2_05b_short_node_label.txt",
+        "docs/ux-walker/live-openrouter/walker-c/j2_06b_short_node_shift_t.txt"
+      ]
+    },
+    {
+      "id": "F-LIVE-C-03",
+      "severity": "low",
+      "category": "ux/compaction",
+      "stories": ["STORY-025"],
+      "title": "Manual /compact with custom instructions refuses short multi-turn sessions (< keepRecentTokens) with no threshold hint",
+      "summary": "Running explicit '/compact Keep port 8443 and deadline Friday verbatim' on a 4-turn session (~6k tokens / 4.7% of 128k including 15 dummy log lines) returns 'Nothing to compact (session too small)' because the whole conversation fits within default keepRecentTokens (~20k tokens). Once the session exceeds keepRecentTokens (~31.9k tokens), /compact works cleanly.",
+      "repro_steps": [
+        "Run 4 turns totaling ~6k tokens (including a 15-line log block).",
+        "Execute '/compact Keep port 8443 and deadline Friday verbatim'."
+      ],
+      "observed": "Prints 'Nothing to compact (session too small)' with no indication of the keepRecentTokens threshold or how to force compaction.",
+      "expected": "Either allow explicit manual /compact (especially with custom instructions) to compact earlier turns below keepRecentTokens, or clarify the minimum token/turn threshold in the notice.",
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-c/j3_02_after_compact.txt",
+        "docs/ux-walker/live-openrouter/walker-c/j3b_02_after_compact.txt"
+      ]
+    },
+    {
+      "id": "F-LIVE-C-04",
+      "severity": "low",
+      "category": "ux/session-info",
+      "stories": ["STORY-021"],
+      "title": "/session 'File:' path overflows 120-column width without wrapping or middle-truncation, clipping filename",
+      "summary": "In /session output, a long session JSONL path exceeds 120 columns; without wrapping or middle-truncation, the UUID and '.jsonl' extension are clipped off and the final character ('l') overwrites column 120.",
+      "repro_steps": [
+        "Launch typo with a temp --session-dir path under macOS /var/folders/... at 120x36.",
+        "Run /session."
+      ],
+      "observed": "Line 12 renders as 'File: /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_walkerc_j1_tfgr4ssz/sessions/2026-11-29T02-23-29-127Z_01a22l'.",
+      "expected": "Wrap or middle-truncate the File path (matching /resume Ctrl+P middle-truncation) so the '.jsonl' filename remains readable.",
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-c/j1_05_session.txt"
+      ]
+    }
+  ]
+}

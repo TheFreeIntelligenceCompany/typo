@@ -1,0 +1,11 @@
+=== Step 4: Flag diagnostics & validation ===
+[unknown -x] argv=['-x'] rc=1 stdout='' stderr='Error: Unknown option: -x\n'
+[missing --name] argv=['--name'] rc=1 stdout='' stderr='Error: --name requires a value\n'
+[blank --name] argv=['--name', '   '] rc=1 stdout='' stderr='Error: --name requires a non-empty value\n'
+[missing --mode] argv=['--mode'] rc=1 stdout='' stderr='Error: --mode requires text, json, or rpc\n'
+[invalid --mode xml] argv=['--mode', 'xml'] rc=1 stdout='' stderr='Error: Invalid mode "xml". Valid values: text, json, rpc\n'
+[flag followed by flag] argv=['--mode', '--offline'] rc=1 stdout='' stderr='Error: --mode requires text, json, or rpc\n'
+[invalid --tui-mode split] argv=['--tui-mode', 'split'] rc=1 stdout='' stderr='Error: Invalid TUI mode "split". Valid values: regular, fullscreen\n'
+[missing --use-theme] argv=['--use-theme'] rc=1 stdout='' stderr='Error: --use-theme requires a theme name\n'
+[non-fatal --thinking warning] argv=['--thinking', 'turbo', '-v'] rc=0 stdout='0.1.0\n' stderr='Warning: Invalid thinking level "turbo". Valid values: off, minimal, low, medium, high, xhigh, max\n'
+[multi-diagnostic ordering] argv=['--thinking', 'bogus', '-x', '--mode'] rc=1 stdout='' stderr='Warning: Invalid thinking level "bogus". Valid values: off, minimal, low, medium, high, xhigh, max\nError: Unknown option: -x\nError: --mode requires text, json, or rpc\n'

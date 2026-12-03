@@ -1,0 +1,36 @@
+Session cwd not found
+cwd from session file does not exist
+/nonexistent/teammate/workspace
+
+continue in current cwd
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_026_6liaqeew/incident-rca
+→ Yes
+  No
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

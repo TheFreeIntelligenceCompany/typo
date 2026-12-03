@@ -1,0 +1,661 @@
+{
+  "steps": [
+    {
+      "screen": "step-01",
+      "note": "Main /settings menu",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4298
+        ],
+        [
+          "rgb(21,37,54)",
+          22
+        ]
+      ]
+    },
+    {
+      "screen": "step-02a",
+      "note": "Filtered 'warn' in /settings",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4297
+        ],
+        [
+          "rgb(21,37,54)",
+          23
+        ]
+      ]
+    },
+    {
+      "screen": "step-02b",
+      "note": "Warnings submenu opened",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-03",
+      "note": "Warnings submenu after Space toggle",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-04a",
+      "note": "Filtered 'thinking' in /settings",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4296
+        ],
+        [
+          "rgb(21,37,54)",
+          24
+        ]
+      ]
+    },
+    {
+      "screen": "step-04b",
+      "note": "Per-Model Thinking Step 1/2",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-05",
+      "note": "Per-Model Thinking Step 2/2 (active model, no override yet)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-06a",
+      "note": "Highlighted 'high' in Step 2/2",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-06b",
+      "note": "Returned to Step 1/2 after setting alpha=high",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-07a",
+      "note": "Filtered Step 1/2 for 'beta'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-07b",
+      "note": "Returned to Step 1/2 with both alpha=high and beta=low",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-08",
+      "note": "Step 2/2 for alpha showing checkmark and (clear override)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-09",
+      "note": "Step 1/2 after clearing alpha override (only beta remains)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-10",
+      "note": "/settings after per-model thinking (should show 1 configured)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4270
+        ],
+        [
+          "rgb(21,37,54)",
+          50
+        ]
+      ]
+    },
+    {
+      "screen": "step-11",
+      "note": "Theme submenu opened (default obsidian)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4247
+        ],
+        [
+          "rgb(21,37,54)",
+          73
+        ]
+      ]
+    },
+    {
+      "screen": "step-12",
+      "note": "Theme live preview on 'paper'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(248,246,241)",
+          4248
+        ],
+        [
+          "rgb(219,234,254)",
+          72
+        ]
+      ]
+    },
+    {
+      "screen": "step-13",
+      "note": "After Esc from Theme submenu (reverted to obsidian)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4301
+        ],
+        [
+          "rgb(21,37,54)",
+          19
+        ]
+      ]
+    },
+    {
+      "screen": "step-14",
+      "note": "Automatic Theme 4-item submenu",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-15",
+      "note": "Automatic Theme after picking paper (light) and nord (dark)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(20,25,35)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-16",
+      "note": "/settings after Apply paper/nord",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(20,25,35)",
+          4299
+        ],
+        [
+          "rgb(37,51,74)",
+          21
+        ]
+      ]
+    },
+    {
+      "screen": "step-17",
+      "note": "Main prompt after exiting /settings with paper/nord",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(20,25,35)",
+          4320
+        ]
+      ]
+    },
+    {
+      "screen": "step-18",
+      "note": "Narrow terminal (38x24) Theme submenu",
+      "geometry": {
+        "cols": 38,
+        "rows": 24,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(20,25,35)",
+          912
+        ]
+      ]
+    },
+    {
+      "screen": "step-19",
+      "note": "Zero models available in Per-Model Thinking",
+      "geometry": {
+        "cols": 100,
+        "rows": 30,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      },
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          3000
+        ]
+      ]
+    }
+  ],
+  "checks": {
+    "warnings_has_anthropic": true,
+    "warnings_persisted": {
+      "anthropicExtraUsage": false
+    },
+    "thinking_step1_title": true,
+    "thinking_step2_title": true,
+    "thinking_step2_no_clear_yet": true,
+    "thinking_step2_esc_returns_step1": true,
+    "thinking_step2_esc_no_mutate": true,
+    "thinking_alpha_high_saved": {
+      "mock/mock-reason-alpha": "high"
+    },
+    "thinking_looped_to_step1": true,
+    "thinking_both_saved": {
+      "mock/mock-reason-alpha": "high",
+      "mock/mock-reason-beta": "low"
+    },
+    "thinking_has_clear_override": true,
+    "thinking_has_checkmark": true,
+    "thinking_after_clear_alpha": {
+      "mock/mock-reason-beta": "low"
+    },
+    "settings_shows_1_configured": true,
+    "theme_has_expected_options": true,
+    "theme_bg_obsidian": [
+      [
+        "rgb(0,0,0)",
+        4247
+      ],
+      [
+        "rgb(21,37,54)",
+        73
+      ]
+    ],
+    "theme_preview_bgs": {
+      "ember": [
+        [
+          "rgb(11,9,8)",
+          4248
+        ],
+        [
+          "rgb(43,29,18)",
+          72
+        ]
+      ],
+      "nord": [
+        [
+          "rgb(20,25,35)",
+          4246
+        ],
+        [
+          "rgb(37,51,74)",
+          74
+        ]
+      ],
+      "paper": [
+        [
+          "rgb(248,246,241)",
+          4248
+        ],
+        [
+          "rgb(219,234,254)",
+          72
+        ]
+      ],
+      "light": [
+        [
+          "rgb(248,246,241)",
+          4248
+        ],
+        [
+          "rgb(219,234,254)",
+          72
+        ]
+      ]
+    },
+    "theme_bg_after_esc": [
+      [
+        "rgb(0,0,0)",
+        4301
+      ],
+      [
+        "rgb(21,37,54)",
+        19
+      ]
+    ],
+    "theme_not_saved_on_esc": true,
+    "auto_theme_4_items": true,
+    "settings_shows_paper_nord": true,
+    "theme_persisted": "paper/nord",
+    "clear_last_override_removes_key": true,
+    "settings_back_to_none": true,
+    "zero_models_msg": true,
+    "zero_models_esc_clean": true
+  }
+}

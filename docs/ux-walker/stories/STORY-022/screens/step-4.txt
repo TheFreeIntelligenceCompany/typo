@@ -1,0 +1,36 @@
+Select session   All folders   Threaded   Named
+Search:
+> Worktree hotfix
+  Parent thread
+    Child experiment
+  PG migration thread
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

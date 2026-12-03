@@ -1,0 +1,18 @@
+Theme
+
+Select a theme, or choose automatic to fo
+
+    system     Theme created from your
+    automatic  Use separate themes for
+→ ✓ obsidian   Pure black canvas with c
+    ember      Deep warm espresso canva
+    nord       Cool polar night slate w
+    paper      Warm off-white daylight
+    dark       Classic dark palette on
+    light      Classic light palette on
+
+  Enter to select · Esc to go back
+
+
+
+

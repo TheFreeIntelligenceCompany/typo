@@ -1,0 +1,58 @@
+[
+  {
+    "id": "F-STORY-020-001",
+    "story_id": "STORY-020",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Error messages",
+    "score": "fail",
+    "description": "When models.json contains invalid JSON (or fails schema deserialization, e.g. missing cost.cacheRead/cacheWrite), running /reload prints 'Reloaded keybindings, extensions, skills, prompts, themes, and context files' with no 'models.json error: ...' warning.",
+    "expected": "/reload (and startup) should surface an actionable 'models.json error: ...' notice when models.json cannot be parsed.",
+    "actual": "Corrupt models.json ('{ broken json') is silently ignored on /reload with only the generic success notice displayed (screens/step-11-corrupt-reload.txt).",
+    "screenshot": "screens/step-11-corrupt-reload.txt",
+    "suggested_fix": "Capture and display models.json parse/validation errors alongside the /reload status message instead of silently ignoring them.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-020-002",
+    "story_id": "STORY-020",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Recovery",
+    "score": "warn",
+    "description": "Placing a legacy Pi keybinding name (e.g. 'selectUp') in keybindings.json and running /reload does not auto-migrate the file on disk to the namespaced key ('tui.select.up').",
+    "expected": "/reload should migrate legacy key names (like 'selectUp' -> 'tui.select.up') cleanly when loading keybindings.json.",
+    "actual": "keybindings.json remained unchanged as '{\"selectUp\": \"ctrl+k\"}' after /reload.",
+    "screenshot": "screens/step-11-corrupt-reload.txt",
+    "suggested_fix": "Apply legacy keybinding migration during /reload (and persist migrated keys or warn about legacy names).",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-020-003",
+    "story_id": "STORY-020",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Help text",
+    "score": "warn",
+    "description": "/help and /? omit the built-in /copy command from the Utilities section.",
+    "expected": "All built-in user-facing slash commands (including /copy) should be listed in /help and /?.",
+    "actual": "Utilities lists /thinking, /hotkeys, /reload, and /exit, /quit, /q — omitting /copy.",
+    "screenshot": "screens/step-2.txt",
+    "suggested_fix": "Add '/copy  Copy last assistant message to clipboard' under Utilities in /help.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-020-004",
+    "story_id": "STORY-020",
+    "severity": "low",
+    "category": "layout",
+    "criterion": "Viewport usage",
+    "score": "warn",
+    "description": "Transient slash outputs (/foo unknown command warning in step-5.txt, /debug in step-9.txt) pad blank lines above the echo frame, pushing the top of the Welcome Card off-screen (Unmatched box borders), and subsequent redraws (//foo in step-6.txt) discard prior /help and /hotkeys output from scrollback.",
+    "expected": "Slash command outputs should append cleanly below existing transcript lines without clipping the Welcome Card or vanishing on subsequent redraws.",
+    "actual": "step-5.txt and step-9.txt clip rows 1-3 of the Welcome Card with 10+ blank lines above the command echo; step-6.txt loses all earlier /help and /hotkeys output.",
+    "screenshot": "screens/step-5.txt",
+    "suggested_fix": "Append informational slash command outputs into the transcript buffer rather than rendering them only in a transient bottom frame.",
+    "files_likely_involved": []
+  }
+]

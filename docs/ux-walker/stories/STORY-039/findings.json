@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F-039-01",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Text fit, indentation, and wrapping of long resource paths",
+    "score": "fail",
+    "description": "In `--verbose` startup details (`[Skills]` and `[Skill conflicts]`), indented paths longer than the terminal width wrap the entire path token onto the next line at column 0, leaving an empty blank line above and breaking tree indentation. In `[Skill conflicts]`, `    ✗ <long path> (skipped)` splits awkwardly across three lines (`    ✗`, `<path>` at col 0, `(skipped)` at col 0).",
+    "expected": "Long paths should preserve hanging indentation or truncate gracefully with an ellipsis (e.g., middle-elide long segments) without emitting stray blank lines or orphaned `✗` / `(skipped)` fragments.",
+    "actual": "Long paths under `[Skills]` produce alternating blank lines and col-0 lines; `[Skill conflicts]` places `    ✗` alone on row 24, the path at col 0 on row 25, and `(skipped)` at col 0 on row 26.",
+    "screenshot": "docs/ux-walker/stories/STORY-039/screens/step-1-startup-verbose.txt",
+    "suggested_fix": "Use hanging-indent wrapping or middle-truncation for long file paths in startup resource trees and conflict diagnostics.",
+    "files_likely_involved": ["src/interactive/startup.rs", "src/skills.rs"]
+  },
+  {
+    "id": "F-039-02",
+    "severity": "low",
+    "category": "visual",
+    "criterion": "Overflow/clipping in slash autocomplete popup",
+    "score": "warn",
+    "description": "Long skill descriptions in the slash autocomplete popup are hard-clipped mid-word at the right edge of the terminal without an ellipsis.",
+    "expected": "Overlong descriptions in autocomplete rows should truncate cleanly with `…` (or `...`) before the right margin.",
+    "actual": "Row 40 reads `  skill:solidity-security-audit  [u] Comprehensive smart contract security auditing using orchestrated subagents. Use w` — cut off mid-word (`Use w`).",
+    "screenshot": "docs/ux-walker/stories/STORY-039/screens/step-2-skill-autocomplete.txt",
+    "suggested_fix": "Truncate autocomplete description cells to `cols - prefix_width - 1` and append `…`.",
+    "files_likely_involved": ["src/interactive/startup.rs"]
+  },
+  {
+    "id": "F-039-03",
+    "severity": "low",
+    "category": "hierarchy",
+    "criterion": "Information stated once in `[Skill conflicts]`",
+    "score": "warn",
+    "description": "When a single malformed `SKILL.md` fails multiple validation checks (`description is required` and `name contains invalid characters`), `[Skill conflicts]` repeats the full file path header once per error instead of grouping diagnostics under one path.",
+    "expected": "Multiple validation errors for the same `SKILL.md` file should be grouped under a single path heading.",
+    "actual": "`.../extra-skills/bad-skill/SKILL.md` is printed twice in consecutive blocks (rows 27-30).",
+    "screenshot": "docs/ux-walker/stories/STORY-039/screens/step-1-startup-verbose.txt",
+    "suggested_fix": "Group per-file validation warnings by path before rendering `[Skill conflicts]`.",
+    "files_likely_involved": ["src/interactive/startup.rs", "src/skills.rs"]
+  },
+  {
+    "id": "F-039-04",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Indentation on wrapped compact `[Skills]` list",
+    "score": "warn",
+    "description": "In compact startup mode (without `--verbose`), the comma-separated `[Skills]` list indents the first line by 2 spaces (`  canvas-design, ...`) while wrapped continuation lines drop back to column 0.",
+    "expected": "Wrapped continuation lines in compact `[Skills]` / `[Prompts]` lists should maintain consistent 2-space hanging indentation.",
+    "actual": "Line 1 starts at column 2 while line 2 (`lilygo-t-display-s3-amoled, ...`) starts at column 0.",
+    "screenshot": "docs/ux-walker/stories/STORY-042/screens/step-1a-startup-collapsed-changelog.txt",
+    "suggested_fix": "Apply a 2-space hanging indent when wrapping compact resource lists.",
+    "files_likely_involved": ["src/interactive/startup.rs"]
+  }
+]

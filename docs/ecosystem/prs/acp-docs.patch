@@ -1,0 +1,12 @@
+diff --git a/docs/get-started/agents.mdx b/docs/get-started/agents.mdx
+index f757012..806fe53 100644
+--- a/docs/get-started/agents.mdx
++++ b/docs/get-started/agents.mdx
+@@ -53,6 +53,7 @@ The following agents can be used with an ACP Client:
+ - [siGit Code](https://github.com/getsigit/sigit)
+ - [Stakpak](https://github.com/stakpak/agent?tab=readme-ov-file#agent-client-protocol-acp)
+ - [stdio Bus](https://github.com/stdiobus/stdiobus)
++- [Typo](https://github.com/TheFreeIntelligenceCompany/typo/blob/main/docs/RPC_AND_EMBEDDING.md) (`typo acp`)
+ - [VT Code](https://github.com/vinhnx/vtcode/blob/main/README.md#zed-ide-integration-agent-client-protocol)
+ - [WrongStack](https://github.com/WrongStack/WrongStack/blob/main/docs/acp-editor-integration.md) (`wstack acp`)
+ - [ZenCODE](https://github.com/gerardogrisolini/ZenCODE/blob/main/Docs/xcode.md) (`zen --acp`)

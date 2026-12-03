@@ -1,0 +1,30 @@
+[
+  {
+    "id": "F-STORY-017-001",
+    "story_id": "STORY-017",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Navigation",
+    "score": "warn",
+    "description": "When a queued follow-up message auto-dispatches after Turn 1 finishes, the follow-up user prompt text is not rendered in the transcript before the follow-up assistant reply.",
+    "expected": "Auto-dispatched steering or follow-up user messages should appear as a user turn block in the transcript before the subsequent assistant response streams in.",
+    "actual": "'Turn 1 complete.' is immediately followed on the next line by 'Follow-up answer: clock skew and expired refresh tokens.' with no user message delimiter between them.",
+    "screenshot": "screens/step-8.txt",
+    "suggested_fix": "Render the dequeued steering/follow-up user message into the transcript when the worker dispatches it as the next turn.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-017-002",
+    "story_id": "STORY-017",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Component consistency",
+    "score": "warn",
+    "description": "On macOS, the live queue preview hint displays '↳ Alt+Up to edit all queued messages' instead of 'Option+Up', inconsistent with /hotkeys which renders 'Option+Up' on macOS.",
+    "expected": "Keybinding hints on macOS should consistently display 'Option' instead of 'Alt'.",
+    "actual": "Live queue preview shows 'Alt+Up' while /hotkeys shows 'Option+Up'.",
+    "screenshot": "screens/step-4.txt",
+    "suggested_fix": "Format the dequeue keybinding hint using the same platform-aware key formatter used by /hotkeys.",
+    "files_likely_involved": []
+  }
+]

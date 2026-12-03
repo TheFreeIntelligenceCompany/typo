@@ -1,0 +1,80 @@
+PASS print_reply                              1.3s
+PASS kimi_reply                               1.3s
+PASS agent_fixes_bug                          2.7s
+PASS session_recall                           2.3s
+PASS stdin_and_attachment                     1.0s
+PASS search_tools                             3.0s
+PASS context_file_toggle                      1.2s
+PASS template_skill_and_trust                 5.6s
+PASS mcp_exposures                            5.2s
+PASS local_package                            0.5s
+PASS export_html                              0.6s
+PASS errors_exit_nonzero                      0.1s
+PASS rpc_commands_abort_steer                10.4s
+FAIL tui_menus                               24.6s
+     never saw '0\\.1\\.0'. Screen tail:
+     ────────────────────────────────
+     /changelog
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      What's New
+     
+      No changelog entries found.
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     
+     ────────────────────────────────────────────────────────────────────────────────────────────
+PASS tui_user_bash_and_cancel                 4.0s
+FAIL tui_self_extension                      22.4s
+     never saw 'Reloaded settings'. Screen tail:
+     pi-port 0.1.0   morph/morph-dsv41flash
+     [Extensions]
+       t.js
+     
+      Reloaded keybindings, extensions, skills, prompts, themes, and context files
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pidog-kqv2ebhj/tui_self_extension/proj
+     0.0%/200k (auto)                                                                               morph-dsv41flash • medium
+PASS tui_permission_dialog                    3.2s
+PASS tui_tree_fork_compact                   24.3s
+PASS tui_escape_aborts_turn                   8.3s
+PASS tui_editor_visible_while_busy            3.8s
+PASS tui_footer_shows_model_and_usage         3.6s
+PASS tui_debug_command                        8.1s
+PASS tui_theme_setting                        2.5s
+PASS extension_public_exports                 4.3s
+
+22 passed, 2 failed

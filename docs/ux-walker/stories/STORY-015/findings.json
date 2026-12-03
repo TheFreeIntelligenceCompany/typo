@@ -1,0 +1,44 @@
+[
+  {
+    "id": "F-STORY-015-001",
+    "story_id": "STORY-015",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Broken elements",
+    "score": "fail",
+    "description": "When Ctrl+G external editor fails to spawn (e.g. invalid $EDITOR), Typo preserves the draft and prints the error, but the fullscreen viewport collapses to the top 8 rows (leaving rows 9-30 completely empty), corrupts line 2 text, and leaves the Kitty keyboard protocol popped.",
+    "expected": "On Ctrl+G spawn failure, Typo should re-enter fullscreen alt-screen and re-push Kitty keyboard protocol cleanly, restoring the bottom-anchored editor and footer with the preserved draft and error message.",
+    "actual": "The UI redraws from row 1 to row 8 with rows 9-30 blank, truncates line 2 to 'instabox-move-repo, insx', and leaves kitty_popped=true.",
+    "screenshot": "screens/step-10.txt",
+    "suggested_fix": "Ensure the external-editor error path executes the same terminal re-initialization (alt-screen, Kitty protocol push, full bottom-anchored viewport redraw) as the normal editor exit path.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-015-002",
+    "story_id": "STORY-015",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "fail",
+    "description": "Background 'fd not found. Downloading...' and 'ripgrep not found. Downloading...' raw stdout prints overwrite the editor and footer rows if the user begins composing a multi-line draft immediately after launch.",
+    "expected": "Background binary checks must not write raw lines onto the fullscreen editor viewport.",
+    "actual": "Rows 28-29 show raw download notices over the prompt box, hiding initial multi-line input until a later redraw.",
+    "screenshot": "screens/step-1.txt",
+    "suggested_fix": "Emit download status through the fullscreen TUI status channel rather than stdout/stderr.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-015-003",
+    "story_id": "STORY-015",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Indentation",
+    "score": "warn",
+    "description": "Two minor polish items: (1) [Skills] list wraps continuation lines to column 0 instead of aligning with the 2-space indent of the first line; (2) 12-line bracketed paste displays '[paste #1 +12 lines]' (total lines prefixed with '+' rather than '+11 lines' additional).",
+    "expected": "Wrapped [Skills] continuation lines should maintain consistent 2-space indentation, and paste marker count should clearly say '12 lines' or '+11 lines'.",
+    "actual": "Line 12 is indented 2 spaces while wrapped lines 13-14 start at column 0; 12-line paste displays '[paste #1 +12 lines]'.",
+    "screenshot": "screens/step-6.txt",
+    "suggested_fix": "Add hanging 2-space indent when wrapping the [Skills] comma list and use either 'N lines' or '+(N-1) lines' for paste markers.",
+    "files_likely_involved": []
+  }
+]

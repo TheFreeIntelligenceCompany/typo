@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────────┃
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                              ┃
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.              ┃
+│                                                                              ┃
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_0… ┃
+│  Model:      ● mock/mock-gpt                                                 │
+│  Theme:      obsidian  (run /theme to change)                                │
+╰──────────────────────────────────────────────────────────────────────────────│
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell           │
+                                                                               │
+[Skills]                                                                       │
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup,    │
+instabox-move-repo, instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder│
+morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx│
+ THINK_TEST explain reasoning                                                  │
+ INTERNAL_THOUGHT_MARKER: analyzing architecture step by step.                 │
+                                                                               │
+ Turn 1 reasoned output:                                                       │
+ AAAAAAAAAAAAAAAAAAAAAAA ↓ Jump to latest message · End AAAAAAA needle phrase  │
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_019_38lf1sfb/ws ...
+↑236 ↓81 $0.002 0.0%/128k (auto)                               mock-gpt • medium

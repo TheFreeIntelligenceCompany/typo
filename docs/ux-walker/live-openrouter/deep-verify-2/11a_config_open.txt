@@ -1,0 +1,36 @@
+Global Resources   Tab switch mode · Space toggle · Esc close
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/agent/settings.json
+>
+
+  ../../../../../../../private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/work/local-pkg (user
+    Skills
+>     [x] demo-skill
+    Prompts
+      [x] demo-prompt.md
+  User (~/.agents/)
+    Skills
+      [x] canvas-design
+      [x] docs
+      [x] docx
+      [x] import-memory
+      [x] instabox
+      [x] instabox-basic-setup
+      [x] instabox-move-repo
+      [x] instabox-snapshots
+      [x] lilygo-t-display-s3-amoled
+      [x] mcp-builder
+      [x] morning
+      [x] pdf
+      [x] pptx
+      [x] skill-creator
+      [x] skill-learner
+      [x] solidity-security-audit
+      [x] xlsx
+  Built-in
+    Extensions
+      [x] codemode
+      [x] llama.cpp
+  (1/23)
+
+
+

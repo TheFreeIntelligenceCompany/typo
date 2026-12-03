@@ -1,0 +1,36 @@
+Select session   Current folder   Threaded   All names
+Search:
+> session-two
+  session-one
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete   ^R rename
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

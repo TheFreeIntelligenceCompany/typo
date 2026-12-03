@@ -1,0 +1,11 @@
+# edge_trailing_flag_t
+$ typo --mode json --no-session -p Hi -t
+exit_code=1
+http_req_count=0
+http_tools=null
+session_tools_added=null
+stderr:
+Error: Unknown option: -t
+
+system_prompt_excerpt:
+

@@ -1,0 +1,30 @@
+│  Theme:      obsidian  (run /theme to change)                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo,
+instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator,
+skill-learner, solidity-security-audit, xlsx
+ Refactor the parser module:
+ - preserve existing error variants
+   draft
+   at frame_0: src/parser.rs:100
+   at frame_1: src/parser.rs:101
+   at frame_2: src/parser.rs:102
+   at frame_3: src/parser.rs:103
+   at frame_4: src/parser.rs:104
+   at frame_5: src/parser.rs:105
+   at frame_6: src/parser.rs:106
+   at frame_7: src/parser.rs:107
+   at frame_8: src/parser.rs:108
+   at frame_9: src/parser.rs:109
+   at frame_10: src/parser.rs:110
+   at frame_11: src/parser.rs:111  [paste #99]
+ Mock reply to: [{"type": "text", "text": "Refactor the parser module:\n- preserve existing erro
+────────────────────────────────────────────────────────────────────────────────────────────────────
+backslash_line1
+backslash_line2
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_015_qp17vmxa/ws (main)
+↑42 ↓12 $0.000 0.0%/128k (auto)                                                    mock-gpt • medium

@@ -1,0 +1,19 @@
+[
+  {
+    "id": "F-STORY-047-01",
+    "severity": "low",
+    "category": "visual",
+    "criterion": "Clean build output for Rust SDK onboarding",
+    "score": "warn",
+    "description": "Running 'cargo run --locked --example rust_embed' prints 5 dead_code compiler warnings from the 'typo' library crate plus warnings from vendored crates (json, unicode-segmentation, similar) before the 5-line example output.",
+    "expected": "Library crate compilation should be warning-free so Rust SDK embedders see clean build output.",
+    "actual": "typo (lib) emitted 5 dead_code warnings (set_autocomplete_provider, finish, Virtual, clear_provider/set_virtual_clock/tick, search_overlay_bounds/search_result/search_query) alongside vendored crate warnings.",
+    "screenshot": "docs/ux-walker/stories/STORY-047/screens/step-1.txt",
+    "suggested_fix": "Remove or gate unused editor/completion helper methods behind #[cfg(test)] or #[allow(dead_code)] in src/editor*.rs.",
+    "files_likely_involved": [
+      "src/editor.rs",
+      "src/editor_completion.rs",
+      "src/editor_viewport.rs"
+    ]
+  }
+]

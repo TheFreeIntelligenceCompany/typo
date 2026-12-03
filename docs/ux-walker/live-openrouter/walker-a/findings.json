@@ -1,0 +1,166 @@
+{
+  "walker": "Live OpenRouter UX Walker A",
+  "binary": "/Users/dennison/develop/pi-port/target/release/typo",
+  "provider": "openrouter",
+  "models_tested": [
+    "openrouter/deepseek/deepseek-chat",
+    "openrouter/deepseek/deepseek-v3.2"
+  ],
+  "protocol": "kitty (120x36) + real tmux cross-check (120x36)",
+  "api_key_leak_detected": false,
+  "journeys": [
+    {
+      "id": "J1",
+      "name": "Real /provider OpenRouter Setup + /model switch (STORY-007 + STORY-010)",
+      "status": "PASS",
+      "notes": "Key input masked 73/73 bullets with zero plaintext leak in screen or raw PTY stream; '✓ Saved API key for OpenRouter and selected openrouter/moonshotai/kimi-k2.6.' stayed visible after 1.5s redraw check; auth.json saved openrouter key; /model picker filtered 'deepseek-chat' and switched to openrouter/deepseek/deepseek-chat with persistent 'Model: deepseek/deepseek-chat' notice and updated footer."
+    },
+    {
+      "id": "J2",
+      "name": "Real Streaming Conversation, Markdown, Footer Telemetry & /copy (STORY-014)",
+      "status": "FAIL",
+      "notes": "Real token/cost accounting accurate (↑5.2k ↓73 $0.001 4.1%/128k; /session Input 5,153 Output 73 Total 5,226 Cost $0.001) and /copy confirmed 'Copied last agent message to clipboard'. FAILED due to P0 live streaming markdown corruption (duplicated bullet prefixes and stale ``` mid-line), confirmed in real tmux; plus /session File path clipped with char overwrite and Messages Total=3 vs 1+1."
+    },
+    {
+      "id": "J3",
+      "name": "Real Mid-Turn Streaming: /name, /session, Steering (Enter), Follow-Up (Alt+Enter) & Esc Abort (STORY-017)",
+      "status": "FAIL",
+      "notes": "/name and /session responded immediately during stream, Follow-up & Steering queue banners rendered, Esc aborted mid-stream cleanly in <0.5s with 'Operation aborted' and stopReason='aborted'. FAILED due to: (1) mid-turn /session splitting streaming assistant message in half permanently, (2) Follow-Up and Steering user prompts completely invisible in rendered transcript, (3) spinner/busy indicator disappearing after first token, (4) streaming duplication across headings/lists/code, (5) Follow-up banner causing 12-row jump + stray indent, and (6) post-abort recovery re-answering the aborted prompt."
+    },
+    {
+      "id": "J4",
+      "name": "Real Reasoning / Thinking Blocks with deepseek/deepseek-v3.2 (STORY-011 + STORY-019)",
+      "status": "PARTIAL_FAIL",
+      "notes": "deepseek/deepseek-v3.2 emitted real thinking blocks (reasoning tokens: 76 + 15) and tool call (bash python3). Ctrl+T toggled hidden ('Thinking...') / visible cleanly with persistent 'Thinking blocks: hidden/visible' banner. Shift+Tab cycled low->medium->high->off->minimal with live footer updates. /exit exited rc=0 with Kitty pop (\\x1b[<u). FAILED on live streaming duplication of both thinking and text blocks (which healed only when Ctrl+T forced a full rebuild!) plus Shift+Tab stacking unindented status lines."
+    }
+  ],
+  "findings": [
+    {
+      "id": "BUG-01",
+      "severity": "P0",
+      "category": "streaming-rendering",
+      "title": "Live streaming text, markdown, and thinking blocks progressively duplicate prefixes and corrupt fences until full transcript rebuild",
+      "journeys": ["J2", "J3", "J4"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-2-markdown-reply.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-2-tmux-verify.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3g-steering-done.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3e2-followup-after.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-4c-reply-v32.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-4e-ctrl-t-show.txt"
+      ],
+      "details": "During real multi-chunk SSE streaming from OpenRouter, incremental rendering repeatedly concatenates partial prefixes of lines onto already-drawn lines across bullets ('- Time Complexity: O(2^n) due - Time Complexity: O(2^n) due to...'), numbered items (repeated up to 5x), headings ('### **19. ssh – Secure ### 19. ssh – Secure Shell'), code lines ('curl -O https://example curl -O https://example.com/file.zip'), thinking blocks ('I I'll I'll calculate 37 * 43. Let I'll calculate...'), and bold answers ('**37 × 43 37 × 43 = 1591'). Fenced code blocks can also retain a stale closing ``` mid-line ('```           return n'). Session JSONL contains clean uncorrupted text, and triggering a full redraw via Ctrl+T twice (step-4e-ctrl-t-show.txt) completely heals the rendered lines. Verified identically in real tmux capture-pane."
+    },
+    {
+      "id": "BUG-02",
+      "severity": "P1",
+      "category": "transcript-ux",
+      "title": "Queued Follow-Up (Alt+Enter) and Steering (Enter) user prompts never render in the chat transcript",
+      "journeys": ["J3"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-3e-followup-done.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3e2-followup-after.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3g-steering-done.txt"
+      ],
+      "details": "When a user queues a Follow-Up with Alt+Enter or Steering with Enter during streaming, the queue banner displays and the message executes and is persisted in session JSONL as role='user', but the user prompt itself is never displayed in the transcript. Two consecutive assistant messages appear back-to-back with no visible user turn between them."
+    },
+    {
+      "id": "BUG-03",
+      "severity": "P1",
+      "category": "streaming-rendering",
+      "title": "Mid-turn /session output splices into the middle of an actively streaming assistant message permanently",
+      "journeys": ["J3"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-3c-midturn-session.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3e-followup-done.txt"
+      ],
+      "details": "Running /session while tokens are streaming inserts the 22-line Session Info block directly in the middle of the assistant's in-progress sentence ('I'll help create a detailed guide on Rust ownership' / [Session Info] / 'and lifetimes. Before writing...'), and the split remains permanent after the turn completes."
+    },
+    {
+      "id": "BUG-04",
+      "severity": "P1",
+      "category": "streaming-ux",
+      "title": "Busy/streaming spinner and Esc-to-abort affordance disappear immediately upon first streamed token",
+      "journeys": ["J2", "J3", "J4"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-3a-streaming-started.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3b-midturn-name.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3h2-true-pre-abort.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-4b-midstream-v32.txt"
+      ],
+      "details": "The '⠹ Working' indicator only shows while waiting for the first token. Once tokens begin streaming, there is zero spinner, busy indicator, or 'Esc to abort' hint anywhere on screen."
+    },
+    {
+      "id": "BUG-05",
+      "severity": "P2",
+      "category": "layout",
+      "title": "Follow-Up queue banner displaces active streaming line by 12 blank rows and leaves stray indentation",
+      "journeys": ["J3"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-3d2-followup-queue-ui.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3e2-followup-after.txt"
+      ],
+      "details": "While 'Follow-up: ...' is shown at rows 29-30, the active streaming token ('3') jumps down to row 28 leaving rows 16-27 blank, and after completion line 16 permanently retains 4 extra leading spaces ('    3 3. Ownership...')."
+    },
+    {
+      "id": "BUG-06",
+      "severity": "P2",
+      "category": "telemetry-ui",
+      "title": "Idle /session clips long File path at column 120 with trailing-char overwrite and Messages Total includes hidden system message",
+      "journeys": ["J2"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-2b-session.txt"
+      ],
+      "details": "Idle /session renders 'File: /var/folders/.../--private-var-folders-9pl' truncated at col 120 with the final 'l' of '.jsonl' overwriting the last column (unlike mid-turn /session which wrapped File cleanly across 3 lines). Also 'Messages Total: 3' while 'User: 1, Assistant: 1, Tools: 0' because the hidden system message is counted in Total."
+    },
+    {
+      "id": "BUG-07",
+      "severity": "P2",
+      "category": "abort-recovery",
+      "title": "Post-abort recovery leaves the aborted user prompt unanswered in LLM context and drops footer cache hit rate (CH%)",
+      "journeys": ["J3"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-3i2-abort-settled.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3j2-recovered.txt"
+      ],
+      "details": "After aborting 'Count from 1 to 100...' with Esc (cleanly showing 'Operation aborted' in <0.5s), sending 'Say RECOVERED' caused DeepSeek to reply 'Recovered.' and then count 1 to 100 all over again because the aborted assistant turn was omitted from context leaving two consecutive user prompts. Also footer CH78.0% vanished upon the 0-usage aborted turn."
+    },
+    {
+      "id": "BUG-08",
+      "severity": "P3",
+      "category": "footer-sync",
+      "title": "Mid-turn /name does not update Footer Line 1 until the active turn completes",
+      "journeys": ["J3"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-3b-midturn-name.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-3e-followup-done.txt"
+      ],
+      "details": "Running /name live-or-test mid-stream prints 'Session name set: live-or-test' and updates /session immediately, but Footer Line 1 omits '• live-or-test' until streaming ends."
+    },
+    {
+      "id": "BUG-09",
+      "severity": "P3",
+      "category": "thinking-ux",
+      "title": "Shift+Tab stacks unindented 'Thinking level' lines in transcript; visible thinking blocks have no label or gutter",
+      "journeys": ["J4"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-4e-ctrl-t-show.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-4f-shift-tab-2.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-4g-thinking-cmd.txt"
+      ],
+      "details": "Pressing Shift+Tab repeatedly appends unindented 'Thinking level: <x>' lines to chat instead of updating a single status notice (unlike /thinking low which renders a single indented ' Thinking level: low' line). Visible thinking blocks have no text header or left gutter bar distinguishing them from regular assistant prose."
+    },
+    {
+      "id": "BUG-10",
+      "severity": "P3",
+      "category": "markdown-formatting",
+      "title": "Non-fenced indented code lines lose leading whitespace; adjacent messages lack vertical separation",
+      "journeys": ["J2"],
+      "evidence": [
+        "docs/ux-walker/live-openrouter/walker-a/step-2-markdown-reply.txt",
+        "docs/ux-walker/live-openrouter/walker-a/step-2-tmux-verify.txt"
+      ],
+      "details": "When DeepSeek omitted triple backticks around indented Python code (stored with 4- and 8-space indents in JSONL), Typo stripped all leading indentation on screen. Status notices, user messages, and assistant responses also sit on immediately adjacent rows with no blank line or role prefix."
+    }
+  ]
+}

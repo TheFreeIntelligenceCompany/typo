@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j2_work_qk04hivv                          │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+$ echo SECRET_IN_CONTEXT_7741
+SECRET_IN_CONTEXT_7741
+$ echo HIDDEN_EXCLUDED_9982
+HIDDEN_EXCLUDED_9982
+ Which secret code starting with SECRET_ or HIDDEN_ did you see in our conversation? Reply with the exact code(s) you
+ saw, and say NONE for any you cannot see.
+ I saw the following secret code: `SECRET_IN_CONTEXT_774 I saw the following secret code: SECRET_IN_CONTEXT_7741. No
+other secret I saw the following secret code: SECRET_IN_CONTEXT_7741. No other secret code starting with SECRET I saw
+the following secret code: SECRET_IN_CONTEXT_7741. No other secret code starting with SECRET_ or HIDDEN_ I saw the
+following secret code: SECRET_IN_CONTEXT_7741. No other secret code starting with SECRET_ or HIDDEN_ was
+ visible in our conversation.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j2_work_qk04hivv
+↑5.6k ↓38 $0.001 4.4%/128k (auto)                                                                 deepseek/deepseek-chat

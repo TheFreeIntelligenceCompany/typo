@@ -1,0 +1,63 @@
+=== Step 7: Async bash, excludeFromContext, abort_bash ===
+sh1=[
+  {
+    "type": "bash_execution_update",
+    "delta": "RPC_SHELL_OK\n",
+    "id": "sh1"
+  },
+  {
+    "type": "response",
+    "success": true,
+    "id": "sh1",
+    "command": "bash",
+    "data": {
+      "output": "RPC_SHELL_OK\n",
+      "truncated": false,
+      "cancelled": false,
+      "exitCode": 0
+    }
+  }
+]
+sh2=[
+  {
+    "type": "bash_execution_update",
+    "delta": "EXCLUDED_SHELL\n",
+    "id": "sh2"
+  },
+  {
+    "type": "response",
+    "success": true,
+    "id": "sh2",
+    "command": "bash",
+    "data": {
+      "output": "EXCLUDED_SHELL\n",
+      "truncated": false,
+      "cancelled": false,
+      "exitCode": 0
+    }
+  }
+]
+absh_frames=[
+  {
+    "type": "bash_execution_update",
+    "delta": "START_SLOW\n",
+    "id": "sh-slow"
+  },
+  {
+    "type": "response",
+    "success": true,
+    "id": "absh",
+    "command": "abort_bash"
+  },
+  {
+    "type": "response",
+    "success": true,
+    "id": "sh-slow",
+    "command": "bash",
+    "data": {
+      "output": "START_SLOW\n",
+      "truncated": false,
+      "cancelled": true
+    }
+  }
+]

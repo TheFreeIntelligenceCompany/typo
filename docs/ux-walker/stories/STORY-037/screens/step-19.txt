@@ -1,0 +1,9 @@
+=== typo install (missing source) ===
+$ typo install
+exit=1
+--- stdout ---
+
+--- stderr ---
+Missing install source.
+Usage: typo install <source> [-l] [--approve|--no-approve]
+

@@ -1,0 +1,36 @@
+Settings
+Search: Double-escape
+> Double-escape action    fork
+Action when pressing Escape twice with empty editor
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

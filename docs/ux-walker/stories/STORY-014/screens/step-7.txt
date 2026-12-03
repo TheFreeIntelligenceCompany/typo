@@ -1,0 +1,30 @@
+╰───────────────────────────────────────────────────────────
+ /provider setup  /model switch/add  /theme colors  @ files
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instab
+instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder,
+skill-learner, solidity-security-audit, xlsx
+ Summarize the crate layout in two bullet points.
+ - src/main.rs: CLI entry point and argument parsing.
+ - src/interactive.rs: Fullscreen TUI loop and editor state.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+/copy
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/exit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Ga=d,d=A,q=2 Summarize the crate layout in two bullet points.
+ - src/main.rs: CLI entry point and argument parsing.
+ - src/interactive.rs: Fullscreen TUI loop and editor state.
+To resume this session: typo --session '/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_014_p7m
+hlg93/agent/sessions/--private-var-folders-9p-36kvv42n3nl4p20d9c2v3pym0000gn-T-uxw_014_p7mhlg93-ws--
+/2026-11-28T21-57-03-846Z_01a22429-6ae6-7cef-ad84-017e1ce1b2cb.jsonl'
+
+

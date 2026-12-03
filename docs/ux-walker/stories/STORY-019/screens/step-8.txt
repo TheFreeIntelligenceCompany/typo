@@ -1,0 +1,24 @@
+instabox-move-repo, instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder│
+morning, pdf, pptx, skill-creator, skill-learne┌──────────────────────────────┐│
+ THINK_TEST explain reasoning                  │ NEEDLE   PHRASE          1/4 ││
+ INTERNAL_THOUGHT_MARKER: analyzing architectur└──── ↑ Shift+Enter · ↓ Enter ─┘┃
+                                                                               ┃
+ Turn 1 reasoned output:                                                       ┃
+ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA needle phrase  ┃
+ across wrap boundary here.                                                    ┃
+ Detail line 1: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 2: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 3: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 4: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 5: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 6: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 7: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 8: verifying tall fullscreen scroll viewport behavior.            │
+ Detail line 9: verifying tall fullscreen scroll viewport behavior.            │
+ USE_TOOL_LS list workspace                                                    │
+[ls]                     ↓ Jump to latest message · End                        │
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_019_38lf1sfb/ws ...
+↑236 ↓81 $0.002 0.0%/128k (auto)                               mock-gpt • medium

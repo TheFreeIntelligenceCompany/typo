@@ -1,0 +1,36 @@
+Summarize branch?
+  No summary
+→ Summarize
+  Summarize with custom prompt
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

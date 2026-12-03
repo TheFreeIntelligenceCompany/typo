@@ -1,0 +1,8 @@
+=== typo list (after remove) ===
+$ typo list
+exit=0
+--- stdout ---
+No packages installed.
+
+--- stderr ---
+

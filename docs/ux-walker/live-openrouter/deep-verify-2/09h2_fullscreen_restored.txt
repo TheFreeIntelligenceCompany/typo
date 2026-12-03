@@ -1,0 +1,36 @@
+Settings
+Search:
+> Auto-compact    true
+  Show images    true
+  Image width    60
+  Auto-resize images    true
+  Block images    false
+  Skill commands    true
+  Show hardware cursor    false
+  Editor padding    2
+  Output padding    1
+  Autocomplete max items    5
+Automatically compact context when it gets too large
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

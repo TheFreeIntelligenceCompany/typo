@@ -1,0 +1,576 @@
+=== Step 1: cargo run --locked --example rust_embed ===
+warning: unnecessary parentheses around match arm expression
+   --> vendor/json/src/parser.rs:423:28
+    |
+423 |             b'0'..=b'9' => (ch - b'0'),
+    |                            ^         ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+423 -             b'0'..=b'9' => (ch - b'0'),
+423 +             b'0'..=b'9' => ch - b'0',
+    |
+
+warning: unnecessary parentheses around match arm expression
+   --> vendor/json/src/parser.rs:424:28
+    |
+424 |             b'a'..=b'f' => (ch + 10 - b'a'),
+    |                            ^              ^
+    |
+help: remove these parentheses
+    |
+424 -             b'a'..=b'f' => (ch + 10 - b'a'),
+424 +             b'a'..=b'f' => ch + 10 - b'a',
+    |
+
+warning: unnecessary parentheses around match arm expression
+   --> vendor/json/src/parser.rs:425:28
+    |
+425 |             b'A'..=b'F' => (ch + 10 - b'A'),
+    |                            ^              ^
+    |
+help: remove these parentheses
+    |
+425 -             b'A'..=b'F' => (ch + 10 - b'A'),
+425 +             b'A'..=b'F' => ch + 10 - b'A',
+    |
+
+warning: unnecessary transmute
+  --> vendor/json/src/util/diyfp.rs:53:22
+   |
+53 |         let u: u64 = mem::transmute(d);
+   |                      --------------^^^
+   |                      |
+   |                      help: replace this with: `f64::to_bits`
+   |
+   = note: `#[warn(unnecessary_transmutes)]` on by default
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:445:20
+    |
+445 |     pub fn members(&self) -> Members {
+    |                    ^^^^^     ^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+445 |     pub fn members(&self) -> Members<'_> {
+    |                                     ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:454:24
+    |
+454 |     pub fn members_mut(&mut self) -> MembersMut {
+    |                        ^^^^^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                        |
+    |                        the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+454 |     pub fn members_mut(&mut self) -> MembersMut<'_> {
+    |                                                ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:463:20
+    |
+463 |     pub fn entries(&self) -> Entries {
+    |                    ^^^^^     ^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+463 |     pub fn entries(&self) -> Entries<'_> {
+    |                                     ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/value/mod.rs:473:24
+    |
+473 |     pub fn entries_mut(&mut self) -> EntriesMut {
+    |                        ^^^^^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                        |
+    |                        the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+473 |     pub fn entries_mut(&mut self) -> EntriesMut<'_> {
+    |                                                ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/object.rs:484:17
+    |
+484 |     pub fn iter(&self) -> Iter {
+    |                 ^^^^^     ^^^^ the same lifetime is hidden here
+    |                 |
+    |                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+484 |     pub fn iter(&self) -> Iter<'_> {
+    |                               ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/json/src/object.rs:491:21
+    |
+491 |     pub fn iter_mut(&mut self) -> IterMut {
+    |                     ^^^^^^^^^     ^^^^^^^ the same lifetime is hidden here
+    |                     |
+    |                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+491 |     pub fn iter_mut(&mut self) -> IterMut<'_> {
+    |                                          ++++
+
+warning: `json` (lib) generated 10 warnings (run `cargo fix --lib -p json` to apply 10 suggestions)
+warning: unexpected `cfg` condition value: `serde_impl`
+  --> vendor/linked-hash-map/src/lib.rs:34:7
+   |
+34 | #[cfg(feature = "serde_impl")]
+   |       ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: expected values for `feature` are: `nightly`
+   = help: consider adding `serde_impl` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+   = note: `#[warn(unexpected_cfgs)]` on by default
+
+warning: unexpected `cfg` condition value: `heapsize_impl`
+  --> vendor/linked-hash-map/src/lib.rs:37:7
+   |
+37 | #[cfg(feature = "heapsize_impl")]
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: expected values for `feature` are: `nightly`
+   = help: consider adding `heapsize_impl` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+warning: unused return value of `Box::<T>::from_raw` that must be used
+   --> vendor/linked-hash-map/src/lib.rs:165:13
+    |
+165 |             Box::from_raw(cur);
+    |             ^^^^^^^^^^^^^^^^^^
+    |
+    = note: call `drop(Box::from_raw(ptr))` if you intend to drop the `Box`
+    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+    |
+165 |             let _ = Box::from_raw(cur);
+    |             +++++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:251:18
+    |
+251 |     pub fn entry(&mut self, k: K) -> Entry<K, V, S> {
+    |                  ^^^^^^^^^           ^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                  |
+    |                  the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+251 |     pub fn entry(&mut self, k: K) -> Entry<'_, K, V, S> {
+    |                                            +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:287:20
+    |
+287 |     pub fn entries(&mut self) -> Entries<K, V, S> {
+    |                    ^^^^^^^^^     ^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+287 |     pub fn entries(&mut self) -> Entries<'_, K, V, S> {
+    |                                          +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:650:17
+    |
+650 |     pub fn iter(&self) -> Iter<K, V> {
+    |                 ^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                 |
+    |                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+650 |     pub fn iter(&self) -> Iter<'_, K, V> {
+    |                                +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:684:21
+    |
+684 |     pub fn iter_mut(&mut self) -> IterMut<K, V> {
+    |                     ^^^^^^^^^     ^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                     |
+    |                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+684 |     pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    |                                           +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:710:18
+    |
+710 |     pub fn drain(&mut self) -> Drain<K, V> {
+    |                  ^^^^^^^^^     ^^^^^^^^^^^ the same lifetime is hidden here
+    |                  |
+    |                  the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+710 |     pub fn drain(&mut self) -> Drain<'_, K, V> {
+    |                                      +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:769:17
+    |
+769 |     pub fn keys(&self) -> Keys<K, V> {
+    |                 ^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                 |
+    |                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+769 |     pub fn keys(&self) -> Keys<'_, K, V> {
+    |                                +++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/linked-hash-map/src/lib.rs:790:19
+    |
+790 |     pub fn values(&self) -> Values<K, V> {
+    |                   ^^^^^     ^^^^^^^^^^^^ the same lifetime is hidden here
+    |                   |
+    |                   the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+790 |     pub fn values(&self) -> Values<'_, K, V> {
+    |                                    +++
+
+warning: unused return value of `Box::<T>::from_raw` that must be used
+    --> vendor/linked-hash-map/src/lib.rs:1300:17
+     |
+1300 |                 Box::from_raw(self.tail);
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: call `drop(Box::from_raw(ptr))` if you intend to drop the `Box`
+help: use `let _ = ...` to ignore the resulting value
+     |
+1300 |                 let _ = Box::from_raw(self.tail);
+     |                 +++++++
+
+warning: `linked-hash-map` (lib) generated 11 warnings (run `cargo fix --lib -p linked-hash-map` to apply 7 suggestions)
+warning: unexpected `cfg` condition value: `cargo-clippy`
+  --> vendor/yaml-rust/src/lib.rs:40:13
+   |
+40 | #![cfg_attr(feature = "cargo-clippy", allow(renamed_and_removed_lints))]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+   |
+   = note: no expected values for `feature`
+   = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+   = note: `#[warn(unexpected_cfgs)]` on by default
+
+warning: unexpected `cfg` condition value: `cargo-clippy`
+  --> vendor/yaml-rust/src/lib.rs:41:13
+   |
+41 | #![cfg_attr(feature = "cargo-clippy", warn(cyclomatic_complexity))]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+   |
+   = note: no expected values for `feature`
+   = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+warning: unexpected `cfg` condition value: `cargo-clippy`
+  --> vendor/yaml-rust/src/lib.rs:43:5
+   |
+43 |     feature = "cargo-clippy",
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+   |
+   = note: no expected values for `feature`
+   = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+   = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+warning: unexpected `cfg` condition value: `cargo-clippy`
+   --> vendor/yaml-rust/src/yaml.rs:285:12
+    |
+285 | #[cfg_attr(feature = "cargo-clippy", allow(should_implement_trait))]
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the condition
+    |
+    = note: no expected values for `feature`
+    = help: consider adding `cargo-clippy` as a feature in `Cargo.toml`
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg/cargo-specifics.html> for more information about checking conditional configuration
+
+warning: field `marks` is never read
+  --> vendor/yaml-rust/src/parser.rs:70:5
+   |
+66 | pub struct Parser<T> {
+   |            ------ field in this struct
+...
+70 |     marks: Vec<Marker>,
+   |     ^^^^^
+   |
+   = note: `Parser` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: hiding a lifetime that's named elsewhere is confusing
+   --> vendor/yaml-rust/src/emitter.rs:107:51
+    |
+107 |     pub fn new(writer: &'a mut dyn fmt::Write) -> YamlEmitter {
+    |                         --                        ^^^^^^^^^^^ the same lifetime is hidden here
+    |                         |
+    |                         the lifetime is named here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: consistently use `'a`
+    |
+107 |     pub fn new(writer: &'a mut dyn fmt::Write) -> YamlEmitter<'a> {
+    |                                                              ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/signal-hook/src/iterator/mod.rs:268:20
+    |
+268 |     pub fn forever(&mut self) -> Forever<E> {
+    |                    ^^^^^^^^^     ^^^^^^^^^^ the same lifetime is hidden here
+    |                    |
+    |                    the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+268 |     pub fn forever(&mut self) -> Forever<'_, E> {
+    |                                          +++
+
+warning: `yaml-rust` (lib) generated 6 warnings (run `cargo fix --lib -p yaml-rust` to apply 1 suggestion)
+warning: `signal-hook` (lib) generated 1 warning (run `cargo fix --lib -p signal-hook` to apply 1 suggestion)
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:251:18
+    |
+251 |     fn graphemes(&self, is_extended: bool) -> Graphemes {
+    |                  ^^^^^                        ^^^^^^^^^ the same lifetime is hidden here
+    |                  |
+    |                  the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+251 |     fn graphemes(&self, is_extended: bool) -> Graphemes<'_> {
+    |                                                        ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:256:25
+    |
+256 |     fn grapheme_indices(&self, is_extended: bool) -> GraphemeIndices {
+    |                         ^^^^^                        ^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                         |
+    |                         the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+256 |     fn grapheme_indices(&self, is_extended: bool) -> GraphemeIndices<'_> {
+    |                                                                     ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:261:22
+    |
+261 |     fn unicode_words(&self) -> UnicodeWords {
+    |                      ^^^^^     ^^^^^^^^^^^^ the same lifetime is hidden here
+    |                      |
+    |                      the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+261 |     fn unicode_words(&self) -> UnicodeWords<'_> {
+    |                                            ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:266:29
+    |
+266 |     fn unicode_word_indices(&self) -> UnicodeWordIndices {
+    |                             ^^^^^     ^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                             |
+    |                             the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+266 |     fn unicode_word_indices(&self) -> UnicodeWordIndices<'_> {
+    |                                                         ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:271:26
+    |
+271 |     fn split_word_bounds(&self) -> UWordBounds {
+    |                          ^^^^^     ^^^^^^^^^^^ the same lifetime is hidden here
+    |                          |
+    |                          the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+271 |     fn split_word_bounds(&self) -> UWordBounds<'_> {
+    |                                               ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:276:33
+    |
+276 |     fn split_word_bound_indices(&self) -> UWordBoundIndices {
+    |                                 ^^^^^     ^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                                 |
+    |                                 the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+276 |     fn split_word_bound_indices(&self) -> UWordBoundIndices<'_> {
+    |                                                            ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:281:26
+    |
+281 |     fn unicode_sentences(&self) -> UnicodeSentences {
+    |                          ^^^^^     ^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                          |
+    |                          the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+281 |     fn unicode_sentences(&self) -> UnicodeSentences<'_> {
+    |                                                    ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:286:30
+    |
+286 |     fn split_sentence_bounds(&self) -> USentenceBounds {
+    |                              ^^^^^     ^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                              |
+    |                              the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+286 |     fn split_sentence_bounds(&self) -> USentenceBounds<'_> {
+    |                                                       ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/unicode-segmentation/src/lib.rs:291:37
+    |
+291 |     fn split_sentence_bound_indices(&self) -> USentenceBoundIndices {
+    |                                     ^^^^^     ^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                                     |
+    |                                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+291 |     fn split_sentence_bound_indices(&self) -> USentenceBoundIndices<'_> {
+    |                                                                    ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+  --> vendor/similar/src/algorithms/utils.rs:68:28
+   |
+68 | pub fn unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<Idx>>
+   |                            ^^^^ the lifetime is elided here  ^^^^^^^^^^^^^^^ the same lifetime is hidden here
+   |
+   = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+   = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+   |
+68 | pub fn unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<'_, Idx>>
+   |                                                                         +++
+
+warning: `unicode-segmentation` (lib) generated 9 warnings (run `cargo fix --lib -p unicode-segmentation` to apply 9 suggestions)
+warning: `similar` (lib) generated 1 warning (run `cargo fix --lib -p similar` to apply 1 suggestion)
+warning: method `set_autocomplete_provider` is never used
+   --> src/editor.rs:898:12
+    |
+787 | impl Editor {
+    | ----------- method in this implementation
+...
+898 |     pub fn set_autocomplete_provider(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `finish` is never used
+  --> src/editor_completion.rs:91:8
+   |
+61 | pub trait AutocompleteProvider: Send + Sync {
+   |           -------------------- method in this trait
+...
+91 |     fn finish(&self) -> Result<(), String> {
+   |        ^^^^^^
+
+warning: variant `Virtual` is never constructed
+   --> src/editor_completion.rs:356:5
+    |
+354 | enum Clock {
+    |      ----- variant in this enum
+355 |     Real(Instant),
+356 |     Virtual(u64),
+    |     ^^^^^^^
+
+warning: methods `clear_provider`, `set_virtual_clock`, and `tick` are never used
+   --> src/editor_completion.rs:433:12
+    |
+393 | impl Menu {
+    | --------- methods in this implementation
+...
+433 |     pub fn clear_provider(&mut self) {
+    |            ^^^^^^^^^^^^^^
+...
+443 |     pub fn set_virtual_clock(&mut self) {
+    |            ^^^^^^^^^^^^^^^^^
+...
+447 |     pub fn tick(&mut self, milliseconds: u64, data: &Value) -> Result<(...
+    |            ^^^^
+
+warning: methods `search_overlay_bounds`, `search_result`, and `search_query` are never used
+   --> src/editor_viewport.rs:534:12
+    |
+381 | impl Viewport {
+    | ------------- methods in this implementation
+...
+534 |     pub fn search_overlay_bounds(&self) -> Option<(usize, usize, usize,...
+    |            ^^^^^^^^^^^^^^^^^^^^^
+...
+538 |     pub fn search_result(&self) -> (Option<usize>, usize) {
+    |            ^^^^^^^^^^^^^
+...
+542 |     pub fn search_query(&self) -> &str {
+    |            ^^^^^^^^^^^^
+
+warning: `typo` (lib) generated 5 warnings
+   Compiling typo v0.1.0 (/Users/dennison/develop/pi-port)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.40s
+     Running `target/debug/examples/rust_embed`
+Embedded Typo session ready: provider=Some("local-mock") model=Some("demo-model")
+Assistant reply: Measured throughput_tps is 4200 tok/s (from native Rust tool).
+Native Rust tool invocations: ["throughput_tps"]
+Streamed events captured: 5
+rust_embed: OK
+EXIT_CODE=0

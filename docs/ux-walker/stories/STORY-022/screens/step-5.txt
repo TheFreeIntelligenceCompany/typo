@@ -1,0 +1,36 @@
+Select session   All folders   Threaded   All names
+Search:
+> /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/agent/sessions/--private-var-folders-9p-36kvv42n3nl
+  /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/agent/sessions/--private-var-folders-9p-36kvv42n3nl
+  /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/agent/sessions/--private-var-folders-9p-36kvv42n3nl
+  /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/agent/sessions/--private-var-folders-9p-36kvv42n3nl
+    /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/agent/sessions/--private-var-folders-9p-36kvv42n3
+  /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/agent/sessions/--private-var-folders-9p-36kvv42n3nl
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,4 @@
+=== Step 5: --offline & env-driven offline propagation ===
+[--offline] rc=0 stdout='ENV_REPORT: OFFLINE=1 SKIP=1\n' stderr=''
+[TYPO_OFFLINE=1] rc=0 stdout='ENV_REPORT: OFFLINE=1 SKIP=1\n' stderr=''
+[PI_OFFLINE=1] rc=0 stdout='ENV_REPORT: OFFLINE=1 SKIP=1\n' stderr=''

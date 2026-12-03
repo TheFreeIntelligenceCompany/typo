@@ -1,0 +1,10 @@
+=== typo list --approve (Project packages) ===
+$ typo list --approve
+exit=0
+--- stdout ---
+Project packages:
+  ../local-pkg
+    /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s037_wzs2ob_x/workspace/local-pkg
+
+--- stderr ---
+

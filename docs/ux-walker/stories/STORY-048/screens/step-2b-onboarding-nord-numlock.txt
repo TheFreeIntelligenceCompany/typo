@@ -1,0 +1,30 @@
+Welcome to Typo
+Choose a color mode to get started — change it anytime with /theme.
+
+Color Mode
+
+  ● Obsidian  Pure black canvas with crisp off-white text & cyan accents (default)
+  ● Ember     Deep espresso dark canvas with warm cream text & amber accents
+→ ● Nord      Cool polar night slate with frost white text & glacier blue
+  ● Paper     Warm off-white daylight canvas with charcoal ink & cobalt blue
+  ● System    Inherit your terminal's native background and color palette
+
+  ↑↓ preview live · Enter save & continue · Esc keep Obsidian
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

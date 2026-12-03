@@ -1,0 +1,12 @@
+=== Step 3: python3 examples/run_all.py target/release/typo ===
+Running 6 Typo examples against /Users/dennison/develop/pi-port/target/release/typo...
+
+  PASS   0.63s  01_print_and_tools: OK (3 turns, read + write verified)
+  PASS   0.62s  02_json_streaming: OK (32 JSONL events streamed)
+  PASS   0.65s  03_rpc_client: OK (get_state, 2 turns, get_messages, compact)
+  PASS   0.66s  04_sessions_and_export: OK (create, continue, fork, HTML export)
+  PASS   0.69s  05_custom_provider_and_mcp: OK (mcp add, mcp list --json, tool call)
+  PASS   0.84s  06_js_extension_tool: OK (custom tool + tool_call block guard verified)
+
+Summary: 6/6 passed in 4.09s
+EXIT_CODE=0

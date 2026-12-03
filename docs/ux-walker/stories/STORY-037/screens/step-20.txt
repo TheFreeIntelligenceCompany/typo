@@ -1,0 +1,9 @@
+=== typo remove (missing source) ===
+$ typo remove
+exit=1
+--- stdout ---
+
+--- stderr ---
+Missing remove source.
+Usage: typo remove <source> [-l] [--approve|--no-approve]
+

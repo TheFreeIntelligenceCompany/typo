@@ -1,0 +1,108 @@
+# 08: list_json_with_401
+$ typo mcp list --json
+exit_code=1
+
+--- STDOUT ---
+{
+  "servers": [
+    {
+      "name": "docs",
+      "scope": "global",
+      "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+      "enabled": true,
+      "exposure": "codemode",
+      "transport": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/dennison/.gemini/antigravity-cli/brain/f5ffe9f1-a250-4259-8176-9823d3c1db82/scratch/mock_mcp_stdio.py docs",
+      "state": "connected",
+      "tools": [
+        "search_docs",
+        "get_doc",
+        "list_endpoints",
+        "auth_guide"
+      ],
+      "resources": 1,
+      "resourceTemplates": 0
+    },
+    {
+      "name": "tracker",
+      "scope": "global",
+      "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+      "enabled": true,
+      "exposure": "deferred",
+      "transport": "http://127.0.0.1:61250/mcp",
+      "state": "connected",
+      "tools": [
+        "list_tickets",
+        "get_ticket"
+      ],
+      "resources": 0,
+      "resourceTemplates": 0
+    },
+    {
+      "name": "linear-oauth",
+      "scope": "global",
+      "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+      "enabled": true,
+      "exposure": "codemode",
+      "transport": "http://127.0.0.1:61251/mcp",
+      "state": "needs-auth",
+      "tools": []
+    }
+  ],
+  "errors": [],
+  "note": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/untrusted-project/.pi/mcp.json is ignored because the project is not trusted. Start typo in the project to trust it."
+}
+
+--- STDERR ---
+
+
+--- EXTRA ---
+{
+  "parsed": {
+    "servers": [
+      {
+        "name": "docs",
+        "scope": "global",
+        "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+        "enabled": true,
+        "exposure": "codemode",
+        "transport": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/dennison/.gemini/antigravity-cli/brain/f5ffe9f1-a250-4259-8176-9823d3c1db82/scratch/mock_mcp_stdio.py docs",
+        "state": "connected",
+        "tools": [
+          "search_docs",
+          "get_doc",
+          "list_endpoints",
+          "auth_guide"
+        ],
+        "resources": 1,
+        "resourceTemplates": 0
+      },
+      {
+        "name": "tracker",
+        "scope": "global",
+        "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+        "enabled": true,
+        "exposure": "deferred",
+        "transport": "http://127.0.0.1:61250/mcp",
+        "state": "connected",
+        "tools": [
+          "list_tickets",
+          "get_ticket"
+        ],
+        "resources": 0,
+        "resourceTemplates": 0
+      },
+      {
+        "name": "linear-oauth",
+        "scope": "global",
+        "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+        "enabled": true,
+        "exposure": "codemode",
+        "transport": "http://127.0.0.1:61251/mcp",
+        "state": "needs-auth",
+        "tools": []
+      }
+    ],
+    "errors": [],
+    "note": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/untrusted-project/.pi/mcp.json is ignored because the project is not trusted. Start typo in the project to trust it."
+  }
+}

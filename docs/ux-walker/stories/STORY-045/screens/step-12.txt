@@ -1,0 +1,5 @@
+=== STORY-045 Follow-up: excludeFromContext & export_html ===
+LLM_received_INCLUDED_BASH=True
+LLM_received_EXCLUDED_BASH=False
+export_html_resp={"type": "response", "success": true, "id": "ex", "command": "export_html", "data": {"path": "rpc-export.html"}}
+work_dir/path exists=True size=328498

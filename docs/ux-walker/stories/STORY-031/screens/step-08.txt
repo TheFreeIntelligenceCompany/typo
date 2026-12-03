@@ -1,0 +1,36 @@
+Settings
+Search: skill commands
+> Skill commands    false
+Register skills as /skill:name commands
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

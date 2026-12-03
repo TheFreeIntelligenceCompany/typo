@@ -1,0 +1,100 @@
+PASS prov_env_command_and_headers             0.1s
+PASS prov_credential_precedence               0.1s
+PASS prov_invalid_models_json_reported        0.0s
+PASS prov_model_overrides                     0.0s
+PASS prov_retry_500_then_success              0.4s
+PASS prov_retry_429                           0.2s
+PASS prov_quota_not_retried                   0.1s
+PASS prov_retry_limit_and_disable             0.3s
+PASS prov_idle_timeout                        1.6s
+PASS prov_malformed_stream                    0.1s
+PASS prov_stream_without_finish               0.1s
+PASS prov_truncated_tool_call_not_executed    0.1s
+PASS prov_overflow_compacts_and_retries       0.2s
+PASS prov_threshold_auto_compaction           0.1s
+PASS prov_anthropic_api                       0.0s
+PASS prov_openai_responses_api                0.1s
+PASS cli_double_dash_prompt                   0.1s
+PASS cli_model_thinking_suffix                0.1s
+PASS cli_fuzzy_and_list_models                0.2s
+PASS cli_models_scope_picks_first             0.1s
+PASS cli_session_name_and_ids                 0.1s
+PASS cli_conflicting_session_flags            0.1s
+PASS cli_tool_selection_flags                 0.8s
+PASS cli_default_tools_setting                0.1s
+PASS cli_export_default_name                  0.1s
+PASS cli_rpc_rejects_at_file                  0.0s
+PASS cli_json_stdout_is_clean                 0.2s
+PASS cli_session_dir_precedence               0.2s
+PASS cli_auth_check                           0.0s
+PASS tool_read_pagination                     0.1s
+PASS tool_bash_truncation                     0.1s
+PASS tool_bash_timeout_and_exit_code          1.1s
+PASS tool_edit_errors                         0.1s
+PASS tool_edit_preserves_crlf_and_bom         0.1s
+PASS tool_parallel_edits_same_file            0.1s
+PASS tool_unicode_nested_path                 0.1s
+FAIL tool_shell_environment                   0.1s
+     RESULTS:claude-code_2-1-332_agent//mock/echo/medium/id/file=unset
+     
+     
+PASS tool_shell_settings                      0.4s
+PASS tool_grep_with_managed_rg                0.2s
+PASS tool_codemode_parallel                   0.1s
+PASS tool_image_attachment_and_block          0.1s
+PASS res_context_file_hierarchy               0.1s
+PASS res_system_md_and_trust                  0.1s
+PASS res_default_project_trust                0.1s
+PASS res_template_arguments                   0.1s
+PASS res_skill_visibility                     0.1s
+PASS res_explicit_paths_with_discovery_off    0.1s
+PASS pkg_filters_project_scope_uninstall      0.2s
+PASS mcp_http_headers_hidden_and_resources    0.1s
+PASS mcp_add_http_flags_and_list_json         0.1s
+PASS ext_flags                                0.4s
+PASS ext_tool_hooks_and_prompt                0.2s
+PASS ext_register_provider                    0.2s
+PASS ext_virtual_model                        0.2s
+PASS ext_entries_and_messages_persist         0.2s
+PASS ext_register_mcp_server                  0.2s
+FAIL ext_execute_tool_nested                  0.2s
+     RESULTS:ctx.executeTool is not a function
+     
+PASS ext_throwing_tool_and_handler            0.2s
+     fixture before-compaction.jsonl: ok, 0.1s
+     fixture large-session.jsonl: ok, 0.1s
+PASS session_load_upstream_fixtures           0.3s
+PASS session_truncated_last_line              0.1s
+PASS session_interrupted_tool_call_resumes    0.7s
+PASS rpc_abort_streaming_closes_connection    1.7s
+FAIL tui_escape_aborts_stream                 6.5s
+     stream still being read 3s after Escape
+PASS tui_prompt_history                       5.2s
+PASS tui_kill_ring_and_undo                   4.8s
+PASS tui_large_paste_marker                   3.2s
+PASS tui_wide_characters                      3.0s
+PASS tui_terminal_injection_is_neutralised    2.0s
+PASS tui_double_escape_tree                   3.1s
+PASS tui_tree_label                           5.8s
+PASS tui_resume_rename_delete                 6.7s
+PASS tui_save_defaults_ctrl_s                 7.1s
+PASS tui_scoped_models_save                   4.1s
+PASS tui_settings_toggle_persists             3.6s
+PASS tui_reload_context_and_keys              6.0s
+PASS tui_sigterm_restores_terminal            1.5s
+PASS tui_quiet_startup_and_verbose            4.5s
+PASS tui_exit_resume_hint                     4.0s
+PASS tui_theme_colours                        5.4s
+PASS tui_user_message_distinguished           2.5s
+PASS tui_thinking_display                     3.0s
+FAIL tui_retry_is_visible_and_cancellable    10.1s
+     never saw '(?i)retry'. Screen tail:
+     pi-port 0.1.0   mock/alwaysfail
+     [Skills]
+       canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots, lily
+     go-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+      go
+      Error: 503: {"message":"service unavailable"}
+      Error: 503: {"message":"service unavailable"}
+
+78 passed, 4 failed

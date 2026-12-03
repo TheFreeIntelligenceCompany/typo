@@ -1,0 +1,299 @@
+{
+  "steps": [
+    {
+      "screen": "step-01",
+      "note": "Startup Trust project folder? prompt",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-02",
+      "note": "After Esc on startup trust prompt (untrusted session)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": true,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-03",
+      "note": "Highlighted 'Trust (this session only)'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-04",
+      "note": "Session after 'Trust (this session only)'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": true,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-05",
+      "note": "Highlighted 'Do not trust'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-06",
+      "note": "Session after 'Do not trust'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": true,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-07",
+      "note": "Launched with --approve (overrides saved false)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-08",
+      "note": "/trust selector (saved untrusted)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-09",
+      "note": "After selecting 'Trust parent folder' in /trust",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-10",
+      "note": "Sibling repo-b launched (inherited trust, no prompt)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-11",
+      "note": "/trust in sibling repo-b (inherited from parent)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-12",
+      "note": "/trust in repo-b with --no-approve",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    }
+  ],
+  "checks": {
+    "cli_install_no_approve": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "Project is not trusted. Use --approve to modify local package config.\n"
+    },
+    "cli_remove_no_approve": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "Project is not trusted. Use --approve to modify local package config.\n"
+    },
+    "cli_config_no_approve": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "Project is not trusted. Use --approve to modify local resource config.\n"
+    },
+    "cli_mcp_add_untrusted": {
+      "rc": 0,
+      "stdout": "Added project MCP server \"demo\" in /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo/.pi/mcp.json.\nThe project is not trusted, so /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo/.pi/mcp.json is ignored until you start typo in the project and trust it.\nCheck it with: typo mcp list\n",
+      "stderr": ""
+    },
+    "mcp_json_created": true,
+    "trust_prompt_canon_path": true,
+    "trust_prompt_subtitle": true,
+    "trust_prompt_5_options": true,
+    "esc_no_trust_json": true,
+    "esc_padding_lines": [
+      "> Editor padding    0"
+    ],
+    "session_only_padding_lines": [
+      "> Editor padding    3"
+    ],
+    "session_only_no_trust_json": true,
+    "reprompted_after_session_only": true,
+    "trust_json_after_deny": {
+      "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo": false
+    },
+    "deny_padding_lines": [
+      "> Editor padding    0"
+    ],
+    "cli_config_after_deny": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "Project is not trusted. Use --approve to modify local resource config.\n"
+    },
+    "cli_install_after_deny": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "Project is not trusted. Use --approve to modify local package config.\n"
+    },
+    "symlink_no_prompt": true,
+    "symlink_padding_lines": [
+      "> Editor padding    0"
+    ],
+    "approve_padding_lines": [
+      "> Editor padding    3"
+    ],
+    "approve_trust_json_unchanged": {
+      "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo": false
+    },
+    "cli_config_approve_no_untrusted_err": true,
+    "cli_config_approve_screen_sample": [
+      "Project Local Resources   Tab switch mode \u00b7 Space cycle inherit/+/- \u00b7 Esc close",
+      ".pi/settings.json \u00b7 inherited global resources are dimmed",
+      ">",
+      "  User (~/.agents/) \u00b7 inherited global",
+      "    Skills",
+      ">     [x] canvas-design  inherited global",
+      "      [x] docs  inherited global",
+      "      [x] docx  inherited global"
+    ],
+    "trust_cmd_saved_untrusted": true,
+    "trust_cmd_current_untrusted": true,
+    "trust_cmd_no_session_only": true,
+    "trust_cmd_checkmark": true,
+    "trust_cmd_esc_no_save_msg": true,
+    "trust_parent_saved_msg": true,
+    "trust_json_after_parent": {
+      "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org": true
+    },
+    "sibling_no_prompt": true,
+    "sibling_padding_lines": [
+      "> Editor padding    2"
+    ],
+    "sibling_trust_inherited_text": false,
+    "sibling_current_trusted": true,
+    "no_approve_padding_lines": [
+      "> Editor padding    0"
+    ],
+    "no_approve_current_untrusted": true,
+    "no_approve_trust_json_unchanged": {
+      "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org": true
+    },
+    "clean_dir_no_trust_prompt": true,
+    "non_interactive_p_untrusted": {
+      "rc": 0,
+      "stdout": "Mock reply to: [{\"type\": \"text\", \"text\": \"hello\"}]\n",
+      "stderr": ""
+    }
+  }
+}

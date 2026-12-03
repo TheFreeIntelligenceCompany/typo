@@ -1,0 +1,36 @@
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_147: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_148: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_149: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+ trace_frame_1_150: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_151: failing
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_152: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_153: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_154: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+ trace_frame_1_155: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_156: failing
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_157: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_158: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_159: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+ trace_frame_1_160: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_161: failing
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_162: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_163: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_164: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+ trace_frame_1_165: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_166: failing
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_167: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_168: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_169: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+ trace_frame_1_170: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_171: failing
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_172: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_173: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_174: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+ trace_frame_1_175: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_176: failing
+ test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88 trace_frame_1_177: failing test_retry_jitter_overflow at
+ Dockerfile:42 and Dockerfile:88 trace_frame_1_178: failing test_retry_jitter_overflow at Dockerfile:42 and
+ Dockerfile:88 trace_frame_1_179: failing test_retry_jitter_overflow at Dockerfile:42 and Dockerfile:88
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/compact
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Nothing to compact (session too small)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_025_wby2o0go/devops-debug
+↑15k ↓1.2k $0.063 12.7%/128k (auto)                                                                  mock-model • medium

@@ -1,0 +1,42 @@
+ADD RC=0
+Added global MCP server "tickets" in /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j4_direct_agent_a6wala3b/mcp.json.
+Check it with: typo mcp list
+
+
+--- mcp.json ---
+{
+  "mcpServers": {
+    "tickets": {
+      "command": "python3",
+      "args": [
+        "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j4_direct_work_kxrn72ou/echo_mcp.py"
+      ],
+      "env": {
+        "ECHO_MCP_LOG": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j4_direct_work_kxrn72ou/mcp_server.log"
+      },
+      "exposure": "direct",
+      "description": "Ticket lookup service"
+    }
+  }
+}
+
+--- LIST RC=0 ---
+{
+  "servers": [
+    {
+      "name": "tickets",
+      "scope": "global",
+      "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j4_direct_agent_a6wala3b/mcp.json",
+      "enabled": true,
+      "exposure": "direct",
+      "transport": "python3 /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_j4_direct_work_kxrn72ou/echo_mcp.py",
+      "state": "connected",
+      "tools": [
+        "lookup_ticket"
+      ]
+    }
+  ],
+  "errors": []
+}
+
+

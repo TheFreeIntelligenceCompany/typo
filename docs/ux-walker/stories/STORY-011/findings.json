@@ -1,0 +1,50 @@
+[
+  {
+    "id": "F-STORY-011-01",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Empty states",
+    "score": "warn",
+    "description": "Unavailable models present in `settings.json`'s `enabledModels` (e.g. `deepseek/deepseek-chat` whose provider lacks credentials) are omitted completely from `/scoped-models` instead of being listed as `[unavailable]`.",
+    "expected": "`/scoped-models` renders `deepseek/deepseek-chat [unavailable]` with detail `Model unavailable` so the user can see and uncheck stale entries.",
+    "actual": "Only authenticated models appear in `/scoped-models`; searching `deepseek` shows `No matching models`.",
+    "screenshot": "docs/ux-walker/stories/STORY-011/screens/step-1-scoped-models-open.txt",
+    "suggested_fix": "Include unresolved `enabledModels` entries at the end of the enabled section tagged `[unavailable]` so users can prune stale scoped models from the UI."
+  },
+  {
+    "id": "F-STORY-011-02",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "warn",
+    "description": "Status output after `/thinking` `Ctrl+S` and `Shift+Tab` on a non-reasoning model corrupts the wrapped `[Skills]` line (`lilx` in step-13) and scrolls off the top border of the Welcome Card leaving orphaned box sides/bottom (`Unmatched box borders: top=[], bot=[6]` in step-15).",
+    "expected": "Status lines append cleanly to the transcript without clipping wrapped lines or leaving half-rendered Welcome Card borders.",
+    "actual": "Step-13 shows `...instabox-snapshots, lilx` and step-15 clips row 0 (`╭───╮`), leaving unmatched box borders.",
+    "screenshot": "docs/ux-walker/stories/STORY-011/screens/step-15-non-reasoning-shift-tab.txt",
+    "suggested_fix": "Redraw the visible viewport cleanly from the transcript buffer when appending status messages."
+  },
+  {
+    "id": "F-STORY-011-03",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Recovery",
+    "score": "warn",
+    "description": "Cycling via `Ctrl+P` / `Shift+Ctrl+P` from a reasoning model through a non-reasoning model (`mock-fast`) and back to a reasoning model (`claude-sonnet-4-5`) leaves the reasoning model stuck at `thinking off`.",
+    "expected": "Returning to a reasoning-capable model restores the user's last thinking level (or configured `defaultThinkingLevel`) instead of permanently dropping to `thinking off`.",
+    "actual": "Step-9 switches back to `anthropic/claude-sonnet-4-5` with footer `(anthropic) claude-sonnet-4-5 • thinking off`, requiring manual `Shift+Tab` taps to re-enable thinking.",
+    "screenshot": "docs/ux-walker/stories/STORY-011/screens/step-9-shift-ctrl-p-cycle-back.txt",
+    "suggested_fix": "Track the user's preferred thinking level separately from the current model's clamped effective thinking level so visiting a non-reasoning model does not zero out reasoning depth."
+  },
+  {
+    "id": "F-STORY-011-04",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "On macOS, `/scoped-models` displays `Alt+↑/Alt+↓ reorder` rather than `Option+↑/Option+↓ reorder`, and shortcut notation varies between `Ctrl+S` (in `/scoped-models`) and `^S` (in `/model` and `/thinking`).",
+    "expected": "Consistent modifier notation across pickers and `Option+↑/Option+↓` on macOS as documented.",
+    "actual": "Footer renders `Alt+↑/Alt+↓ reorder` on macOS (step-1) and mixes `Ctrl+S` with `^S` across adjacent pickers.",
+    "screenshot": "docs/ux-walker/stories/STORY-011/screens/step-1-scoped-models-open.txt",
+    "suggested_fix": "Use `Option+↑/Option+↓` under `cfg!(target_os = \"macos\")` and standardize `Ctrl+S` vs `^S` across all picker footers."
+  }
+]

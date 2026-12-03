@@ -1,0 +1,284 @@
+{
+  "verifier": "Deep Live OpenRouter Verifier 2",
+  "binary": "/Users/dennison/develop/pi-port/target/release/typo",
+  "protocol": "kitty",
+  "models_exercised": [
+    "openrouter/deepseek/deepseek-chat",
+    "openrouter/deepseek/deepseek-v3.2"
+  ],
+  "security_check": {
+    "api_key_leaked_in_any_capture": false,
+    "provider_key_input_masked": true
+  },
+  "suites": [
+    {
+      "id": "S1",
+      "name": "Complete Cold-Start New-User Golden Path (0 -> productive)",
+      "status": "PASS_WITH_CLARITY_FINDINGS",
+      "verified": [
+        "First-run Color Mode Picker live previews: Obsidian rgb(0,0,0), Ember rgb(11,9,8), Nord rgb(20,25,35), Paper rgb(248,246,241), System default; Esc reverts to Obsidian; Enter saves obsidian",
+        "Welcome Card renders cleanly with symmetric rounded border",
+        "/help renders structured 3-section command reference",
+        "/provider -> Add API key -> OpenRouter masks input with bullet dots (leaked=False), saves auth.json, selects OpenRouter model",
+        "/model filter deepseek/deepseek-chat + Enter switches session model cleanly",
+        "@hello Tab completion inserts @hello.py and live DeepSeek turn reads hello.py and answers 'Hello, World!'",
+        "/exit exits cleanly with code 0"
+      ],
+      "captures": [
+        "01_cold_start_picker.txt",
+        "01b_picker_down1.txt",
+        "01c_picker_down2.txt",
+        "01d_picker_down3.txt",
+        "01g_picker_system_preview.txt",
+        "01h_picker_esc_obsidian.txt",
+        "02_welcome_card.txt",
+        "03b_help_output.txt",
+        "04a_provider_menu.txt",
+        "04f_provider_key_typed_masked.txt",
+        "04g_provider_key_saved.txt",
+        "05a_model_picker.txt",
+        "05c_model_selected.txt",
+        "06a_at_file_autocomplete.txt",
+        "06d_live_reply.txt"
+      ]
+    },
+    {
+      "id": "S2",
+      "name": "/scoped-models + Live Ctrl+P / Shift+Ctrl+P Cycling",
+      "status": "PASS",
+      "verified": [
+        "/scoped-models Ctrl+X clears all, Enter enables openrouter/deepseek/deepseek-chat and openrouter/deepseek/deepseek-v3.2, Ctrl+S persists enabledModels to settings.json, Esc closes",
+        "Ctrl+P cycles live from deepseek/deepseek-chat -> deepseek/deepseek-v3.2; live prompt MANGO returns MANGO",
+        "Ctrl+P cycles back to deepseek/deepseek-chat; live prompt PAPAYA returns PAPAYA",
+        "Shift+Ctrl+P reverse-cycles cleanly back to deepseek/deepseek-v3.2 with footer updating context window (128k <-> 131k) and thinking indicator"
+      ],
+      "captures": [
+        "07b_scoped_models_open.txt",
+        "07b2_scoped_cleared_all.txt",
+        "07d_scoped_enabled_chat.txt",
+        "07f_scoped_enabled_v32.txt",
+        "07g_scoped_saved.txt",
+        "08a_ctrl_p_to_v32.txt",
+        "08b_turn_v32.txt",
+        "08c_ctrl_p_to_chat.txt",
+        "08d_turn_chat.txt",
+        "08e_shift_ctrl_p_to_v32.txt"
+      ]
+    },
+    {
+      "id": "S3",
+      "name": "/settings Deep Exercise + Live Regular<->Fullscreen Switch + Automatic Theme",
+      "status": "PASS_WITH_BUGS",
+      "verified": [
+        "Editor padding cycled 0 -> 1 -> 2 and persisted as editorPaddingX: 2",
+        "Quiet startup toggled false -> true and persisted",
+        "Double-escape action toggled tree -> fork and persisted",
+        "Per-Model Thinking 2-step submenu configured deepseek/deepseek-v3.2 -> medium and persisted in modelThinkingLevels",
+        "Theme submenu -> automatic -> Light theme = paper, Dark theme = obsidian -> Apply persisted theme: 'paper/obsidian' and resolved live to Obsidian rgb(0,0,0)",
+        "Live TUI mode switch fullscreen -> regular -> fullscreen succeeded and restored full Obsidian canvas (rgb(0,0,0) 4320/4320 cells) in fullscreen"
+      ],
+      "captures": [
+        "09a_settings_open.txt",
+        "09b2_editor_padding_2.txt",
+        "09c_quiet_startup_true.txt",
+        "09d_double_escape_fork.txt",
+        "09e2b_pmt_v32_filtered.txt",
+        "09e4b_pmt_v32_step2_levels.txt",
+        "09f2_theme_submenu_open.txt",
+        "09f4_theme_automatic_config.txt",
+        "09f4c_auto_light_paper_dark_obsidian.txt",
+        "09f6b_theme_paper_obsidian_applied.txt",
+        "09g2b_regular_mode.txt",
+        "09h1_tui_mode_fullscreen_in_settings.txt",
+        "09h2b_fullscreen_back.txt"
+      ]
+    },
+    {
+      "id": "S4",
+      "name": "Live JS Extension Custom Tool + Custom Slash Command (-e)",
+      "status": "PASS_WITH_BUGS",
+      "verified": [
+        "-e release_ext.mjs loaded cleanly and displayed under [Extensions]",
+        "Custom slash command /ping appeared in slash autocomplete",
+        "pi.sendMessage({display:true}) from custom slash command persisted PONG_EXT_MSG cleanly in transcript",
+        "Live OpenRouter deepseek/deepseek-chat called custom tool get_release_code -> returned REL-909 -> replied with REL-909"
+      ],
+      "captures": [
+        "10a_ext_loaded.txt",
+        "10b2_ext_ping_autocomplete.txt",
+        "10c3_diag_ping_notify.txt",
+        "10c4_diag_ping_sendmsg.txt",
+        "10d_ext_tool_live_reply.txt"
+      ]
+    },
+    {
+      "id": "S5",
+      "name": "typo config TUI + install/list/remove + auth check/print-api-key",
+      "status": "PASS_WITH_CLARITY_FINDINGS",
+      "verified": [
+        "typo install ./local-pkg exited 0; typo list showed package",
+        "typo config --approve walked arrows, filter 'demo', Space toggle [x]->[ ], Tab Global<->Project Local, Esc exit 0",
+        "typo remove ./local-pkg exited 0; typo list showed 'No packages installed.'",
+        "typo auth check --provider openrouter --json exited 0 with status='ready', provider='openrouter', authType='api_key', key_leaked=False",
+        "typo auth print-api-key --provider openrouter exited 0 and matched expected key in memory"
+      ],
+      "captures": [
+        "11a_config_open.txt",
+        "11b_config_arrows.txt",
+        "11c_config_filter_demo.txt",
+        "11d_config_space_toggle.txt",
+        "11e_config_tab_local.txt",
+        "11f_config_tab_global_back.txt"
+      ]
+    },
+    {
+      "id": "S6",
+      "name": "Narrow Terminal (50x22) + Ctrl+Shift+F Search + Resize + Error Clarity Audit",
+      "status": "FAIL_ERROR_CLARITY",
+      "verified": [
+        "50x22 launched with compact single-line header 'typo 0.1.0   openrouter/deepseek/deepseek-chat' on pure Obsidian canvas",
+        "Live DeepSeek turn wrapped cleanly at 50 cols with ZEPHYR in reply",
+        "Ctrl+Shift+F opened floating Find box, highlighted 2/2 matches of ZEPHYR, Enter advanced 1/2 -> 2/2, Esc closed cleanly",
+        "Resize 50x22 -> 120x36 cleanly promoted header to full Welcome Card and re-wrapped transcript",
+        "Audited bad key (-p), /fork, /tree, /copy, /theme bogus, /thinking bogus, /xyz"
+      ],
+      "captures": [
+        "12a_narrow_50x22_start.txt",
+        "12b_narrow_50x22_live_reply.txt",
+        "12c_narrow_search_open.txt",
+        "12d_narrow_search_typed.txt",
+        "12e_narrow_search_enter.txt",
+        "12f_narrow_search_esc.txt",
+        "12g_resized_120x36.txt",
+        "13a_err_empty_fork.txt",
+        "13b_err_empty_tree.txt",
+        "13c_err_empty_copy.txt",
+        "13d_err_invalid_theme.txt",
+        "13e_err_invalid_thinking.txt",
+        "13f_err_unknown_xyz.txt"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "BUG-1",
+      "severity": "high",
+      "category": "bug_and_ux",
+      "suite": "S3, S6",
+      "title": "Unknown slash commands (/xyz, /version) are silently sent to the LLM as chat prompts",
+      "detail": "Typing an unknown slash command like /xyz or /version does not show an unknown-command error. Instead, Typo sends it to the LLM as a user message, burning API tokens and causing the model to run shell commands (in S3, DeepSeek ran `[bash] /version` -> exit 127; in S6, /xyz hit OpenRouter and returned 401).",
+      "recommendation": "Reject unknown single-token leading `/<cmd>` inputs locally (unless escaped or clearly a filesystem path with multiple segments) with: `Unknown command \"/xyz\". Type /help to see available commands.`",
+      "evidence": ["09h1_tui_mode_fullscreen_in_settings.txt", "13f_err_unknown_xyz.txt"]
+    },
+    {
+      "id": "BUG-2",
+      "severity": "high",
+      "category": "ux_clarity",
+      "suite": "S6",
+      "title": "Bad API key (401) prints raw provider JSON with no explanation or next step",
+      "detail": "Both `typo -p` and interactive mode display `401: {\"message\":\"User not found.\",\"code\":401}` directly from OpenRouter. A new user has no idea this means their API key is invalid/rejected or how to fix it.",
+      "recommendation": "Wrap HTTP 401/403 provider failures with a clear actionable message: `Authentication failed for openrouter (HTTP 401). Your API key may be invalid or revoked — run /provider to update it or check OPENROUTER_API_KEY.` (keeping the raw provider detail secondary).",
+      "evidence": ["suite6_results.json", "13f_err_unknown_xyz.txt"]
+    },
+    {
+      "id": "BUG-3",
+      "severity": "medium",
+      "category": "bug_tui",
+      "suite": "S6",
+      "title": "/copy and /thinking bogus errors render a duplicated/double-framed editor box",
+      "detail": "When `/copy` (empty session) or `/thinking bogus` fails, a stale copy of the previous editor box (`─── /copy ───`) remains rendered directly above the error line and above the new empty editor box (`─── ───`), producing two stacked input boxes at rows 27-33.",
+      "recommendation": "Clear the submitted input box before printing inline command errors, matching `/fork`, `/tree`, and `/theme bogus`.",
+      "evidence": ["13c_err_empty_copy.txt", "13e_err_invalid_thinking.txt"]
+    },
+    {
+      "id": "BUG-4",
+      "severity": "medium",
+      "category": "bug_extension",
+      "suite": "S4",
+      "title": "ctx.ui.notify() from a JS extension slash command vanishes immediately from the screen",
+      "detail": "Calling `ctx.ui.notify(\"PONG_EXT\", \"info\")` inside a registered `/ping` command writes `PONG_EXT` into the PTY stream (`raw_log`), but it disappears from the rendered screen almost immediately after command completion (before a human can read it). By contrast, `pi.sendMessage({display:true})` persists reliably in the transcript.",
+      "recommendation": "Preserve extension `ctx.ui.notify()` messages in the transcript or keep notification banners visible for a readable duration across redraws.",
+      "evidence": ["10c2_ext_ping_result.txt", "10c3_diag_ping_notify.txt", "10c4_diag_ping_sendmsg.txt"]
+    },
+    {
+      "id": "BUG-5",
+      "severity": "medium",
+      "category": "bug_tui",
+      "suite": "S3",
+      "title": "Regular TUI mode stacks duplicate spinner/divider lines and drops Obsidian canvas in overlays",
+      "detail": "After live-switching `TUI mode` from `fullscreen` to `regular`: (1) the `Working` spinner prints 8 stacked lines and 5 stacked `───` separator bars instead of redrawing in place; (2) opening `/settings` from `regular` mode enters alt-screen with unstyled `default` background instead of the active `obsidian` (`rgb(0,0,0)`) canvas.",
+      "recommendation": "Fix in-place cursor redraw for the spinner/editor in regular mode and ensure overlays inherit the active theme's canvas background regardless of TUI mode.",
+      "evidence": ["09g2b_regular_mode.txt", "09h1_tui_mode_fullscreen_in_settings.txt", "09h2_fullscreen_restored.txt"]
+    },
+    {
+      "id": "BUG-6",
+      "severity": "medium",
+      "category": "ux_clarity",
+      "suite": "S3",
+      "title": "Automatic Theme defaults both Light and Dark themes to the current theme (obsidian/obsidian)",
+      "detail": "Selecting `automatic` in `/settings -> Theme` when currently using `obsidian` initializes BOTH `Light theme` and `Dark theme` to `obsidian` (`obsidian/obsidian`), defeating the purpose of automatic light/dark switching unless the user manually edits Light theme.",
+      "recommendation": "Default `Automatic Theme` to a sensible light/dark pair (`paper` for Light theme, `obsidian` for Dark theme — or preserve the current theme in its matching dark/light slot and pick the counterpart for the other).",
+      "evidence": ["09f4_theme_automatic_config.txt", "09f6_theme_automatic_done.txt"]
+    },
+    {
+      "id": "UX-1",
+      "severity": "medium",
+      "category": "ux_clarity",
+      "suite": "S1",
+      "title": "/model Enter silently changes only the current session while leaving auto-selected kimi-k2.6 as default",
+      "detail": "Adding OpenRouter via `/provider` auto-saves `defaultModel: \"moonshotai/kimi-k2.6\"` to `settings.json`. When a new user runs `/model`, selects `deepseek/deepseek-chat`, and presses Enter, it only says `Model: deepseek/deepseek-chat` — `settings.json` stays `moonshotai/kimi-k2.6`, so the next launch unexpectedly reverts unless the user noticed `^S set default` in the picker footer.",
+      "recommendation": "Either make Enter persist the chosen model (or clarify in confirmation: `Model: deepseek/deepseek-chat (this session — press Ctrl+S in /model to save as default)`).",
+      "evidence": ["04g_provider_key_saved.txt", "05a_model_picker.txt", "05c_model_selected.txt"]
+    },
+    {
+      "id": "UX-2",
+      "severity": "medium",
+      "category": "ux_clarity",
+      "suite": "S1, S4",
+      "title": "First-run fd/ripgrep download hides editor prompt, scrolls Welcome Card border off-screen, and swallows early input",
+      "detail": "On a fresh `TYPO_AGENT_DIR`, downloading `fd` and `ripgrep` prints lines at rows 32-34 before the editor appears, scrolling the top border of the Welcome Card off-screen and swallowing any keystrokes typed before download finishes.",
+      "recommendation": "Show a clear non-scrolling startup progress indicator (or run tool downloads asynchronously in the background with a footer status badge) so the editor is immediately responsive.",
+      "evidence": ["02_welcome_card.txt", "10a_ext_loaded.txt", "10b_ext_ping_autocomplete.txt"]
+    },
+    {
+      "id": "UX-3",
+      "severity": "low",
+      "category": "ux_clarity",
+      "suite": "S2",
+      "title": "Ctrl+P model cycling does not update the Welcome Card's displayed Model line, and /scoped-models doesn't explain its purpose",
+      "detail": "Pressing `Ctrl+P` updates the bottom footer and prints `Switched to DeepSeek: DeepSeek V3.2`, but the Welcome Card's `Model:` line remains stale (`openrouter/deepseek/deepseek-chat`). Also `/scoped-models` opens with all 200+ models checked and no subtitle explaining that checked models define the `Ctrl+P` / `Shift+Ctrl+P` cycling list (nor is `/scoped-models` listed in `/help`).",
+      "recommendation": "Sync the Welcome Card `Model:` line on `Ctrl+P` cycling, add `/scoped-models` to `/help`, and add a 1-line subtitle in `/scoped-models`: `Choose which models Ctrl+P / Shift+Ctrl+P cycles through.`",
+      "evidence": ["07b_scoped_models_open.txt", "08a_ctrl_p_to_v32.txt", "03b_help_output.txt"]
+    },
+    {
+      "id": "UX-4",
+      "severity": "low",
+      "category": "ux_clarity",
+      "suite": "S5",
+      "title": "typo config ignores active theme (Obsidian) and still displays legacy .pi/settings.json & deep ../../../ paths",
+      "detail": "`typo config --approve` renders with unstyled `default` terminal background despite `theme: obsidian`, displays `.pi/settings.json` in Project Local mode (also in `typo config/install/remove --help`), uses bare `>` for both the filter box and list cursor, and formats local packages as 7-level `../../../../../../../private/var/...` relative paths that clip `(user` at col 120.",
+      "recommendation": "Apply the active theme canvas in `typo config`, update `.pi/settings.json` help/headers to `.typo/settings.json` (mentioning `.pi/` only as fallback if needed), label the filter input `Search:`, and display canonical or `~`-shortened paths for external local packages.",
+      "evidence": ["11a_config_open.txt", "11e_config_tab_local.txt"]
+    },
+    {
+      "id": "UX-5",
+      "severity": "low",
+      "category": "ux_clarity",
+      "suite": "S1, S3, S4, S6",
+      "title": "Small polish & jargon items across Welcome Card, /help, autocomplete, and errors",
+      "detail": "(1) Welcome Card hint bar omits `/help`. (2) `/help` lists `/theme [name]` modes without mentioning `automatic` or `<light>/<dark>`. (3) Autocomplete tags `[t]` and `[u]` (e.g., `ping [t]`, `skill:mcp-builder [u]`) are unexplained abbreviations. (4) Tool call header prints raw JSON with null fields: `[read] {\"limit\":null,\"offset\":null,\"path\":\"hello.py\"}`. (5) `/model` displays unexplained `~`-prefixed virtual aliases (`openrouter/~anthropic/claude-fable-latest`). (6) `Per-Model Thinking` Step 1 uses `>` instead of `Search:` directly above the `>` list cursor, and lists non-reasoning models without noting they only support `off`. (7) `/tree` error says `No entries in session` (internal jargon) and `/thinking bogus` on a non-reasoning model says `Available levels: off.` without noting the model doesn't support reasoning. (8) Wrapped `[Skills]` continuation lines lose the 2-space hanging indent, and at 50 cols the footer model name clips without ellipsis (`deepseek/deepse`).",
+      "recommendation": "Polish these copy and layout details to make Typo 100% self-explanatory for first-time users.",
+      "evidence": [
+        "02_welcome_card.txt",
+        "03b_help_output.txt",
+        "05a_model_picker.txt",
+        "06d_live_reply.txt",
+        "09e2_per_model_thinking_step1.txt",
+        "10b2_ext_ping_autocomplete.txt",
+        "12b_narrow_50x22_live_reply.txt",
+        "13b_err_empty_tree.txt",
+        "13e_err_invalid_thinking.txt"
+      ]
+    }
+  ]
+}

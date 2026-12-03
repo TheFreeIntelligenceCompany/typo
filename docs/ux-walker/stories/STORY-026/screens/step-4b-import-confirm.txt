@@ -1,0 +1,36 @@
+Import session
+Replace current session with ./incident-412.jsonl?
+→ Yes
+  No
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

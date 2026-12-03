@@ -1,0 +1,7 @@
+rc=0
+STDOUT:
+Added global MCP server "tickets" in /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c6_w2bn_d4u/agent/mcp.json.
+Check it with: typo mcp list
+
+STDERR:
+

@@ -1,0 +1,22 @@
+typo 0.1.0   openrouter/deepseek/deepseek-chat
+[Skills]         ┌──────────────────────────────┐
+  canvas-design, │ ZEPHYR                   2/2 │
+instabox, instabo└──── ↑ Shift+Enter · ↓ Enter ─┘
+instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning,
+pdf, pptx, skill-creator, skill-learner,
+solidity-security-audit, xlsx
+ Reply in one short sentence containing the exact
+ word ZEPHYR.
+ ZEPHYR gently carried the scent of blooming
+ flowers through the air.
+
+
+
+
+
+─────────────────────────────────���──────────────
+
+──────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3py...
+↑5.5k ↓16 $0.001 4.3%/128k (auto)  deepseek/deepse

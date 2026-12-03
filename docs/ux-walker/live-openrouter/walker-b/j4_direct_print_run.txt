@@ -1,0 +1,31 @@
+RC=0 (4.89s)
+--- STDOUT ---
+ട്ട.Here is the exact result:
+
+
+TICKET-42: Fix fullscreen canvas
+
+
+--- STDERR ---
+
+--- MCP SERVER LOG ---
+IN: {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{}},"clientInfo":{"name":"typo","version":"0.1.0"}}}
+OUT: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"tickets","version":"1.0.0"}}}
+IN: {"jsonrpc":"2.0","method":"notifications/initialized"}
+IN: {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+OUT: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"lookup_ticket","description":"Look up a ticket by ID and return its title and status.","inputSchema":{"type":"object","properties":{"id":{"type":"string","description":"Ticket ID, e.g. 42"}},"required":["id"]}}]}}
+IN: {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{}},"clientInfo":{"name":"typo","version":"0.1.0"}}}
+OUT: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"tickets","version":"1.0.0"}}}
+IN: {"jsonrpc":"2.0","method":"notifications/initialized"}
+IN: {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+OUT: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"lookup_ticket","description":"Look up a ticket by ID and return its title and status.","inputSchema":{"type":"object","properties":{"id":{"type":"string","description":"Ticket ID, e.g. 42"}},"required":["id"]}}]}}
+IN: {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup_ticket","arguments":{"id":"42"},"_meta":{"progressToken":3}}}
+OUT: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"TICKET-42: Fix fullscreen canvas"}],"isError":false}}
+IN: {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{}},"clientInfo":{"name":"typo","version":"0.1.0"}}}
+OUT: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"tickets","version":"1.0.0"}}}
+IN: {"jsonrpc":"2.0","method":"notifications/initialized"}
+IN: {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+OUT: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"lookup_ticket","description":"Look up a ticket by ID and return its title and status.","inputSchema":{"type":"object","properties":{"id":{"type":"string","description":"Ticket ID, e.g. 42"}},"required":["id"]}}]}}
+IN: {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup_ticket","arguments":{"id":"42"},"_meta":{"progressToken":3}}}
+OUT: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"TICKET-42: Fix fullscreen canvas"}],"isError":false}}
+

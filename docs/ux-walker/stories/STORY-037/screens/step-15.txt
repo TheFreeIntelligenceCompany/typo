@@ -1,0 +1,9 @@
+=== untrusted typo install ./local-pkg -l ===
+$ typo install ./local-pkg -l
+exit=0
+--- stdout ---
+Installing ./local-pkg...
+Installed ./local-pkg
+
+--- stderr ---
+

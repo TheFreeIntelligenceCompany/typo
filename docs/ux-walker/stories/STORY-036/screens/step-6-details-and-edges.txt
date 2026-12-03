@@ -1,0 +1,375 @@
+{
+  "requests": [
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN1_DISCOVER\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN1_DISCOVER\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN1_DISCOVER\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN1_DISCOVER\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN1_DISCOVER\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN2_CODEMODE\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN2_CODEMODE\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN3_LOAD\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"TURN3_LOAD\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search",
+        "mcp__issues__search_issues",
+        "mcp__docs__search_docs",
+        "mcp__issues__get_issue"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"EDGE_TESTS\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write",
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 15808,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"Check codemode only tools\"}]",
+      "tool_names": [
+        "codemode",
+        "tool_search"
+      ],
+      "sys_prompt_len": 2313,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": true
+    },
+    {
+      "user": "[{\"type\": \"text\", \"text\": \"Check no auto codemode\"}]",
+      "tool_names": [
+        "read",
+        "bash",
+        "edit",
+        "write"
+      ],
+      "sys_prompt_len": 15433,
+      "sys_prompt_has_mcp_summary": true,
+      "sys_prompt_has_docs": true,
+      "sys_prompt_has_issues": false
+    }
+  ],
+  "t1_tool_outputs": [
+    "Loaded 3 tools. They are available from your next call:\n- mcp__issues__search_issues: Search open and closed tracker issues by keyword or status.\n- mcp__docs__search_docs: Search internal product API documentation for authentication, OAuth, or endpoints.\n- mcp__issues__get_issue: Retrieve full details and comments for a specific issue ID.",
+    "{\"issues\": [{\"id\": 42, \"title\": \"OAuth token refresh race\", \"state\": \"open\"}, {\"id\": 57, \"title\": \"PKCE callback timeout on localhost\", \"state\": \"open\"}], \"query\": \"auth\"}",
+    "Tool list_mcp_resources not found",
+    "Tool read_mcp_resource not found"
+  ],
+  "t2_tool_output": "Script completed\nWall time 0.1 seconds\nOutput:\n\nFound 2 docs tools\nReturn authentication and OAuth token flow reference guide.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { mcp__docs__auth_guide(args: {\n  // Auth topic\n  topic?: string;\n}): Promise<CallToolResult>; };\n```\n{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"topic\\\": \\\"oauth\\\", \\\"endpoint\\\": \\\"/oauth/token\\\", \\\"summary\\\": \\\"Use PKCE with single-flight refresh lock to avoid concurrent refresh token revocation.\\\", \\\"env_mode\\\": \\\"default\\\"}\"}],\"isError\":false}",
+  "t3_tool_output": "Script completed\nWall time 0.1 seconds\nOutput:\n\n{\"loaded\":{\"namespace\":\"mcp__docs\",\"tool\":\"mcp__docs__auth_guide\",\"summary\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"topic\\\": \\\"oauth\\\", \\\"endpoint\\\": \\\"/oauth/token\\\", \\\"summary\\\": \\\"Use PKCE with single-flight refresh lock to avoid concurrent refresh token revocation.\\\", \\\"env_mode\\\": \\\"default\\\"}\"}],\"isError\":false}},\"sandbox\":{\"process\":\"undefined\",\"require\":\"undefined\",\"fetch\":\"undefined\",\"hostCall\":\"undefined\",\"bridge\":\"undefined\"}}",
+  "edge_outputs": [
+    {
+      "id": "e_ts_empty",
+      "content": "query must not be empty"
+    },
+    {
+      "id": "e_ts_zero",
+      "content": "limit must be a positive integer"
+    },
+    {
+      "id": "e_ts_frac",
+      "content": "limit must be a positive integer"
+    },
+    {
+      "id": "e_ts_miss",
+      "content": "No matching tools found."
+    },
+    {
+      "id": "e_cm_badopt",
+      "content": "@options only supports `max_output_tokens` and `timeout_ms`; got `bogus_key`"
+    },
+    {
+      "id": "e_cm_timeout",
+      "content": "Script failed\nWall time 0.4 seconds\nOutput:\n\nScript error:\nScript timed out: Execution timed out after 400 ms\n\nNo tool calls were made."
+    },
+    {
+      "id": "e_cm_unsettled",
+      "content": "Script failed\nWall time 0.1 seconds\nOutput:\n\nScript error:\nError: The script is waiting on a promise that can never settle: no tool call is pending, and timers do not exist here.\n\nNo tool calls were made."
+    },
+    {
+      "id": "e_cm_bigout",
+      "content": "Script completed\nWall time 0.1 seconds\nOutput:\n\nWarning: truncated output (original token count: 3300)\nTotal output lines: 1\n\nLINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE\u20263100 tokens truncated\u2026KEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_LINE_TOKEN_\n\n[Full output: /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-codemode-0b8808c2626b218f4dbdf3e0.log (read with offset/limit)]"
+    }
+  ],
+  "codemode_only_tools": [
+    "codemode",
+    "tool_search"
+  ],
+  "no_auto_codemode_tools": [
+    "read",
+    "bash",
+    "edit",
+    "write"
+  ],
+  "first_sys_prompt_tail": "ion>\n    <location>/Users/dennison/.agents/skills/instabox-snapshots/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>solidity-security-audit</name>\n    <description>Comprehensive smart contract security auditing using orchestrated subagents. Use when auditing Solidity contracts, reviewing DeFi protocols, checking for vulnerabilities, exploits, griefing attacks, reentrancy, front-running, or any blockchain security analysis. Triggers on &quot;audit&quot;, &quot;security review&quot;, &quot;find vulnerabilities&quot;, &quot;exploit&quot;, &quot;hack&quot;, or smart contract safety concerns.</description>\n    <location>/Users/dennison/.agents/skills/solidity-security-audit/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>instabox-move-repo</name>\n    <description>Use when the user wants to move the repo they are working in onto instabox \u2014 &quot;move this repo to instabox&quot;, &quot;migrate this repo to a box&quot;, &quot;continue this work in the cloud&quot;, &quot;move my project to a box&quot;. Copies the current git repo and all its worktrees exactly (uncommitted, untracked, stashed and unpushed work; no build output or dependencies), moves its Claude Code / Codex conversations so they resume on the box, then installs the project&apos;s dependencies there.</description>\n    <location>/Users/dennison/.agents/skills/instabox-move-repo/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>\n\n<cwd>\n/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-036-ky6gmbli/workspace\n</cwd>\n\n<mcp_servers>\nMCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts. Load the tools of `tool_search` servers with `tool_search`.\n- mcp__docs (codemode): Product API reference\n- mcp__issues (tool_search)\n</mcp_servers>"
+}

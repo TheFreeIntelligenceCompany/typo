@@ -1,0 +1,34 @@
+# 07: list_human
+$ typo mcp list
+exit_code=1
+
+--- STDOUT ---
+docs: connected, 4 tools (codemode, global)
+  /opt/homebrew/opt/python@3.14/bin/python3.14 /Users/dennison/.gemini/antigravity-cli/brain/f5ffe9f1-a250-4259-8176-9823d3c1db82/scratch/mock_mcp_stdio.py docs
+  tools: search_docs, get_doc, list_endpoints, auth_guide
+  resources: 1, URI templates: 0
+tracker: connected, 2 tools (deferred, global)
+  http://127.0.0.1:61250/mcp
+  tools: list_tickets, get_ticket
+  resources: 0, URI templates: 0
+linear-oauth: needs sign-in (codemode, global)
+  http://127.0.0.1:61251/mcp
+  sign in with: typo mcp login linear-oauth
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/untrusted-project/.pi/mcp.json is ignored because the project is not trusted. Start typo in the project to trust it.
+
+--- STDERR ---
+
+
+--- EXTRA ---
+{
+  "http_ok_received_headers": {
+    "Host": "127.0.0.1:61250",
+    "User-Agent": "curl/8.7.1",
+    "accept": "application/json, text/event-stream",
+    "authorization": "Bearer secret-tok-123",
+    "content-type": "application/json",
+    "mcp-protocol-version": "2025-11-25",
+    "x-workspace": "core",
+    "Content-Length": "72"
+  }
+}

@@ -1,0 +1,36 @@
+Session Tree   default
+Search:
+  system:
+  user: We chose PostgreSQL for ACID transactions. Reply OK.
+› assistant: OK. PostgreSQL is a great choice for ensuring ACID compliance in your transactions. Let me know if you need
+  user: We also added Redis caching for session tokens. Reply OK.
+  assistant: OK. Redis is an excellent choice for fast, in-memory caching of session tokens. Let me know if you'd like h
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

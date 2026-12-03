@@ -1,0 +1,36 @@
+Trust project folder?
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo
+
+Trust allows typo to load project settings and execute project extensions.
+    Trust
+    Trust parent folder (/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org)
+    Trust (this session only)
+→   Do not trust
+    Do not trust (this session only)
+↑↓ select   Enter save   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

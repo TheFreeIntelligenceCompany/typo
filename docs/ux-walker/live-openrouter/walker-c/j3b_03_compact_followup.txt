@@ -1,0 +1,36 @@
+2026-11-28T11:00:09Z INFO worker-1 trace=tr-1-10009 latency_ms=21 status=200 method=GET
+path=/api/v1/telemetry/batch/1/record/9 bytes=521 note=routine_heartbeat_ok
+... (241 more lines)
+[read] {"limit":null,"offset":null,"path":"dummy_logs_2.log"}
+2026-11-28T12:00:00Z INFO worker-0 trace=tr-2-10000 latency_ms=12 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/0 bytes=512 note=routine_heartbeat_ok
+2026-11-28T12:00:01Z INFO worker-1 trace=tr-2-10001 latency_ms=13 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/1 bytes=513 note=routine_heartbeat_ok
+2026-11-28T12:00:02Z INFO worker-2 trace=tr-2-10002 latency_ms=14 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/2 bytes=514 note=routine_heartbeat_ok
+2026-11-28T12:00:03Z INFO worker-3 trace=tr-2-10003 latency_ms=15 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/3 bytes=515 note=routine_heartbeat_ok
+2026-11-28T12:00:04Z INFO worker-4 trace=tr-2-10004 latency_ms=16 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/4 bytes=516 note=routine_heartbeat_ok
+2026-11-28T12:00:05Z INFO worker-5 trace=tr-2-10005 latency_ms=17 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/5 bytes=517 note=routine_heartbeat_ok
+2026-11-28T12:00:06Z INFO worker-6 trace=tr-2-10006 latency_ms=18 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/6 bytes=518 note=routine_heartbeat_ok
+2026-11-28T12:00:07Z INFO worker-7 trace=tr-2-10007 latency_ms=19 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/7 bytes=519 note=routine_heartbeat_ok
+2026-11-28T12:00:08Z INFO worker-0 trace=tr-2-10008 latency_ms=20 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/8 bytes=520 note=routine_heartbeat_ok
+2026-11-28T12:00:09Z INFO worker-1 trace=tr-2-10009 latency_ms=21 status=200 method=GET
+path=/api/v1/telemetry/batch/2/record/9 bytes=521 note=routine_heartbeat_ok
+... (241 more lines)
+ Error: Upstream error from DeepInfra: The sum of prompt length (37356.0), query length (0) should not exceed
+max_num_tokens (32768)
+ What port and deadline did we agree on?
+ The production TLS server will listen on port **844 The production TLS server will listen on port 8443, and the hard
+release deadline is The production TLS server will listen on port 8443, and the hard release deadline is **Friday at
+17:00 UTC The production TLS server will listen on port 8443, and the hard release deadline is Friday at 17:00 UTC.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_walkerc_j3b_36926c5o/work
+↑48k ↓643 R18k CH19.4% $0.013 16.7%/128k (auto)                                                   deepseek/deepseek-chat

@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Run /provider or /login to get started.                                                           │
+│                                                                                                                      │
+│  Directory:  ~/develop/pi-port                                                                                       │
+│  Model:      not set — run /provider or /login                                                                       │
+│  Theme:      system  (run /theme to change)                                                                          │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────��
+�╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Context]
+  ~/AGENTS.md
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots, lily
+go-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+Warning: ripgrep not found. Offline mode enabled, skipping download.
+Warning: fd not found. Offline mode enabled, skipping download.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/develop/pi-port (main)
+0.0%/0 (auto)                                                                                                   no-model
+
+
+
+
+
+
+
+
+
+
+
+
+

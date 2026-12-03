@@ -1,0 +1,17 @@
+{
+  "oneshot": {
+    "cmd": "typo -p --provider mock --model mock-model --thinking high --api-key sk-ci-override-999 Summarize CI output",
+    "returncode": 0,
+    "stdout": "Mock reply to: [{\"type\": \"text\", \"text\": \"Summarize CI output\"}]\n",
+    "stderr": ""
+  },
+  "auth_json_unchanged": true,
+  "server_received_override_key": "Bearer sk-ci-override-999",
+  "server_received_model": "mock-model",
+  "invalid_thinking_bogus": {
+    "cmd": "typo -p --provider mock --model mock-model --thinking bogus Hello bad thinking",
+    "returncode": 0,
+    "stdout": "Mock reply to: [{\"type\": \"text\", \"text\": \"Hello bad thinking\"}]\n",
+    "stderr": "Warning: Invalid thinking level \"bogus\". Valid values: off, minimal, low, medium, high, xhigh, max\n"
+  }
+}

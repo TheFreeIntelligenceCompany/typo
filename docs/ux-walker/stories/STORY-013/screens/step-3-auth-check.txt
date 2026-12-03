@@ -1,0 +1,56 @@
+{
+  "ready_json": {
+    "cmd": "typo auth check --provider anthropic --json",
+    "returncode": 0,
+    "stdout": "{\"status\":\"ready\",\"provider\":\"anthropic\",\"authType\":\"api_key\"}\n",
+    "stderr": ""
+  },
+  "ready_plain": {
+    "cmd": "typo auth check --provider anthropic",
+    "returncode": 0,
+    "stdout": "ready\n",
+    "stderr": ""
+  },
+  "ready_creds": {
+    "cmd": "typo auth check --provider anthropic --credentials",
+    "returncode": 0,
+    "stdout": "sk-ant-cli-secret-42\n",
+    "stderr": ""
+  },
+  "by_model": {
+    "cmd": "typo auth check --model claude-sonnet-4-5 --json",
+    "returncode": 0,
+    "stdout": "{\"status\":\"ready\",\"provider\":\"anthropic\",\"authType\":\"api_key\"}\n",
+    "stderr": ""
+  },
+  "missing": {
+    "cmd": "typo auth check --provider deepseek --json",
+    "returncode": 1,
+    "stdout": "{\"status\":\"not_ready\",\"provider\":\"deepseek\",\"reason\":\"credentials_not_configured\"}\n",
+    "stderr": ""
+  },
+  "unknown": {
+    "cmd": "typo auth check --provider bogus-provider-xyz --json",
+    "returncode": 1,
+    "stdout": "{\"status\":\"not_ready\",\"provider\":\"bogus-provider-xyz\",\"reason\":\"provider_not_found\"}\n",
+    "stderr": ""
+  },
+  "no_selector": {
+    "cmd": "typo auth check",
+    "returncode": 2,
+    "stdout": "",
+    "stderr": "Error: Auth checks require --provider <provider> or --model <model>\n"
+  },
+  "invalid_state": {
+    "cmd": "typo auth check --provider anthropic --json",
+    "returncode": 2,
+    "stdout": "{\"status\":\"invalid\",\"provider\":\"anthropic\",\"reason\":\"invalid_state\"}\n",
+    "stderr": ""
+  },
+  "no_refresh_shell_cmd": {
+    "cmd": "typo auth check --provider anthropic --json --credentials --no-refresh",
+    "returncode": 0,
+    "stdout": "{\"status\":\"ready\",\"provider\":\"anthropic\",\"authType\":\"api_key\",\"credentials\":\"!touch /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s013_cwd_3zx91eot/shell_key_should_not_run.txt && echo SECRET\"}\n",
+    "stderr": ""
+  }
+}

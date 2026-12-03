@@ -1,0 +1,18 @@
+[
+  {
+    "id": "F-STORY-046-01",
+    "severity": "low",
+    "category": "error-handling",
+    "criterion": "Unrecognized long-flag handling vs extension flag passthrough spec",
+    "score": "warn",
+    "description": "Passing an unrecognized long flag (--custom-flag=val) exits 1 with 'Error: Unknown option: --custom-flag' both with and without --no-extensions when no extension defines it.",
+    "expected": "Either pass unrecognized --custom-flag options through to Args.unknown_flags as described in TMP-08-4, or keep strict validation (which prevents silent typos) and update TMP-08-4 docs to specify that only flags registered by loaded extensions are accepted.",
+    "actual": "Both 'typo -p --no-session --no-extensions ... --custom-flag=val hello' and 'typo -p --no-session ... --custom-flag=val hello' exited with rc=1 and stderr 'Error: Unknown option: --custom-flag'.",
+    "screenshot": "docs/ux-walker/stories/STORY-046/screens/step-6.txt",
+    "suggested_fix": "Strict rejection of undeclared flags is safer UX against typos; update docs/ux-paths/topics/08-headless-cli-json-rpc-and-sdk.md (and --help if relevant) to clarify that custom long flags are only accepted when registered by a loaded extension.",
+    "files_likely_involved": [
+      "src/lib.rs",
+      "docs/ux-paths/topics/08-headless-cli-json-rpc-and-sdk.md"
+    ]
+  }
+]

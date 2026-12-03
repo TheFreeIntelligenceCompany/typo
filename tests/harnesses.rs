@@ -595,7 +595,8 @@ for line in sys.stdin:
     );
     assert!(
         snap.records.iter().all(|r| r.status == typo::subagent::SubagentStatus::Completed),
-        "all 3 harnesses must complete cleanly"
+        "all 3 harnesses must complete cleanly, got {:?}",
+        snap.records.iter().map(|r| (r.handle.clone(), r.status)).collect::<Vec<_>>()
     );
 
     let _ = fs::remove_dir_all(&dir);

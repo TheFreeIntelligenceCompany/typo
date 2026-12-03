@@ -662,6 +662,7 @@ pub(super) fn onboarding_picker(
     }
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let mut selected = 0usize;
+    let color_blind_at_start = agent.settings.color_blind;
     preview_theme(agent, &items[selected].value, &available);
     let header = [
         "Welcome to Typo",
@@ -670,7 +671,8 @@ pub(super) fn onboarding_picker(
     ];
     loop {
         let hint = format!(
-            "  ↑↓ preview live · {} save & continue · {} keep Obsidian",
+            "  ↑↓ preview · c color-blind: {} · {} save · {} skip",
+            if agent.settings.color_blind { "on" } else { "off" },
             term.key_label(Key::Enter, "Enter"),
             term.key_label(Key::Cancel, "Esc")
         );
@@ -687,8 +689,13 @@ pub(super) fn onboarding_picker(
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                 agent.settings.theme_preview = None;
+                agent.settings.color_blind = color_blind_at_start;
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
+            }
+            Key::Text('c') => {
+                agent.settings.color_blind = !agent.settings.color_blind;
+                preview_theme(agent, &items[selected].value, &available);
             }
             Key::Up | Key::Text('k') => {
                 selected = (selected + items.len() - 1) % items.len();
@@ -709,6 +716,13 @@ pub(super) fn onboarding_picker(
                 let choice = items[selected].value.clone();
                 agent.settings.theme_preview = None;
                 let _ = apply(agent, sink, setting, &choice)?;
+                if agent.settings.color_blind != color_blind_at_start {
+                    let on = agent.settings.color_blind;
+                    crate::resources::update_global_settings(|settings| {
+                        settings["colorBlindFriendly"] = on.into();
+                        Ok(())
+                    })?;
+                }
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
             }

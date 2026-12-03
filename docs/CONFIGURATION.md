@@ -170,7 +170,7 @@ Exposure modes:
 
 ## Color-blind friendly colors (`colorBlindFriendly`)
 
-`"colorBlindFriendly": true` (or the toggle in `/settings`) shows success, added lines, code and numbers in the palette's blue instead of green, and the panel behind a successful tool in the neutral color. Red still means errors and amber warnings, so no meaning rests on telling red from green.
+`"colorBlindFriendly": true` (or press `c` in the first-run color picker, or use the toggle in `/settings`) shows success, added lines, code and numbers in the palette's blue instead of green, and the panel behind a successful tool in the neutral color. Red still means errors and amber warnings, so no meaning rests on telling red from green.
 
 ## Status line (`statusLine`)
 

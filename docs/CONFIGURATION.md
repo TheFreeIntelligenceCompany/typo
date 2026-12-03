@@ -168,6 +168,10 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+## Status line (`statusLine`)
+
+`{ "statusLine": { "type": "command", "command": "~/bin/statusline.sh", "refreshInterval": 30 } }` shows up to three lines from a command under the built-in footer. The command receives a JSON object (session, model, directory, git branch, token totals, cost, context use) on standard input, runs in the background whenever that changes, and keeps its previous output if it fails or exceeds 3 seconds; only color escape sequences are kept. The shape follows Claude Code's. See `typo guide statusline`.
+
 ## Scheduled jobs and triggers (`typo cron`, `typo trigger`)
 
 `typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/`, a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.

@@ -64,6 +64,8 @@ pub(crate) struct Footer {
     provider_count: usize,
     subscription: bool,
     service_tier: Option<String>,
+    status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
+    custom: Vec<String>,
 }
 
 fn nonempty_env(name: &str) -> Option<String> {
@@ -353,7 +355,7 @@ impl Footer {
             })
             .map(str::to_owned);
 
-        Self {
+        let mut footer = Self {
             cwd: cwd.clone(),
             home: nonempty_env("HOME")
                 .or_else(|| nonempty_env("USERPROFILE"))
@@ -373,17 +375,55 @@ impl Footer {
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
-        }
+            status_line: agent.settings.status_line.clone(),
+            custom: Vec::new(),
+        };
+        footer.update_status_line(agent);
+        footer
+    }
+
+    /// Tell the status line command what changed; it runs in the background and its output
+    /// appears on the next refresh.
+    fn update_status_line(&mut self, agent: &crate::agent::Agent) {
+        let Some(status) = self.status_line.clone() else { return };
+        let session = agent.session.as_ref();
+        let id = session.and_then(|s| s.header["id"].as_str()).unwrap_or("");
+        let info = crate::status_line::Info {
+            session_id: id,
+            transcript_path: session.map(|s| s.path.clone()),
+            cwd: &self.cwd,
+            provider: self.model.as_ref().map(|m| m.provider.as_str()),
+            model: self.model.as_ref().map(|m| m.id.as_str()),
+            branch: self.git.branch.as_deref(),
+            input_tokens: self.totals.input,
+            output_tokens: self.totals.output,
+            cache_read_tokens: self.totals.cache_read,
+            cache_write_tokens: self.totals.cache_write,
+            cost_usd: self.totals.cost,
+            context_percent: self.context_percent,
+            context_window: self.context_window,
+            permission_mode: agent.permissions.mode.as_str(),
+        };
+        status.update(&info.to_json(), &self.cwd);
+        self.custom = status.lines();
     }
 
     pub(crate) fn watches_branch(&self) -> bool {
-        self.git.paths.is_some()
+        self.git.paths.is_some() || self.status_line.is_some()
     }
 
-    /// Re-read the git HEAD file. Custom footer watchers live in the extension
-    /// host; this keeps the built-in footer live when no host is loaded.
+    /// Re-read the git HEAD file and pick up fresh status line output. Custom footer watchers
+    /// live in the extension host; this keeps the built-in footer live when no host is loaded.
     pub(crate) fn refresh_branch(&mut self) -> bool {
-        self.git.refresh()
+        let mut changed = self.git.refresh();
+        if let Some(status) = &self.status_line {
+            let lines = status.lines();
+            if lines != self.custom {
+                self.custom = lines;
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub(crate) fn render(
@@ -548,6 +588,9 @@ impl Footer {
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);
             lines.push(truncate(&status, width, &theme.paint("dim", "...")));
+        }
+        for line in &self.custom {
+            lines.push(truncate(line, width, &theme.paint("dim", "...")));
         }
         lines
     }
@@ -835,6 +878,8 @@ mod tests {
             provider_count: 1,
             subscription: false,
             service_tier: None,
+            status_line: None,
+            custom: Vec::new(),
         }
     }
 
@@ -1044,5 +1089,17 @@ mod tests {
         let padded2 = footer.render_padded(80, 2, &theme, None);
         assert!(padded2[0].starts_with("  ") && padded2[0].ends_with("  "));
         assert_eq!(crate::width::visible_width(&padded2[1]), 80);
+    }
+
+    #[test]
+    fn custom_status_lines_are_shown_after_the_built_in_footer_and_clipped_to_the_width() {
+        let mut footer = sample();
+        let theme = Markdown::default();
+        let base = footer.render(60, &theme, None).len();
+        footer.custom = vec!["\x1b[32mbuild ok\x1b[0m".to_owned(), "x".repeat(200)];
+        let lines = footer.render(60, &theme, None);
+        assert_eq!(lines.len(), base + 2);
+        assert!(lines[base].contains("build ok"));
+        assert!(crate::width::visible_width(&lines[base + 1]) <= 60, "{}", lines[base + 1]);
     }
 }

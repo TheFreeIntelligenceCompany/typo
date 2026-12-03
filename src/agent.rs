@@ -315,6 +315,8 @@ pub struct AgentSettings {
     warn_anthropic_extra_usage_project: Option<bool>,
     pub output_pad: usize,
     pub show_images: bool,
+    /// `statusLine` in settings.json: a command whose output is shown under the footer.
+    pub(crate) status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     /// `autoUpdate` in settings.json: `off`, `notify` or `install` (default); see `auto_update`.
     pub auto_update: Option<String>,
     pub image_width_cells: usize,
@@ -517,6 +519,7 @@ impl AgentSettings {
             warn_anthropic_extra_usage_project,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
+            status_line: crate::status_line::StatusLine::from_settings(resources.setting("statusLine")),
             auto_update: {
                 let setting = resources.setting("autoUpdate");
                 setting

@@ -18,6 +18,7 @@ mod clock;
 mod secret_command;
 mod guide;
 mod hooks;
+mod status_line;
 mod trigger;
 mod azure;
 mod bedrock;

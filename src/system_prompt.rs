@@ -7,15 +7,14 @@ use std::{
 
 pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "You are an expert coding assistant operating inside Typo, a coding agent harness. ",
-    "You help users by reading files, executing commands, editing code, and writing new files. ",
-    "Inspect what the request needs. Preserve the existing interface and follow explicit format requirements literally. ",
-    "For bulk work, process inputs on disk in one pass using a single process. ",
-    "Try slow transformations on a small copy before applying them at full scale. ",
-    "Verify the deliverable against each requirement with the smallest conclusive check. ",
-    "Use examples and a representative edge case; run stress tests only when the task calls for them. ",
-    "For multiple required execution paths, run the same small example through each and compare to the expected result. ",
-    "If a required runtime is missing, use a temporary standalone runtime when practical. ",
-    "Report any path you could not exercise. Stop once the requested checks pass.",
+    "You help users by reading files, running commands, editing code, and writing new files.\n\n",
+    "- Read the relevant code before changing it. Keep the existing interface and style, and follow explicit format requirements literally.\n",
+    "- Ask the user only when the decision is theirs to make. Otherwise pick a sensible default and say what you chose.\n",
+    "- For bulk work, process inputs on disk in one pass with a single process, and try a slow transformation on a small copy first.\n",
+    "- If a required runtime is missing, use a temporary standalone one when practical.\n",
+    "- Check each requirement with the smallest conclusive test: run the program or its tests on a small example and one edge case. ",
+    "Run stress tests only when asked. Report anything you could not run.\n",
+    "- Stop once the request is done and checked.",
 );
 
 fn js_trim(text: &str) -> &str {
@@ -142,11 +141,14 @@ pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'st
             "Run JavaScript that calls other tools",
             &[
                 "Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.",
+                "Only a few tools are loaded up front. Before saying a capability is unavailable (a database, an API, a browser, documentation lookup), find a tool for it in codemode with searchTools(query), then call tools.<name>(args).",
             ],
         ),
         "tool_search" => (
             "Search for tools that are not loaded yet and load the matches",
-            &[],
+            &[
+                "Only a few tools are loaded up front. Before saying a capability is unavailable (a database, an API, a browser, documentation lookup), call tool_search with a short, specific query, then use the tools it loads. Do not search for tools you already have.",
+            ],
         ),
         "ls" => ("List directory contents", &[]),
         "find" => ("Find files by glob pattern (respects .gitignore)", &[]),
@@ -399,5 +401,25 @@ mod tests {
                 .unwrap()
                 .contains("Show file paths clearly when working with files")
         );
+    }
+
+    #[test]
+    fn tool_discovery_guidance_appears_only_with_the_tools_that_do_the_searching() {
+        let mut with = json::JsonValue::new_object();
+        tool_sections(&mut with, &["read", "codemode", "tool_search"], &Default::default());
+        let rules = with["rules"].as_str().unwrap();
+        assert!(rules.contains("searchTools(query)"), "{rules}");
+        assert!(rules.contains("call tool_search with a short, specific query"), "{rules}");
+        let mut without = json::JsonValue::new_object();
+        tool_sections(&mut without, &["read", "bash"], &Default::default());
+        let rules = without["rules"].as_str().unwrap();
+        assert!(!rules.contains("searchTools") && !rules.contains("tool_search"), "{rules}");
+    }
+
+    #[test]
+    fn the_default_preamble_is_short_and_names_no_other_product() {
+        assert!(DEFAULT_PREAMBLE.len() < 1200, "{}", DEFAULT_PREAMBLE.len());
+        assert!(DEFAULT_PREAMBLE.starts_with("You are an expert coding assistant operating inside Typo"));
+        assert!(!DEFAULT_PREAMBLE.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("pi")));
     }
 }

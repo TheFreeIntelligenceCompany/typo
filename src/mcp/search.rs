@@ -137,7 +137,7 @@ pub(super) fn servers_section(servers: &mut [(String, String, &str)]) -> String 
         return String::new();
     }
     servers.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut intro = String::from("MCP servers whose tools are not declared to you.");
+    let mut intro = String::from("MCP servers you can use. Their tools are not loaded up front.");
     if servers.iter().any(|s| s.2 == "codemode") {
         intro.push_str(" Call the tools of `codemode` servers from codemode scripts.");
     }

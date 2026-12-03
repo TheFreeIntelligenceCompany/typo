@@ -41,6 +41,12 @@ All FreePi harness logic lives under `src/freepi/`:
 - `--redeem <code>` — Redeem a FreePi credit or promo code on startup.
 - `--ref <code>` / `--src <channel>` — Persist first-touch referral and signup attribution.
 
+## Update Channel (Coexisting with `free-pi-cli`)
+
+- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.28`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
+- `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
+- Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release managed update) and prompts `/reload-app` to hot-reload in place.
+
 ## Environment Variables
 
 - `FREEPI_BASE_URL` — Override API base URL (default `https://api.freepi.ai`).

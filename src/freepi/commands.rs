@@ -132,19 +132,37 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
         }
         "update" => {
             let jwt = active_jwt().ok();
-            let info = api::check_client_version(&base, jwt.as_deref())?;
-            let current = freepi::client_version();
-            let latest = info.latest.as_deref().unwrap_or(current);
-            let mut out = format!("Current protocol: v{current} (typo v{})", env!("CARGO_PKG_VERSION"));
-            out.push_str(&format!("\nLatest FreePi CLI: v{latest}"));
-            if let Some(ref min) = info.min {
-                out.push_str(&format!(" (min required: v{min})"));
+            let info = api::check_client_version(&base, jwt.as_deref()).ok();
+            let current = freepi::typo_version();
+            let mut lines = vec![format!("Typo v{current} (FreePi protocol v{})", freepi::client_version())];
+            if let Some(ref info) = info {
+                if let Some(ref typo_latest) = info.typo_latest {
+                    lines.push(format!("Latest Typo release: v{typo_latest}"));
+                }
+                if let Some(ref notice) = info.typo_notice {
+                    lines.push(notice.clone());
+                }
             }
-            if let Some(ref notice) = info.notice {
-                out.push_str(&format!("\n{notice}"));
+            if arg.trim().eq_ignore_ascii_case("--check") {
+                lines.push("Run /update (or `typo update --self`) to install the latest Typo binary.".into());
+                return Ok(Some(lines.join("\n")));
             }
-            out.push_str("\nRun `typo update --self` to update the binary.");
-            Ok(Some(out))
+            // Invoke Typo's built-in SHA-256-verified self-updater (`typo update --self`).
+            let mut update_args = vec!["update".to_owned(), "--self".to_owned()];
+            if arg.trim().eq_ignore_ascii_case("--force") {
+                update_args.push("--force".to_owned());
+            }
+            match crate::packages::run(update_args) {
+                Ok(_) => {
+                    lines.push("Self-update finished. Run /reload-app to hot-reload the new binary in place.".into());
+                    Ok(Some(lines.join("\n")))
+                }
+                Err(err) => {
+                    lines.push(format!("Self-update skipped/failed: {err}"));
+                    lines.push("You can also update manually via `typo update --self` or `cargo install typo-code`.".into());
+                    Ok(Some(lines.join("\n")))
+                }
+            }
         }
         "tools" => {
             let dir = resources::agent_dir()?;

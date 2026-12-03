@@ -36,18 +36,20 @@ pub fn update_banner_lines(latest: &str, width: usize) -> Vec<String> {
     vec![String::new(), border.clone(), headline, detail, border]
 }
 
-/// Return the formatted amber `Update Available` banner block if `/client-version`
-/// advertises a newer version than `freepi::client_version()`, otherwise `None`.
+/// Return the formatted amber `Update Available` banner block ONLY when
+/// `/client-version` advertises a newer **Typo** release (`typo.latest` / `typo.min`)
+/// than `env!("CARGO_PKG_VERSION")`. Never nags Typo users about npm `free-pi-cli` versions.
 pub fn update_banner_if_available(width: usize) -> Option<String> {
-    let version = freepi::client_version();
+    let current = freepi::typo_version();
     let latest = freepi::state()
         .lock()
         .ok()
         .and_then(|st| st.latest_client_version.clone())
-        .and_then(|info| match auth::evaluate_version_gate(version, &info) {
-            auth::VersionGate::Notice { latest, .. } => Some(latest),
-            auth::VersionGate::Block { latest, min } => Some(latest.unwrap_or(min)),
-            auth::VersionGate::Ok => None,
+        .and_then(|info| {
+            let candidate = info.typo_latest.as_deref().or(info.typo_min.as_deref())?;
+            auth::compare_semver(current, candidate)
+                .is_lt()
+                .then(|| candidate.to_owned())
         })?;
     let lines = update_banner_lines(&latest, width);
     if lines.is_empty() {

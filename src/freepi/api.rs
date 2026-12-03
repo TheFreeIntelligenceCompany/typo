@@ -32,6 +32,9 @@ pub struct CatalogModel {
 pub struct ClientVersionResponse {
     pub min: Option<String>,
     pub latest: Option<String>,
+    pub typo_min: Option<String>,
+    pub typo_latest: Option<String>,
+    pub typo_notice: Option<String>,
     pub model: Option<String>,
     pub default_model: Option<String>,
     pub notice: Option<String>,
@@ -47,6 +50,9 @@ impl Default for ClientVersionResponse {
         Self {
             min: None,
             latest: None,
+            typo_min: None,
+            typo_latest: None,
+            typo_notice: None,
             model: None,
             default_model: None,
             notice: None,
@@ -180,6 +186,8 @@ pub fn check_client_version(
     let url = api_url(base_url, "/client-version");
     let ver = freepi::client_version();
     let headers = [
+        ("x-client-name", freepi::CLIENT_NAME),
+        ("x-typo-version", freepi::typo_version()),
         ("x-client-version", ver),
         ("x-freepi-cost-exp", "1"),
     ];
@@ -237,6 +245,9 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
     ClientVersionResponse {
         min: val["min"].as_str().map(str::to_owned),
         latest: val["latest"].as_str().map(str::to_owned),
+        typo_min: val["typo"]["min"].as_str().map(str::to_owned),
+        typo_latest: val["typo"]["latest"].as_str().map(str::to_owned),
+        typo_notice: val["typo"]["notice"].as_str().map(str::to_owned),
         model: val["model"].as_str().map(str::to_owned),
         default_model: val["default_model"].as_str().map(str::to_owned),
         notice: val["notice"].as_str().map(str::to_owned),
@@ -825,7 +836,11 @@ fn authed_json(
         method,
         url: &url,
         bearer: Some(jwt),
-        headers: &[("x-client-version", freepi::client_version())],
+        headers: &[
+            ("x-client-name", freepi::CLIENT_NAME),
+            ("x-typo-version", freepi::typo_version()),
+            ("x-client-version", freepi::client_version()),
+        ],
         body,
         timeout_secs,
         follow_redirects: false,

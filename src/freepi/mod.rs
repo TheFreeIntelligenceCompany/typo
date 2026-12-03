@@ -74,10 +74,19 @@ pub const AGENT_RULES: &str = "\
   credentials, system or boot settings, bulk permission changes, remote root sessions.
 - After finishing a task, suggest one concrete next step.";
 
+/// Client identifier sent in `x-client-name` so `api.freepi.ai` can track
+/// Typo's Rust binary release channel independently from npm `free-pi-cli`.
+pub const CLIENT_NAME: &str = "typo";
+
 /// FreePi CLI protocol compatibility version sent in `x-client-version`.
 pub const PROTOCOL_VERSION: &str = "0.6.28";
 
-/// Client version sent in `x-client-version` and `/auth/connect/start`.
+/// Running Typo binary version (`Cargo.toml`), sent in `x-typo-version`.
+pub fn typo_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// Client protocol version sent in `x-client-version` and `/auth/connect/start`.
 pub fn client_version() -> &'static str {
     PROTOCOL_VERSION
 }

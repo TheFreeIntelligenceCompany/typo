@@ -125,6 +125,8 @@ pub fn record_compaction(dropped_messages: usize) {
 /// Only call this when `freepi::is_freepi_url(url)` or `freepi::is_freepi_provider(provider)` is true!
 pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
     let mut headers = Vec::new();
+    headers.push(("x-client-name".into(), freepi::CLIENT_NAME.into()));
+    headers.push(("x-typo-version".into(), freepi::typo_version().into()));
     headers.push(("x-client-version".into(), freepi::client_version().into()));
     if is_subagent {
         headers.push(("x-freepi-subagent".into(), "1".into()));

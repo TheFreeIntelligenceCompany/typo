@@ -60,7 +60,7 @@ pub(crate) fn local_utc_offset_ms() -> Option<i64> {
     })
 }
 
-fn parse_tz_offset_ms(raw: &str) -> Option<i64> {
+pub(crate) fn parse_tz_offset_ms(raw: &str) -> Option<i64> {
     let bytes = raw.as_bytes();
     if bytes.len() != 5 || !matches!(bytes[0], b'+' | b'-') {
         return None;

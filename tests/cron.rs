@@ -48,6 +48,18 @@ impl Env {
         .unwrap();
     }
 
+    /// Workers run detached after a tick; wait until `done` holds for the stored jobs.
+    fn wait_for(&self, what: &str, done: impl Fn(&json::JsonValue) -> bool) -> json::JsonValue {
+        for _ in 0..300 {
+            let jobs = self.jobs();
+            if done(&jobs) {
+                return jobs;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("timed out waiting for {what}: {:#}", self.jobs());
+    }
+
     fn jobs(&self) -> json::JsonValue {
         json::parse(&std::fs::read_to_string(self.dir.join("agent/automation/jobs.json")).unwrap()).unwrap()
     }
@@ -102,8 +114,8 @@ fn tick_runs_due_jobs_once_records_the_result_and_keeps_the_log() {
     assert_eq!(env.out(&["tick"]).trim(), "", "nothing is due yet");
     env.make_due();
     assert!(env.out(&["tick"]).contains("started 1 job"));
+    let jobs = env.wait_for("the run to be recorded", |j| j["jobs"][0]["last"]["status"].is_string());
     assert_eq!(env.out(&["tick"]).trim(), "", "a second tick must not start it again");
-    let jobs = env.jobs();
     let job = &jobs["jobs"][0];
     assert_eq!(job["runs"], 1);
     assert_eq!(job["last"]["status"], "ok");
@@ -121,8 +133,9 @@ fn a_run_that_overstays_its_timeout_is_stopped_and_an_overlapping_one_is_skipped
     env.make_due();
     let started = std::time::Instant::now();
     env.out(&["tick"]);
-    assert!(started.elapsed() < std::time::Duration::from_secs(15), "the run must be stopped, not waited out");
-    let jobs = env.jobs();
+    assert!(started.elapsed() < std::time::Duration::from_secs(3), "a tick hands the job to a worker and returns");
+    let jobs = env.wait_for("the timeout", |j| j["jobs"][0]["last"]["status"].is_string());
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "the run must be stopped, not waited out");
     let status = jobs["jobs"][0]["last"]["status"].as_str().unwrap().to_owned();
     assert!(status.starts_with("timed out after 2s"), "{status}");
 
@@ -146,8 +159,10 @@ fn a_run_that_overstays_its_timeout_is_stopped_and_an_overlapping_one_is_skipped
     std::thread::sleep(std::time::Duration::from_millis(1500));
     env.make_due_from(1);
     env.out(&["tick"]);
+    // The skipped run is not counted and does not replace the result of the run that is going.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
     let jobs = env.jobs();
-    let skipped = jobs["jobs"].members().any(|j| j["id"] == id.as_str() && j["last"]["status"].as_str().is_some_and(|s| s.starts_with("skipped")));
+    let job = jobs["jobs"].members().find(|j| j["id"] == id.as_str()).unwrap();
+    assert!(!job["last"]["status"].as_str().is_some_and(|s| s.starts_with("skipped")), "{jobs:#}");
     let _ = first.join();
-    assert!(skipped, "{jobs:#}");
 }

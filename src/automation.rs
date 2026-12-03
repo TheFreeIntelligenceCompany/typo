@@ -43,7 +43,6 @@ Options for add:
 Prompts can also be given on standard input: `echo 'summarize the day' | typo cron add 0\\ 18\\ \\*\\ \\*\\ \\* -`.";
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
-const MAX_PARALLEL: usize = 4;
 
 // ---------------------------------------------------------------------------------------------
 // Files
@@ -172,16 +171,45 @@ impl Job {
     }
 }
 
+/// The local UTC offset in force at `ms`, from the system's own time zone rules.
+fn utc_offset_at(ms: u64, zone: Option<&str>) -> Option<i64> {
+    let seconds = (ms / 1000).to_string();
+    // GNU date takes `-d @N`; BSD and macOS date take `-r N`.
+    [vec!["-d".to_owned(), format!("@{seconds}"), "+%z".to_owned()], vec!["-r".to_owned(), seconds, "+%z".to_owned()]]
+        .into_iter()
+        .find_map(|args| {
+            let mut date = Command::new("date");
+            date.args(&args).stdin(Stdio::null()).stderr(Stdio::null());
+            if let Some(zone) = zone {
+                date.env("TZ", zone);
+            }
+            let out = date.output().ok().filter(|o| o.status.success())?;
+            crate::session::parse_tz_offset_ms(String::from_utf8_lossy(&out.stdout).trim())
+        })
+}
+
+fn shift(ms: u64, by: i64) -> u64 {
+    (ms as i128 + i128::from(by)).clamp(0, i128::from(u64::MAX)) as u64
+}
+
 /// The next time a schedule fires after `after_ms`. Cron fields are local wall-clock time, so the
-/// expression is evaluated in a clock shifted by the current UTC offset.
+/// expression is evaluated in a clock shifted by the UTC offset, taken at the moment it will fire:
+/// a 9:00 job stays at 9:00 across a daylight saving change.
 pub(crate) fn next_fire(schedule: &str, after_ms: u64) -> Result<u64, Error> {
+    next_fire_in(schedule, after_ms, None)
+}
+
+fn next_fire_in(schedule: &str, after_ms: u64, zone: Option<&str>) -> Result<u64, Error> {
     let spec = ScheduleSpec::parse(schedule)?;
     Ok(match spec {
         ScheduleSpec::IntervalMs(_) => spec.next_fire_ms(after_ms),
         ScheduleSpec::Cron(_) => {
-            let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
-            let shift = |ms: u64, by: i64| (ms as i128 + i128::from(by)).clamp(0, i128::from(u64::MAX)) as u64;
-            shift(spec.next_fire_ms(shift(after_ms, offset)), -offset)
+            let offset = utc_offset_at(after_ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
+            let guess = shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
+            match utc_offset_at(guess, zone) {
+                Some(at_fire) if at_fire != offset => shift(spec.next_fire_ms(shift(after_ms, at_fire)), -at_fire),
+                _ => guess,
+            }
         }
     })
 }
@@ -197,14 +225,21 @@ impl Store {
 
     fn load() -> Result<Self, Error> {
         let path = Self::path()?;
-        let jobs = match fs::read_to_string(&path) {
-            Ok(text) if !text.trim().is_empty() => json::parse(&text)
-                .map_err(|e| format!("Cannot read {}: {e}", path.display()))?["jobs"]
-                .members()
-                .filter_map(Job::from_json)
-                .collect(),
-            _ => Vec::new(),
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self { jobs: Vec::new() }),
+            Err(error) => return Err(format!("Cannot read {}: {error}", path.display()).into()),
         };
+        if text.trim().is_empty() {
+            return Ok(Self { jobs: Vec::new() });
+        }
+        let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        let jobs: Vec<Job> = document["jobs"].members().filter_map(Job::from_json).collect();
+        // Saving would drop what this version cannot read (a newer file format, a damaged entry),
+        // so refuse to touch the file instead.
+        if jobs.len() != document["jobs"].len() {
+            return Err(format!("{} holds entries this version of Typo cannot read, so it is left alone. Fix or remove them by hand.", path.display()).into());
+        }
         Ok(Self { jobs })
     }
 
@@ -385,8 +420,9 @@ fn record_result(id: &str, record: &RunRecord, at_ms: u64) -> Result<(), Error> 
     })
 }
 
-/// Claim every due job (advancing its schedule so a second tick does not start it again), then run
-/// the claimed jobs, a few at a time.
+/// Claim every due job (advancing its schedule so a second tick does not start it again) and hand
+/// each to its own detached worker, so one long job never keeps the next tick, or the other jobs,
+/// waiting.
 fn tick() -> Result<usize, Error> {
     let now = crate::session::millis();
     write_private(&dir()?.join("last-tick"), &now.to_string())?;
@@ -403,22 +439,39 @@ fn tick() -> Result<usize, Error> {
         }
         Ok(due)
     })?;
-    for batch in claimed.chunks(MAX_PARALLEL) {
-        thread::scope(|scope| {
-            for job in batch {
-                scope.spawn(move || {
-                    let started = crate::session::millis();
-                    match execute(&spec_for(job)) {
-                        Ok(record) => {
-                            let _ = record_result(&job.id, &record, started);
-                        }
-                        Err(error) => eprintln!("{}: {error}", job.id),
-                    }
-                });
-            }
-        });
+    for job in &claimed {
+        let mut worker = Command::new(std::env::current_exe()?);
+        worker.args(["cron", "_work", &job.id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut worker, 0);
+        if let Err(error) = worker.spawn() {
+            eprintln!("{}: could not start a worker: {error}", job.id);
+        }
     }
     Ok(claimed.len())
+}
+
+/// The detached worker behind a tick: run one claimed job and record how it went. A run that was
+/// skipped because the previous one is still going is not counted, and does not overwrite the
+/// result of the run that is.
+fn work(key: &str) -> Result<ExitCode, Error> {
+    let job = {
+        let store = Store::load()?;
+        store.jobs[store.find(key)?].clone()
+    };
+    let started = crate::session::millis();
+    let record = execute(&spec_for(&job))?;
+    if record.status.starts_with("skipped") {
+        with_store(|store| {
+            if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
+                j.runs = j.runs.saturating_sub(1);
+            }
+            Ok(())
+        })?;
+    } else {
+        record_result(&job.id, &record, started)?;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -892,10 +945,12 @@ fn crontab_line(program: &Path) -> Result<String, Error> {
         }
     }
     let log = dir()?.join("tick.log");
-    Ok(format!("* * * * * {env} {} cron tick >> {} 2>&1 {CRON_MARK}", quote(&scheduled_program()?.to_string_lossy()), quote(&log.to_string_lossy())))
+    // `%` means a newline to cron, even inside quotes.
+    let line = format!("* * * * * {env} {} cron tick >> {} 2>&1 {CRON_MARK}", quote(&scheduled_program()?.to_string_lossy()), quote(&log.to_string_lossy()));
+    Ok(line.replace('%', "\\%"))
 }
 
-fn crontab(args: &[&str], input: Option<&str>) -> Result<(bool, String), Error> {
+fn crontab(args: &[&str], input: Option<&str>) -> Result<(bool, String, String), Error> {
     let mut child = Command::new("crontab").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("crontab is not available: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         if let Some(text) = input {
@@ -903,7 +958,21 @@ fn crontab(args: &[&str], input: Option<&str>) -> Result<(bool, String), Error> 
         }
     }
     let output = child.wait_with_output()?;
-    Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned()))
+    Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned()))
+}
+
+/// The user's crontab, or empty when they have none. Any other failure is an error: writing a new
+/// table over one we could not read would erase the user's own entries.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn current_crontab() -> Result<String, Error> {
+    let (ok, text, error) = crontab(&["-l"], None)?;
+    if ok {
+        Ok(text)
+    } else if error.to_ascii_lowercase().contains("no crontab") {
+        Ok(String::new())
+    } else {
+        Err(format!("Could not read your crontab, so it was left alone: {}", error.trim()).into())
+    }
 }
 
 fn installed() -> bool {
@@ -913,7 +982,7 @@ fn installed() -> bool {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        return crontab(&["-l"], None).is_ok_and(|(ok, text)| ok && text.contains(CRON_MARK));
+        return crontab(&["-l"], None).is_ok_and(|(ok, text, _)| ok && text.contains(CRON_MARK));
     }
     #[allow(unreachable_code)]
     false
@@ -931,18 +1000,18 @@ fn install() -> Result<ExitCode, Error> {
         let _ = Command::new("launchctl").args(["bootout", &format!("{target}/{LAUNCHD_LABEL}")]).stderr(Stdio::null()).status();
         let status = Command::new("launchctl").args(["bootstrap", &target]).arg(&path).status().map_err(|e| format!("launchctl failed: {e}"))?;
         if !status.success() {
-            return Err("launchctl could not load the job. The file is at ".to_owned().add_path(&path).into());
+            return Err(format!("launchctl could not load the job. The file is at {}", path.display()).into());
         }
         println!("Installed. launchd runs `{} cron tick` every minute.\nRemove it with: typo cron uninstall\n{ENVIRONMENT_NOTE}", program.display());
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let (_, current) = crontab(&["-l"], None).unwrap_or((false, String::new()));
+        let current = current_crontab()?;
         let mut lines: Vec<&str> = current.lines().filter(|l| !l.contains(CRON_MARK)).collect();
         let line = crontab_line(&program)?;
         lines.push(&line);
-        let (ok, _) = crontab(&["-"], Some(&format!("{}\n", lines.join("\n"))))?;
+        let (ok, _, _) = crontab(&["-"], Some(&format!("{}\n", lines.join("\n"))))?;
         if !ok {
             return Err("crontab rejected the new table".into());
         }
@@ -951,16 +1020,6 @@ fn install() -> Result<ExitCode, Error> {
     }
     #[allow(unreachable_code)]
     Err("`typo cron install` supports macOS and Linux. On Windows, run `typo cron tick` from Task Scheduler every minute.".into())
-}
-
-trait AddPath {
-    fn add_path(self, path: &Path) -> String;
-}
-impl AddPath for String {
-    fn add_path(mut self, path: &Path) -> String {
-        self.push_str(&path.display().to_string());
-        self
-    }
 }
 
 fn uninstall() -> Result<ExitCode, Error> {
@@ -975,10 +1034,10 @@ fn uninstall() -> Result<ExitCode, Error> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let (_, current) = crontab(&["-l"], None).unwrap_or((false, String::new()));
+        let current = current_crontab()?;
         let kept: Vec<&str> = current.lines().filter(|l| !l.contains(CRON_MARK)).collect();
         let existed = kept.len() != current.lines().count();
-        let (ok, _) = crontab(&["-"], Some(&if kept.is_empty() { String::new() } else { format!("{}\n", kept.join("\n")) }))?;
+        let (ok, _, _) = crontab(&["-"], Some(&if kept.is_empty() { String::new() } else { format!("{}\n", kept.join("\n")) }))?;
         if !ok {
             return Err("crontab rejected the new table".into());
         }
@@ -1039,6 +1098,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         }
         "logs" | "log" => logs(rest),
         "next" => next(rest),
+        "_work" => work(key()?),
         "tick" => {
             let started = tick()?;
             if started > 0 {
@@ -1098,6 +1158,17 @@ mod tests {
         assert!(rank_ok("read-only", "auto") && rank_ok("auto", "auto") && rank_ok("auto", "unrestricted"));
         assert!(!rank_ok("unrestricted", "auto") && !rank_ok("auto", "ask") && !rank_ok("auto", "read-only"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_nine_oclock_job_stays_at_nine_across_a_daylight_saving_change() {
+        // Saturday 2027-03-13 10:00 in New York (EST). Clocks go forward the next morning, so
+        // Sunday's 9:00 is EDT: 13:00 UTC, not the 14:00 UTC that today's offset would give.
+        let after = 1_804_950_000_000;
+        assert_eq!(next_fire_in("0 9 * * *", after, Some("America/New_York")).unwrap(), 1_805_029_200_000);
+        // A zone without daylight saving is unaffected: 9:00 in Tokyo is 00:00 UTC.
+        assert_eq!(next_fire_in("0 9 * * *", after, Some("Asia/Tokyo")).unwrap(), 1_804_982_400_000);
     }
 
     #[test]

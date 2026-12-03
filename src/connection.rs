@@ -224,7 +224,11 @@ fn environment_value(vars: &Value, name: &str) -> Option<String> {
     if crate::extensions::oauth::js_truthy(stored) {
         return crate::extensions::oauth::js_access(stored);
     }
-    env::var(name).ok().filter(|value| !value.is_empty())
+    // The environment wins; `typo secret` is the fallback, so `${NAME}` works without exporting it.
+    env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| crate::secret_command::lookup(name))
 }
 
 fn expand_environment(spec: &str, vars: &Value) -> Result<String, Error> {

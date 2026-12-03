@@ -2918,6 +2918,7 @@ pub fn run(
     }
     let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
     agent.binary_fingerprint = binary_fp.clone();
+    crate::auto_update::start(crate::auto_update::Mode::resolve(agent.settings.auto_update.as_deref()));
     let mut binary_update_notified = false;
     let handoff_state = args
         .reload_handoff
@@ -3132,11 +3133,27 @@ pub fn run(
         println!(" {notice}");
     }
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
-        if !binary_update_notified && crate::hot_reload::newer_binary(binary_fp.as_ref(), false).is_some() {
+        if !binary_update_notified
+            && !crate::auto_update::active()
+            && crate::hot_reload::newer_binary(binary_fp.as_ref(), false).is_some()
+        {
             binary_update_notified = true;
             let note = crate::canvas::muted(
                 "↻ New typo binary ready on disk · run /reload to switch without losing your session or subagents",
             );
+            #[cfg(any(unix, windows))]
+            if fullscreen {
+                editor.show_status(&note);
+            } else {
+                println!(" {note}");
+            }
+            #[cfg(not(any(unix, windows)))]
+            println!(" {note}");
+        }
+        if !crate::auto_update::active()
+            && let Some(update) = crate::auto_update::take_notice()
+        {
+            let note = crate::canvas::muted(&update);
             #[cfg(any(unix, windows))]
             if fullscreen {
                 editor.show_status(&note);
@@ -3338,6 +3355,17 @@ pub fn run(
                                 })();
                                 if let Err(e) = changed {
                                     eprintln!("{}", printable(&e.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::UpdateReady => {
+                                let note = crate::auto_update::take_notice().unwrap_or_else(|| {
+                                    "↻ New typo binary ready on disk · run /reload to switch without losing your session or subagents".to_owned()
+                                });
+                                let note = crate::canvas::muted(&note);
+                                if fullscreen {
+                                    editor.show_status(&note);
+                                } else {
+                                    println!(" {note}");
                                 }
                             }
                             crate::terminal::EditorEvent::CacheWarmed => {

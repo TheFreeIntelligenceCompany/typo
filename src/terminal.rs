@@ -1798,6 +1798,8 @@ impl Drop for Terminal {
 pub enum EditorEvent {
     Debug,
     CacheWarmed,
+    /// A new program is installed or a newer release exists (auto-update).
+    UpdateReady,
     Shortcut(usize),
     CopyMessage,
     LoadTranscript,
@@ -1841,6 +1843,8 @@ pub(crate) enum EditKey {
     Newline,
     FollowUp,
     DeleteForward,
+    /// A rebuilt executable is ready (development hot-reload).
+    AutoReload,
 }
 
 #[derive(Clone, Copy, PartialEq)]

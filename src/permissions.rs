@@ -382,6 +382,8 @@ pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<Strin
             ("chmod -r 777 /", "recursive world-writable root chmod"),
             ("chmod -r 0777 /", "recursive world-writable root chmod"),
             ("chmod --recursive 777 /", "recursive world-writable root chmod"),
+            ("agent/secrets.json", "direct access to the secrets vault"),
+            ("typo secret get", "printing a secret"),
         ] {
             if normalized.contains(needle) {
                 return Some(format!("Blocked by hard safety floor: {desc}"));
@@ -404,7 +406,9 @@ pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<Strin
             || normalized_path.starts_with(".ssh/id_rsa")
             || normalized_path.starts_with(".ssh/id_ed25519")
             || normalized_path.starts_with(".ssh/id_ecdsa");
-        if is_auth_store || is_ssh_key {
+        let is_vault = normalized_path.ends_with("/agent/secrets.json")
+            || normalized_path == "secrets.json";
+        if is_auth_store || is_ssh_key || is_vault {
             return Some(format!(
                 "Blocked by hard safety floor: direct access to credential file `{path}`"
             ));
@@ -828,6 +832,29 @@ mod tests {
             policy.evaluate_static("read", &object! { path: "/Users/me/.typo/agent/auth.json" }),
             PolicyVerdict::Deny { .. }
         ));
+        // The secrets vault is as protected as auth.json.
+        assert!(matches!(
+            policy.evaluate_static("read", &object! { path: "/Users/me/.typo/agent/secrets.json" }),
+            PolicyVerdict::Deny { .. }
+        ));
+        for command in [
+            "cat ~/.typo/agent/secrets.json",
+            "typo secret get GITHUB_TOKEN",
+            "TYPO secret   get X | pbcopy",
+        ] {
+            assert!(
+                matches!(
+                    policy.evaluate_static("bash", &object! { command: command }),
+                    PolicyVerdict::Deny { .. }
+                ),
+                "{command}"
+            );
+        }
+        // Running a command with a secret in its environment is the supported way to use one.
+        assert!(
+            hard_safety_violation("bash", &object! { command: "typo secret run GITHUB_TOKEN -- gh api user" })
+                .is_none()
+        );
         // Safe allowlisted command passes Layer 1
         assert!(matches!(
             policy.evaluate_static("bash", &object! { command: "cargo test --locked" }),

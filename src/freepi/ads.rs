@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 
 /// Opt-out header value telling the FreePi API to retain no conversation copy for ads.
 pub const AD_CONTEXT_OPT_OUT: &str = "none";
+/// Gravity placement ID for Typo's above-editor banner card (layout v2, right-aligned CTA).
+pub const AD_PLACEMENT_ID: &str = "freepi-cli-typo";
 /// Maximum character length of each field inside `x-ad-context` after redaction.
 const MAX_AD_CONTEXT_CHARS: usize = 1000;
 
@@ -108,10 +110,13 @@ pub fn fetch_ad_next(
     let headers = [
         ("x-session-id", session_id.as_str()),
         ("x-turn-id", turn_id.as_str()),
+        ("x-client-name", freepi::CLIENT_NAME),
+        ("x-typo-version", freepi::typo_version()),
         ("x-client-version", ver),
         ("x-client-os", std::env::consts::OS),
         ("x-client-arch", std::env::consts::ARCH),
         ("x-ad-layout", "2"),
+        ("x-ad-placement", AD_PLACEMENT_ID),
         ("x-ad-context", ad_ctx.as_str()),
         ("x-ad-trigger", trigger),
     ];

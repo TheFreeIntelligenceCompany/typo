@@ -8,6 +8,8 @@ Usage: typo [options] [@file ...] [message ...]
        typo auth --help
        typo logout
        typo mcp --help
+       typo secret --help
+       typo guide [topic]
        typo classify --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
@@ -121,6 +123,8 @@ Examples
        permissionMode is configured)
   typo auth check --provider openrouter --json
   typo mcp list --json
+  typo secret set GITHUB_TOKEN --clipboard
+  typo guide secrets
   typo mcp serve --read-only
   typo harnesses list --json
   typo classify --list --json

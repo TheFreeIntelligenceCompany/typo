@@ -1,0 +1,20 @@
+# Typo guide
+
+Typo is a coding agent for the terminal. This guide is built into the program, so it always matches the version you are running. Read a topic with `typo guide <topic>`.
+
+Topics:
+- `tools`: the built-in tools and how to choose them
+- `mcp`: add MCP servers (stdio or HTTP) and control how their tools are shown
+- `skills`: write or install skills, prompt templates, agents and extensions
+- `secrets`: store tokens and passwords safely (read this before asking for one)
+- `subagents`: run work in parallel and the limits
+- `permissions`: when Typo asks before acting
+- `automation`: scripts, editors, RPC, scheduled work
+
+Where things live (global; `TYPO_AGENT_DIR` overrides the folder):
+- `~/.typo/agent/settings.json`, `models.json`, `mcp.json`, `permissions.json`
+- `~/.typo/agent/auth.json` and `secrets.json` (private, never read or edit them directly)
+- `~/.typo/agent/skills/`, `prompts/`, `agents/`, `extensions/`, `themes/`
+- Project overrides live in `<project>/.pi/` and only load in trusted projects.
+
+Run `typo --help` for every flag and `typo --describe` for a machine-readable description.

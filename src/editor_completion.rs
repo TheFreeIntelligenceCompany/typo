@@ -535,6 +535,7 @@ impl Menu {
         self.provider = Some(provider);
     }
 
+    #[cfg(test)]
     pub fn clear_provider(&mut self) {
         self.cancel();
         self.provider = None;
@@ -545,10 +546,12 @@ impl Menu {
         self.provider.is_some()
     }
 
+    #[cfg(test)]
     pub fn set_virtual_clock(&mut self) {
         self.clock = Clock::Virtual(0);
     }
 
+    #[cfg(test)]
     pub fn tick(&mut self, milliseconds: u64, data: &Value) -> Result<(), Error> {
         if let Clock::Virtual(now) = &mut self.clock {
             *now = now.saturating_add(milliseconds);

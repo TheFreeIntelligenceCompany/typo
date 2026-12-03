@@ -90,7 +90,7 @@ for mode in ("regular","fullscreen"):
                 screen = Screen(columns, rows)
                 screen.feed(output)
                 plain = ("\n" + "\n".join(row["text"] for row in screen.snapshot()) + "\n").encode()
-            for text in ["literal user","Title","Smaller","Read bold, italic, and a*b.","9. item","  - [x] nested","10. final","│ quoted","┌──────┬───────┐","│ Name │ Count │","│ 界   │ 3     │",'  rust\n'+' '*pad+'  │ let value = "**literal**";']:
+            for text in ["literal user","Title","Smaller","Read bold, italic, and a*b.","9. item","  - [x] nested","10. final","│ quoted","┌──────┬───────┐","│ Name │ Count │","│ 界   │ 3     │",' '*pad+'let value = "**literal**";']:
                 assert text.encode() in plain,(text,plain)
             for line in ("width check","Title","Read bold, italic, and a*b."):
                 assert ("\n"+" "*pad+line+"\n").encode() in plain,(mode,line,plain)

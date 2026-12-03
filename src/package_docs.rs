@@ -83,7 +83,9 @@ pub(crate) fn docs_section_body_for(found: &PackageDocs) -> String {
          - When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n\
          - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), pi packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n\
          - When working on pi topics, read the docs and examples, and follow .md cross-references before implementing\n\
-         - Always read pi .md files completely and follow links to related docs (e.g., tui.md for TUI API details)",
+         - Always read pi .md files completely and follow links to related docs (e.g., tui.md for TUI API details)\n\
+         Typo guide (built in, always matches this version): run `typo guide` for a topic list, and `typo guide <topic>` for tools, mcp, skills, secrets, subagents, permissions or automation. Use it when asked how to extend or configure Typo.\n\
+         Secrets: never ask the user to paste a password, token or API key into the chat, and never write one into a file, command line or config. Run `typo guide secrets` first: the user pastes it into the vault (`typo secret set NAME`) or you write a script that reads it from the clipboard and sends it straight to where it belongs.",
         found.readme.display(),
         found.docs.display(),
         found.examples.display()

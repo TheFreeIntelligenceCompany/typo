@@ -1,5 +1,13 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.3
+
+- **Changed:** code blocks no longer show a language label or a side bar. They sit on a tinted band, so copying one gives exactly the code.
+- **Added:** auto-update. An interactive Typo checks for a newer release at most every 12 hours and installs it where it owns the installation (the install script's layout, or a plain copy of the program); Homebrew, npm and Cargo installs get a notice with the upgrade command. `/reload` switches an open session to the new program. Control it with `autoUpdate` in settings.json or `TYPO_AUTO_UPDATE` (`off`, `notify`, `install`). `typo update --self` now also updates a plain copy.
+- **Added:** `typo secret`, a private vault for tokens and passwords (`set` with a hidden prompt, `--stdin` or `--clipboard`; `list`, `rm`, `get`, `run`). `${NAME}` in `mcp.json`, `models.json` and `auth.json` templates falls back to the vault, the agent cannot read the vault, and the system prompt tells it never to ask for a secret in chat.
+- **Added:** `typo guide [topic]`, Typo's own documentation built into the binary, and a pointer to it in the system prompt.
+- **Added:** development hot-reload. With `TYPO_DEV_RELOAD=1`, a rebuilt executable is switched to automatically once the prompt is empty and no turn is running, keeping the session.
+
 ## 0.1.2
 
 - **Changed:** `/reload` now also switches to a newer typo build, keeping the session and running subagents: a rebuilt or reinstalled file at the running path, a newer managed release, or a newer `typo` on `PATH`. Development builds and older releases are never switched to. `/reload-app` still forces a restart.

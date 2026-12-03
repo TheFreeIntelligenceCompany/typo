@@ -931,15 +931,18 @@ pub fn select_model(
         )));
 
         // Hint footer
-        let hint = if inner_w >= 72 {
-            "←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel"
+        let cancel_key = term.key_label(Key::Cancel, "Esc");
+        let hint = if inner_w >= 68 {
+            format!("←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · {cancel_key} cancel")
+        } else if inner_w >= 54 {
+            format!("←→ tab · ↑↓ · Enter · Ctrl+S set default · {cancel_key} cancel")
         } else {
-            "←→ tab · ↑↓ · Enter · Ctrl+S set default · Esc cancel"
+            format!("←→ tab · Enter · {cancel_key} cancel")
         };
         modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),
-            crate::canvas::dim(&pad_to(hint, inner_w)),
+            crate::canvas::dim(&pad_to(&hint, inner_w)),
             crate::canvas::border_accent("│"),
         ));
 

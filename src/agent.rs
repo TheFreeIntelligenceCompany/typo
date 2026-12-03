@@ -1444,7 +1444,9 @@ impl Agent {
                     continue;
                 }
                 // Rarely needed tools wait behind `load_tools`, unless asked for by name.
-                if !args.tool_allowlist && crate::deferred_tools::is_deferred(tname) {
+                // Asking for a hot-reload policy is asking for self-extension: keep those two declared.
+                let opted_in = args.hot_reload_policy.is_some() && crate::hot_reload::is_harness_tool(tname);
+                if !args.tool_allowlist && crate::deferred_tools::is_deferred(tname) && !opted_in {
                     deferred_any = true;
                     continue;
                 }

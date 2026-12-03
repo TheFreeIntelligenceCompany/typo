@@ -516,36 +516,53 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 &crate::canvas::dim(&format!("Current session: {}", label(current))),
             );
         } else {
+            let summary = trust_summary_lines(cwd);
+            // Title, "contains", the summary, the choices and the hint always fit; the folder path
+            // and the blank and explanation rows are given up first on a short terminal.
+            let tight = 1 + 1 + summary.len() + options.len() + 1;
             push_row(
                 &mut screen,
                 &crate::canvas::bold_accent("Trust this folder?"),
             );
-            push_row(
-                &mut screen,
-                &crate::canvas::muted(&clipped(&cwd.to_string_lossy(), term.width)),
-            );
-            push_row(&mut screen, "");
-            push_row(
-                &mut screen,
-                &crate::canvas::muted(&clipped(
-                    "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
-                    term.width,
-                )),
-            );
-            push_row(&mut screen, "");
-            push_row(&mut screen, &crate::canvas::bold_accent("This folder contains:"));
-            for line in trust_summary_lines(cwd) {
-                let styled = if line.starts_with('!') { crate::canvas::warning(&line) } else { crate::canvas::muted(&line) };
-                push_row(&mut screen, &format!("  {}", clipped(&styled, term.width.saturating_sub(2))));
+            // One more row is lost to the newline after the last one.
+            if term.height >= tight + 2 {
+                push_row(
+                    &mut screen,
+                    &crate::canvas::muted(&clipped_ellipsis(&cwd.to_string_lossy(), term.width)),
+                );
             }
-            push_row(&mut screen, "");
+            // On a short terminal the blank rows and the explanation go first: the title, the
+            // contents and the choices matter most.
+            let roomy = term.height >= 3 + 2 + summary.len() + 1 + options.len() + 1 + 2;
+            if roomy {
+                push_row(&mut screen, "");
+                push_row(
+                    &mut screen,
+                    &crate::canvas::muted(&clipped_ellipsis(
+                        "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
+                        term.width,
+                    )),
+                );
+                push_row(&mut screen, "");
+            }
+            if term.height >= tight + 1 {
+                push_row(&mut screen, &crate::canvas::bold_accent("This folder contains:"));
+            }
+            for line in summary {
+                let clipped_line = clipped_ellipsis(&line, term.width.saturating_sub(2));
+                let styled = if line.starts_with('!') { crate::canvas::warning(&clipped_line) } else { crate::canvas::muted(&clipped_line) };
+                push_row(&mut screen, &format!("  {styled}"));
+            }
+            if roomy {
+                push_row(&mut screen, "");
+            }
         }
         for (i, (_, _, option)) in options.iter().enumerate() {
             let cursor = if i == selected { "→" } else { " " };
             let marker = if Some(i) == initial { "✓" } else { " " };
             let row = format!(
                 "{cursor} {marker} {}",
-                clipped(option, term.width.saturating_sub(4))
+                clipped_ellipsis(option, term.width.saturating_sub(4))
             );
             let styled = if i == selected {
                 crate::canvas::selected_row(&row)

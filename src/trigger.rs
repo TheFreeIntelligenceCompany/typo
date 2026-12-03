@@ -479,6 +479,26 @@ mod service {
         Ok(config.join("systemd/user/typo-trigger.service"))
     }
 
+    /// Quote one word for a systemd unit: double quotes and backslashes are escaped, and `%` and `$`,
+    /// which systemd would otherwise expand as specifiers and variables, are doubled.
+    #[cfg(any(test, all(unix, not(target_os = "macos"))))]
+    fn systemd_quote(text: &str) -> String {
+        let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
+        format!("\"{escaped}\"")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::systemd_quote;
+
+        #[test]
+        fn systemd_words_are_quoted_and_do_not_expand() {
+            assert_eq!(systemd_quote("/usr/bin/typo"), "\"/usr/bin/typo\"");
+            assert_eq!(systemd_quote("a b\"c\\d"), "\"a b\\\"c\\\\d\"");
+            assert_eq!(systemd_quote("/home/100%/$HOME"), "\"/home/100%%/$$HOME\"");
+        }
+    }
+
     pub(super) fn install(args: &[String]) -> Result<ExitCode, Error> {
         let extra = serve_arguments(args)?;
         let program = automation::scheduled_program()?;
@@ -505,7 +525,7 @@ mod service {
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+            let quote = systemd_quote;
             let command = [program.to_string_lossy().into_owned(), "trigger".into(), "serve".into()].into_iter().chain(extra).map(|a| quote(&a)).collect::<Vec<_>>().join(" ");
             let environment: String = environment().iter().map(|(k, v)| format!("Environment={}\n", quote(&format!("{k}={v}")))).collect();
             let text = format!("[Unit]\nDescription=Typo trigger listener\n\n[Service]\nExecStart={command}\n{environment}Restart=always\nRestartSec=3\nStandardOutput=append:{0}\nStandardError=append:{0}\n\n[Install]\nWantedBy=default.target\n", log()?.display());

@@ -485,6 +485,14 @@ impl Footer {
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
         }
+        let running_shells = crate::background_shells::manager().running_count();
+        if running_shells > 0 {
+            let noun = if running_shells == 1 { "shell" } else { "shells" };
+            left.push_str(&theme.paint(
+                "dim",
+                &format!(" · {running_shells} {noun} running (/shells)"),
+            ));
+        }
         let mut left_width = crate::width::visible_width(&left);
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));

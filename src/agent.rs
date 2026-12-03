@@ -4854,6 +4854,22 @@ impl Agent {
         let command = args["command"]
             .as_str()
             .ok_or("Expected string field command")?;
+        if args["background"] == true {
+            let snap = crate::background_shells::manager().spawn(
+                name == "powershell",
+                shell,
+                command,
+                args["label"].as_str(),
+            )?;
+            let msg = format!(
+                "Started background shell {} ({}) — status: running. Inspect or stop anytime with /shells.",
+                snap.id, snap.label
+            );
+            return Ok(object! {
+                content: [object! { "type": "text", text: msg.as_str() }],
+                details: object! { shellId: snap.id.as_str(), label: snap.label.as_str(), background: true },
+            });
+        }
         let sender = sender.clone();
         if report_shell_start {
             sender.send(ParallelExtensionMessage::Update(

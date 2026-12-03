@@ -133,6 +133,11 @@ fn response_stats_line_for_width(
     if let Some(ts) = finished_at.or_else(|| message["timestamp"].as_u64()) {
         parts.push(crate::session::local_datetime(ts));
     }
+    let running_shells = crate::background_shells::manager().running_count();
+    if running_shells > 0 {
+        let noun = if running_shells == 1 { "shell" } else { "shells" };
+        parts.push(format!("{running_shells} {noun} still running"));
+    }
     if parts.is_empty() {
         return None;
     }

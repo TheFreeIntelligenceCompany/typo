@@ -195,7 +195,7 @@ impl Templates {
     /// user wrote wins.
     pub(crate) fn add_builtin(&mut self, path: &Path) {
         if !self.commands.iter().any(|command| command["name"] == "dream") {
-            self.add_discovered(path, "typo", None);
+            self.add_discovered(path, "builtin", None);
         }
     }
 

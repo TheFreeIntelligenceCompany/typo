@@ -26,7 +26,11 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     for (path, text) in files {
         if fs::read_to_string(&path).ok().as_deref() != Some(text) {
             fs::create_dir_all(path.parent()?).ok()?;
-            crate::fsutil::write_private(&path, text.as_bytes()).ok()?;
+            // Whole-file replacement, so a reader never sees half a file. No `fsync`: these are copies
+            // of text inside the program and are rewritten if lost, and a first start writes fourteen.
+            let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
+            fs::write(&temporary, text).ok()?;
+            fs::rename(&temporary, &path).ok()?;
         }
     }
     Some(Builtin { skill, dream })

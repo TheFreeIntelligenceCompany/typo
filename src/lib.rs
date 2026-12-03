@@ -15,6 +15,7 @@ mod auth_command;
 mod auto_update;
 mod secret_command;
 mod guide;
+mod hooks;
 mod azure;
 mod bedrock;
 #[cfg(any(unix, windows))]

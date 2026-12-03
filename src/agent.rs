@@ -617,6 +617,7 @@ pub struct PromptResources {
     pub(crate) templates: templates::Templates,
     pub(crate) skills: skills::Skills,
     pub(crate) agents: crate::agents_mode::AgentModes,
+    pub(crate) hooks: crate::hooks::Hooks,
 }
 impl PromptResources {
     /// Recompute the skills section after `resources_discover` adds skills.
@@ -818,6 +819,10 @@ impl PromptResources {
                 skills,
                 templates,
                 agents,
+                hooks: crate::hooks::Hooks::load(
+                    &resources.user_settings,
+                    resources.trusted.then_some(&resources.project_settings),
+                ),
             },
             mcp,
             extensions,
@@ -3523,8 +3528,7 @@ impl Agent {
         let mut ordered = vec![None; jobs.len()];
         let mut prepared = Vec::with_capacity(jobs.len());
         let mut result_events = Vec::with_capacity(jobs.len());
-        let has_hooks =
-            self.extensions.listens("tool_call") || self.extensions.listens("tool_result");
+        let has_hooks = self.has_tool_hooks();
         for (index, (call, name, args, kind)) in jobs.iter().enumerate() {
             if !already_started {
                 self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
@@ -3546,7 +3550,7 @@ impl Agent {
                     sink,
                 )
             } else if *kind != ParallelToolKind::Unavailable
-                && let Some(reason) = self.check_tool_permission(name, args, &sink.cancel)?
+                && let Some(reason) = self.check_tool_permission(name, args, &sink.cancel, None)?
             {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
             } else {
@@ -4853,7 +4857,7 @@ impl Agent {
         if request.cancel.aborted() {
             return Err("Operation aborted".into());
         }
-        if self.extensions.listens("tool_call") || self.extensions.listens("tool_result") {
+        if self.has_tool_hooks() {
             return self.prepare_tool_call(
                 ToolInvocation {
                     name,
@@ -4865,7 +4869,7 @@ impl Agent {
                 sink,
             );
         }
-        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel)? {
+        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None)? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let input = if is_extension {
@@ -5647,9 +5651,18 @@ impl Agent {
         tool_name: &str,
         arguments: &Value,
         cancel: &provider::Cancellation,
+        hook: Option<crate::hooks::Permission>,
     ) -> Result<Option<String>, Error> {
+        use crate::hooks::Permission;
         use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
-        let escalation_reason = match self.permissions.evaluate_static(tool_name, arguments) {
+        let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
+            // A hook never gets past the hard safety floor or a configured deny.
+            (denied @ PolicyVerdict::Deny { .. }, _) => denied,
+            (_, Some(Permission::Allow)) => return Ok(None),
+            (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned() },
+            (other, _) => other,
+        };
+        let escalation_reason = match verdict {
             PolicyVerdict::Allow { .. } => return Ok(None),
             PolicyVerdict::Deny { reason } => return Ok(Some(reason)),
             PolicyVerdict::Ask { reason } => reason,
@@ -5712,11 +5725,29 @@ impl Agent {
         cancel: &provider::Cancellation,
         sink: &Events,
     ) -> Result<PreparedToolCall, Error> {
-        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel)? {
+        let mut arguments = arguments;
+        let mut hook_permission = None;
+        if self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse) {
+            let outcome = self.run_config_hooks(
+                crate::hooks::Event::PreToolUse,
+                Some(call.name),
+                object! { tool_name: call.name, tool_input: Self::hook_tool_input(&arguments), tool_use_id: call.id.clone() },
+                sink,
+            );
+            if let Some(reason) = outcome.block {
+                return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+            }
+            if let Some(updated) = outcome.updated_input {
+                arguments = updated;
+            }
+            hook_permission = outcome.permission;
+        }
+        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel, hook_permission)? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let before = self.extensions.listens("tool_call");
-        let after = self.extensions.listens("tool_result");
+        let after = self.extensions.listens("tool_result")
+            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse);
         if !before && !after {
             return Ok(PreparedToolCall::Ready {
                 input: arguments,
@@ -5782,8 +5813,107 @@ impl Agent {
             return outcome;
         };
         let result = Self::result_hook_input(outcome, &mut event);
-        let patch = self.run_tool_hook(event, cancel, sink)?;
-        Ok(Self::apply_result_hook(result, &patch))
+        let mut result = if self.extensions.listens("tool_result") {
+            let patch = self.run_tool_hook(event.clone(), cancel, sink)?;
+            Self::apply_result_hook(result, &patch)
+        } else {
+            result
+        };
+        if self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
+            let name = event["toolName"].as_str().unwrap_or_default().to_owned();
+            let outcome = self.run_config_hooks(
+                crate::hooks::Event::PostToolUse,
+                Some(&name),
+                object! {
+                    tool_name: name.as_str(),
+                    tool_input: Self::hook_tool_input(&event["input"]),
+                    tool_response: object! { is_error: result["isError"] == true, content: Self::tool_text(&result) },
+                    tool_use_id: event["toolCallId"].clone()
+                },
+                sink,
+            );
+            // What a PostToolUse hook says reaches the model as part of the tool result.
+            let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
+            if !feedback.is_empty() {
+                let note = format!("[PostToolUse hook]\n{}", feedback.join("\n"));
+                if let Some(text) = result["content"].as_str() {
+                    result["content"] = format!("{text}\n\n{note}").into();
+                } else {
+                    let _ = result["content"].push(object! {type:"text",text:note});
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn has_tool_hooks(&self) -> bool {
+        self.extensions.listens("tool_call")
+            || self.extensions.listens("tool_result")
+            || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
+            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse)
+    }
+
+    /// Tool arguments as hooks see them: Typo's `path` is also offered as Claude Code's `file_path`.
+    fn hook_tool_input(arguments: &Value) -> Value {
+        let mut input = arguments.clone();
+        if input.is_object() && input.has_key("path") && !input.has_key("file_path") {
+            input["file_path"] = input["path"].clone();
+        }
+        input
+    }
+
+    fn tool_text(result: &Value) -> String {
+        match result["content"].as_str() {
+            Some(text) => text.to_owned(),
+            None => result["content"]
+                .members()
+                .filter(|part| part["type"] == "text")
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
+    /// Run the configured hooks for an event. Their non-blocking messages are shown to the user.
+    pub(crate) fn run_config_hooks(
+        &self,
+        event: crate::hooks::Event,
+        target: Option<&str>,
+        fields: Value,
+        sink: &Events,
+    ) -> crate::hooks::Outcome {
+        let hooks = &self.prompt_resources.hooks;
+        if !hooks.has(event) {
+            return Default::default();
+        }
+        let session_id = self
+            .session
+            .as_ref()
+            .and_then(|s| s.header["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let transcript = self.session.as_ref().map(|s| s.path.clone());
+        let cwd = &self.settings.shell.cwd;
+        let project = crate::hooks::project_dir(cwd);
+        let outcome = hooks.run(&crate::hooks::Input {
+            event,
+            session_id: &session_id,
+            transcript_path: transcript.as_deref(),
+            cwd,
+            project_dir: &project,
+            target,
+            fields,
+        });
+        for notice in &outcome.notices {
+            if matches!(sink.mode(), "rpc" | "tui") {
+                let _ = session::uuid().map(|id| {
+                    sink.emit(object! {"type":"extension_ui_request", id:id, method:"notify", message:notice.as_str(), notifyType:"warning"})
+                });
+            } else {
+                eprintln!("{notice}");
+            }
+        }
+        outcome
     }
 
     fn result_hook_input(outcome: Result<Value, Error>, event: &mut Value) -> Value {

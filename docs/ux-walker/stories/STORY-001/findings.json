@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-001-1",
+    "story": "STORY-001",
+    "severity": "high",
+    "category": "visual",
+    "title": "Live-previewing System after an opaque theme leaves the previous theme's background stuck across the screen",
+    "description": "In the first-run Color Mode picker, pressing 5 (or wrapping Up from Obsidian) to preview System after previewing Paper (#f8f6f1) emits \\x1b[H\\x1b[2J without first resetting the active SGR background (\\x1b[49m or \\x1b[0m). Under standard terminal Background Color Erase (BCE), the cleared canvas stays painted with the stale Paper rgb(248,246,241) background across 4,186 of 4,320 cells while System foreground colors render on top.",
+    "expected": "Selecting System in the Color Mode picker should reset the terminal background to default (\\x1b[49m / \\x1b[0m) before clearing/redrawing so the user sees their terminal's native background and palette.",
+    "actual": "4,186/4,320 cells remained rgb(248,246,241) (Paper) when pressing 5 after 4; similarly 4,259/4,320 cells remained rgb(0,0,0) (Obsidian) when wrapping Up from Obsidian to System.",
+    "evidence": "docs/ux-walker/stories/STORY-001/screens/step-5a-5-system.txt",
+    "suggested_fix": "Emit \\x1b[0m (or \\x1b[49m) before \\x1b[H\\x1b[2J whenever redrawing a theme without an explicit canvas background (such as System)."
+  },
+  {
+    "id": "F-001-2",
+    "story": "STORY-001",
+    "severity": "medium",
+    "category": "keyboard",
+    "title": "Ctrl+D does not cancel or dismiss the Color Mode onboarding picker",
+    "description": "The onboarding flow specifies Esc, Ctrl+C, or Ctrl+D to cancel without saving and continue with Obsidian. While Esc and Ctrl+C work, Ctrl+D is silently ignored in both Kitty (\\x1b[100;5:1u) and VT100 (\\x04) protocols.",
+    "expected": "Pressing Ctrl+D on the Color Mode picker should revert any preview, proceed to the Welcome Card with Obsidian, and leave settings.json without a saved theme.",
+    "actual": "Pressing Ctrl+D in both Kitty and VT100 protocols leaves the user on the Color Mode picker with no visual feedback or state change.",
+    "evidence": "docs/ux-walker/stories/STORY-001/screens/step-8-edge-wrap-up.txt",
+    "suggested_fix": "Bind Ctrl+D alongside Esc and Ctrl+C in the Color Mode onboarding key handler."
+  },
+  {
+    "id": "F-001-3",
+    "story": "STORY-001",
+    "severity": "medium",
+    "category": "layout",
+    "title": "Narrow 40x20 onboarding picker hard-clips subtitle and footer hint mid-word, hiding Esc hint",
+    "description": "At 40 columns, the Color Mode picker properly hides theme descriptions so option labels stay clean, but the header subtitle ('Choose a color mode to get started — cha') and footer hint ('↑↓ preview live · Enter save & continu') are hard-clipped mid-word with no ellipsis or wrapping, completely hiding 'Esc keep Obsidian'.",
+    "expected": "Subtitle and footer hints at <=40 columns should wrap cleanly at word boundaries or condense/truncate with an ellipsis while keeping the Esc recovery hint discoverable.",
+    "actual": "Line 2 clips to 'Choose a color mode to get started — cha' and line 12 clips to '  ↑↓ preview live · Enter save & continu'.",
+    "evidence": "docs/ux-walker/stories/STORY-001/screens/step-9-edge-narrow-40x20.txt",
+    "suggested_fix": "Word-wrap the onboarding subtitle and render a compact narrow footer hint (e.g., '↑↓ preview · Enter save · Esc skip') when terminal width < 60."
+  }
+]

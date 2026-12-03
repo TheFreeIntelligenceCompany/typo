@@ -1,0 +1,32 @@
+[
+  {
+    "id": "F-STORY-045-01",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "RPC command response ordering relative to lifecycle settlement",
+    "score": "warn",
+    "description": "When sending 'abort' during an active streaming turn, the RPC 'response' frame for the 'abort' request ID is emitted after 'agent_settled' rather than when the abort is accepted.",
+    "expected": "Consistent with 'prompt' (response before agent_start) and 'abort_bash' (response before cancelled bash result), 'abort' should emit its acknowledgement response before 'agent_settled'—or document clearly that clients must await both the abort response ID and agent_settled.",
+    "actual": "Event sequence was message_end -> turn_end -> agent_end -> agent_settled -> response(id='ab1', command='abort'), leaving ab1's response in the pipe after a client stops reading at agent_settled.",
+    "screenshot": "docs/ux-walker/stories/STORY-045/screens/step-6.txt",
+    "suggested_fix": "Emit the 'abort' acknowledgement response immediately upon signalling cancellation (matching 'abort_bash'), before emitting 'agent_settled'.",
+    "files_likely_involved": [
+      "src/rpc.rs"
+    ]
+  },
+  {
+    "id": "F-STORY-045-02",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Exported file path usability in RPC responses",
+    "score": "warn",
+    "description": "The 'export_html' RPC command echoes back a relative path ('rpc-export.html') in data.path when given a relative outputPath, rather than the resolved absolute path where the file was written.",
+    "expected": "data.path should return the resolved absolute path (consistent with sessionFile in get_state) so out-of-process RPC hosts with a different CWD can open the exported file directly.",
+    "actual": "Response returned {\"data\": {\"path\": \"rpc-export.html\"}} even though the file was written to '<worker_cwd>/rpc-export.html'.",
+    "screenshot": "docs/ux-walker/stories/STORY-045/screens/step-12.txt",
+    "suggested_fix": "Resolve outputPath against the session/worker CWD before returning data.path in export_html.",
+    "files_likely_involved": [
+      "src/rpc.rs"
+    ]
+  }
+]

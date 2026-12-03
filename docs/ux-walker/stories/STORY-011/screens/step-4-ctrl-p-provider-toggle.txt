@@ -1,0 +1,36 @@
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+Search: mock-fast
+→ ✓ mock-fast [mock]
+Model Name: Mock Fast
+Unsaved changes
+Enter toggle   Ctrl+A enable all   Ctrl+X clear all   Ctrl+P provider
+Alt+↑/Alt+↓ reorder   Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

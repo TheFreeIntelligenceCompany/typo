@@ -1,0 +1,22 @@
+Project Local Resources   Tab switch mode · Space cycle inherit/+/- · Esc close
+.pi/settings.json · inherited global resources are dimmed
+> code-review
+
+  User (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s038_d5jt6chc/agent/) · inherited global
+    Skills
+>     [x] code-review  inherited global
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

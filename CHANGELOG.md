@@ -1,5 +1,29 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.4
+
+- **Added:** a built-in `typo` skill that shows the agent how to use, configure and extend Typo (changing settings, choosing between a setting, MCP server, skill, hook, schedule or extension, the secrets rule). Its guide topics, including the new `settings` topic, are written beside it so the agent reads text for the running version.
+- **Added:** `/dream` and `typo dream`: a digest of recorded sessions (failing tools, repeated commands and reads, the largest outputs, user corrections) and a prompt that turns it into suggested prompt, skill and script changes without reading raw traces.
+- **Added:** config hooks. Shell commands at `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification` and `SessionEnd`, configured under `hooks` in settings.json in Claude Code's format. They can block, ask, rewrite tool input or add context, and project hooks only run in trusted projects. `/hooks` lists them and `typo guide hooks` documents them.
+- **Added:** `typo cron`, durable scheduled jobs that run headless on a schedule even when no Typo is open (`add`, `list`, `show`, `run`, `pause`, `resume`, `rm`, `logs`, `next`, `install`), with per-job working directory, model, permission mode and timeout, overlap protection, run logs, and launchd/cron integration. The agent gets a matching `scheduled_job` tool whose jobs can never be more permissive than its own session.
+- **Added:** `typo trigger`, a local HTTP endpoint other apps can call (`POST /trigger/<name>`) to start a run, authenticated by a bearer token or an HMAC-SHA256 signature, with a prompt template filled from the request.
+- **Added:** `typo trigger install` / `uninstall` / `status` keep the trigger listener running as a launchd agent (macOS) or systemd user unit (Linux), restarted if it stops.
+- **Added:** `--permission-mode` to override `permissionMode` for one run.
+- **Added:** a customizable status line. `statusLine` in settings.json runs a command in the background and shows up to three lines of its output under the footer, fed a JSON object with the session, model, git branch, token totals, cost and context use.
+- **Changed:** the default system prompt is shorter and clearer, tells the agent when to search for tools (`tool_search`, or `searchTools` in codemode) before saying a capability is unavailable, and no longer points at documentation folders that do not exist.
+- **Changed:** rarely used tools (`scheduled_job`, `cron_*`, `classify`, `save_capability`, `reload_harness`) are no longer declared on every request. A new `load_tools` tool loads them on demand when the agent describes what it needs, which cuts the tool schemas of an interactive session from 18 tools (~4,600 tokens) to 11 (~2,800). Naming a tool in `--tools` still declares it directly.
+- **Added:** `colorBlindFriendly` (also in `/settings` and with `c` in the first-run picker), which shows success and added lines in blue instead of green so they differ from errors for red-green color blindness.
+- **Fixed:** `wait_subagent` could return a subagent that was still marked running, with no output. The completion signal now fires after the final status and output are recorded.
+- **Fixed:** the folder-trust prompt is painted in your configured theme (obsidian by default) instead of unstyled terminal colors.
+- **Changed:** the folder-trust prompt lists what the folder would load and run (hook commands, MCP servers, extensions, skills, and so on), starts on "Don't trust this time" instead of "Trust", and offers "Trust this session only" and "Always trust this folder" separately.
+- **Changed:** the first-run color mode picker and `/theme` show a sample of the interface in the previewed theme, when the terminal is tall enough.
+- **Security:** direct access to `auth.json` and `secrets.json` is refused in every permission mode, `unrestricted` included, for `read`, `write`, `edit` and `grep` (by real path, so symlinks and a custom `TYPO_AGENT_DIR` do not hide them) and for shell commands that name them or a glob for them. Vault values that appear in any tool's output are replaced by `[secret NAME]` before the model sees them.
+- **Security:** a session can no longer rewrite, resume or run a scheduled job that runs with more freedom than the session itself.
+- **Fixed:** `PostToolUse` hooks did not run when the model made two or more tool calls in one turn. A hook that started a background process no longer hangs the session or the status line, and absurdly large hook timeouts no longer panic.
+- **Fixed:** the trigger server could be held open by clients that send a request slowly; each request now has an overall deadline, and a panic can no longer leak a connection slot.
+- **Fixed:** `typo cron` no longer overwrites a job list or crontab it could not read; a long job no longer delays other jobs under launchd; and 9:00 jobs stay at 9:00 across daylight saving changes.
+- **Fixed:** an unrecognized `autoUpdate` value now means "notify" instead of "install".
+
 ## 0.1.3
 
 - **Changed:** code blocks no longer show a language label or a side bar. They sit on a tinted band, so copying one gives exactly the code.

@@ -1,0 +1,36 @@
+Select model
+Search: sonnet-5-preview
+> anthropic/claude-sonnet-5-preview  Claude Sonnet 5 Preview · default
+↑↓ select   Enter open   Esc cancel   ^S set default
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

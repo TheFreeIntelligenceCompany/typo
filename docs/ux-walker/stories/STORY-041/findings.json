@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F-041-01",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Visibility of extension shortcut conflict warnings in fullscreen TUI",
+    "score": "fail",
+    "description": "Extension shortcut conflict warnings (`ctrl+p` reserved skip and `ctrl+y` non-reserved override) are printed to the terminal stream before entering the fullscreen alternate screen (`\\x1b[?1049h`) and are immediately wiped from view — never rendered inside the TUI transcript/startup details. Additionally, an extension-to-extension `alt+r` shortcut collision (`-e release-helper.ts -e second-ext.js`) produced no visible conflict warning at all.",
+    "expected": "All extension shortcut conflict warnings (reserved skip, non-reserved built-in override, and extension-to-extension collision) should remain visible inside the TUI startup area (e.g., under `[Extension warnings]` or as persistent startup notifications) so extension authors actually see them.",
+    "actual": "`ctrl+p` and `ctrl+y` warnings existed transiently in raw PTY bytes before alt-screen clear and vanished completely from the rendered screen (`step-1-ext-loaded.txt`); `alt+r` ext-to-ext collision emitted no warning in either raw output or screen (`step-10-ext-collision.txt`).",
+    "screenshot": "docs/ux-walker/stories/STORY-041/screens/step-1-ext-loaded.txt",
+    "suggested_fix": "Collect extension shortcut conflict diagnostics during startup/reload and render them inside the TUI transcript/startup details after entering the alternate screen, including extension-to-extension collisions.",
+    "files_likely_involved": ["src/keybindings.rs", "src/interactive/startup.rs"]
+  },
+  {
+    "id": "F-041-02",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Viewport restoration and editor anchoring after dismissing extension custom UI dialog",
+    "score": "fail",
+    "description": "After confirming (`Enter`) or cancelling (`Esc`) an extension `ctx.ui.select` overlay, the previous screen content (custom header, `[Extensions]`, prior notifications) disappears and the prompt editor jumps to the top of the terminal (rows 2–6) with 30 blank rows below it.",
+    "expected": "Closing an extension dialog overlay should cleanly restore the prior transcript/header layout with the prompt editor anchored at the bottom of the viewport.",
+    "actual": "In `step-6-dialog-confirmed.txt` and `step-7-dialog-cancelled.txt`, only the single notification line appears on row 1, followed immediately by the editor box on rows 2–6 and 30 empty rows below.",
+    "screenshot": "docs/ux-walker/stories/STORY-041/screens/step-6-dialog-confirmed.txt",
+    "suggested_fix": "Trigger a full TUI layout redraw (re-anchoring the editor at the bottom and repainting transcript/header) whenever a custom UI modal closes.",
+    "files_likely_involved": ["src/extensions/custom_ui.rs"]
+  },
+  {
+    "id": "F-041-03",
+    "severity": "medium",
+    "category": "hierarchy",
+    "criterion": "Information accuracy and conflict clarity in `/hotkeys`",
+    "score": "warn",
+    "description": "When an extension overrides a non-reserved built-in shortcut (`Ctrl+Y`), `/hotkeys` lists `Ctrl+Y` under both `Editing` (`Paste the most-recently-deleted text`) and `Extensions` (`Non-reserved shortcut override`) with no indication that the built-in action is shadowed.",
+    "expected": "`/hotkeys` should either omit shadowed built-in bindings or annotate them (e.g., `(overridden by extension)`) so users know what pressing `Ctrl+Y` actually does.",
+    "actual": "Both `Editing` (row 14) and `Extensions` (row 34) display `Ctrl+Y` as active bindings simultaneously.",
+    "screenshot": "docs/ux-walker/stories/STORY-041/screens/step-2-hotkeys.txt",
+    "suggested_fix": "Mark or suppress shadowed built-in bindings in `/hotkeys` when an active extension shortcut claims the same key.",
+    "files_likely_involved": ["src/keybindings.rs"]
+  },
+  {
+    "id": "F-041-04",
+    "severity": "low",
+    "category": "error-handling",
+    "criterion": "Diagnostic feedback for malformed `ctx.ui.setHeader` return values",
+    "score": "warn",
+    "description": "If an extension passes a factory to `ctx.ui.setHeader` that returns a `string[]` instead of a component object `{ render(width) }`, Typo silently ignores the custom header and shows the default Welcome Card without logging any error or warning.",
+    "expected": "Invalid custom header factory return values should emit a concise extension warning diagnostic so authors can fix their API usage quickly.",
+    "actual": "Silent fallback to built-in Welcome Card with zero feedback.",
+    "screenshot": "docs/ux-walker/stories/STORY-041/screens/step-1-ext-loaded.txt",
+    "suggested_fix": "Validate the component returned by `setHeader` factory in the extension host and emit a warning if `.render` is missing.",
+    "files_likely_involved": ["src/extensions/custom_ui.rs"]
+  }
+]

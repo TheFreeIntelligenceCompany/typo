@@ -1,0 +1,16 @@
+Settings
+Search: theme
+> Theme    obsidian
+  Default thinking level per model
+Color theme for the interface
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+

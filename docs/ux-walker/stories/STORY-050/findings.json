@@ -1,0 +1,44 @@
+[
+  {
+    "id": "F-050-001",
+    "story_id": "STORY-050",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Overflow/clipping",
+    "score": "warn",
+    "description": "In narrow viewports (38-41 cols), picker subtitles, descriptions, and model display names hard-truncate mid-word or mid-letter without an ellipsis.",
+    "expected": "Truncated single-line text in /theme, /settings, and /model should end with an ellipsis ('…' or '...') so users know text was clipped.",
+    "actual": "/theme clips its subtitle to 'Select a theme, or choose automatic to f' (40 cols) and descriptions to 'Pure black canvas with c' / 'Deep warm espresso canva' (41 cols); /settings clips to 'Automatically compact context when it' (38 cols); /model clips to 'Claude Fa' / 'Claude Opu' (38 cols).",
+    "screenshot": "screens/step-5c-model-38x16.txt",
+    "suggested_fix": "Use ellipsis-aware grapheme truncation (e.g., appending '…') when clipping picker headers, descriptions, and item labels.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-050-002",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Indentation",
+    "score": "warn",
+    "description": "At 52x20, the wrapped quick-command bar beneath the Welcome Card has inconsistent indentation (line 1 starts with a leading space ' /provider setup ...' while wrapped line 2 '@ files  ! shell' starts at column 0), and a tall [Skills] list scrolls the top 2 rows of the Welcome Card off-screen.",
+    "expected": "Wrapped continuation lines of the quick-command bar should align with the leading 1-column indent of line 1, and compact terminal heights should avoid scrolling the Welcome Card title off-screen on initial load.",
+    "actual": "Line 7 starts at column 1 (' /provider setup ...') while line 8 wraps to column 0 ('@ files  ! shell'), and rows 1-2 of the Welcome Card box scroll above row 1 at 52x20.",
+    "screenshot": "screens/step-6b-boundary-52x20.txt",
+    "suggested_fix": "Preserve hanging indentation when wrapping the quick-command bar and consider collapsing the [Skills] block when initial viewport height is <= 20 rows.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-050-003",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "happy-path",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "The /model picker footer hint displays 'Enter open' even though pressing Enter selects/switches the active model rather than opening a sub-view.",
+    "expected": "Footer hint should read 'Enter select' (consistent with /theme's 'Enter to select').",
+    "actual": "Row 15 of /model reads '↑↓ select   Enter open   Esc cancel'.",
+    "screenshot": "screens/step-5c-model-38x16.txt",
+    "suggested_fix": "Change the confirm action label in the model selector footer hint from 'Enter open' to 'Enter select'.",
+    "files_likely_involved": []
+  }
+]

@@ -1,0 +1,22 @@
+Project Local Resources   Tab switch mode · Space cycle inherit/+/- · Esc close
+.pi/settings.json · inherited global resources are dimmed
+>
+
+  User (~/.agents/) · inherited global
+    Skills
+>     [x] canvas-design  inherited global
+      [x] docs  inherited global
+      [x] docx  inherited global
+      [x] import-memory  inherited global
+      [x] instabox  inherited global
+      [x] instabox-basic-setup  inherited global
+      [x] instabox-move-repo  inherited global
+      [x] instabox-snapshots  inherited global
+      [x] lilygo-t-display-s3-amoled  inherited global
+      [x] mcp-builder  inherited global
+      [x] morning  inherited global
+      [x] pdf  inherited global
+  (1/38)
+
+
+

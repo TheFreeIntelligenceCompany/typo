@@ -1,0 +1,36 @@
+OpenRouter — Enter OpenRouter API key
+Saved securely to /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite1_vztpgxyq/agent/auth.json
+
+› sk-...
+
+Enter save   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

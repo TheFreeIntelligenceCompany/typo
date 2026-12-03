@@ -1,0 +1,8 @@
+=== Step 3: Persisted session, thinking_delta, @file multi-turn ===
+[thinking+persisted] rc=0 stderr=''
+[thinking+persisted] session_header={"type": "session", "version": 3, "id": "01a22426-cb24-73de-89e6-bfeb13a01681", "timestamp": "2026-11-28T21:54:11.876Z", "cwd": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-s44-b9bym5e_/work"}
+[thinking+persisted] session_files=['2026-11-28T21-54-11-876Z_01a22426-cb24-73de-89e6-bfeb13a01681.jsonl']
+[thinking+persisted] ame_types=['thinking_start', 'thinking_delta', 'text_start', 'text_delta', 'thinking_end', 'text_end']
+[multi-turn] rc=0 stderr=''
+[multi-turn] session_count=1 turn_start_count=2 agent_settled_count=2
+[multi-turn] types=['session', 'agent_start', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_end', 'message_start', 'message_update', 'message_update', 'message_update', 'message_end', 'turn_end', 'agent_end', 'agent_settled', 'agent_start', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_update', 'message_update', 'message_update', 'message_end', 'turn_end', 'agent_end', 'agent_settled']

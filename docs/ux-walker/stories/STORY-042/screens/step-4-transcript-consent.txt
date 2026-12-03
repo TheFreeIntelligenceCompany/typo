@@ -1,0 +1,38 @@
+Include the session transcript?
+The transcript contains your messages, model output, tool calls and their results, including file contents and command
+output read during this session.
+→ Yes, include the transcript
+  No
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

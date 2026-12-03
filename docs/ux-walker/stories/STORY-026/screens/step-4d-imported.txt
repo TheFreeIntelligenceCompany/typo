@@ -1,0 +1,36 @@
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots, lilx
+ USE_TOOL_LS inspect incident files
+[ls]
+Tool error: Tool ls not found
+ Mock reply to: [{"type": "text", "text": "USE_TOOL_LS inspect incident files"}]
+ Root cause was memory leak in worker pool
+ Mock reply to: [{"type": "text", "text": "Root cause was memory leak in worker pool"}]
+Session imported from: ./incident-412.jsonl
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+─────────────────────────────────────────────────────────────────────��─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_026_6liaqeew/incident-rca
+↑144 ↓39 0.0%/128k (auto)                                                                            mock-model • medium
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

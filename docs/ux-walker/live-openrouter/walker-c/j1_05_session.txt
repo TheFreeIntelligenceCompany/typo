@@ -1,0 +1,36 @@
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/session
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Session Info
+
+Name: live-orbit
+File: /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_walkerc_j1_tfgr4ssz/sessions/2026-11-29T02-23-29-127Z_01a22l
+ID: 01a2251d-5567-7376-aaf7-5a557201ec33
+
+Messages
+Total: 5
+User: 2
+Assistant: 2
+Tools: 0 calls, 0 results
+
+Tokens
+Input: 11,075
+Output: 43
+Total: 11,118
+
+Cache Warming
+Mode: streaming
+Status: Inactive (cache lifetime unavailable)
+
+Cost
+Total: $0.003
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_walkerc_j1_tfgr4ssz/work • live-orbit
+↑11k ↓43 $0.003 4.4%/128k (auto)                                                                  deepseek/deepseek-chat

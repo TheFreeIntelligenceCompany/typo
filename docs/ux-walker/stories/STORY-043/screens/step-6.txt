@@ -1,0 +1,4 @@
+=== STORY-043 Follow-up ===
+[vision @diagram.png] rc=0 content=[{"type": "text", "text": "<file name=\"/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-followup-_pw2xgbd/work/diagram.png\"></file>\nDescribe diagram"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}]
+[stdin + pos without @file] rc=0 content=[{"type": "text", "text": "First line of stdinSummarize stdin"}]
+[-p @notes.md Review] rc=0 content=[{"type": "text", "text": "<file name=\"/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-followup-_pw2xgbd/work/notes.md\">\nnote line\n\n</file>\nReview"}]

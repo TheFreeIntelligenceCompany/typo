@@ -1,0 +1,36 @@
+Settings
+Search: TUI mode
+> TUI mode    regular
+Interface layout; regular mode uses the terminal's normal scrollback
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

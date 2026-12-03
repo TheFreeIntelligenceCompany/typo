@@ -1,0 +1,36 @@
+Select session   Current folder   Threaded   All names
+Search:
+> Active triage
+  Obsolete stale draft to prune
+  Quick unnamed scratchpad query
+  Parent thread
+    Child experiment
+  PG migration thread
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete   ^R rename
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

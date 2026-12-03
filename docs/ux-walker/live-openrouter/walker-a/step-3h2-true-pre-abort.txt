@@ -1,0 +1,36 @@
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a3b_ilny03c8/work                 │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰────────────────────────────────────────────────────────────────────────────────────���───────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+ Directly output a 10-item numbered list of Rust ownership rules with 1 sentence each. Do not ask questions.
+ 1 1. Each value in Rust has a single owner at any given time.
+ 2. When the owner goes out of scope, the value is dropped.
+    3 3. Ownership can be transferred (moved) to another variable, invalidating the original.
+ 4. Primitive types (like integers) are copied by default, not moved.
+ 5. References allow borrowing without transferring ownership.
+ 6.   6. Mutable references (&mut) are exclusive 6. Mutable references (&mut) are exclusive— 6. Mutable references
+(&mut) are exclusive—no other references 6. Mutable references (&mut) are exclusive—no other references can exist while
+one is active 6. Mutable references (&mut) are exclusive—no other references can exist while one is active.
+ 7. Immutable references (&) allow 7. Immutable references (&) allow multiple reads but no writes.
+ 8. References must always be valid (no dangling pointers).
+ 9. The borrow checker enforces these rules at compile time.
+ 10. Cloning (clone()) 10. Cloning (clone()) creates a deep copy for types that implement 10. Cloning (clone()) creates
+a deep copy for types that implement Clone.
+ Rust's ownership rules enforce single ownership, scope-based cleanup, borrowing with strict mutability/exclusivity
+ guarantees, and compile-time safety checks to prevent data races and dangling references.
+ Count from 1 to 100, writing each number on its own line in English words. Start immediately with one.
+ one
+ two
+ three
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+───────────────────���──────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a3b_ilny03c8/work
+↑5.7k ↓204 R4.7k CH78.0% $0.002 4.2%/128k (auto)                                                  deepseek/deepseek-chat

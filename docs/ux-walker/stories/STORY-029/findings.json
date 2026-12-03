@@ -1,0 +1,30 @@
+[
+  {
+    "id": "F-029-001",
+    "story_id": "STORY-029",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Overflow/clipping",
+    "score": "warn",
+    "description": "In the /trust selector, the 'Saved decision: trusted (inherited from <path>)' line is hard-clipped at column 120 without wrapping or middle-truncation, cutting off the actual inherited folder name and closing parenthesis.",
+    "expected": "Long inherited paths in the Saved decision line should wrap cleanly or middle-truncate (e.g. '.../org)') so the inherited folder name remains visible.",
+    "actual": "At 120 columns, the line reads 'Saved decision: trusted (inherited from /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd', completely chopping off '/org)'.",
+    "screenshot": "docs/ux-walker/stories/STORY-029/screens/step-11.txt",
+    "suggested_fix": "Wrap or middle-truncate long directory paths in the /trust header lines (using ~/ shortening and middle ellipsis when exceeding terminal width).",
+    "files_likely_involved": ["src/session_picker.rs"]
+  },
+  {
+    "id": "F-029-002",
+    "story_id": "STORY-029",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Viewport usage / Broken elements",
+    "score": "warn",
+    "description": "Saving a decision in /trust clears the Welcome Card/transcript and collapses the fullscreen editor and status bar to rows 0-5 with 30 blank rows underneath instead of restoring the bottom-pinned fullscreen layout.",
+    "expected": "After exiting /trust, the fullscreen layout should redraw cleanly with the Welcome Card/transcript preserved and the editor pinned to the bottom of the viewport, displaying the save confirmation notice above the editor.",
+    "actual": "'Saved trust decision: trusted. Restart typo for this to take effect.' prints at row 0, the editor box draws at rows 1-3, the status bar at rows 4-5, and rows 6-35 remain empty.",
+    "screenshot": "docs/ux-walker/stories/STORY-029/screens/step-09.txt",
+    "suggested_fix": "Redraw the fullscreen canvas and append the /trust save message through the fullscreen transcript/notice path upon returning from select_trust.",
+    "files_likely_involved": ["src/interactive.rs", "src/session_picker.rs"]
+  }
+]

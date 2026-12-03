@@ -1,0 +1,36 @@
+Per-Model Thinking Level
+Step 1/2 · Select a model to configure
+>
+> mock-reason-alpha [mock]  high
+  mock-reason-beta [mock]
+  mock-fast [mock]
+Type to filter · Enter to select · Esc to go back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

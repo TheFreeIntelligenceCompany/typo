@@ -1,0 +1,4 @@
+=== STORY-044 Follow-up: --mode json HTTP 400 ===
+rc=0 stderr=''
+types=['session', 'agent_start', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_end', 'message_start', 'message_end', 'turn_end', 'agent_end', 'agent_settled']
+last_assistant=[{'type': 'message_end', 'message': {'role': 'assistant', 'content': [], 'api': 'openai-completions', 'provider': 'mock', 'model': 'mock-vision', 'stopReason': 'error', 'timestamp': 1795902917372, 'usage': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'totalTokens': 0, 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'total': 0}}, 'errorMessage': '400: {"message":"Bad request 400"}', 'thinkingLevel': 'medium'}}]

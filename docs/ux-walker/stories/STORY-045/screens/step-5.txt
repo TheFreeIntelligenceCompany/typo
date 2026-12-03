@@ -1,0 +1,70 @@
+=== Step 5: Mid-turn bare prompt error, steer, follow_up ===
+responses_by_id={
+  "p2": {
+    "type": "response",
+    "success": true,
+    "id": "p2",
+    "command": "prompt",
+    "data": {
+      "disposition": "started"
+    }
+  },
+  "p-err": {
+    "type": "response",
+    "success": false,
+    "id": "p-err",
+    "command": "prompt",
+    "error": "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+  },
+  "s1": {
+    "type": "response",
+    "success": true,
+    "id": "s1",
+    "command": "steer",
+    "data": {
+      "disposition": "queued"
+    }
+  },
+  "f1": {
+    "type": "response",
+    "success": true,
+    "id": "f1",
+    "command": "follow_up",
+    "data": {
+      "disposition": "queued"
+    }
+  }
+}
+queue_updates=[
+  {
+    "steering": [
+      "Focus only on latency"
+    ],
+    "followUp": [],
+    "type": "queue_update"
+  },
+  {
+    "steering": [
+      "Focus only on latency"
+    ],
+    "followUp": [
+      "Now summarize in 2 bullets"
+    ],
+    "type": "queue_update"
+  },
+  {
+    "steering": [],
+    "followUp": [
+      "Now summarize in 2 bullets"
+    ],
+    "type": "queue_update"
+  },
+  {
+    "steering": [],
+    "followUp": [],
+    "type": "queue_update"
+  }
+]
+event_types=['response', 'agent_start', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_update', 'message_update', 'response', 'queue_update', 'response', 'queue_update', 'response', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_update', 'message_end', 'turn_end', 'queue_update', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_update', 'message_update', 'message_update', 'message_end', 'turn_end', 'queue_update', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_update', 'message_update', 'message_update', 'message_end', 'turn_end', 'agent_end', 'agent_settled']
+mock_requests_count=3
+mock_request_last_users=[[{'type': 'text', 'text': 'SLOW_ANALYSIS Start a long multi-step analysis'}], [{'type': 'text', 'text': 'Focus only on latency'}], [{'type': 'text', 'text': 'Now summarize in 2 bullets'}]]

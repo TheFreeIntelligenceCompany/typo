@@ -1,0 +1,854 @@
+[
+ {
+  "name": "auto-commit-on-exit.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "bash-spawn-hook.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/bash-spawn-hook.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'createBashTool'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "bookmark.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "bookmark",
+   "unbookmark",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "border-status-editor.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "built-in-tool-renderer.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/built-in-tool-renderer.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'createBashToolDefinition'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "claude-rules.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "commands.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "commands",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "confirm-destructive.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "custom-compaction.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/custom-compaction.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'convertToLlm'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "custom-footer.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "footer",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "custom-header.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/custom-header.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'VERSION'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "custom-provider-anthropic",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "(node:48742) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nError: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/custom-provider-anthropic/./index.ts\": Failed to load extension: Cannot"
+ },
+ {
+  "name": "custom-provider-gitlab-duo",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": "(node:48751) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+ },
+ {
+  "name": "debug-provider.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "debug-provider",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "dirty-repo-guard.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "doom-overlay",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "doom-overlay",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "dynamic-resources",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "dynamic-tools.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "add-echo-tool",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "entry-renderer.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "status-card",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "event-bus.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "emit",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "file-trigger.ts",
+  "status": "FAIL",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [
+   "{\"type\": \"extension_error\", \"extensionPath\": \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/file-trigger.ts\", \"event\": \"session_start\", \"error\": \"ENOENT: no such file or directory, watch '/tmp/agent-trigger.txt'\"}"
+  ],
+  "stderr": ""
+ },
+ {
+  "name": "git-checkpoint.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "git-merge-and-resolve.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "github-issue-autocomplete.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/github-issue-autocomplete.ts\": Failed to load extension: The requested module '@earendil-works/pi-tui' does not provide an export named 'fuzzyFilter'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "gondolin",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "(node:48952) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nError: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/gondolin/./index.ts\": Failed to load extension: Cannot find package '@e"
+ },
+ {
+  "name": "handoff.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/handoff.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'BorderedLoader'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "hello.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "hidden-thinking-label.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "thinking-label",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "inline-bash.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "input-transform-streaming.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "input-transform.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "interactive-shell.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "jev-router.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "mac-system-theme.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "message-renderer.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "status",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "minimal-mode.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/minimal-mode.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'createBashToolDefinition'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "modal-editor.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "model-status.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "notify.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "overlay-qa-tests.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/overlay-qa-tests.ts\": Failed to load extension: The requested module '@earendil-works/pi-tui' does not provide an export named 'Input'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "overlay-test.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "overlay-test",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "permission-gate.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "pirate.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "pirate",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "plan-mode",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "plan",
+   "todos",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "preset.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "preset",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "project-trust.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "prompt-customizer.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "protected-paths.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "provider-payload.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "qna.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/qna.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'BorderedLoader'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "question.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "questionnaire.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "rainbow-editor.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "reload-runtime.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "reload-runtime",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "rpc-demo.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "rpc-input",
+   "rpc-editor",
+   "rpc-prefill",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "sandbox",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "(node:49474) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nError: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/sandbox/./index.ts\": Failed to load extension: Cannot find package '@an"
+ },
+ {
+  "name": "send-user-message.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "ask",
+   "steer",
+   "followup",
+   "askwith",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "session-name.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "session-name",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "shutdown-command.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "quit",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "snake.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "snake",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "space-invaders.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "invaders",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "ssh.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/ssh.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'createBashTool'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "status-line.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "structured-output.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "subagent",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "summarize.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/summarize.ts\": Failed to load extension: The requested module '@earendil-works/pi-tui' does not provide an export named 'Markdown'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "system-prompt-header.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "tic-tac-toe.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "tic-tac-toe",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "timed-confirm.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "timed",
+   "timed-select",
+   "timed-signal",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "titlebar-spinner.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "todo.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "todos",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "tool-override.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/tool-override.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'withFileMutationQueue'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "tools.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/tools.ts\": Failed to load extension: The requested module '@earendil-works/pi-tui' does not provide an export named 'SettingsList'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "trigger-compact.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "trigger-compact",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "truncated-tool.ts",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "Error: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/truncated-tool.ts\": Failed to load extension: The requested module '@earendil-works/pi-coding-agent' does not provide an export named 'DEFAULT_MAX_BYTES'\nHint: Start without extensions using \"pi-port -ne\".\n"
+ },
+ {
+  "name": "widget-placement.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "with-deps",
+  "status": "FAIL",
+  "exit": 1,
+  "commands": [],
+  "errors": [],
+  "stderr": "(node:49927) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nError: Failed to load extension \"/private/tmp/claude-501/-Users-dennison-develop-pi-port/ccaa58b1-11f8-4507-8b6f-c8b018b211a0/scratchpad/examples/with-deps/./index.ts\": Failed to load extension: Cannot find package 'm"
+ },
+ {
+  "name": "working-indicator.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "working-indicator",
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ },
+ {
+  "name": "working-message-test.ts",
+  "status": "ok",
+  "exit": 0,
+  "commands": [
+   "llama",
+   "mcp"
+  ],
+  "errors": [],
+  "stderr": ""
+ }
+]

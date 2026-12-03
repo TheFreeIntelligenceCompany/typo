@@ -1,0 +1,34 @@
+# 18: edge_sse_and_name_collision
+$ typo mcp list --json
+exit_code=1
+
+--- STDOUT ---
+{
+  "servers": [
+    {
+      "name": "my-docs",
+      "scope": "global",
+      "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json",
+      "enabled": true,
+      "exposure": "codemode",
+      "transport": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/dennison/.gemini/antigravity-cli/brain/f5ffe9f1-a250-4259-8176-9823d3c1db82/scratch/mock_mcp_stdio.py docs",
+      "state": "connected",
+      "tools": [
+        "search_docs",
+        "get_doc",
+        "list_endpoints",
+        "auth_guide"
+      ],
+      "resources": 1,
+      "resourceTemplates": 0
+    }
+  ],
+  "errors": [
+    "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json: server \"legacy-sse\": legacy SSE transport is not supported; use the streamable HTTP URL",
+    "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json: server \"my_docs\" conflicts with \"my-docs\""
+  ],
+  "note": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/untrusted-project/.pi/mcp.json is ignored because the project is not trusted. Start typo in the project to trust it."
+}
+
+--- STDERR ---
+

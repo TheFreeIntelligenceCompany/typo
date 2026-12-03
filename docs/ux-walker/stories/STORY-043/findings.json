@@ -1,0 +1,18 @@
+[
+  {
+    "id": "F-STORY-043-01",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Piped stdin + @file / positional prompt assembly",
+    "score": "warn",
+    "description": "Piped stdin has its trailing newline stripped and is concatenated directly onto the following @file tag or positional prompt with no separator.",
+    "expected": "Piped stdin text should be separated from subsequent @file blocks or positional message text by a newline (e.g., '\\n' or '\\n\\n').",
+    "actual": "Piping 'First line of stdin\\n' with positional 'Summarize stdin' produced 'First line of stdinSummarize stdin'; piping 'Build context: release-v2\\n' with @notes.md produced 'Build context: release-v2<file name=\"...\">...'.",
+    "screenshot": "docs/ux-walker/stories/STORY-043/screens/step-6.txt",
+    "suggested_fix": "Insert a newline separator when joining piped stdin text with @file content or the first positional prompt in initial message assembly.",
+    "files_likely_involved": [
+      "src/input.rs",
+      "src/lib.rs"
+    ]
+  }
+]

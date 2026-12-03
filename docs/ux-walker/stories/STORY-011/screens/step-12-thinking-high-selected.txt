@@ -1,0 +1,36 @@
+Thinking Level
+Search:
+    off  No reasoning
+  ✓ minimal  Very brief reasoning (~1k tokens)
+    low  Light reasoning (~2k tokens)
+    medium  Moderate reasoning (~8k tokens) · default
+>   high  Deep reasoning (~16k tokens)
+↑↓ select   Enter open   Esc cancel   ^S set default
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

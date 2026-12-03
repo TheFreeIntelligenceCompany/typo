@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite4_6wq6osdz/work                      │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+[Extensions]
+  release_ext.mjs
+ Call get_release_code and tell me the exact code.
+[get_release_code]
+REL-909
+ The exact internal release code for the current build is: REL-909.
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────���─────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite4_6wq6osdz/work
+↑5.2k ↓34 R5.2k CH98.8% $0.001 4.1%/128k (auto)                                                   deepseek/deepseek-chat

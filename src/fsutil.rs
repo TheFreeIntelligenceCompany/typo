@@ -1,0 +1,74 @@
+//! Small file helpers shared by the vault, the job store, the trigger list and the update check.
+use crate::Error;
+use std::{fs, io::Write, path::Path};
+
+/// Take an exclusive lock on `path` (created if need be, mode 0600). With `wait` it blocks until the
+/// lock is free; without it, `None` means someone else holds it. The lock is released when the
+/// returned file is dropped.
+#[cfg(unix)]
+pub(crate) fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
+    use rustix::fs::{FlockOperation, flock};
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
+    let operation = if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
+    match flock(&file, operation) {
+        Ok(()) => Ok(Some(file)),
+        Err(error) if !wait && error == rustix::io::Errno::WOULDBLOCK => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn lock(path: &Path, _wait: bool) -> Result<Option<fs::File>, Error> {
+    Ok(Some(fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?))
+}
+
+/// Write `bytes` to `path` through a temporary file in the same folder, so a reader never sees a
+/// half-written file. The file is readable by its owner only.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_are_complete_private_and_replace_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("typo-fsutil-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.json");
+        write_private(&file, b"one").unwrap();
+        write_private(&file, b"second").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"second");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left behind");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_lock_is_refused_without_waiting_and_granted_once_released() {
+        let dir = std::env::temp_dir().join(format!("typo-fsutil-lock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".lock");
+        let held = lock(&path, false).unwrap().expect("first lock");
+        assert!(lock(&path, false).unwrap().is_none(), "second lock must be refused");
+        drop(held);
+        assert!(lock(&path, false).unwrap().is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "F-STORY-014-001",
+    "story_id": "STORY-014",
+    "severity": "high",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "fail",
+    "description": "On a fresh TYPO_AGENT_DIR when ripgrep/fd are absent from PATH, background download notices ('ripgrep not found. Downloading...' and 'fd not found. Downloading...') write directly to raw stdout, overwriting the fullscreen prompt editor and 2-line footer.",
+    "expected": "Background tool-bootstrap status should render through the fullscreen TUI status area (or be suppressed/routed cleanly) without corrupting the prompt editor and footer.",
+    "actual": "Rows 28-30 of the fullscreen alt-screen are overwritten with raw stdout lines 'ripgrep not found. Downloading...' and 'fd not found. Downloading...', erasing the editor border and 2-line footer until subsequent user input forces a redraw.",
+    "screenshot": "screens/step-1.txt",
+    "suggested_fix": "Route tool-download notices through the TUI status/event channel instead of printing directly to stdout/stderr while alt-screen fullscreen mode is active.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-014-002",
+    "story_id": "STORY-014",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Recovery",
+    "score": "fail",
+    "description": "Pressing Ctrl+C once to clear a non-empty editor draft arms the double-Ctrl+C exit timer, so pressing Ctrl+C again within 500 ms on the newly emptied editor immediately exits Typo.",
+    "expected": "Ctrl+C on a non-empty draft should only clear the draft and NOT arm the exit timer; exiting via Ctrl+C should require two Ctrl+C presses on an already-empty editor.",
+    "actual": "Clearing a draft with Ctrl+C and pressing Ctrl+C 250 ms later terminates Typo immediately (exit code 0) with no confirmation or warning.",
+    "screenshot": "screens/step-8.txt",
+    "suggested_fix": "Only record the last_ctrl_c timestamp when Ctrl+C is pressed on an already-empty editor buffer.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-014-003",
+    "story_id": "STORY-014",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "warn",
+    "description": "Pressing Ctrl+C once on an empty editor displays no visual hint informing the user to press Ctrl+C again to exit.",
+    "expected": "First Ctrl+C on an empty editor should show a transient hint such as 'Press Ctrl+C again to exit' (matching the /hotkeys description).",
+    "actual": "Screen remains completely unchanged with zero feedback after a single Ctrl+C on an empty editor.",
+    "screenshot": "screens/step-8.txt",
+    "suggested_fix": "Show a brief dim status notice above the editor or in the footer when the first empty-editor Ctrl+C arms the exit window.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-014-004",
+    "story_id": "STORY-014",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Viewport usage",
+    "score": "warn",
+    "description": "Running transient commands like /copy or Ctrl+X inserts blank vertical padding above the command echo and pushes the top of the Welcome Card off-screen even when total content easily fits in 30 rows.",
+    "expected": "Transient command notices should render inline below existing transcript lines without needlessly scrolling the Welcome Card off the top of the viewport.",
+    "actual": "10+ blank lines appear between [Skills] and the /copy echo, clipping rows 1-3 of the Welcome Card (geometry audit: Unmatched box borders top=[], bot=[4]).",
+    "screenshot": "screens/step-2.txt",
+    "suggested_fix": "Append transient command echoes/notices at the natural end of the transcript buffer instead of bottom-anchoring them with blank spacer lines.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-014-005",
+    "story_id": "STORY-014",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "Footer Line 2 omits the (<provider>) prefix (displays 'mock-gpt • medium' instead of '(mock) mock-gpt • medium') even on a wide 100-column terminal with ample space.",
+    "expected": "Footer Line 2 should display '(<provider>) <model>' when terminal width permits and drop '(<provider>)' only on narrow terminals.",
+    "actual": "Footer Line 2 renders 'mock-gpt • medium' at 100x30.",
+    "screenshot": "screens/step-3.txt",
+    "suggested_fix": "Include the provider prefix in Footer Line 2 when horizontal width allows, falling back to model-only on narrow terminals.",
+    "files_likely_involved": []
+  }
+]

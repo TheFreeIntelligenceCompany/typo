@@ -1,0 +1,87 @@
+[
+  {
+    "id": "LIVE-OR-D-01",
+    "story": "STORY-044",
+    "severity": "medium",
+    "category": "protocol-ordering",
+    "title": "thinking_end fires after text_start/text_delta and toolcall_start/toolcall_delta on live deepseek/deepseek-v3.2",
+    "description": "In `--mode json` with `--model deepseek/deepseek-v3.2 --thinking low`, `thinking_end` is deferred until the end of the assistant message instead of closing when the stream transitions from reasoning content to tool calls or answer text.",
+    "expected": "Thinking block closes before the next content block opens: `thinking_start -> thinking_delta* -> thinking_end -> toolcall_start/text_start -> ... -> toolcall_end/text_end`.",
+    "actual": "Turn 1 emitted `['thinking_start', 'thinking_delta'x10, 'toolcall_start', 'toolcall_delta'x2, 'thinking_end', 'toolcall_end']`. Turn 2 emitted `['thinking_start', 'thinking_delta'x10, 'text_start', 'text_delta'x8, 'thinking_end', 'text_end']`.",
+    "evidence": "docs/ux-walker/live-openrouter/walker-d/journey2_summary.json",
+    "files_likely_involved": [
+      "src/events.rs"
+    ]
+  },
+  {
+    "id": "LIVE-OR-D-02",
+    "story": "STORY-044",
+    "severity": "medium",
+    "category": "error-handling",
+    "title": "--mode json exits with code 0 on live OpenRouter HTTP 401 terminal error",
+    "description": "When `--mode json` fails against live OpenRouter with an upstream HTTP 401 (`stopReason: \"error\"`, `errorMessage: \"401: {\\\"message\\\":\\\"User not found.\\\",\\\"code\\\":401}\"`), the process emits valid NDJSON and exits with status 0 and empty stderr.",
+    "expected": "Consistent with `-p` print mode, `--mode json` should exit non-zero (1) after flushing `agent_settled` when the final assistant message has `stopReason: \"error\"` or `\"aborted\"`, so CI/shell callers detect failures via exit code.",
+    "actual": "Exited `rc=0` with `stderr=''` despite `stopReason: \"error\"`.",
+    "evidence": "docs/ux-walker/live-openrouter/walker-d/probes_summary.json",
+    "files_likely_involved": [
+      "src/lib.rs"
+    ]
+  },
+  {
+    "id": "LIVE-OR-D-03",
+    "story": "STORY-043",
+    "severity": "medium",
+    "category": "input-formatting",
+    "title": "Piped stdin strips trailing newline and concatenates directly onto @file tag with no separator",
+    "description": "When piping `stdin` alongside `@file` (or positional prompts), the trailing newline of `stdin` is stripped and the `<file name=\"...\">` tag is appended directly onto the last token of `stdin` with zero whitespace or newline separator.",
+    "expected": "Insert a newline separator (`\\n` or `\\n\\n`) between piped `stdin`, expanded `@file` blocks, and positional prompt arguments.",
+    "actual": "User message sent to OpenRouter was `'alpha=10\\nbeta=20<file name=\".../notes.md\">\\nmagic=774\\n\\n</file>\\nSay OK.'` (`beta=20` glued directly to `<file ...>`).",
+    "evidence": "docs/ux-walker/live-openrouter/walker-d/probes_summary.json",
+    "files_likely_involved": [
+      "src/lib.rs",
+      "src/cli.rs"
+    ]
+  },
+  {
+    "id": "LIVE-OR-D-04",
+    "story": "STORY-045",
+    "severity": "low",
+    "category": "protocol-ordering",
+    "title": "RPC abort response frame arrives after agent_settled",
+    "description": "During a live OpenRouter streaming turn in `--mode rpc`, sending `abort` cancels the stream rapidly (6.3 ms, `stopReason: \"aborted\"`), but emits `response(id=\"ab1\", command=\"abort\")` *after* `agent_settled`.",
+    "expected": "Emit the `abort` acknowledgement `response` before `agent_settled` (consistent with `prompt` and `abort_bash`), preventing clients that stop reading at `agent_settled` from leaving an unread response frame in stdout.",
+    "actual": "Observed post-abort sequence: `message_update:text_delta -> message_update:text_end -> message_end:assistant(aborted) -> turn_end -> agent_end -> agent_settled -> response(id=ab1,cmd=abort,ok=True)`.",
+    "evidence": "docs/ux-walker/live-openrouter/walker-d/journey3_rpc_summary.json",
+    "files_likely_involved": [
+      "src/rpc.rs"
+    ]
+  },
+  {
+    "id": "LIVE-OR-D-05",
+    "story": "STORY-045",
+    "severity": "low",
+    "category": "consistency",
+    "title": "RPC export_html echoes unexpanded relative outputPath instead of resolved absolute path",
+    "description": "Calling `export_html` with `{\"outputPath\": \"rpc-live-or.html\"}` writes a 310,108-byte HTML file in the worker CWD, but returns `data.path: \"rpc-live-or.html\"` rather than its resolved absolute filesystem path.",
+    "expected": "Return the resolved absolute path in `data.path` (consistent with `sessionFile` in `get_state` and `get_session_stats`) so out-of-process hosts in a different CWD can open it directly.",
+    "actual": "Returned `{\"path\": \"rpc-live-or.html\"}` (`isabs == false`).",
+    "evidence": "docs/ux-walker/live-openrouter/walker-d/journey3_rpc_summary.json",
+    "files_likely_involved": [
+      "src/rpc.rs"
+    ]
+  },
+  {
+    "id": "LIVE-OR-D-06",
+    "story": "STORY-047",
+    "severity": "info",
+    "category": "sdk-ergonomics",
+    "title": "SDK PromptResponse.raw_message only captures final turn usage in multi-turn tool loops",
+    "description": "In `typo::sdk::AgentSession::prompt_with_events`, when a single prompt triggers a native Rust `CustomTool` call (Turn 1) followed by a final answer (Turn 2), `PromptResponse.raw_message` contains only Turn 2's assistant message (840 tokens), and there is no aggregated `usage` field on `PromptResponse` for the full prompt call.",
+    "expected": "Consider adding an aggregated `usage` summary (or exposing turn messages on `PromptResponse`) so SDK embedders tracking token/cost budgets per prompt call do not miss tool-calling turn usage.",
+    "actual": "`reply.raw_message[\"usage\"]` reported only Turn 2 (`input: 823, output: 17, totalTokens: 840`); Turn 1 tool-call usage must be summed manually from `session.messages()`.",
+    "evidence": "docs/ux-walker/live-openrouter/walker-d/journey4_rust_sdk.json",
+    "files_likely_involved": [
+      "src/sdk.rs"
+    ]
+  }
+]

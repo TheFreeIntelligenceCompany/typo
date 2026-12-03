@@ -1,0 +1,36 @@
+Exposure of docs
+Search:
+> codemode
+  deferred
+  direct
+  hidden
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

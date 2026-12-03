@@ -1,0 +1,36 @@
+Project trust
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo
+Saved decision: untrusted (/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org/repo)
+Current session: untrusted
+    Trust
+    Trust parent folder (/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-029-ha1ho7bd/org)
+→ ✓ Do not trust
+↑↓ select   Enter save   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

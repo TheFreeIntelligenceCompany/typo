@@ -60,6 +60,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "color-blind",
+        path: &["colorBlindFriendly"],
+        label: "Color-blind friendly colors",
+        description: "Show success and added lines in blue instead of green, so they differ from errors",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "show-images",
         path: &["terminal", "showImages"],
         label: "Show images",
@@ -385,6 +393,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     let settings = &agent.settings;
     match setting.id {
         "autocompact" => settings.auto_compaction.get().to_string(),
+        "color-blind" => settings.color_blind.to_string(),
         "show-images" => settings.show_images.to_string(),
         "image-width" => settings.image_width_cells.to_string(),
         "auto-resize-images" => settings.resize_images.to_string(),
@@ -599,6 +608,7 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
     };
     match setting.id {
         "autocompact" => {}
+        "color-blind" => agent.settings.color_blind = next == "true",
         "show-images" => agent.settings.show_images = next == "true",
         "image-width" => {
             agent.settings.image_width_cells = next.parse::<u64>().unwrap_or(60).max(1) as usize;

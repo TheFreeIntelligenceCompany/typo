@@ -1,0 +1,482 @@
+{
+  "steps": [
+    {
+      "screen": "step-01",
+      "note": "Initial startup with AGENTS.md",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-02",
+      "note": "Opened /settings menu",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-03a",
+      "note": "Space on Auto-compact (toggle true->false)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-03b",
+      "note": "Space on Auto-compact again (restore false->true)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-04",
+      "note": "Filtered 'editor padding'",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-05",
+      "note": "Cycled Editor padding to 2",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-06a",
+      "note": "Cycled Quiet startup once",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-06b",
+      "note": "Cycled Quiet startup twice",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-07",
+      "note": "Cycled Double-escape action once",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-08",
+      "note": "Cycled Hide thinking once",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-09",
+      "note": "No matching settings edge case",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-10",
+      "note": "Closed /settings, live editor padding=2",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-11",
+      "note": "Double-Esc on empty editor (should invoke /fork)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-12",
+      "note": "After THINK_TEST with hideThinkingBlock=true",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": [
+          "Unmatched box borders: top=[], bot=[3]"
+        ]
+      }
+    },
+    {
+      "screen": "step-13a",
+      "note": "After Ctrl+T (thinking visible)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-13b",
+      "note": "After second Ctrl+T (thinking hidden again)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-13c",
+      "note": "Double-Esc with message present -> Fork from Message",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-14",
+      "note": "Restart with quietStartup=header, editorPaddingX=2",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-15a",
+      "note": "Reopened /settings after restart (page 1)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-15b",
+      "note": "Persisted setting check in /settings",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-16",
+      "note": "Restart with quietStartup=true (no welcome card, no context)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-17",
+      "note": "Restart with --verbose (overrides quietStartup=true)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": [
+          "Unmatched box borders: top=[], bot=[3]"
+        ]
+      }
+    },
+    {
+      "screen": "step-18a",
+      "note": "Filtered 'tui mode' in /settings",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-18b",
+      "note": "After closing /settings with TUI mode toggled to regular",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": false,
+        "kitty_pushed": true,
+        "kitty_popped": true,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      }
+    }
+  ],
+  "checks": {
+    "startup_has_context": true,
+    "startup_has_welcome": true,
+    "space_toggled_autocompact": false,
+    "space_restored_autocompact": true,
+    "filter_editor_padding_query": true,
+    "filter_editor_padding_desc": true,
+    "no_matching_settings_msg": true,
+    "settings_json_after_cycle": {
+      "defaultProvider": "mock",
+      "defaultModel": "mock-model",
+      "lastChangelogVersion": "1.0.0",
+      "compaction": {
+        "enabled": true
+      },
+      "editorPaddingX": 2,
+      "quietStartup": "header",
+      "doubleEscapeAction": "fork",
+      "hideThinkingBlock": true
+    },
+    "double_esc_empty_fork": true,
+    "thinking_hidden_initially": true,
+    "thinking_visible_after_ctrl_t": true,
+    "settings_hide_after_ctrl_t_1": false,
+    "settings_hide_after_ctrl_t_2": true,
+    "double_esc_fork_modal": true,
+    "session1_exit_code": 0,
+    "restart_header_has_welcome": true,
+    "restart_header_no_context": true,
+    "persisted_editor_screen": [
+      "Settings",
+      "Search: editor",
+      "> Editor padding    2",
+      "Horizontal padding for input editor (0-3)",
+      "\u2191\u2193 select   Enter change   Esc cancel"
+    ],
+    "persisted_quiet_screen": [
+      "Settings",
+      "Search: quiet",
+      "> Quiet startup    header",
+      "Disable verbose printing at startup (header: keep only the startup header)",
+      "\u2191\u2193 select   Enter change   Esc cancel"
+    ],
+    "persisted_double_screen": [
+      "Settings",
+      "Search: double",
+      "> Double-escape action    fork",
+      "Action when pressing Escape twice with empty editor",
+      "\u2191\u2193 select   Enter change   Esc cancel"
+    ],
+    "persisted_hide_screen": [
+      "Settings",
+      "Search: hide",
+      "> Hide thinking    true",
+      "  HTTP idle timeout    5 min",
+      "  Default thinking level per model    none",
+      "Hide thinking blocks in assistant responses",
+      "\u2191\u2193 select   Enter change   Esc cancel"
+    ],
+    "quiet_set_to_true": true,
+    "quiet_true_no_welcome": true,
+    "quiet_true_no_context": true,
+    "verbose_has_welcome": false,
+    "verbose_has_context": true,
+    "verbose_preserved_settings_json": true,
+    "double_esc_set_none": "none",
+    "tui_mode_after_toggle": "regular",
+    "double_esc_none_silent": true
+  }
+}

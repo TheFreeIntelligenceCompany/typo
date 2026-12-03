@@ -1,0 +1,36 @@
+ seventy
+ seventy-one
+ seventy-two
+ seventy-three
+ seventy-four
+ seventy-five
+ seventy-six
+ seventy-seven
+ seventy-eight
+ seventy-nine
+ eighty
+ eighty-one
+ eighty-two
+ eighty-three
+ eighty-four
+ eighty-five
+ eighty-six
+ eighty-seven
+ eighty-eight
+ eighty-nine
+ ninety
+ ninety-one
+ ninety-two
+ ninety-three
+ ninety-four
+ ninety-five
+ ninety-six
+ ninety-seven
+ ninety-eight
+ ninety-nine
+ one hundred
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a3b_ilny03c8/work
+↑5.8k ↓573 R10k CH98.4% $0.002 4.5%/128k (auto)                                                   deepseek/deepseek-chat

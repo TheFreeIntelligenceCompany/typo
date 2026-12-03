@@ -1,0 +1,36 @@
+Select Google Vertex AI authentication method:
+Search:
+> Google Cloud API key
+  Application Default Credentials
+  Service account credentials file
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

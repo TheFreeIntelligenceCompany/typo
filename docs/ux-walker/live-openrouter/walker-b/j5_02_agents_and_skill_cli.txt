@@ -1,0 +1,6 @@
+RC=0 (4.23s)
+--- STDOUT ---
+The secret handshake phrase is: `HANDSHAKE_ZEBRA_404`. [AGENTS_OK]
+
+--- STDERR ---
+

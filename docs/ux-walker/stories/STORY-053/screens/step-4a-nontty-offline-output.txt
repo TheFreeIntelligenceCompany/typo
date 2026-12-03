@@ -1,0 +1,3 @@
+No API key found for the selected model.
+
+Use /login or /provider (or /setup) to add a provider, API key, or custom model.

@@ -1,0 +1,30 @@
+│   █   █  █▀▀ █▄█   Run /provider or /login to get started.                                       │
+│                                                                                                  │
+│  Directory:  ~/develop/pi-port                                                                   │
+│  Model:      not set — run /provider or /login                                                   │
+│  Theme:      obsidian  (run /theme to change)                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Context]
+  ~/AGENTS.md
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo,
+instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator,
+skill-learner, solidity-security-audit, xlsx
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/theme nord
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/tmp/typo-corrupt-02/settings.json: Unexpected character: b at (1:2)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/develop/pi-port (main)
+0.0%/0 (auto)                                                                               no-model

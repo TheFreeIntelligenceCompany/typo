@@ -1,0 +1,36 @@
+Select session   Current folder   Threaded   All names
+Search:
+  /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_walkerc_j…30-33-761Z_01a22523-d021-7c59-9743-db8c7e4f45b3.jsonl
+> /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_walkerc_j…30-27-205Z_01a22523-b684-7539-a9c2-42ef1ed25b8a.jsonl
+↑↓ select   Enter open   Esc cancel   Tab folders   ^S sort   ^N named   ^P path
+^D delete   ^R rename
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

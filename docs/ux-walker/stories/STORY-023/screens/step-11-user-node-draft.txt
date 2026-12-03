@@ -1,0 +1,36 @@
+ USE_TOOL_BASH check baseline
+[bash] {"command":"echo bench_ok"}
+bench_ok
+
+ Baseline repo inspected via bash tool.
+Navigated to selected point
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+benchmark lru cache design
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_023_455m55cp/cache-bench
+↑354 ↓99 0.2%/64k (auto)                                                                                       mock-fast
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

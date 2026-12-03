@@ -5,6 +5,7 @@
 - `typo acp` lets an editor or another harness drive Typo over the Agent Client Protocol.
 - `typo mcp serve` exposes Typo itself as an MCP server (`--read-only` limits it).
 - `typo classify` runs fast yes/no questions in batch.
+- `typo cron` runs scheduled headless jobs and `typo trigger` starts runs from other apps' requests (see `typo guide schedule`).
 - Inside a session: `/goal` keeps working until a goal is verified, `/loop` and the `cron_*` tools schedule repeated work, and `todo` keeps a checklist.
 
 Run many agents by starting many `typo --mode rpc` processes; each idle process is small.

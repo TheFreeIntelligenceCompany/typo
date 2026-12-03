@@ -1,0 +1,5 @@
+pass pi   L15 [/tree] persists extension-provided summary usage in session totals
+pass rust L15 [/tree] persists extension-provided summary usage in session totals
+pass pi   L15 [ctx.navigateTree over RPC] persists extension-provided summary usage in session totals
+pass rust L15 [ctx.navigateTree over RPC] persists extension-provided summary usage in session totals
+4 passed, 0 failed

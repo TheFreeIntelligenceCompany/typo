@@ -1,0 +1,44 @@
+[
+  {
+    "id": "F-STORY-019-001",
+    "story_id": "STORY-019",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "fail",
+    "description": "Toggling Ctrl+O (tool output expansion) or Ctrl+T (thinking block visibility) emits the status notice ('Tool output: expanded'/'collapsed', 'Thinking blocks: hidden'/'visible') to the stream, but the immediate fullscreen transcript redraw overwrites and erases the notice on the same tick.",
+    "expected": "After pressing Ctrl+O or Ctrl+T, a visible confirmation notice ('Tool output: expanded', 'Thinking blocks: hidden', etc.) should remain displayed above the editor or in a transient status row.",
+    "actual": "Raw PTY logs contain the status strings, but the final rendered screen after Ctrl+O and Ctrl+T shows zero confirmation text (screens/step-10d-read-expanded.txt, screens/step-12b-ctrl-t-hidden.txt).",
+    "screenshot": "screens/step-12b-ctrl-t-hidden.txt",
+    "suggested_fix": "Render the Ctrl+O / Ctrl+T confirmation message after the fullscreen transcript redraw (or attach it to the viewport status banner) so the redraw does not wipe it.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-019-002",
+    "story_id": "STORY-019",
+    "severity": "medium",
+    "category": "flow",
+    "criterion": "Navigation",
+    "score": "fail",
+    "description": "Pressing Ctrl+T (or Ctrl+O) while scrolled up in a tall fullscreen transcript resets the viewport scroll offset and snaps all the way back to the bottom of the transcript.",
+    "expected": "Redrawing the transcript on Ctrl+T / Ctrl+O should preserve the user's current scroll position (or nearest anchor) when detached from auto-follow.",
+    "actual": "After pressing Home to inspect Turn 1's thinking block, pressing Ctrl+T snaps the viewport back to Turn 4 at the bottom (screens/step-12.txt).",
+    "screenshot": "screens/step-12.txt",
+    "suggested_fix": "Preserve the detached viewport scroll offset (clamped to new transcript length) across Ctrl+T / Ctrl+O transcript rebuilds instead of re-attaching to bottom.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-019-003",
+    "story_id": "STORY-019",
+    "severity": "low",
+    "category": "visual",
+    "criterion": "Z-index/layering",
+    "score": "warn",
+    "description": "When scrolled up to Home in an 80-col terminal, the 1-column transient scrollbar overwrites the Welcome Card's right border and corners ('╮'/'╯'), and the floating '↓ Jump to latest message · End' pill overlays underlying transcript text inline without a box border.",
+    "expected": "Transient scrollbar should not overwrite Welcome Card corners, and floating scroll pills should cleanly separate from underlying text.",
+    "actual": "Row 1 ends with '─┃' instead of '╮' and row 8 ends with '─│' instead of '╯' (screens/step-4.txt); row 19 overlays text mid-word (screens/step-2.txt).",
+    "screenshot": "screens/step-4.txt",
+    "suggested_fix": "Reserve 1 column of right margin for the scrollbar (or inset the Welcome Card by 1 col when scrollbar is enabled).",
+    "files_likely_involved": []
+  }
+]

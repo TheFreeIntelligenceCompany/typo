@@ -1,0 +1,10 @@
+DIFFER plain_prompt
+    pi   {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 2, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 0}}
+    rust {"replies": [{"success": false, "prompt_reply": true, "error": "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 1, "pendingMessageCount": 0}}
+DIFFER new_session
+    pi   {"replies": [{"success": true, "prompt_reply": true, "data": {"cancelled": false}}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":true}"], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 0, "pendingMessageCount": 0}}
+    rust {"replies": [{"success": true, "prompt_reply": false, "data": {"cancelled": false}}], "jump_finished": true, "notes": ["JUMP {\"cancelled\":false}"], "summaries": 1, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 0, "pendingMessageCount": 0}}
+DIFFER retry_abort_retry
+    pi   {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": false, "notes": [], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": true, "messageCount": 4, "pendingMessageCount": 0}}
+    rust {"replies": [{"success": true, "prompt_reply": true}], "jump_finished": true, "notes": ["JUMP-ERROR Branch summarization failed: 503: {\"type\":\"api_error\",\"message\":\"service unavailable\"}"], "summaries": 0, "requests": 1, "final_state": {"success": true, "isStreaming": false, "isCompacting": false, "messageCount": 4, "pendingMessageCount": 0}}
+0 of 3 scenarios match

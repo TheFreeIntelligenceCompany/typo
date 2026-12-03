@@ -1,0 +1,60 @@
+{
+  "probe_a_stdin_atfile": {
+    "rc": 0,
+    "stderr": "",
+    "user_contents": [
+      [
+        {
+          "type": "text",
+          "text": "alpha=10\nbeta=20<file name=\"/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/tmpsxk4p7u_/work/notes.md\">\nmagic=774\n\n</file>\nSay OK."
+        }
+      ]
+    ]
+  },
+  "probe_b_json_http401": {
+    "rc": 0,
+    "stderr": "",
+    "stdout_line_count": 12,
+    "event_types": [
+      "session",
+      "agent_start",
+      "turn_start",
+      "message_start",
+      "message_end",
+      "message_start",
+      "message_end",
+      "message_start",
+      "message_end",
+      "turn_end",
+      "agent_end",
+      "agent_settled"
+    ],
+    "assistant_end": [
+      {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-chat",
+        "stopReason": "error",
+        "timestamp": 1795919213395,
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "errorMessage": "401: {\"message\":\"User not found.\",\"code\":401}",
+        "thinkingLevel": "off"
+      }
+    ]
+  }
+}

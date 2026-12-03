@@ -1,0 +1,18 @@
+=== Step 10: Malformed JSON & unknown command ===
+parse_err=[
+  {
+    "type": "response",
+    "success": false,
+    "command": "parse",
+    "error": "Failed to parse command: Unexpected character: b at (1:2)"
+  }
+]
+unknown_cmd=[
+  {
+    "type": "response",
+    "success": false,
+    "id": "u1",
+    "command": "does_not_exist",
+    "error": "Unknown command: does_not_exist"
+  }
+]

@@ -1,0 +1,28 @@
+# Settings
+
+Typo reads `settings.json` from the agent folder (`~/.typo/agent/`, or `TYPO_AGENT_DIR`). A trusted project can add `<project>/.pi/settings.json`, which overrides the global file for that project.
+
+Change a setting:
+1. Read the file. If it does not exist, create it as `{}`.
+2. Change only the key you need. Keep the file valid JSON: a syntax error makes Typo ignore the whole file and print a warning.
+3. Tell the user to type `/reload` (or restart) so Typo reads it. Changes made in the `/settings` menu apply at once and are written to the same file.
+
+The user can see and change every user-facing setting in `/settings`. Do not edit `auth.json` or `secrets.json`: they hold credentials (use `typo guide secrets`).
+
+Common keys:
+- `defaultProvider`, `defaultModel`, `defaultThinkingLevel`: the model to start with (`/model` changes it for the session).
+- `defaultTools`: tools on at start. `["+grep", "-write"]` adds or removes from the defaults.
+- `permissionMode`: `unrestricted`, `ask`, `auto` or `read-only` (`typo guide permissions`).
+- `theme`: `obsidian`, `ember`, `nord`, `paper`, `dark`, `light` or `system`. `colorBlindFriendly: true` shows success in blue instead of green.
+- `tuiMode`, `editorPaddingX`, `outputPad`, `fullscreenBottomMargin`, `showResponseStats`: how the terminal screen looks.
+- `statusLine`: lines under the footer (`typo guide statusline`). `hooks`: commands around tools (`typo guide hooks`).
+- `autoUpdate`: `"install"` (the default), `"notify"` (say when a new version exists) or `"off"`.
+- `defaultProjectTrust`: how untrusted project folders are treated.
+- `enableSkillCommands`: type `/skill:name` to run a skill.
+- `maxSubagentDepth`: how deeply subagents may start subagents.
+- `shellPath`, `shellCommandPrefix`, `shellToolTimeoutSeconds`, `httpProxy`: how commands and requests run.
+- `retry`, `compaction`, `images`: objects of related options.
+
+Other files in the folder: `models.json` (custom providers), `mcp.json` (`typo guide mcp`), `permissions.json`, `keybindings.json`, and the `skills/`, `prompts/`, `agents/`, `extensions/` and `themes/` folders.
+
+Set one-off values for a single run with command-line flags instead (`typo --help`).

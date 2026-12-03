@@ -1,0 +1,36 @@
+Custom provider (my-proxy-) — Step 2/5: Base URL
+API base URL (leave blank to use placeholder)
+
+› https://api.example.com/v1
+
+Enter save (or skip if blank)   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,31 @@
+# no_builtin_tools_nbt
+$ typo --mode json --session /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-033-d7wnol6l/s-nbt.jsonl -nbt -p List your available tools.
+exit_code=0
+http_req_count=1
+http_tools=["codemode"]
+session_tools_added=[{"name": "codemode", "description": "Run JavaScript that calls other tools. Find tools with ALL_TOOLS or await searchTools(query). Inspect a tool with await describeTool(name) or a server with await describeNamespace(name). Call await tools.<name>(args). Use text(value), image(item), console.log(), or return a value to show output. Look up chat, image, and classifier model metadata with await models.getModelsOfType(type, provider?), models.getAvailableOfType(type, provider?), or models.getModelOfType(type, provider, id). Classify with await models.classify(model, {state, questions}). Generate images with await models.generateImages(model, {input: [{type: \"text\", text: prompt}]}), then show the image blocks with image(block). Use store(key, value) and load(key) for small values shared by scripts on this session branch.", "parameters": {"type": "object", "properties": {"code": {"type": "string", "description": "Raw JavaScript source."}}, "required": ["code"]}, "constrainedSampling": {"type": "grammar", "variants": {"openai_lark": "\nstart: options_source | plain_source\noptions_source: OPTIONS_LINE NEWLINE SOURCE\nplain_source: SOURCE\n\nOPTIONS_LINE: /[ \\t]*\\/\\/ @options:[^\\r\\n]*/\nNEWLINE: /\\r?\\n/\nSOURCE: /[\\s\\S]+/\n"}}}]
+stderr:
+
+
+system_prompt_excerpt:
+You are an expert coding assistant operating inside Typo, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.
+
+<tools>
+- codemode: Run JavaScript that calls other tools
+
+In addition to the tools above, you may have access to other custom tools depending on the project.
+</tools>
+
+<rules>
+- Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.
+- Be concise in your responses
+- Show file paths clearly when working with files
+</rules>
+
+<docs>
+Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):
+- Main documentation: /Users/dennison/develop/pi-port/target/release/README.md
+- Additional docs: /Users/dennison/develop/pi-port/target/release/docs
+- Examples: /Users/dennison/develop/pi-port/target/release/examples (extensions, custom tools, SDK)
+- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory
+- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/

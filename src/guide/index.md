@@ -3,11 +3,15 @@
 Typo is a coding agent for the terminal. This guide is built into the program, so it always matches the version you are running. Read a topic with `typo guide <topic>`.
 
 Topics:
+- `settings`: read and change `settings.json` (model, theme, permissions and the rest)
 - `tools`: the built-in tools and how to choose them
 - `mcp`: add MCP servers (stdio or HTTP) and control how their tools are shown
 - `skills`: write or install skills, prompt templates, agents and extensions
 - `secrets`: store tokens and passwords safely (read this before asking for one)
 - `subagents`: run work in parallel and the limits
+- `hooks`: run your own commands before and after tools, on prompts, and when the agent stops
+- `schedule`: run Typo on a schedule (`typo cron`) or when another app calls in (`typo trigger`)
+- `statusline`: add your own lines under the footer
 - `permissions`: when Typo asks before acting
 - `automation`: scripts, editors, RPC, scheduled work
 

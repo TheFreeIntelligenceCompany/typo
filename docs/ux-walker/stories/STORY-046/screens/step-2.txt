@@ -1,0 +1,80 @@
+=== Step 2: -h and --help ===
+[-h] rc=0 len=4124 stderr='' missing_sections=[]
+[--help] rc=0 matches_-h=True stderr=''
+--- help stdout ---
+typo — Fast, standalone Rust coding-agent harness by dennisonbertram
+(originally based on Pi 1.0 as a port to Rust)
+
+Usage: typo [options] [@file ...] [message ...]
+       typo --export session.jsonl [output.html]
+       typo auth --help
+       typo mcp --help
+       typo install|remove|list|update --help
+       typo config [-l] [--approve|--no-approve]
+
+Start an interactive conversation by running typo in a terminal. Each message
+argument starts a turn. Piped text and @file attachments go into the first turn.
+
+Output
+  -p, --print [message]       Print the final assistant reply and exit
+      --mode text|json|rpc    Text, newline-delimited events, or duplex JSONL RPC
+      --tui-mode MODE         Terminal interface mode: regular or fullscreen (default)
+      --verbose               Show expanded startup details in the terminal
+      --offline               Skip startup network checks and use installed packages
+  -h, --help                  Show this help
+  -v, --version               Show the typo version
+
+Models
+      --provider NAME         Choose the model provider
+      --model ID              Choose a model by ID or provider/model
+      --models PATTERNS       Comma-separated model patterns for selection and cycling
+      --list-models [QUERY]   List available models, optionally matching a query
+      --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
+      --api-key KEY           Override the provider credential for this run
+
+Sessions
+  -c, --continue              Continue the latest session for this project
+  -r, --resume                Open the interactive session picker
+      --session PATH|ID       Open a session by path or ID prefix
+      --session-id ID         Create or reopen a session with this ID
+      --session-dir DIR       Choose the session storage directory
+      --fork PATH|ID          Start a separate session from an existing transcript
+  -n, --name NAME             Set the session name
+      --no-session            Keep the conversation in memory
+      --export FILE           Export a saved session to self-contained HTML
+      --use-theme NAME        Select the initial terminal theme or HTML export theme
+
+Tools and instructions
+  -t, --tools NAMES           Allow comma-separated tools from read, bash, edit,
+                              write, grep, find, ls, and powershell (Windows).
+                              Default: read,bash,edit,write
+ -xt, --exclude-tools NAMES   Exclude the listed tools
+ -nt, --no-tools              Disable the default tool set
+-nbt, --no-builtin-tools      Disable every built-in tool
+      --system-prompt VALUE   Replace the system prompt with text or a file
+      --append-system-prompt VALUE
+                              Append text or a file to the system prompt (repeatable)
+ -nc, --no-context-files      Skip project instruction files
+  -e, --extension PATH        Load a local extension (repeatable)
+ -ne, --no-extensions         Disable automatic extension discovery
+      --skill PATH            Load a skill file or directory (repeatable)
+ -ns, --no-skills             Disable automatic skill discovery
+      --prompt-template PATH  Load prompt templates from a path (repeatable)
+ -np, --no-prompt-templates   Disable automatic template discovery
+      --theme PATH            Load a theme file or directory (repeatable)
+      --no-themes             Disable automatic theme discovery
+  -a, --approve               Trust project resources for this run
+ -na, --no-approve            Skip resources that require project trust
+      --                      Treat the remaining arguments as messages or @files
+
+Examples
+  typo -p --provider openrouter --model openai/gpt-4o-mini 'Explain this repo'
+  typo --mode json --no-session @README.md 'Summarize the setup steps'
+  typo --mode rpc
+  typo --continue -p
+
+Set OPENROUTER_API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY).
+TYPO_AGENT_DIR selects the agent configuration directory (defaults to ~/.typo/agent;
+falls back to PI_CODING_AGENT_DIR). TYPO_SESSION_DIR selects session storage
+(falls back to PI_CODING_AGENT_SESSION_DIR).
+

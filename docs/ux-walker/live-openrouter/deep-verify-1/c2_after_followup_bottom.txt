@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c2_79p7fab2                           │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+ Write a 12-item numbered guide to Linux networking tools with 1 sentence each.
+ Here is a concise 12-item guide to essential Linux networking tools:
+
+ 1. ifconfig: Displays and configures network interfaces, including IP addresses and status.
+ 2. ip: A modern alternative to ifconfig for managing network interfaces, routing, and tunnels.
+ 3. ping: Tests connectivity to a remote host by sending ICMP echo requests.
+ 4. traceroute: Traces the path packets take to reach a destination, showing each hop.
+ 5. netstat: Displays network connections, routing tables, and interface statistics (deprecated; use ss).
+ 6. ss: A faster and more modern replacement for netstat to monitor socket statistics.
+ 7. dig: Queries DNS servers for domain name resolution and troubleshooting.
+ 8. nslookup: Another tool for querying DNS records, though dig is more powerful.
+ 9. iwconfig: Configures wireless network interfaces and displays their settings.
+ 10. route: Manages and displays the IP routing table (use ip route for modern systems).
+ 11. tcpdump: Captures and analyzes network traffic in real-time for debugging.
+ 12. netcat (nc): A versatile tool for reading from and writing to network connections.
+
+ FOLLOWUP_MARKER: Summarize in 1 sentence.
+ Here’s a one-sentence summary:
+
+ Linux networking tools like ifconfig, ip, ping, traceroute, ss, dig, iwconfig, route, tcpdump, and netcat help
+ configure, troubleshoot, and monitor network interfaces, connections, and traffic.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c2_79p7fab2
+↑1.3k ↓357 R2.2k CH83.0% $0.001 1.6%/128k (auto)                                                  deepseek/deepseek-chat

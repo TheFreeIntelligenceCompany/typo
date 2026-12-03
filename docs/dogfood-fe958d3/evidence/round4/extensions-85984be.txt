@@ -1,0 +1,6 @@
+pass pi   L15 [/tree] persists extension-provided summary usage in session totals
+pass rust L15 [/tree] persists extension-provided summary usage in session totals
+pass pi   L15 [ctx.navigateTree over RPC] persists extension-provided summary usage in session totals
+FAIL rust L15 [ctx.navigateTree over RPC] persists extension-provided summary usage in session totals
+    AssertionError: saved summaries: []; appended: [{'type': 'thinking_level_change', 'thinkingLevel': 'off', 'id': '44156b2b', 'parentId': 'a2', 'timestamp': '2026-11-28T07:12:08.148Z'}, {'summary': 'Summary provided by extension', 'usage': {'input': 10, 'output': 20, 'cacheRead': 30, 'cacheWrite': 40, 'totalTokens': 100, 'cost': {'input': 0.1, 'output': 0.2, 'cacheRead': 0.3, 'cacheWrite': 0.4, 'total': 1}}, 'id': '937b5551', 'parentId': None, 'timestamp': '2026-11-28T07:12:08.176Z'}]
+3 passed, 1 failed

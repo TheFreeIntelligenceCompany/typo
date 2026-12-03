@@ -1,0 +1,36 @@
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite2_qw1x2wwp/work                      │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────��──────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Switched to Anthropic: Claude Fable 5.1 (thinking: low)
+ Reply with only the word ALPHA.
+ ALPHA
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite2_qw1x2wwp/work
+↑4 ↓7 W7.1k CH0.0% $0.089 0.7%/1.0M (auto)                                              anthropic/claude-fable-5.1 • low

@@ -1,0 +1,23 @@
+{
+  "1a_piped_stdin": {
+    "rc": 0,
+    "elapsed_s": 1.753,
+    "stdout": "30\n",
+    "stderr": "",
+    "contains_30": true
+  },
+  "1b_at_file": {
+    "rc": 0,
+    "elapsed_s": 0.652,
+    "stdout": "ALBATROSS-774\n",
+    "stderr": "",
+    "contains_magic": true
+  },
+  "1c_multi_turn": {
+    "rc": 0,
+    "elapsed_s": 2.419,
+    "stdout": "91\n",
+    "stderr": "",
+    "contains_91": true
+  }
+}

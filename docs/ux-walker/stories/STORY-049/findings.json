@@ -1,0 +1,16 @@
+[
+  {
+    "id": "F-049-001",
+    "story_id": "STORY-049",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Scroll necessity",
+    "score": "warn",
+    "description": "When /hotkeys output overflows a 24-30 row fullscreen terminal, scrolling up with the mouse wheel immediately dismisses the /hotkeys output back to the Welcome Card instead of scrolling to the top of /hotkeys, and scrolling back down does not return to it.",
+    "expected": "Scrolling up in fullscreen mode after running /hotkeys should scroll upward through the /hotkeys text so the user can read the top Navigation section, and scrolling back down should return to the bottom.",
+    "actual": "The first mouse-wheel-up event replaces the screen with the Welcome Card, making the clipped top portion of /hotkeys unreachable via mouse wheel in a standard 24-30 row pane.",
+    "screenshot": "screens/step-5b-after-wheel-up.txt",
+    "suggested_fix": "Include local command output like /hotkeys and /help in the scrollable fullscreen transcript viewport (or render /hotkeys inside a scrollable modal).",
+    "files_likely_involved": []
+  }
+]

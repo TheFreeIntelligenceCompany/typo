@@ -1,0 +1,36 @@
+ - Time Complexity: O(2^n) due - Time Complexity: O(2^n) due to the exponential number of recursive calls.
+ - Space Complexity: O(n) due to the maximum depth of the recursion stack.
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/session
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Session Info
+
+File: /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a1_g654zid8/agent/sessions/--private-var-folders-9pl
+ID: 01a2251d-1db1-7c7b-941b-62bdbf6a5588
+
+Messages
+Total: 3
+User: 1
+Assistant: 1
+Tools: 0 calls, 0 results
+
+Tokens
+Input: 5,153
+Output: 73
+Total: 5,226
+
+Cache Warming
+Mode: streaming
+Status: Inactive (cache lifetime unavailable)
+
+Cost
+Total: $0.001
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a1_g654zid8/work
+↑5.2k ↓73 $0.001 4.1%/128k (auto)                                                                 deepseek/deepseek-chat

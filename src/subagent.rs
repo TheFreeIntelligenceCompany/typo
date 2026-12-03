@@ -2860,10 +2860,6 @@ impl SubagentManager {
         running_child: &Arc<RunningChild>,
         result: Result<String, Error>,
     ) -> (Value, Result<Value, Error>) {
-        self.active_count.fetch_sub(1, Ordering::SeqCst);
-        self.running.lock().unwrap().remove(&spec.id);
-        running_child.mark_done();
-
         let (final_status, out, desc_updates) = {
             let mut records = self.records.lock().unwrap();
             let (final_status, out) = {
@@ -2937,6 +2933,12 @@ impl SubagentManager {
             (final_status, out, desc_updates)
         };
         let _ = final_status;
+        // Signal completion only after the record holds its final status and output: a waiter that wakes
+        // earlier, or starts waiting once the child is no longer listed as running, would read a
+        // record that is still `Running` with no output.
+        self.active_count.fetch_sub(1, Ordering::SeqCst);
+        self.running.lock().unwrap().remove(&spec.id);
+        running_child.mark_done();
         for details in desc_updates {
             self.emit_hook(object! {
                 "type": "subagent_update",

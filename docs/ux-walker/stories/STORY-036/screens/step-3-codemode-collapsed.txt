@@ -1,0 +1,36 @@
+Loaded 3 tools. They are available from your next call:
+- mcp__issues__search_issues: Search open and closed tracker issues by keyword or status.
+- mcp__docs__search_docs: Search internal product API documentation for authentication, OAuth, or endpoints.
+- mcp__issues__get_issue: Retrieve full details and comments for a specific issue ID.
+[mcp__issues__search_issues] {"query":"auth","state":"open"}
+{"issues": [{"id": 42, "title": "OAuth token refresh race", "state": "open"}, {"id": 57, "title": "PKCE callback timeout
+on localhost", "state": "open"}], "query": "auth"}
+[list_mcp_resources] {"server":"issues"}
+Tool error: Tool list_mcp_resources not found
+[read_mcp_resource] {"server":"issues","uri":"issue://42"}
+Tool error: Tool read_mcp_resource not found
+ Discovered mcp__issues__search_issues and read resource issue://42 (OAuth token refresh race).
+ TURN2_CODEMODE
+[codemode]
+// @options: {"timeout_ms": 15000, "max_output_tokens": 4000}
+const ns = await describeNamespace("docs");
+const hits = await searchTools("authentication", { namespace: "docs", limit: 3 });
+const spec = await describeTool(hits[0].name);
+const doc = await tools[hits[0].name]({ topic: "oauth" });
+store("lastAuthDoc", { namespace: ns.name, tool: hits[0].name, summary: doc });
+text(`Found ${hits.length} docs tools\n${spec}`);
+return doc;
+… mcp__docs__auth_guide {"topic":"oauth"}
+✓ mcp__docs__auth_guide {"topic":"oauth"}
+Found 2 docs tools
+Return authentication and OAuth token flow reference guide.
+
+codemode tool declaration:
+```ts
+... (8 more lines)
+ Executed Code Mode script, cached lastAuthDoc, and cross-referenced /oauth/token.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+───────────���──────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-036-ky6gmbli/workspace
+↑384 ↓99 0.0%/128k (auto)                                                                            mock-model • medium

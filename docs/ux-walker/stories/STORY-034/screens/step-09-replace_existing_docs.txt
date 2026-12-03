@@ -1,0 +1,10 @@
+# 09: replace_existing_docs
+$ typo mcp add docs --exposure direct -- /opt/homebrew/opt/python@3.14/bin/python3.14 /Users/dennison/.gemini/antigravity-cli/brain/f5ffe9f1-a250-4259-8176-9823d3c1db82/scratch/mock_mcp_stdio.py docs
+exit_code=0
+
+--- STDOUT ---
+Replaced global MCP server "docs" in /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json.
+Check it with: typo mcp list
+
+--- STDERR ---
+

@@ -1,0 +1,22 @@
+# 03: add_http_bearer
+$ typo mcp add tracker --url http://127.0.0.1:61250/mcp --header X-Workspace=core --bearer-token-env-var TRACKER_TOKEN --exposure deferred
+exit_code=0
+
+--- STDOUT ---
+Added global MCP server "tracker" in /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json.
+Check it with: typo mcp list
+
+--- STDERR ---
+
+
+--- EXTRA ---
+{
+  "tracker_entry": {
+    "url": "http://127.0.0.1:61250/mcp",
+    "headers": {
+      "X-Workspace": "core",
+      "Authorization": "Bearer ${TRACKER_TOKEN}"
+    },
+    "exposure": "deferred"
+  }
+}

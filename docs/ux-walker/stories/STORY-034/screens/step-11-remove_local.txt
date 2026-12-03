@@ -1,0 +1,9 @@
+# 11: remove_local
+$ typo mcp remove local-db -l
+exit_code=0
+
+--- STDOUT ---
+Removed project MCP server "local-db" from /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/untrusted-project/.pi/mcp.json.
+
+--- STDERR ---
+

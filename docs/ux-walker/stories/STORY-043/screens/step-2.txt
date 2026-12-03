@@ -1,0 +1,8 @@
+=== Step 2: Piped stdin + @notes.md + 2 positional messages ===
+rc=0
+stdout='Follow-up checks: 1) verify artifacts, 2) tag release.\n'
+stderr=''
+requests_count=2
+turn1_order_indices: stdin=27, file=52, pos1=200, order_ok=True
+req[0] user_msgs=[[{"type": "text", "text": "Build context: release-v2<file name=\"/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-s43-7kl_d43s/work/notes.md\">\n# Release Notes\n- item alpha\n\n</file>\nSummarize the context and attached file."}]]
+req[1] user_msgs=[[{"type": "text", "text": "Build context: release-v2<file name=\"/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-s43-7kl_d43s/work/notes.md\">\n# Release Notes\n- item alpha\n\n</file>\nSummarize the context and attached file."}], [{"type": "text", "text": "Now list two follow-up checks."}]]

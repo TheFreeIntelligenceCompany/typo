@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-STORY-009-01",
+    "severity": "high",
+    "category": "happy-path",
+    "criterion": "Primary CTA",
+    "score": "fail",
+    "description": "Typing `/model add` and pressing `Enter` is hijacked by inline `/model` fuzzy autocomplete (`→ claude-opus-5 anthropic`), silently switching to another model instead of opening the Add Model wizard.",
+    "expected": "Submitting `/model add` opens the `Add model — select provider:` wizard (matching the Welcome Card hint `/model switch/add` and docs).",
+    "actual": "Inline autocomplete fuzzy-matches `add` against installed models (highlighting `claude-opus-5`), and pressing `Enter` accepts the autocomplete candidate and switches the active model to `anthropic/claude-opus-5`.",
+    "screenshot": "docs/ux-walker/stories/STORY-009/screens/step-1-select-provider.txt",
+    "suggested_fix": "Include `add` as a first-class subcommand completion (ranked above fuzzy model matches) for `/model `, or disable model autocomplete when the argument matches a reserved subcommand (`add`)."
+  },
+  {
+    "id": "F-STORY-009-02",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Form validation",
+    "score": "fail",
+    "description": "Entering an invalid context window (`1M`) in Prompt 3 aborts the entire Add Model wizard back to the main screen, discarding the chosen provider, Model ID, and Display Name.",
+    "expected": "Prompt 3 stays open with inline validation error `Context window must be a positive integer` so the user can enter `1,000,000` without restarting.",
+    "actual": "Wizard exits immediately, clears the Welcome Card, prints `Context window must be a positive integer`, and forces full re-entry from step 1.",
+    "screenshot": "docs/ux-walker/stories/STORY-009/screens/step-5-invalid-context.txt",
+    "suggested_fix": "Validate the parsed integer inside the context window prompt loop and display the error inline."
+  },
+  {
+    "id": "F-STORY-009-03",
+    "severity": "high",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "fail",
+    "description": "Post-wizard confirmation (`✓ Added model ...`) and the missing-credentials warning (`Add an API key with /provider key to use it.`) are instantaneously erased by the Welcome Card redraw on an empty session.",
+    "expected": "Both the success banner and the unauthenticated-provider warning remain visible to the user after the wizard closes.",
+    "actual": "Welcome Card immediately redraws over the screen (step-6, step-8, step-9), leaving the user with zero explanation of why adding `openai/gpt-99-preview` did not switch the active model.",
+    "screenshot": "docs/ux-walker/stories/STORY-009/screens/step-9-no-creds-warning.txt",
+    "suggested_fix": "Render wizard status/warning messages persistently below the Welcome Card rather than wiping the screen with ESC[2J."
+  }
+]

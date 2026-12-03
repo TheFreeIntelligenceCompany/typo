@@ -1,0 +1,78 @@
+{
+  "direct": {
+    "initial_tools": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "mcp__issues__search_issues",
+      "mcp__issues__get_issue",
+      "mcp__issues__create_issue",
+      "mcp__issues__close_issue",
+      "mcp__issues__list_labels",
+      "mcp__issues__assign_issue",
+      "list_mcp_resources",
+      "list_mcp_resource_templates",
+      "read_mcp_resource"
+    ],
+    "final_tools": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "mcp__issues__search_issues",
+      "mcp__issues__get_issue",
+      "mcp__issues__create_issue",
+      "mcp__issues__close_issue",
+      "mcp__issues__list_labels",
+      "mcp__issues__assign_issue",
+      "list_mcp_resources",
+      "list_mcp_resource_templates",
+      "read_mcp_resource"
+    ],
+    "tool_outputs": []
+  },
+  "deferred": {
+    "initial_tools": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "tool_search"
+    ],
+    "final_tools": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "tool_search",
+      "read_mcp_resource",
+      "list_mcp_resources",
+      "list_mcp_resource_templates",
+      "mcp__issues__close_issue",
+      "mcp__issues__list_labels"
+    ],
+    "tool_outputs": [
+      "Loaded 5 tools. They are available from your next call:\n- read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.\n- list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides context to language models, such as files, database schemas, or application-specific information. Prefer resources over web search when possible.\n- list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to share data that takes parameters and provides context to language models, such as files, database schemas, or application-specific information. Prefer resource templates over web search when possible.\n- mcp__issues__close_issue: Close an issue with an optional resolution reason.\n- mcp__issues__list_labels: List all available issue labels in the repository."
+    ]
+  },
+  "codemode": {
+    "initial_tools": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "codemode"
+    ],
+    "final_tools": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "codemode"
+    ],
+    "tool_outputs": [
+      "Script completed\nWall time 0.1 seconds\nOutput:\n\n{\"allTools\":[\"read\",\"bash\",\"edit\",\"write\",\"mcp__issues__search_issues\",\"mcp__issues__get_issue\",\"mcp__issues__create_issue\",\"mcp__issues__close_issue\",\"mcp__issues__list_labels\",\"mcp__issues__assign_issue\",\"list_mcp_resources\",\"list_mcp_resource_templates\",\"read_mcp_resource\"],\"found\":[{\"name\":\"read_mcp_resource\",\"description\":\"Read a specific resource from an MCP server given the server name and resource URI.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { read_mcp_resource(args: {\\n  // MCP server name exactly as configured. Must match the 'server' field returned by list_mcp_resources.\\n  server: string;\\n  // Resource URI to read. Must be one of the URIs returned by list_mcp_resources.\\n  uri: string;\\n}): Promise<{ contents: Array<{ mimeType?: string; text: string; uri: string; } | {\\n  // base64\\n  blob: string;\\n  mimeType?: string;\\n  uri: string;\\n}>; server: string; uri: string; }>; };\\n```\"},{\"name\":\"list_mcp_resources\",\"description\":\"Lists resources provided by MCP servers. Resources allow servers to share data that provides context to language models, such as files, database schemas, or application-specific information. Prefer resources over web search when possible.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { list_mcp_resources(args: {\\n  // Opaque cursor from a previous call with the same server; omit for the first page.\\n  cursor?: string;\\n  // MCP server name. Omit to list every server with resources.\\n  server?: string;\\n}): Promise<{\\n  // Servers that could not be listed\\n  errors?: Array<{ error: string; server: string; }>;\\n  nextCursor?: string;\\n  resources: Array<{ description?: string; mimeType?: string; name: string; server: string; size?: number; title?: string; uri: string; }>;\\n  server?: string;\\n}>; };\\n```\"},{\"name\":\"list_mcp_resource_templates\",\"description\":\"Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to share data that takes parameters and provides context to language models, such as files, database schemas, or application-specific information. Prefer resource templates over web search when possible.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { list_mcp_resource_templates(args: {\\n  // Opaque cursor from a previous call with the same server; omit for the first page.\\n  cursor?: string;\\n  // MCP server name. Omit to list every server with resources.\\n  server?: string;\\n}): Promise<{\\n  // Servers that could not be listed\\n  errors?: Array<{ error: string; server: string; }>;\\n  nextCursor?: string;\\n  resourceTemplates: Array<{\\n    description?: string;\\n    mimeType?: string;\\n    name: string;\\n    server: string;\\n    title?: string;\\n    // RFC 6570 URI template\\n    uriTemplate: string;\\n  }>;\\n  server?: string;\\n}>; };\\n```\"}]}"
+    ]
+  }
+}

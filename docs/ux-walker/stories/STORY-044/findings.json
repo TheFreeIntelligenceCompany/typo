@@ -1,0 +1,33 @@
+[
+  {
+    "id": "F-STORY-044-01",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Non-zero exit status on terminal provider error in headless JSON mode",
+    "score": "warn",
+    "description": "When an upstream provider fails with HTTP 400 or exhausts retries on HTTP 500 (final assistant message has stopReason 'error'), 'typo --mode json' exits with code 0 and empty stderr.",
+    "expected": "Like print mode (-p), '--mode json' should exit with non-zero status (1) when the final turn ends in stopReason 'error' or 'aborted' so CI/pipeline callers detect failed runs by exit code.",
+    "actual": "Both HTTP 500 (after 3 auto-retries) and HTTP 400 emitted valid NDJSON with stopReason: 'error' and exited with rc=0.",
+    "screenshot": "docs/ux-walker/stories/STORY-044/screens/step-5.txt",
+    "suggested_fix": "Propagate the final assistant stopReason check (error/aborted -> exit 1) to JSON mode after flushing agent_settled and session_shutdown.",
+    "files_likely_involved": [
+      "src/lib.rs",
+      "src/events.rs"
+    ]
+  },
+  {
+    "id": "F-STORY-044-02",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Streaming content-block lifecycle event ordering",
+    "score": "warn",
+    "description": "During a reasoning + text response under '--mode json --thinking medium', 'thinking_end' is emitted after 'text_start' and 'text_delta'.",
+    "expected": "Event order should close the thinking block before starting text: thinking_start -> thinking_delta -> thinking_end -> text_start -> text_delta -> text_end.",
+    "actual": "Observed assistantMessageEvent sequence: ['thinking_start', 'thinking_delta', 'text_start', 'text_delta', 'thinking_end', 'text_end'].",
+    "screenshot": "docs/ux-walker/stories/STORY-044/screens/step-3.txt",
+    "suggested_fix": "Emit 'thinking_end' as soon as the first non-thinking content chunk arrives (before emitting 'text_start').",
+    "files_likely_involved": [
+      "src/events.rs"
+    ]
+  }
+]

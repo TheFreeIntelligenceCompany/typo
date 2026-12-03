@@ -10,6 +10,9 @@ Usage: typo [options] [@file ...] [message ...]
        typo mcp --help
        typo secret --help
        typo guide [topic]
+       typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
+       typo cron --help
+       typo trigger --help
        typo classify --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
@@ -87,6 +90,8 @@ Tools & instructions
       --no-themes             Disable automatic theme discovery
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
+      --permission-mode MODE  Override permissionMode for this run:
+                              unrestricted, ask, auto, or read-only
       --hot-reload-policy P   Approval policy for reload_harness / save_capability:
                               ask (default), auto (autonomous w/ circuit breaker), deny
       --auto-hot-reload       Shorthand for --hot-reload-policy auto

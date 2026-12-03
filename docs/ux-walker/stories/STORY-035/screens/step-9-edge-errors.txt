@@ -1,0 +1,36 @@
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-035-9b5391pp/workspace              │
+│  Model:      ● mock/mock-model                                                                                       │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+ CHECK_DIRECT
+ Mock reply to: [{"type": "text", "text": "CHECK_DIRECT"}]
+ CHECK_DEFERRED
+ Mock reply to: [{"type": "text", "text": "CHECK_DEFERRED"}]
+ CHECK_HIDDEN
+ Mock reply to: [{"type": "text", "text": "CHECK_HIDDEN"}]
+ CHECK_CODEMODE
+ Mock reply to: [{"type": "text", "text": "CHECK_CODEMODE"}]
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────��──────────────────────────────────────────────────
+/mcp reconnect ghost
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+No MCP server named "ghost".
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-035-9b5391pp/workspace
+↑168 ↓48 0.2%/128k (auto)                                                                            mock-model • medium

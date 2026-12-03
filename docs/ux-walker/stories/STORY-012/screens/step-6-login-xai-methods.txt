@@ -1,0 +1,36 @@
+Select authentication method:
+Search:
+> Sign in with SuperGrok or X Premium
+  Sign in with an API key
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

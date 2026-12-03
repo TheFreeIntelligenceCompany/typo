@@ -1,0 +1,207 @@
+{
+  "steps": [
+    {
+      "screen": "step-01",
+      "note": "Startup with malformed settings.json",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-02",
+      "note": "Attempted Space toggle on Auto-compact with malformed settings.json",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-03",
+      "note": "Attempted Ctrl+T with malformed settings.json",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-04",
+      "note": "Startup with malformed models.json",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-05",
+      "note": "/reload with malformed models.json",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-06",
+      "note": "/reload after fixing models.json (with // comment & trailing comma)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-07",
+      "note": "Legacy migration warnings & Press any key pause",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": false,
+        "kitty_pushed": false,
+        "kitty_popped": false,
+        "cursor_visible": true,
+        "mouse_modes": [],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-08",
+      "note": "/settings showing migrated legacy keys",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    }
+  ],
+  "checks": {
+    "bad_settings_warning_in_raw": true,
+    "bad_settings_warning_count": 1,
+    "bad_settings_preserved_exact": true,
+    "bad_settings_after_bytes": "{\"editorPaddingX\": 2, \"quietStartup\": ",
+    "settings_empty_0_byte_has_warning": false,
+    "settings_empty_0_byte_expected_obj": false,
+    "settings_utf8_bom_has_warning": false,
+    "settings_utf8_bom_expected_obj": false,
+    "settings_json_primitive_42_has_warning": true,
+    "settings_json_primitive_42_expected_obj": true,
+    "bad_models_startup_err": true,
+    "bad_models_reload_err": true,
+    "fixed_models_reload_no_err": true,
+    "auth_truncated_json": {
+      "rc": 2,
+      "stdout": "{\"status\":\"invalid\",\"provider\":\"openai\",\"reason\":\"invalid_state\"}\n",
+      "stderr": ""
+    },
+    "auth_truncated_plain": {
+      "rc": 2,
+      "stdout": "invalid\n",
+      "stderr": ""
+    },
+    "auth_null_default": {
+      "rc": 2,
+      "stdout": "{\"status\":\"invalid\",\"provider\":\"openai\",\"reason\":\"invalid_state\"}\n",
+      "stderr": ""
+    },
+    "auth_null_no_refresh": {
+      "rc": 2,
+      "stdout": "{\"status\":\"invalid\",\"provider\":\"openai\",\"reason\":\"invalid_state\"}\n",
+      "stderr": ""
+    },
+    "auth_empty_default": {
+      "rc": 1,
+      "stdout": "{\"status\":\"not_ready\",\"provider\":\"openai\",\"reason\":\"credentials_not_configured\"}\n",
+      "stderr": ""
+    },
+    "auth_empty_no_refresh": {
+      "rc": 2,
+      "stdout": "{\"status\":\"invalid\",\"provider\":\"openai\",\"reason\":\"invalid_state\"}\n",
+      "stderr": ""
+    },
+    "legacy_paused_for_key": true,
+    "legacy_commands_migrated_msg": true,
+    "legacy_prompts_file_exists": true,
+    "legacy_tools_rg_migrated": true,
+    "legacy_hooks_warning": true,
+    "legacy_setting_steering": [
+      "Search: steering",
+      "> Steering mode    all",
+      "Enter while streaming queues steering messages. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at o"
+    ],
+    "legacy_setting_transport": [
+      "Search: transport",
+      "> Transport    websocket",
+      "Preferred transport for providers that support multiple transports"
+    ],
+    "legacy_setting_skill_commands": [
+      "Search: skill commands",
+      "> Skill commands    false",
+      "Register skills as /skill:name commands"
+    ],
+    "both_legacy_and_modern_steering": [
+      "Search: steering",
+      "> Steering mode    one-at-a-time",
+      "Enter while streaming queues steering messages. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at o"
+    ]
+  }
+}

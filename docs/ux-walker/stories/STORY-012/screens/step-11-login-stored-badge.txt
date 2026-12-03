@@ -1,0 +1,36 @@
+Select provider to log in:
+Search:
+> Amazon Bedrock (amazon-bedrock) · stored credential
+  Ant Ling (ant-ling)
+  Anthropic (anthropic)
+  Azure OpenAI (azure-openai-responses)
+  Baseten (baseten)
+  Cerebras (cerebras)
+  Cloudflare AI Gateway (cloudflare-ai-gateway)
+  Cloudflare Workers AI (cloudflare-workers-ai)
+  DeepSeek (deepseek)
+  Fireworks (fireworks)
+  GitHub Copilot (github-copilot)
+  Google (google)
+  Google Vertex AI (google-vertex) · stored credential
+  Groq (groq)
+  Hugging Face (huggingface)
+  Kimi For Coding (kimi-coding)
+  llama.cpp (llama.cpp)
+  Meta (meta)
+  MiniMax (minimax)
+  MiniMax CN (minimax-cn)
+  Mistral (mistral)
+  Moonshot AI (moonshotai)
+  Moonshot AI CN (moonshotai-cn)
+  NVIDIA (nvidia)
+  OpenAI (openai) · stored credential
+  OpenCode Go (opencode-go)
+  OpenCode Zen (opencode)
+  OpenRouter (openrouter)
+  Qwen Token Plan (qwen-token-plan)
+  Qwen Token Plan CN (qwen-token-plan-cn)
+  Qwen Token Plan Individual (qwen-token-plan-individual)
+  Radius (radius)
+↑↓ select   Enter open   Esc cancel
+

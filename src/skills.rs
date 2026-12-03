@@ -45,6 +45,9 @@ pub(crate) struct Diagnostic {
 #[derive(Clone, Default)]
 pub struct Skills {
     items: Vec<Skill>,
+    /// Typo's own skill: listed in the prompt only, so it is not a `/skill:` command or part of the
+    /// skill set that extensions and RPC clients see.
+    builtin: Vec<Skill>,
     by_name: HashMap<String, usize>,
     files: HashSet<PathBuf>,
     pub commands: Vec<json::JsonValue>,
@@ -114,6 +117,23 @@ impl Skills {
         }
         discovery.skills.diagnostics.extend(discovery.collisions);
         *self = discovery.skills;
+    }
+
+    /// Offer Typo's own `typo` skill, read from `path` (see `builtin_files`), in the prompt's skill list.
+    /// A skill of that name that the user wrote wins.
+    pub(crate) fn add_builtin(&mut self, path: &Path) {
+        if self.by_name.contains_key("typo") || !self.builtin.is_empty() {
+            return;
+        }
+        let Ok((fields, _)) = read_frontmatter(path) else { return };
+        let Some(description) = fields["description"].as_str().filter(|d| !d.trim().is_empty()) else { return };
+        self.builtin.push(Skill {
+            name: "typo".into(),
+            description: description.to_owned(),
+            path: path.to_owned(),
+            source_info: crate::resource_paths::discovered_info(path, "builtin", None),
+            hidden: false,
+        });
     }
 
     pub(crate) fn diagnostics(&self) -> &[Diagnostic] {
@@ -336,7 +356,7 @@ impl Skills {
         } else {
             return String::new();
         };
-        let visible=self.items.iter().filter(|s|!s.hidden).map(|s|format!("  <skill>\n    <name>{}</name>\n    <description>{}</description>\n    <location>{}</location>\n  </skill>",xml(&s.name),xml(&s.description),xml(&s.path.to_string_lossy()))).collect::<Vec<_>>();
+        let visible=self.items.iter().chain(&self.builtin).filter(|s|!s.hidden).map(|s|format!("  <skill>\n    <name>{}</name>\n    <description>{}</description>\n    <location>{}</location>\n  </skill>",xml(&s.name),xml(&s.description),xml(&s.path.to_string_lossy()))).collect::<Vec<_>>();
         if visible.is_empty() {
             return String::new();
         }

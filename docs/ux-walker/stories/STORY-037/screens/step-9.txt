@@ -1,0 +1,9 @@
+=== typo update --extension a --extension b (duplicate) ===
+$ typo update --extension a --extension b
+exit=1
+--- stdout ---
+
+--- stderr ---
+--extension can only be provided once
+Usage: typo update [source|self|pi] [--self|--extensions|--models|--all] [--extension <source>] [--approve|--no-approve] [--force]
+

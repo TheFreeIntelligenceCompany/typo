@@ -1,0 +1,36 @@
+Migrated managed binaries tools/ → bin/
+Migrated Global commands/ → prompts/
+Warning: Project hooks/ directory found. Hooks have been renamed to extensions.
+
+Move your extensions to the extensions/ directory.
+Migration guide: https://github.com/earendil-works/pi/blob/main/packages/coding-agent/CHANGELOG.md#extensions-migration
+Documentation: https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md
+
+Press any key to continue...
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

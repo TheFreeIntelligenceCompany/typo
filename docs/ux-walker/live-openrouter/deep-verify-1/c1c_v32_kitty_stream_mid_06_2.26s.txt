@@ -1,0 +1,35 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c1c_kitty_0larrynz                    │
+│  Model:      ● openrouter/deepseek/deepseek-v3.2                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+ What is 37 * 43?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ I'll calculate 37 * 43. Let me do the multiplication: 37 * 40 = 1480, 37 * 3 = 111, total = 1591. So 37 * 43 = 159
+⠇ Working
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+

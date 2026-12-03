@@ -1,0 +1,36 @@
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+Search: gpt-5
+→   gpt-5 [openai]
+    gpt-5-chat-latest [openai]
+    gpt-5-mini [openai]
+    gpt-5-nano [openai]
+    gpt-5-pro [openai]
+    gpt-5.1 [openai]
+    gpt-5.2 [openai]
+    gpt-5.2-chat-latest [openai]
+Model Name: GPT-5
+Unsaved changes
+Enter toggle   Ctrl+A enable all   Ctrl+X clear all   Ctrl+P provider
+Alt+↑/Alt+↓ reorder   Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

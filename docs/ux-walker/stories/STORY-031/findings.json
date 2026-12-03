@@ -1,0 +1,58 @@
+[
+  {
+    "id": "F-031-001",
+    "story_id": "STORY-031",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Error messages / Feedback",
+    "score": "fail",
+    "description": "In default fullscreen mode, startup config warnings (invalid settings.json, broken models.json) are written to stderr before entering the alternate screen and immediately hidden; worse, running /reload with a malformed models.json writes 'models.json error: ...' and then immediately clears the screen (ESC[H ESC[2J) to display only 'Reloaded keybindings, extensions, skills, prompts, themes, and context files'.",
+    "expected": "Startup warnings for malformed settings.json/models.json and /reload parse errors should remain visible inside the fullscreen TUI transcript/banner so the user knows their config failed to load.",
+    "actual": "Raw PTY stream emits 'models.json error: Failed to parse models.json: Unexpected character: b at (1:27)...' immediately followed by ESC[H ESC[2J, leaving only the success line 'Reloaded keybindings, extensions, skills, prompts, themes, and context files' on screen.",
+    "screenshot": "docs/ux-walker/stories/STORY-031/screens/step-05.txt",
+    "suggested_fix": "Capture startup and /reload config diagnostics as fullscreen transcript/notice items rendered after entering/redrawing the alternate screen, rather than printing directly to raw stderr before a screen clear.",
+    "files_likely_involved": ["src/interactive.rs", "src/resources.rs", "src/startup_session.rs"]
+  },
+  {
+    "id": "F-031-002",
+    "story_id": "STORY-031",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Error messages / Overflow",
+    "score": "fail",
+    "description": "When settings.json is malformed and the user tries to toggle a setting in /settings (or presses Ctrl+T), Typo preserves the file on disk but abruptly exits /settings, collapses the fullscreen layout to rows 0-5, and renders the parse error with autowrap off so characters past column 120 overwrite column 119 into unreadable gibberish ('settings.json: UnexN').",
+    "expected": "A failed settings save should keep the fullscreen layout intact (or display an inline wrapped error banner inside /settings) with the complete, readable parse error message and line/column number.",
+    "actual": "Toggling Auto-compact exits /settings, wipes the Welcome Card, pins the editor to rows 1-3, and displays '.../agent-bad-settings/settings.json: UnexN' at row 0.",
+    "screenshot": "docs/ux-walker/stories/STORY-031/screens/step-02.txt",
+    "suggested_fix": "Wrap long error strings to terminal width (or display them inside the fullscreen notice/transcript area without collapsing layout) and keep /settings open with an inline error line when a save fails.",
+    "files_likely_involved": ["src/interactive/settings.rs", "src/interactive.rs"]
+  },
+  {
+    "id": "F-031-003",
+    "story_id": "STORY-031",
+    "severity": "low",
+    "category": "layout",
+    "criterion": "Overflow/clipping",
+    "score": "warn",
+    "description": "In /settings at 120 columns, the description line for 'Steering mode' is hard-clipped mid-word at column 120 ('... deliver all at o').",
+    "expected": "Setting descriptions exceeding terminal width should wrap to a second line or fit concisely within standard widths.",
+    "actual": "Description reads \"Enter while streaming queues steering messages. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at o\".",
+    "screenshot": "docs/ux-walker/stories/STORY-031/walk-data.json",
+    "suggested_fix": "Wrap the /settings active description line to terminal width or tighten the copy.",
+    "files_likely_involved": ["src/session_picker.rs", "src/interactive/settings.rs"]
+  },
+  {
+    "id": "F-031-004",
+    "story_id": "STORY-031",
+    "severity": "low",
+    "category": "happy-path",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "The legacy .pi/hooks/ startup migration warning links to legacy upstream 'https://github.com/earendil-works/pi/...' documentation URLs instead of Typo documentation.",
+    "expected": "Migration guidance links should point to Typo's own documentation/changelog.",
+    "actual": "Prints 'Migration guide: https://github.com/earendil-works/pi/blob/main/packages/coding-agent/CHANGELOG.md#extensions-migration' and '.../docs/extensions.md'.",
+    "screenshot": "docs/ux-walker/stories/STORY-031/screens/step-07.txt",
+    "suggested_fix": "Update legacy migration URLs to point to Typo's repository/documentation.",
+    "files_likely_involved": ["src/resources.rs", "src/startup_session.rs"]
+  }
+]

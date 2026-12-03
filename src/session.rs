@@ -36,7 +36,7 @@ pub fn timestamp(ms: u64) -> String {
     )
 }
 
-fn local_utc_offset_ms() -> Option<i64> {
+pub(crate) fn local_utc_offset_ms() -> Option<i64> {
     static OFFSET_MS: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
     *OFFSET_MS.get_or_init(|| {
         #[cfg(windows)]
@@ -60,7 +60,7 @@ fn local_utc_offset_ms() -> Option<i64> {
     })
 }
 
-fn parse_tz_offset_ms(raw: &str) -> Option<i64> {
+pub(crate) fn parse_tz_offset_ms(raw: &str) -> Option<i64> {
     let bytes = raw.as_bytes();
     if bytes.len() != 5 || !matches!(bytes[0], b'+' | b'-') {
         return None;
@@ -82,22 +82,9 @@ pub fn local_datetime(ms: u64) -> String {
         Some(delta) => (ms as i128 + i128::from(delta)).clamp(0, i128::from(u64::MAX)) as u64,
         None => ms,
     };
-    let days = shifted / 86_400_000 + 719468;
-    let era = days / 146097;
-    let doe = days % 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + u64::from(month <= 2);
+    let (year, month, day, hour, minute, second) = crate::clock::civil(shifted);
     let suffix = if offset.is_some() { "" } else { " UTC" };
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}{suffix}",
-        shifted / 3600000 % 24,
-        shifted / 60000 % 60,
-        shifted / 1000 % 60,
-    )
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}{suffix}")
 }
 pub fn parse_timestamp(value: &str) -> Option<u64> {
     parse_signed_timestamp(value)?.try_into().ok()

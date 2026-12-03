@@ -1,0 +1,11 @@
+pass pi   L0 [openai-completions] compaction retries a transient failure
+pass rust L0 [openai-completions] compaction retries a transient failure
+pass pi   L0 [openai-completions] compaction labels a provider rejection
+pass rust L0 [openai-completions] compaction labels a provider rejection
+pass pi   L0 [openai-completions] compaction accepts an empty reply
+pass rust L0 [openai-completions] compaction accepts an empty reply
+pass pi   L0 [openai-completions] compaction rejects a length stop
+pass rust L0 [openai-completions] compaction rejects a length stop
+pass pi   L0 [openai-completions] compaction rejects a tool call
+pass rust L0 [openai-completions] compaction rejects a tool call
+10 passed, 0 failed

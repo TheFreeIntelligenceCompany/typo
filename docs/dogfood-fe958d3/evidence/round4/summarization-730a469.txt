@@ -1,0 +1,17 @@
+pass pi   L47 [openai-completions] does not override tool choice for branch summaries
+pass rust L47 [openai-completions] does not override tool choice for branch summaries
+pass pi   L47 [anthropic-messages] does not override tool choice for branch summaries
+pass rust L47 [anthropic-messages] does not override tool choice for branch summaries
+pass pi   L68 [openai-completions] clamps the branch summary output cap to the model limit
+pass rust L68 [openai-completions] clamps the branch summary output cap to the model limit
+pass pi   L68 [anthropic-messages] clamps the branch summary output cap to the model limit
+pass rust L68 [anthropic-messages] clamps the branch summary output cap to the model limit
+pass pi   L88 [openai-completions] rejects tool calls from branch summaries
+pass rust L88 [openai-completions] rejects tool calls from branch summaries
+pass pi   L88 [anthropic-messages] rejects tool calls from branch summaries
+pass rust L88 [anthropic-messages] rejects tool calls from branch summaries
+pass pi   L112 [openai-completions] rejects length-limited branch summaries
+pass rust L112 [openai-completions] rejects length-limited branch summaries
+pass pi   L112 [anthropic-messages] rejects length-limited branch summaries
+pass rust L112 [anthropic-messages] rejects length-limited branch summaries
+16 passed, 0 failed

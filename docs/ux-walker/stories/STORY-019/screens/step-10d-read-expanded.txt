@@ -1,0 +1,34 @@
+BIGLINE_09: sample file line
+BIGLINE_10: sample file line
+BIGLINE_11: sample file line
+BIGLINE_12: sample file line
+BIGLINE_13: sample file line
+BIGLINE_14: sample file line
+BIGLINE_15: sample file line
+BIGLINE_16: sample file line
+BIGLINE_17: sample file line
+BIGLINE_18: sample file line
+BIGLINE_19: sample file line
+BIGLINE_20: sample file line
+BIGLINE_21: sample file line
+BIGLINE_22: sample file line
+BIGLINE_23: sample file line
+BIGLINE_24: sample file line
+BIGLINE_25: sample file line
+BIGLINE_26: sample file line
+BIGLINE_27: sample file line
+BIGLINE_28: sample file line
+BIGLINE_29: sample file line
+BIGLINE_30: sample file line
+BIGLINE_31: sample file line
+BIGLINE_32: sample file line
+BIGLINE_33: sample file line
+BIGLINE_34: sample file line
+BIGLINE_35: sample file line
+
+ Read big.txt complete.
+──────────────────────────���───────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_019r_nlcf0m_t/ws...
+↑102 ↓27 $0.001 0.0%/128k (auto)                               mock-gpt • medium

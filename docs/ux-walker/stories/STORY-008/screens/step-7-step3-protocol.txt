@@ -1,0 +1,36 @@
+Custom provider (ollama) — Step 3/5: API Protocol
+Search:
+> openai-completions  — OpenAI Chat Completions (Ollama, vLLM, LM Studio, DeepSeek, Groq)
+  openai-responses    — OpenAI Responses API
+  anthropic-messages  — Anthropic Messages API
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

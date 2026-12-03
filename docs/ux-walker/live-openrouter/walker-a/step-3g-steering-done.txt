@@ -1,0 +1,36 @@
+
+ Estimates file/directory space.
+ bash
+ du -sh /path  # Summary for directory
+ du -h --max-depth=1  # Depth-limited
+
+ ### 18. tar – Archive Files
+
+ Compresses/extracts archives.
+ bash
+ tar -czvf archive.tar.gz dir/  # Create
+ tar -xzvf archive.tar.gz       # Extract
+
+ ### **19. ssh – Secure ### 19. ssh – Secure Shell
+
+ Connects to remote servers.
+ bash
+ ssh user@host
+ ssh -i key.pem user@host  # With key
+
+ ### **20. curl / wget – Download ### 20. curl / wget – Download Files
+
+ Fetches web content.
+ bash
+ curl -O https://example curl -O https://example.com/file.zip
+ wget https://example.com/file wget https://example.com/file.zip
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ Let me know if you'd like this saved to a file or expanded with more tools!
+ STEERED_OK
+─────────────────────────────────────────────────────────────���────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a3_28vesmby/work • live-or-test
+↑14k ↓985 R8.3k CH67.9% $0.005 4.8%/128k (auto)                                                   deepseek/deepseek-chat

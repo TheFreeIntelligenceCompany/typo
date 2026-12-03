@@ -33,15 +33,17 @@ impl Mode {
     pub fn resolve(setting: Option<&str>) -> Self {
         let env = std::env::var("TYPO_AUTO_UPDATE").ok();
         match env.as_deref().or(setting).map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-            Some("off" | "false" | "0" | "no" | "never") => Self::Off,
-            Some("notify" | "check" | "ask") => Self::Notify,
-            _ => Self::Install,
+            None | Some("" | "install" | "on" | "true" | "1" | "yes" | "auto") => Self::Install,
+            Some("off" | "false" | "0" | "no" | "never" | "disabled" | "disable" | "none") => Self::Off,
+            // Anything else, a typo included, never installs: replacing the program is the one
+            // thing a misspelled "off" must not do.
+            Some(_) => Self::Notify,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// The install script's `releases/<version>` layout.
     Managed,
     /// A plain copy of the program, for example in `~/.local/bin`.
@@ -53,7 +55,7 @@ pub enum Kind {
     Development,
 }
 
-pub fn classify(executable: &Path, managed: bool) -> Kind {
+pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
     if managed {
         return Kind::Managed;
     }
@@ -82,7 +84,7 @@ pub fn classify(executable: &Path, managed: bool) -> Kind {
 }
 
 /// What to tell the user when Typo does not update the program itself.
-pub fn upgrade_command(kind: Kind) -> Option<&'static str> {
+fn upgrade_command(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Homebrew => Some("brew upgrade free-typo-code"),
         Kind::Npm => Some("npm i -g free-typo-code@latest"),
@@ -157,20 +159,9 @@ fn check_once(mode: Mode) -> Result<(), Error> {
         fs::create_dir_all(directory)?;
     }
     // Many sessions starting together (a fleet) must not all hit the network or all update.
-    #[cfg(unix)]
-    let _lock = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let directory = state_file.parent().ok_or("No agent directory")?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(directory.join(".update.lock"))?;
-        if rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
-            return Ok(());
-        }
-        lock
+    let directory = state_file.parent().ok_or("No agent directory")?;
+    let Some(_lock) = crate::fsutil::lock(&directory.join(".update.lock"), false)? else {
+        return Ok(());
     };
     let current = env!("CARGO_PKG_VERSION");
     let now = crate::session::millis();
@@ -255,6 +246,8 @@ mod tests {
         assert_eq!(Mode::resolve(Some("off")), Mode::Off);
         assert_eq!(Mode::resolve(Some("false")), Mode::Off);
         assert_eq!(Mode::resolve(Some("notify")), Mode::Notify);
+        assert_eq!(Mode::resolve(Some("disabled")), Mode::Off);
+        assert_eq!(Mode::resolve(Some("of")), Mode::Notify, "a misspelling must not install");
         assert_eq!(Mode::resolve(Some("install")), Mode::Install);
     }
 

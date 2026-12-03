@@ -126,9 +126,9 @@ module.exports = pi => {
         while b"Esc cancel" not in trust_screen:
             assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], trust_screen
             trust_screen.extend(os.read(master, 8192))
-        assert b"Trust project folder?" in trust_screen and b"Trust (this session only)" in trust_screen
+        assert b"Trust this folder?" in trust_screen and b"Trust this session only" in trust_screen and b"This folder contains:" in trust_screen
         assert not (root / "trusted-loaded").exists()
-        os.write(master, b"jj\r")
+        os.write(master, b"j\r")  # the cursor starts on "Don't trust this time"; one down is "Trust this session only"
         opening = read_prompt(b"terminal answer", timeout=30)
         assert (root / "trusted-loaded").read_text() == "yes"
         assert not (root / "trust.json").exists()
@@ -252,19 +252,15 @@ module.exports = pi => {
         assert "reloaded project instructions" in body["messages"][0]["content"]
         assert body["messages"][-1]["content"][0]["text"] == "Review the new template for example"
         assert any(m["content"] == [{"type": "text", "text": "third question"}] for m in body["messages"])
+        # Declared by default; the rarely used ones (scheduled_job, cron_*, classify,
+        # save_capability, reload_harness) wait behind load_tools.
         typo_runtime_tools = {
             "subagent",
             "send_message",
             "list_peers",
             "wait_subagent",
-            "save_capability",
-            "reload_harness",
             "todo",
-            "cron_create",
-            "cron_list",
-            "cron_update",
-            "cron_delete",
-            "classify",
+            "load_tools",
         }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
         assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1

@@ -1,0 +1,24 @@
+ Paragraph line 7: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 8: ensuring transcript spans mu┌──────────────────────────────┐│
+ Paragraph line 9: ensuring transcript spans mu│ NEEDLE   PHRASE          4/4 ││
+ Paragraph line 10: ensuring transcript spans m└──── ↑ Shift+Enter · ↓ Enter ─┘│
+ Paragraph line 11: ensuring transcript spans multiple pages cleanly.          │
+ TURN_FOUR final summary                                                       │
+ Filler turn reply containing needle phrase across wrap boundary for [{"type": │
+ "text", "text": "TUR.                                                         │
+ Paragraph line 1: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 2: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 3: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 4: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 5: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 6: ensuring transcript spans multiple pages cleanly.           │
+ Paragraph line 7: ensuring transcript spans multiple pages cleanly.           ┃
+ Paragraph line 8: ensuring transcript spans multiple pages cleanly.           ┃
+ Paragraph line 9: ensuring transcript spans multiple pages cleanly.           ┃
+ Paragraph line 10: ensuring transcript spans multiple pages cleanly.          ┃
+ Paragraph line 11: ensuring transcript spans multiple pages cleanly.          ┃
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_019_38lf1sfb/ws ...
+↑236 ↓81 $0.002 0.0%/128k (auto)                               mock-gpt • medium

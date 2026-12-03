@@ -1,0 +1,58 @@
+[
+  {
+    "id": "F-028-001",
+    "story_id": "STORY-028",
+    "severity": "medium",
+    "category": "layout",
+    "criterion": "Overflow/clipping",
+    "score": "warn",
+    "description": "At narrow terminal widths (38x24), subtitle, description, and footer lines in the Theme and Automatic Theme submenus are hard-clipped mid-word at column 38 instead of wrapping or truncating with ellipsis.",
+    "expected": "Header subtitles, descriptions, and footer hints should wrap cleanly at word boundaries or truncate with an ellipsis on narrow terminals (<= 40 cols).",
+    "actual": "Automatic Theme clips 'Choose themes for terminal light and d', 'Light/dark detection requires terminal', 'Theme to use in automatic mode when', and 'Enter/Space to change · Esc to cance'; single-theme picker clips 'Select a theme, or choose automatic to'.",
+    "screenshot": "docs/ux-walker/stories/STORY-028/screens/step-18.txt",
+    "suggested_fix": "Wrap subtitle, description, and footer text to terminal width (with a compact footer fallback below 40 columns) in both Theme and Automatic Theme screens.",
+    "files_likely_involved": ["src/interactive/settings/theme.rs"]
+  },
+  {
+    "id": "F-028-002",
+    "story_id": "STORY-028",
+    "severity": "medium",
+    "category": "consistency",
+    "criterion": "Component consistency / Visual hierarchy",
+    "score": "warn",
+    "description": "Prompt/selection indicators and screen headers are inconsistent across /settings and its submenus: Per-Model Thinking Step 1/2 stacks identical '>' markers for both the search input and the selected item, Warnings omits a title header entirely and adds horizontal rules, and submenus mix '>' vs '→'.",
+    "expected": "All /settings submenus should share a consistent title header, unified selection indicator ('>' or '→'), and clearly distinct search input prefix ('Search: ').",
+    "actual": "Main /settings uses 'Search: ' + '>'; Per-Model Thinking uses '>' for both search box and selected row ('>\\n> mock-reason-alpha'); Warnings has no title, uses divider lines + '→', and says 'Esc cancel' despite immediate saves; Theme uses '→'.",
+    "screenshot": "docs/ux-walker/stories/STORY-028/screens/step-04b.txt",
+    "suggested_fix": "Use 'Search: ' for the filter box in Per-Model Thinking Step 1/2, add a 'Warnings' title header (and 'Esc back'/'Esc close') to the Warnings submenu, and standardize the selection arrow across all settings menus.",
+    "files_likely_involved": ["src/interactive/settings.rs", "src/interactive/settings_thinking.rs", "src/interactive/settings/theme.rs"]
+  },
+  {
+    "id": "F-028-003",
+    "story_id": "STORY-028",
+    "severity": "low",
+    "category": "happy-path",
+    "criterion": "Decision load",
+    "score": "warn",
+    "description": "Entering Automatic Theme from the default dark theme ('obsidian') initializes both Light theme and Dark theme to 'obsidian', so applying without changing Light theme would apply a dark theme on light terminals.",
+    "expected": "When switching from a single theme to automatic mode, Light theme should default to a light preset (e.g., 'paper') and Dark theme to the current dark theme (e.g., 'obsidian').",
+    "actual": "Automatic Theme opens with 'Light theme  obsidian' and 'Dark theme   obsidian'.",
+    "screenshot": "docs/ux-walker/stories/STORY-028/screens/step-14.txt",
+    "suggested_fix": "Seed automatic mode's Light theme with 'paper' (or 'light') when transitioning from a dark single theme, and Dark theme with 'obsidian' when transitioning from a light single theme.",
+    "files_likely_involved": ["src/interactive/settings/theme.rs"]
+  },
+  {
+    "id": "F-028-004",
+    "story_id": "STORY-028",
+    "severity": "low",
+    "category": "simplicity",
+    "criterion": "Information density / Decision complexity",
+    "score": "warn",
+    "description": "Per-Model Thinking Level Step 1/2 lists non-reasoning models (reasoning: false) whose Step 2/2 screen only offers a single 'off — No reasoning' choice.",
+    "expected": "Either exclude non-reasoning models from the Per-Model Thinking Level picker or clearly annotate them as non-reasoning so users do not drill into a dead-end 1-item menu.",
+    "actual": "'mock-fast [mock]' (reasoning: false) appears alongside reasoning models and opens Step 2/2 with only '> off  No reasoning'.",
+    "screenshot": "docs/ux-walker/stories/STORY-028/screens/step-04b.txt",
+    "suggested_fix": "Filter Step 1/2 to reasoning-capable models (or dim/label non-reasoning models).",
+    "files_likely_involved": ["src/interactive/settings_thinking.rs"]
+  }
+]

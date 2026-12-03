@@ -1,0 +1,36 @@
+Global Resources   Tab switch mode · Space toggle · Esc close
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/agent/settings.json
+> demo
+
+  ../../../../../../../private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/work/local-pkg (user
+    Skills
+>     [x] demo-skill
+    Prompts
+      [x] demo-prompt.md
+  Built-in
+    Extensions
+      [x] codemode
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

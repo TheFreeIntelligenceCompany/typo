@@ -1,0 +1,36 @@
+Select model
+Search: openrouter/qwen
+Scope: all   Tab switch
+> openrouter/qwen/qwen-2.5-72b-instruct  Qwen2.5 72B Instruct
+  openrouter/qwen/qwen-2.5-7b-instruct  Qwen: Qwen2.5 7B Instruct
+  openrouter/qwen/qwen-plus  Qwen: Qwen-Plus
+  openrouter/qwen/qwen-plus-2025-07-28  Qwen: Qwen Plus 0728
+  openrouter/qwen/qwen3-14b  Qwen: Qwen3 14B
+  openrouter/qwen/qwen3-235b-a22b  Qwen: Qwen3 235B A22B
+  openrouter/qwen/qwen3-235b-a22b-2507  Qwen: Qwen3 235B A22B Instruct 2507
+  openrouter/qwen/qwen3-235b-a22b-thinking-2507  Qwen: Qwen3 235B A22B Thinking 2507
+  openrouter/qwen/qwen3-30b-a3b  Qwen: Qwen3 30B A3B
+  openrouter/qwen/qwen3-30b-a3b-instruct-2507  Qwen: Qwen3 30B A3B Instruct 2507
+  openrouter/qwen/qwen3-30b-a3b-thinking-2507  Qwen: Qwen3 30B A3B Thinking 2507
+  openrouter/qwen/qwen3-32b  Qwen: Qwen3 32B
+  openrouter/qwen/qwen3-8b  Qwen: Qwen3 8B
+  openrouter/qwen/qwen3-coder  Qwen: Qwen3 Coder 480B A35B
+  openrouter/qwen/qwen3-coder-30b-a3b-instruct  Qwen: Qwen3 Coder 30B A3B Instruct
+  openrouter/qwen/qwen3-coder-flash  Qwen: Qwen3 Coder Flash
+  openrouter/qwen/qwen3-coder-next  Qwen: Qwen3 Coder Next
+  openrouter/qwen/qwen3-coder-plus  Qwen: Qwen3 Coder Plus
+  openrouter/qwen/qwen3-max  Qwen: Qwen3 Max
+  openrouter/qwen/qwen3-max-thinking  Qwen: Qwen3 Max Thinking
+  openrouter/qwen/qwen3-next-80b-a3b-instruct  Qwen: Qwen3 Next 80B A3B Instruct
+  openrouter/qwen/qwen3-next-80b-a3b-thinking  Qwen: Qwen3 Next 80B A3B Thinking
+  openrouter/qwen/qwen3-vl-235b-a22b-instruct  Qwen: Qwen3 VL 235B A22B Instruct
+  openrouter/qwen/qwen3-vl-235b-a22b-thinking  Qwen: Qwen3 VL 235B A22B Thinking
+  openrouter/qwen/qwen3-vl-30b-a3b-instruct  Qwen: Qwen3 VL 30B A3B Instruct
+  openrouter/qwen/qwen3-vl-30b-a3b-thinking  Qwen: Qwen3 VL 30B A3B Thinking
+  openrouter/qwen/qwen3-vl-32b-instruct  Qwen: Qwen3 VL 32B Instruct
+  openrouter/qwen/qwen3-vl-8b-instruct  Qwen: Qwen3 VL 8B Instruct
+  openrouter/qwen/qwen3-vl-8b-thinking  Qwen: Qwen3 VL 8B Thinking
+  openrouter/qwen/qwen3.5-122b-a10b  Qwen: Qwen3.5-122B-A10B
+  openrouter/qwen/qwen3.5-27b  Qwen: Qwen3.5-27B
+  openrouter/qwen/qwen3.5-35b-a3b  Qwen: Qwen3.5-35B-A3B
+↑↓ select   Enter open   Esc cancel   ^S set default

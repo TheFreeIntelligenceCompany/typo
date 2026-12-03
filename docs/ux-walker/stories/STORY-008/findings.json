@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-STORY-008-01",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Form validation",
+    "score": "fail",
+    "description": "Entering a Base URL without `http://` or `https://` in Step 2/5 aborts the entire 5-step wizard and exits back to the main screen instead of showing an inline validation error.",
+    "expected": "Step 2/5 stays open and shows `Base URL must start with http:// or https://` inline (consistent with Step 1/5 blank validation) so the user can fix the typo without restarting.",
+    "actual": "Wizard terminates immediately, prints `Base URL must start with http:// or https://` on an otherwise blank screen (Welcome Card cleared), and forces the user to re-run `/provider custom` and re-type Step 1/5.",
+    "screenshot": "docs/ux-walker/stories/STORY-008/screens/step-4-invalid-url-error.txt",
+    "suggested_fix": "Validate the URL scheme inside the Step 2/5 prompt loop and show the error inline, keeping the user's entered text editable."
+  },
+  {
+    "id": "F-STORY-008-02",
+    "severity": "high",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "fail",
+    "description": "Completion message (`✓ Added custom provider \"ollama\" (http://localhost:11434/v1) and switched to ollama/qwen3:32b.`) is instantaneously erased by a full-screen Welcome Card redraw on an empty session.",
+    "expected": "The completion confirmation remains visible after finishing the 5-step wizard.",
+    "actual": "Screen immediately redraws the Welcome Card over the confirmation banner, giving no explicit confirmation text.",
+    "screenshot": "docs/ux-walker/stories/STORY-008/screens/step-10-ollama-complete.txt",
+    "suggested_fix": "Preserve slash-command completion banners below/above the Welcome Card rather than wiping the screen with ESC[2J."
+  },
+  {
+    "id": "F-STORY-008-03",
+    "severity": "low",
+    "category": "simplicity",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "Provider ID sanitization turns trailing punctuation into dangling hyphens (`My Proxy!` -> `my-proxy-`, `Local Mock!` -> `local-mock-`).",
+    "expected": "Sanitization trims leading/trailing hyphens and collapses repeated hyphens (`My Proxy!` -> `my-proxy`).",
+    "actual": "Trailing `-` is retained in `models.json`, `--provider`, and footer `(local-mock-) mock-qwen`.",
+    "screenshot": "docs/ux-walker/stories/STORY-008/screens/step-3-sanitized-step2.txt",
+    "suggested_fix": "Trim leading and trailing `-` characters (and collapse consecutive `-`) after replacing disallowed characters."
+  }
+]

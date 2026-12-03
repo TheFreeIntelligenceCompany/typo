@@ -1,0 +1,19 @@
+pass pi   L0 [openai-completions] navigateTree uses the default summarizer
+pass rust L0 [openai-completions] navigateTree uses the default summarizer
+pass pi   L0 [openai-completions] navigateTree without summarize saves no summary
+pass rust L0 [openai-completions] navigateTree without summarize saves no summary
+pass pi   L0 [openai-completions] empty reply is accepted
+pass rust L0 [openai-completions] empty reply is accepted
+pass pi   L0 [openai-completions] provider rejection keeps the upstream error prefix
+pass rust L0 [openai-completions] provider rejection keeps the upstream error prefix
+pass pi   L0 [openai-completions] transient provider failure is retried
+pass rust L0 [openai-completions] transient provider failure is retried
+pass pi   L0 [openai-completions] retry countdown is shown in /tree
+pass rust L0 [openai-completions] retry countdown is shown in /tree
+pass pi   L0 [openai-completions] navigateTree reports summarization retry events
+pass rust L0 [openai-completions] navigateTree reports summarization retry events
+pass pi   L0 [openai-completions] hook instructions and label apply to navigateTree
+pass rust L0 [openai-completions] hook instructions and label apply to navigateTree
+pass pi   L0 [openai-completions] navigateTree surfaces a provider rejection
+pass rust L0 [openai-completions] navigateTree surfaces a provider rejection
+18 passed, 0 failed

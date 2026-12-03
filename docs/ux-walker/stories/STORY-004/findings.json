@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-004-1",
+    "story": "STORY-004",
+    "severity": "high",
+    "category": "visual",
+    "title": "Previewing 'system' inside /theme picker leaves the previous theme's canvas background stuck on screen",
+    "description": "When currently using an opaque canvas theme such as 'paper' (#f8f6f1) and opening /theme, navigating up to 'system' leaves 3,749 of 4,320 terminal cells painted with the stale Paper rgb(248,246,241) background because the picker clears the screen without first emitting SGR background reset (\\x1b[49m or \\x1b[0m).",
+    "expected": "Highlighting 'system' in /theme should reset the terminal background to default before clearing so the user accurately previews their terminal's native background.",
+    "actual": "3,749/4,320 cells remained rgb(248,246,241) (Paper) while previewing 'system'.",
+    "evidence": "docs/ux-walker/stories/STORY-004/screens/step-17-verify-system-preview.txt",
+    "suggested_fix": "Emit \\x1b[0m / \\x1b[49m before \\x1b[H\\x1b[2J whenever rendering a theme preview with no explicit canvas background."
+  },
+  {
+    "id": "F-004-2",
+    "story": "STORY-004",
+    "severity": "medium",
+    "category": "error-handling",
+    "title": "Malformed /theme pairs ('/theme paper/', '/theme /obsidian') are hijacked by fuzzy autocomplete on Enter",
+    "description": "Typing a malformed automatic theme pair with a leading or trailing slash ('/theme /obsidian' or '/theme paper/') keeps the slash-command autocomplete popup open and fuzzy-matched to 'obsidian' or 'paper'. Pressing Enter silently accepts the autocomplete suggestion and switches/saves the theme instead of submitting the typed argument and rejecting it with 'Unknown theme ...'.",
+    "expected": "Submitting '/theme paper/' or '/theme /obsidian' should reject the malformed pair with 'Unknown theme ...' and leave settings.json untouched.",
+    "actual": "Pressing Enter after typing '/theme paper/' immediately switched the theme to 'paper' and wrote \"theme\": \"paper\" to settings.json; '/theme /obsidian' similarly applied 'obsidian'.",
+    "evidence": "docs/ux-walker/stories/STORY-004/screens/step-13c-verify-malformed.txt",
+    "suggested_fix": "Disable or dismiss single-theme autocomplete when the /theme argument contains a '/' (or match pair syntax explicitly) so Enter submits what the user typed instead of replacing it with a single theme."
+  },
+  {
+    "id": "F-004-3",
+    "story": "STORY-004",
+    "severity": "low",
+    "category": "consistency",
+    "title": "/theme interactive picker ignores j/k navigation keys supported by the onboarding picker",
+    "description": "The first-run Color Mode picker supports ↑/↓, j/k, and 1-5 hotkeys, whereas the /theme picker only handles ↑/↓ and silently ignores j/k, creating an inconsistency between two visually similar theme selection lists.",
+    "expected": "Supporting j/k navigation consistently across non-searchable pickers (or clearly distinguishing why keys differ) reduces muscle-memory friction for vim users.",
+    "actual": "Pressing 'j' inside /theme does not move the cursor from the currently highlighted theme.",
+    "evidence": "docs/ux-walker/stories/STORY-004/screens/step-3-picker-open.txt",
+    "suggested_fix": "Optionally enable j/k navigation in the /theme and Automatic Theme pickers (which have no text filter input) to match the onboarding Color Mode picker."
+  }
+]

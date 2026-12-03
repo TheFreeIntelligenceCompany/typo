@@ -1,0 +1,18 @@
+=== Step 6: Mid-turn abort & idle abort ===
+abort_latency_sec=0.006
+ab1_resp=[]
+ab_idle_resp=[
+  {
+    "type": "response",
+    "success": true,
+    "id": "ab1",
+    "command": "abort"
+  },
+  {
+    "type": "response",
+    "success": true,
+    "id": "ab-idle",
+    "command": "abort"
+  }
+]
+p3_event_types=['response', 'agent_start', 'turn_start', 'message_start', 'message_end', 'message_start', 'message_update', 'message_update', 'message_update', 'message_end', 'turn_end', 'agent_end', 'agent_settled']

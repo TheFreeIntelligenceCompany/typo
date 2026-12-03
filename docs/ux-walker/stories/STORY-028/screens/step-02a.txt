@@ -1,0 +1,36 @@
+Settings
+Search: warn
+> Warnings    configure
+  Cache warming    streaming
+Enable or disable individual warnings
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

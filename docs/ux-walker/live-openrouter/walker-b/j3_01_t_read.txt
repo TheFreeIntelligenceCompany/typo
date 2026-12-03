@@ -1,0 +1,6 @@
+RC: 0 (0.55s)
+--- STDOUT ---
+- read
+
+--- STDERR ---
+

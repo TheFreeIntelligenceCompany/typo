@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F-STORY-026-01",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Viewport usage & broken elements",
+    "score": "fail",
+    "description": "Completing `/import` or `/share` breaks the fullscreen bottom-pinned TUI layout: after `/import`, the UI collapses to rows 1–14 with `[Skills]` line 2 corrupted to `..., instabox-snapshots, lilx`; after `/share`, the visible transcript disappears entirely and only the Share/Gist URLs + editor + footer sit at rows 1–7 with rows 8–36 blank.",
+    "expected": "Both `/import` and `/share` preserve the 36-row bottom-pinned fullscreen layout and clean line wrapping, and `/share` preserves the session transcript above the printed share URLs.",
+    "actual": "Fullscreen layout collapses to the top of the viewport with 22–29 blank rows below, corrupts `[Skills]` wrapping on `/import`, and drops the transcript on `/share`.",
+    "screenshot": "docs/ux-walker/stories/STORY-026/screens/step-4d-imported.txt",
+    "suggested_fix": "Recalculate full viewport layout and re-render transcript + bottom-pinned editor/footer cleanly when returning from `/import` modal and `/share` subprocess execution.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-026-02",
+    "severity": "low",
+    "category": "consistency",
+    "criterion": "Labels/copy branding consistency",
+    "score": "warn",
+    "description": "Default HTML export filenames use the legacy `pi-session-` prefix (`pi-session-2026-11-28T...html` and `pi-session-incident-412.html`) rather than `typo-session-`.",
+    "expected": "Default exported filenames match the `typo` brand (or are clearly documented).",
+    "actual": "Both interactive `/export` and headless `typo --export` generate `pi-session-*.html` files.",
+    "screenshot": "docs/ux-walker/stories/STORY-026/screens/step-1-export-html.txt",
+    "suggested_fix": "Consider updating default export filename prefix to `typo-session-` unless `pi-session-` compatibility is intentionally preserved.",
+    "files_likely_involved": []
+  }
+]

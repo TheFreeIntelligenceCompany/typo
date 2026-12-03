@@ -1,0 +1,36 @@
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite2_8qwxnyhq/work                      │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Switched to DeepSeek: DeepSeek V3.2
+ Reply with only the word MANGO.
+ MANGO
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite2_8qwxnyhq/work
+↑4.7k ↓3 R512 CH9.8% $0.001 4.0%/131k (auto)                                       deepseek/deepseek-v3.2 • thinking off
+

@@ -1,0 +1,36 @@
+  /copy             Copy last assistant message to clipboard (or Ctrl+X)                                               │
+  /hotkeys          Show all keyboard shortcuts                                                                        │
+  /reload           Reload config, skills, prompts, themes, extensions                                                 │
+  /exit, /quit, /q  Exit typo (or press Ctrl+D on empty prompt)                                                        │
+                                                                                                                       │
+ Session Info                                                                                                          │
+                                                                                                                       │
+File:                                                                                                                  │
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5_xvsu5qs1/workspace-alpha-verification-directory/nested-sub│
+roject-beta-layer/deep-session-storage-gamma-folder/sessions-archive/2026-11-29T02-42-17-910Z_01a2252e-8eb6-7b83-a9f9-b│
+769c4c22b6.jsonl                                                                                                       │
+ID: 01a2252e-8eb6-7b83-a9f9-b5769c4c22b6                                                                               ┃
+                                                                                                                       ┃
+Messages                                                                                                               ┃
+Total: 0                                                                                                               ┃
+User: 0                                                                                                                ┃
+Assistant: 0                                                                                                           ┃
+Tools: 0 calls, 0 results                                                                                              ┃
+                                                                                                                       ┃
+Tokens                                                                                                                 ┃
+Input: 0                                                                                                               ┃
+Output: 0                                                                                                              ┃
+Total: 0                                                                                                               ┃
+                                                                                                                       ┃
+Cache Warming                                                                                                          ┃
+Mode: streaming                                                                                                        ┃
+Status: Inactive (waiting for first request)                                                                           ┃
+Thinking level: minimal
+Thinking level: low
+Thinking level: medium
+Thinking level: high
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5_xvsu5qs1
+0.0%/131k (auto)                                                                           deepseek/deepseek-v3.2 • high

@@ -1,0 +1,36 @@
+Settings
+Search: Quiet startup
+> Quiet startup    false
+Disable verbose printing at startup (header: keep only the startup header)
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

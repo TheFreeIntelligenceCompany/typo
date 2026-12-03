@@ -1,0 +1,16 @@
+[
+  {
+    "id": "F-STORY-034-001",
+    "story_id": "STORY-034",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Empty states",
+    "score": "warn",
+    "description": "After removing the last project-local server with `typo mcp remove <name> -l`, an empty `.pi/mcp.json` remains on disk and continues triggering the untrusted project warning in `typo mcp list`, `typo mcp list --json` (`note`), and `typo mcp login` error messages even though no project servers are defined.",
+    "expected": "If `.pi/mcp.json` has zero configured servers (or after `mcp remove -l` removes the final entry), `typo mcp` should not warn that `.pi/mcp.json` is being ignored because the project is untrusted.",
+    "actual": "In steps 15 and 17 after `typo mcp remove local-db -l`, `typo mcp list --json` still includes `\"note\": \".../.pi/mcp.json is ignored because the project is not trusted. Start typo in the project to trust it.\"` and `typo mcp login unknown` embeds the same warning.",
+    "screenshot": "screens/step-17-list_json_all_healthy.txt",
+    "suggested_fix": "Either delete `.pi/mcp.json` when `mcp remove -l` removes the last server entry (if no other top-level keys exist), or only emit the untrusted-project note when `.pi/mcp.json` actually contains at least one server definition.",
+    "files_likely_involved": []
+  }
+]

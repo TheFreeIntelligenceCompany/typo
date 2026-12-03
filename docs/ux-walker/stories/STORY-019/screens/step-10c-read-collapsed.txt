@@ -1,0 +1,34 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                              │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.              │
+│                                                                              │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_0… │
+│  Model:      ● mock/mock-gpt                                                 │
+│  Theme:      obsidian  (run /theme to change)                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup,
+instabox-move-repo, instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder,
+morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+ Read big.txt
+[read] {"path":"big.txt"}
+BIGLINE_01: sample file line
+BIGLINE_02: sample file line
+BIGLINE_03: sample file line
+BIGLINE_04: sample file line
+BIGLINE_05: sample file line
+BIGLINE_06: sample file line
+BIGLINE_07: sample file line
+BIGLINE_08: sample file line
+BIGLINE_09: sample file line
+BIGLINE_10: sample file line
+... (26 more lines)
+ Read big.txt complete.
+
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_019r_nlcf0m_t/ws...
+↑102 ↓27 $0.001 0.0%/128k (auto)                               mock-gpt • medium

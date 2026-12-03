@@ -1,0 +1,9 @@
+# 01: empty_list
+$ typo mcp list
+exit_code=0
+
+--- STDOUT ---
+No MCP servers configured. Add them to /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-034-51p07td5/agent/mcp.json or .pi/mcp.json.
+
+--- STDERR ---
+

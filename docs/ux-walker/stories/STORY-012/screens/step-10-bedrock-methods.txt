@@ -1,0 +1,36 @@
+Select Amazon Bedrock authentication method:
+Search:
+> Bearer token
+  AWS profile
+  Existing AWS credential chain
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

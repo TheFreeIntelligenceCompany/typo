@@ -1,0 +1,36 @@
+╔══════════════════════════════════════╗
+║   RELEASE HELPER CUSTOM HEADER v2 RELOADED    ║
+╚══════════════════════════════════════╝
+[Extensions]
+  path
+    /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_v041_up7i9h9m/ws/ext/release-helper.ts
+    /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_v041_up7i9h9m/ws/ext/second-ext.js
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_v041_up7i9h9m/ws
+0.0%/128k (auto)                                                                                     mock-model • medium

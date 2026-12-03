@@ -1,0 +1,124 @@
+{
+  "mcp_add_rc": 0,
+  "mcp_list_rc": 0,
+  "natural_run": {
+    "rc": 0,
+    "tool_call_count": 6,
+    "tool_calls": [
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "const ticket = await tools.mcp__tickets.lookup_ticket({ id: 42 });\nreturn text(ticket.text);"
+        }
+      },
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "const ticket = await tools.mcp__tickets__lookup_ticket({ id: 42 });\nreturn text(ticket.text);"
+        }
+      },
+      {
+        "tool": "mcp__tickets__lookup_ticket",
+        "args": {
+          "id": 42
+        }
+      },
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "return ALL_TOOLS;"
+        }
+      },
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "return searchTools('ticket');"
+        }
+      },
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "return describeNamespace('mcp__tickets');"
+        }
+      }
+    ],
+    "tool_results": [
+      {
+        "tool": "codemode",
+        "isError": true,
+        "text": "Script failed\nWall time 1.7 seconds\nOutput:\nScript error:\nTypeError: tools.mcp__tickets does not exist. Did you mean tools.mcp__tickets__lookup_ticket? ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"mcp__tickets\" in tools.\n    at <anonymous> (codemode.js:2:22)\n\nNo tool calls were made."
+      },
+      {
+        "tool": "mcp__tickets__lookup_ticket",
+        "isError": false,
+        "text": "TICKET-42: Fix fullscreen canvas"
+      },
+      {
+        "tool": "codemode",
+        "isError": false,
+        "text": "Script completed\nWall time 0.2 seconds\nOutput:\nundefined"
+      },
+      {
+        "tool": "codemode",
+        "isError": false,
+        "text": "Script completed\nWall time 0.2 seconds\nOutput:\n[{\"name\":\"mcp__tickets__lookup_ticket\",\"description\":\"Look up a support/engineering ticket by numeric id.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__tickets__lookup_ticket(args: {\\n  // Numeric ticket ID (e.g. 42)\\n  id: number;\\n}): Promise<CallToolResult>; };\\n```\"}]"
+      },
+      {
+        "tool": "codemode",
+        "isError": false,
+        "text": "Script completed\nWall time 0.2 seconds\nOutput:\n[{\"name\":\"read\",\"description\":\"Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { read(args: {\\n  // Maximum number of lines to read\\n  limit?: number;\\n  // Line number to start reading from (1-indexed)\\n  offset?: number;\\n  // Path to the file to read (relative or absolute)\\n  path: string;\\n}): Promise<string>; };\\n```\"},{\"name\":\"bash\",\"description\":\"Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { bash(args: {\\n  // Shell command to execute\\n  command: string;\\n  // Timeout in seconds (optional, no default timeout)\\n  timeout?: number;\\n}): Promise<string>; };\\n```\"},{\"name\":\"edit\",\"description\":\"Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { edit(args: {\\n  // One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.\\n  edits: Array<{\\n    // Replacement text for this targeted edit.\\n    newText: string;\\n    // Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call.\\n    oldText: string;\\n  }>;\\n  // Path to the file to edit (relative or absolute)\\n  path: string;\\n}): Promise<string>; };\\n```\"},{\"name\":\"write\",\"description\":\"Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { write(args: {\\n  // Content to write to the file\\n  content: string;\\n  // Path to the file to write (relative or absolute)\\n  path: string;\\n}): Promise<string>; };\\n```\"},{\"name\":\"mcp__tickets__lookup_ticket\",\"description\":\"Look up a support/engineering ticket by numeric id.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__tickets__lookup_ticket(args: {\\n  // Numeric ticket ID (e.g. 42)\\n  id: number;\\n}): Promise<CallToolResult>; };\\n```\"}]"
+      },
+      {
+        "tool": "codemode",
+        "isError": false,
+        "text": "Script completed\nWall time 0.2 seconds\nOutput:\n{\"name\":\"mcp__tickets\",\"tools\":[\"mcp__tickets__lookup_ticket\"],\"description\":\"Ticket lookup service\"}"
+      }
+    ],
+    "final_text": "The MCP server `mcp__tickets` provides the tool `mcp__tickets__lookup_ticket` for looking up tickets by their numeric ID. However, when I tried using this tool with ID `42`, it did not return any content, which suggests that either the ticket does not exist or the tool returned no data.\n\nIf you have additional details or a different ticket ID, I can attempt the lookup again. Otherwise, the ticket with ID `42` appears to be unavailable or non-existent.",
+    "has_exact_ticket": false
+  },
+  "bare_expr_run": {
+    "rc": 0,
+    "tool_call_count": 3,
+    "tool_calls": [
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "const ticket = await tools.mcp__tickets.lookup_ticket({ id: 42 }); ticket;"
+        }
+      },
+      {
+        "tool": "codemode",
+        "args": {
+          "code": "const ticket = await tools.mcp__tickets__lookup_ticket({ id: 42 }); text(ticket);"
+        }
+      },
+      {
+        "tool": "mcp__tickets__lookup_ticket",
+        "args": {
+          "id": 42
+        }
+      }
+    ],
+    "tool_results": [
+      {
+        "tool": "codemode",
+        "isError": true,
+        "text": "Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\nTypeError: tools.mcp__tickets does not exist. Did you mean tools.mcp__tickets__lookup_ticket? ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"mcp__tickets\" in tools.\n    at <anonymous> (codemode.js:2:22)\n\nNo tool calls were made."
+      },
+      {
+        "tool": "mcp__tickets__lookup_ticket",
+        "isError": false,
+        "text": "TICKET-42: Fix fullscreen canvas"
+      },
+      {
+        "tool": "codemode",
+        "isError": false,
+        "text": "Script completed\nWall time 0.1 seconds\nOutput:\n{\"content\":[{\"type\":\"text\",\"text\":\"TICKET-42: Fix fullscreen canvas\"}],\"isError\":false}"
+      }
+    ],
+    "final_text": "The ticket string returned by the server is: `\"TICKET-42: Fix fullscreen canvas\"`",
+    "has_exact_ticket": true,
+    "empty_output_hint_seen": false
+  }
+}

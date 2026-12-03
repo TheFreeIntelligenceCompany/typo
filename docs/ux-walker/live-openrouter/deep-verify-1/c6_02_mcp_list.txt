@@ -1,0 +1,22 @@
+rc=0
+STDOUT:
+{
+  "servers": [
+    {
+      "name": "tickets",
+      "scope": "global",
+      "source": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c6_w2bn_d4u/agent/mcp.json",
+      "enabled": true,
+      "exposure": "codemode",
+      "transport": "python3 /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c6_w2bn_d4u/tickets_mcp.py",
+      "state": "connected",
+      "tools": [
+        "lookup_ticket"
+      ]
+    }
+  ],
+  "errors": []
+}
+
+STDERR:
+

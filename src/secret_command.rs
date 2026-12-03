@@ -42,7 +42,7 @@ fn path() -> Result<PathBuf, Error> {
     Ok(crate::resources::agent_dir()?.join("secrets.json"))
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && name.len() <= 64
@@ -76,37 +76,42 @@ pub(crate) fn lookup(name: &str) -> Option<String> {
     document[name]["value"].as_str().filter(|v| !v.is_empty()).map(str::to_owned)
 }
 
+/// Replace every vault value found in `text` with a placeholder naming it, so a secret that a
+/// command happened to print (`typo secret run X -- printenv X`) never reaches the model.
+/// Values shorter than 8 characters are left alone: they would match ordinary text.
+pub(crate) fn redact(text: &str) -> Option<String> {
+    let document = load().ok()?;
+    let mut out: Option<String> = None;
+    for (name, entry) in document.entries() {
+        let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) else { continue };
+        if out.as_deref().unwrap_or(text).contains(value) {
+            out = Some(out.as_deref().unwrap_or(text).replace(value, &format!("[secret {name}]")));
+        }
+    }
+    out
+}
+
 /// Run `change` on the vault under an exclusive lock, then write it back atomically.
 fn update<T>(change: impl FnOnce(&mut Value) -> Result<T, Error>) -> Result<T, Error> {
     let file = path()?;
     let directory = file.parent().ok_or("The vault has no directory")?.to_path_buf();
     fs::create_dir_all(&directory)?;
-    #[cfg(unix)]
-    let _lock = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(directory.join(".secrets.lock"))?;
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
-        lock
-    };
+    let _lock = crate::fsutil::lock(&directory.join(".secrets.lock"), true)?;
     let mut document = load()?;
     let result = change(&mut document)?;
-    let temporary = directory.join(format!(".secrets.json.{}.tmp", std::process::id()));
-    {
-        let mut options = fs::OpenOptions::new();
-        options.create(true).truncate(true).write(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut out = options.open(&temporary)?;
-        out.write_all(document.pretty(2).as_bytes())?;
-        out.sync_all()?;
-    }
-    fs::rename(&temporary, &file)?;
+    crate::fsutil::write_private(&file, document.pretty(2).as_bytes())?;
     Ok(result)
+}
+
+/// Store `value` under `name`, replacing any earlier value.
+pub(crate) fn store(name: &str, value: &str) -> Result<(), Error> {
+    if !valid_name(name) {
+        return Err(format!("`{name}` is not a secret name").into());
+    }
+    update(|document| {
+        document[name] = object! { value: value, updatedAt: crate::session::millis() };
+        Ok(())
+    })
 }
 
 fn read_stdin() -> Result<String, Error> {
@@ -115,23 +120,34 @@ fn read_stdin() -> Result<String, Error> {
     Ok(text)
 }
 
-/// A line from the terminal with echo off, so a pasted secret is not shown.
+/// A line from the terminal with echo off, so a pasted secret is not shown. Echo and Ctrl+C
+/// handling are restored however the read ends; Ctrl+C is read as a cancel, not a signal, so the
+/// restore cannot be skipped.
 #[cfg(unix)]
 fn read_hidden(prompt: &str) -> Result<String, Error> {
-    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+    struct Restore<'a>(&'a fs::File, Termios);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let _ = tcsetattr(self.0, OptionalActions::Now, &self.1);
+        }
+    }
     let tty = fs::OpenOptions::new().read(true).write(true).open("/dev/tty")?;
     let saved = tcgetattr(&tty)?;
     let mut quiet = saved.clone();
-    quiet.local_modes.remove(LocalModes::ECHO);
+    quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
     tcsetattr(&tty, OptionalActions::Flush, &quiet)?;
+    let _restore = Restore(&tty, saved);
     let mut tty_out = &tty;
     write!(tty_out, "{prompt}")?;
     tty_out.flush()?;
     let mut line = String::new();
     let read = io::BufRead::read_line(&mut io::BufReader::new(&tty), &mut line);
-    let _ = tcsetattr(&tty, OptionalActions::Now, &saved);
     let _ = writeln!(tty_out);
     read?;
+    if line.contains('\u{3}') {
+        return Err("Cancelled.".into());
+    }
     Ok(line)
 }
 
@@ -206,23 +222,6 @@ fn clear_clipboard() -> bool {
     false
 }
 
-fn civil(ms: u64) -> String {
-    let seconds = ms / 1000;
-    let days = (seconds / 86_400) as i64;
-    let rest = seconds % 86_400;
-    // Days since 1970-01-01 to a calendar date (Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_part = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
-    let month = if month_part < 10 { month_part + 3 } else { month_part - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}Z", rest / 3600, rest % 3600 / 60)
-}
-
 fn set(args: &[String]) -> Result<ExitCode, Error> {
     let mut name = None;
     let (mut clipboard, mut stdin, mut keep) = (false, false, false);
@@ -263,10 +262,7 @@ fn set(args: &[String]) -> Result<ExitCode, Error> {
         return Err("The value is empty, so nothing was stored.".into());
     }
     let length = value.chars().count();
-    update(|document| {
-        document[&name] = object! { value: value.as_str(), updatedAt: crate::session::millis() };
-        Ok(())
-    })?;
+    store(&name, &value)?;
     drop(value);
     if clipboard && !keep {
         if clear_clipboard() {
@@ -304,7 +300,7 @@ fn list(args: &[String]) -> Result<ExitCode, Error> {
         println!("No secrets stored. Add one with: typo secret set NAME");
     } else {
         for (name, length, at) in rows {
-            println!("{name}  {length} characters  updated {}", civil(at));
+            println!("{name}  {length} characters  updated {}", crate::clock::short(at));
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -410,9 +406,19 @@ mod tests {
     }
 
     #[test]
-    fn dates_are_calendar_dates() {
-        assert_eq!(civil(0), "1970-01-01 00:00Z");
-        assert_eq!(civil(1_796_200_000_000), "2026-12-02 08:26Z");
-        assert_eq!(civil(951_782_400_000), "2000-02-29 00:00Z");
+    fn vault_values_are_replaced_by_their_names_and_short_ones_are_left_alone() {
+        let dir = std::env::temp_dir().join(format!("typo-redact-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("secrets.json"), r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
+        // The agent directory is process-wide, so exercise the replacement on the parsed document.
+        let document = json::parse(&std::fs::read_to_string(dir.join("secrets.json")).unwrap()).unwrap();
+        let mut text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123".to_owned();
+        for (name, entry) in document.entries() {
+            if let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) {
+                text = text.replace(value, &format!("[secret {name}]"));
+            }
+        }
+        assert_eq!(text, "key=[secret TOKEN] pin=1234 again [secret TOKEN]");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,6 @@
+RC: 0 (2.22s)
+--- STDOUT ---
+I don't have any tools available in my current environment. I operate in a basic text-only mode. Let me know what you'd like to accomplish and I'll help as best I can with the capabilities I have.
+
+--- STDERR ---
+

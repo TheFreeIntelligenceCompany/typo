@@ -1,0 +1,36 @@
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots, lilx
+ Hotfix inside temp worktree
+ Mock reply to: [{"type": "text", "text": "Hotfix inside temp worktree"}]
+Resumed session in current cwd
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_022_3q0tcmj0/service-a • Worktree hotfix
+↑42 ↓12 0.0%/128k (auto)                                                                             mock-model • medium
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

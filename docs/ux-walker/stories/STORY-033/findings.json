@@ -1,0 +1,16 @@
+[
+  {
+    "id": "F-STORY-033-001",
+    "story_id": "STORY-033",
+    "severity": "low",
+    "category": "error-handling",
+    "criterion": "Error messages",
+    "score": "warn",
+    "description": "Passing a valid value-taking flag such as `-t` at the end of the CLI invocation without a following value reports `Error: Unknown option: -t` instead of stating that `-t` requires a value.",
+    "expected": "CLI should fail with exit code 1 and a specific message such as `Error: Option -t requires a value` (or similar missing-argument guidance).",
+    "actual": "Running `typo --mode json --no-session -p Hi -t` exits 1 with stderr `Error: Unknown option: -t`, misleading the user into thinking `-t` is not a recognized flag.",
+    "screenshot": "screens/step-11-edge_trailing_flag_t.txt",
+    "suggested_fix": "In the CLI argument parser, check for missing argument values on known flags (`-t`, `-xt`, etc.) before falling through to the unknown-option branch.",
+    "files_likely_involved": []
+  }
+]

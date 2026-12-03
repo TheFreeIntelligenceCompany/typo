@@ -1,0 +1,67 @@
+{
+  "diag_check4": {
+    "kitty_raw_contains_literal_space_bracket0m": true,
+    "kitty_raw_contains_esc_bracket0m": true,
+    "kitty_line5_label": "\u203a assistant: TCP congestion control dynamically adjusts the rate of data transmission to prevent network con [0m\u2026 [0m [m",
+    "kitty_line5_ts": "\u203a assistant: TCP congestion control dynamically adjusts the rate of data transmis [0m\u2026 [0m [my-label \u00b7 2026-11-29T02:44:",
+    "tmux_line5_label": "\u203a assistant: TCP congestion control dynamically adjusts the rate of data transmission to prevent network con [0m\u2026 [0m [m",
+    "tmux_line5_ts": "\u203a assistant: TCP congestion control dynamically adjusts the rate of data transmis [0m\u2026 [0m [my-label \u00b7 2026-11-29T02:44:"
+  },
+  "diag_check5": {
+    "clean_startup_audit": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "clean_session_audit": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": [
+        "Unmatched box borders: top=[], bot=[5]"
+      ]
+    },
+    "clean_session_file_block": [
+      "File:",
+      "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c5a_6m4ak3tc/workspace-alpha-verification-directory/nested-sub",
+      "project-beta-layer/deep-session-storage-gamma-folder/sessions-archive/2026-11-29T02-44-18-730Z_01a22530-66aa-7bbb-83ce-8",
+      "09a7f15e589.jsonl",
+      "ID: 01a22530-66aa-7bbb-83ce-809a7f15e589",
+      ""
+    ],
+    "actual_session_file": null,
+    "clean_help_audit": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": [
+        "Unmatched box borders: top=[], bot=[0]"
+      ]
+    },
+    "clean_help_has_welcome_top": false,
+    "clean_help_has_welcome_bot": true,
+    "clean_help_has_all_3_sections": true
+  }
+}

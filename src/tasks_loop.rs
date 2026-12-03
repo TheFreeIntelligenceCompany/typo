@@ -969,7 +969,7 @@ impl CronScheduler {
 pub(crate) fn is_tasks_loop_tool(name: &str) -> bool {
     matches!(
         name,
-        "todo" | "cron_create" | "cron_list" | "cron_update" | "cron_delete"
+        "todo" | "cron_create" | "cron_list" | "cron_update" | "cron_delete" | "scheduled_job"
     )
 }
 
@@ -1073,6 +1073,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                 }
             }
         },
+        crate::automation::tool_definition(),
     ]
 }
 

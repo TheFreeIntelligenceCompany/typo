@@ -1,0 +1,92 @@
+[
+  {
+    "capture": "10a2_ext_prompt_ready",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/10a2_ext_prompt_ready.txt",
+    "notes": "ok=True",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "10b2_ext_ping_autocomplete",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/10b2_ext_ping_autocomplete.txt",
+    "notes": "",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4240
+        ],
+        [
+          "rgb(21,37,54)",
+          80
+        ]
+      ],
+      "total_cells": 4320
+    }
+  },
+  {
+    "capture": "10c2_ext_ping_result",
+    "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/10c2_ext_ping_result.txt",
+    "notes": "ok_pong=True",
+    "key_leaked": false,
+    "geometry": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": [
+        "Box side border missing/misaligned at row 4: '\u2502  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite4b_d2hzqzhw/work                     \ufffd'"
+      ]
+    },
+    "bg_summary": {
+      "top_bgs": [
+        [
+          "rgb(0,0,0)",
+          4320
+        ]
+      ],
+      "total_cells": 4320
+    }
+  }
+]

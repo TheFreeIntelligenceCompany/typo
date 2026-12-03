@@ -1,0 +1,62 @@
+=== Step 3: set_session_name & blank name edge case ===
+nm1=[
+  {
+    "type": "session_info_changed",
+    "name": "RPC Integration Run"
+  },
+  {
+    "type": "response",
+    "success": true,
+    "id": "nm1",
+    "command": "set_session_name"
+  }
+]
+st2=[
+  {
+    "type": "response",
+    "success": true,
+    "id": "st2",
+    "command": "get_state",
+    "data": {
+      "sessionId": "01a22426-ba58-7ff4-a163-fdebd7caf797",
+      "thinkingLevel": "medium",
+      "isCompacting": false,
+      "isStreaming": false,
+      "autoCompactionEnabled": true,
+      "model": {
+        "name": "Mock Model",
+        "api": "openai-completions",
+        "reasoning": true,
+        "input": [
+          "text"
+        ],
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "contextWindow": 128000,
+        "maxTokens": 16384,
+        "baseUrl": "http://127.0.0.1:61046/v1",
+        "id": "mock-model",
+        "provider": "mock"
+      },
+      "sessionFile": "/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-s45-3hisgwxi/sessions/2026-11-28T21-54-07-576Z_01a22426-ba58-7ff4-a163-fdebd7caf797.jsonl",
+      "sessionName": "RPC Integration Run",
+      "pendingMessageCount": 0,
+      "messageCount": 0,
+      "steeringMode": "one-at-a-time",
+      "followUpMode": "one-at-a-time"
+    }
+  }
+]
+nm-bad=[
+  {
+    "type": "response",
+    "success": false,
+    "id": "nm-bad",
+    "command": "set_session_name",
+    "error": "Session name cannot be empty"
+  }
+]

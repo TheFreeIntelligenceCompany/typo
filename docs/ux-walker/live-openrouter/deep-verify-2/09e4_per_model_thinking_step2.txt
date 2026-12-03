@@ -1,0 +1,36 @@
+Thinking Level for deepseek/deepseek-chat [openrouter]
+Step 2/2 · Select default thinking level for this model
+>   off        No reasoning
+Enter to select · Esc to go back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

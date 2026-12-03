@@ -1,0 +1,36 @@
+Add model (claude-sonnet-5-preview) — Display name (optional)
+Press Enter to reuse the Model ID
+
+› claude-sonnet-5-preview
+
+Enter save (or skip if blank)   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

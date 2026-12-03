@@ -1,0 +1,36 @@
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a1_g654zid8/work                  │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+
+ Model: deepseek/deepseek-chat
+ Write a 4-line Python function fibonacci(n) in a fenced code block and 2 short bullet points explaining its
+ complexity.
+ python
+ def fibonacci(n):
+ if n <= 1:
+ return n
+ else:
+ return fibonacci(n-1) + fibonacci(n-2)
+
+ - Time Complexity: O(2^n) due - Time Complexity: O(2^n) due to the exponential number of recursive calls.
+ - Space Complexity: O(n) due to the maximum depth of the recursion stack.
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/copy
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Copied last agent message to clipboard
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_live_or_a1_g654zid8/work
+↑5.2k ↓73 $0.001 4.1%/128k (auto)                                                                 deepseek/deepseek-chat

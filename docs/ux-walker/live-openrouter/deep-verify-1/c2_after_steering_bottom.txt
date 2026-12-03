@@ -1,0 +1,36 @@
+ 6. ss: A faster and more modern replacement for netstat to monitor socket statistics.
+ 7. dig: Queries DNS servers for domain name resolution and troubleshooting.
+ 8. nslookup: Another tool for querying DNS records, though dig is more powerful.
+ 9. iwconfig: Configures wireless network interfaces and displays their settings.
+ 10. route: Manages and displays the IP routing table (use ip route for modern systems).
+ 11. tcpdump: Captures and analyzes network traffic in real-time for debugging.
+ 12. netcat (nc): A versatile tool for reading from and writing to network connections.
+
+ FOLLOWUP_MARKER: Summarize in 1 sentence.
+ Here’s a one-sentence summary:
+
+ Linux networking tools like ifconfig, ip, ping, traceroute, ss, dig, iwconfig, route, tcpdump, and netcat help
+ configure, troubleshoot, and monitor network interfaces, connections, and traffic.
+ Write a 10-item numbered list of classic Unix commands with 1 sentence each.
+ Here’s a concise 10-item list of classic Unix commands:
+
+ 1. ls: Lists directory contents, showing files and subdirectories.
+ 2. cd: Changes the current working directory to navigate the filesystem.
+ 3. cp: Copies files or directories from one location to another.
+ 4. mv: Moves or renames files and directories.
+ 5. rm: Removes files or directories (use with caution).
+ 6. cat: Displays or concatenates file contents to the terminal.
+ 7. grep: Searches for text patterns in files or output.
+ 8. chmod: Changes file permissions (read, write, execute) for users.
+ 9. man: Displays the manual (documentation) for other commands.
+ 10. echo: Prints text or variables to the terminal or redirects output.
+
+ Let me know if you'd like a deeper dive on any of these!
+
+ STEERING_MARKER: Stop and say STEERED_OK.
+ STEERED_OK. Let me know if you'd like to continue or explore another topic!
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c2_79p7fab2
+↑5.6k ↓599 R2.2k CH0.0% $0.002 1.8%/128k (auto)                                                   deepseek/deepseek-chat

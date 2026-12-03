@@ -1,0 +1,36 @@
+Select model
+Search:
+Scope: scoped   Tab switch
+> mock/mock-model  Mock Model · default
+  anthropic/claude-sonnet-4-5  Claude Sonnet 4.5 (latest)
+↑↓ select   Enter open   Esc cancel   ^S set default
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

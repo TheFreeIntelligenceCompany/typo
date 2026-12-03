@@ -1,0 +1,36 @@
+Automatic Theme
+
+Choose themes for terminal light and dark appearance.
+Light/dark detection requires terminal support.
+
+  Light theme  obsidian
+  Dark theme   obsidian
+→ Apply        save and go back
+  Change mode  switch to single theme
+
+  Save and go back
+  Enter/Space to change · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

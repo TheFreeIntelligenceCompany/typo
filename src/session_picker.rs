@@ -446,6 +446,32 @@ pub fn confirm(message: &str) -> Result<bool, Error> {
     }
 }
 
+/// The choices of the trust prompt, safest first when asking for the first time.
+pub fn trust_options(cwd: &Path, current: Option<bool>) -> Vec<(Option<&Path>, bool, String)> {
+    let mut options = Vec::new();
+    if current.is_none() {
+        options.push((None, false, "Don't trust this time".to_owned()));
+        options.push((None, true, "Trust this session only".to_owned()));
+        options.push((Some(cwd), true, "Always trust this folder".to_owned()));
+    } else {
+        options.push((Some(cwd), true, "Trust this folder".to_owned()));
+    }
+    if let Some(parent) = cwd.parent() {
+        options.push((Some(parent), true, format!("Trust the parent folder ({})", parent.display())));
+    }
+    options.push((Some(cwd), false, if current.is_none() { "Never trust this folder" } else { "Do not trust this folder" }.to_owned()));
+    options
+}
+
+/// Lines describing what a folder would load, for both trust prompts.
+pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
+    let items = crate::resources::project_summary(cwd);
+    if items.is_empty() {
+        return vec!["Nothing in it that Typo would load or run.".to_owned()];
+    }
+    items.into_iter().map(|(runs, text)| format!("{} {text}", if runs { "!" } else { "·" })).collect()
+}
+
 pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, Error> {
     let cwd = cwd.canonicalize()?;
     let cwd = cwd.as_path();
@@ -460,26 +486,15 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         Some((path, value)) => format!("{} ({})", label(value), path.display()),
         None => "none".to_owned(),
     };
-    let mut options = vec![(Some(cwd), true, "Trust".to_owned())];
-    if let Some(parent) = cwd.parent() {
-        options.push((
-            Some(parent),
-            true,
-            format!("Trust parent folder ({})", parent.display()),
-        ));
-    }
-    if current.is_none() {
-        options.push((None, true, "Trust (this session only)".to_owned()));
-    }
-    options.push((Some(cwd), false, "Do not trust".to_owned()));
-    if current.is_none() {
-        options.push((None, false, "Do not trust (this session only)".to_owned()));
-    }
+    let options = trust_options(cwd, current);
     let initial = options
         .iter()
         .position(|(path, value, _)| path.is_some_and(|p| Some((p, *value)) == saved));
     let mut selected = initial.unwrap_or(0);
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    // No agent, and so no theme, exists yet: paint in the user's configured theme (default obsidian).
+    let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
+    let _ = crate::interactive::markdown::Markdown::startup(configured.as_deref());
     loop {
         let mut screen = crate::canvas::clear_screen_seq();
         let push_row = |buf: &mut String, row: &str| {
@@ -504,28 +519,53 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 &crate::canvas::dim(&format!("Current session: {}", label(current))),
             );
         } else {
+            let summary = trust_summary_lines(cwd);
+            // Title, "contains", the summary, the choices and the hint always fit; the folder path
+            // and the blank and explanation rows are given up first on a short terminal.
+            let tight = 1 + 1 + summary.len() + options.len() + 1;
             push_row(
                 &mut screen,
-                &crate::canvas::bold_accent("Trust project folder?"),
+                &crate::canvas::bold_accent("Trust this folder?"),
             );
-            push_row(
-                &mut screen,
-                &crate::canvas::muted(&clipped(&cwd.to_string_lossy(), term.width)),
-            );
-            push_row(&mut screen, "");
-            push_row(
-                &mut screen,
-                &crate::canvas::muted(
-                    "Trust allows typo to load project settings and execute project extensions.",
-                ),
-            );
+            // One more row is lost to the newline after the last one.
+            if term.height >= tight + 2 {
+                push_row(
+                    &mut screen,
+                    &crate::canvas::muted(&clipped_ellipsis(&cwd.to_string_lossy(), term.width)),
+                );
+            }
+            // On a short terminal the blank rows and the explanation go first: the title, the
+            // contents and the choices matter most.
+            let roomy = term.height >= 3 + 2 + summary.len() + 1 + options.len() + 1 + 2;
+            if roomy {
+                push_row(&mut screen, "");
+                push_row(
+                    &mut screen,
+                    &crate::canvas::muted(&clipped_ellipsis(
+                        "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
+                        term.width,
+                    )),
+                );
+                push_row(&mut screen, "");
+            }
+            if term.height >= tight + 1 {
+                push_row(&mut screen, &crate::canvas::bold_accent("This folder contains:"));
+            }
+            for line in summary {
+                let clipped_line = clipped_ellipsis(&line, term.width.saturating_sub(2));
+                let styled = if line.starts_with('!') { crate::canvas::warning(&clipped_line) } else { crate::canvas::muted(&clipped_line) };
+                push_row(&mut screen, &format!("  {styled}"));
+            }
+            if roomy {
+                push_row(&mut screen, "");
+            }
         }
         for (i, (_, _, option)) in options.iter().enumerate() {
             let cursor = if i == selected { "→" } else { " " };
             let marker = if Some(i) == initial { "✓" } else { " " };
             let row = format!(
                 "{cursor} {marker} {}",
-                clipped(option, term.width.saturating_sub(4))
+                clipped_ellipsis(option, term.width.saturating_sub(4))
             );
             let styled = if i == selected {
                 crate::canvas::selected_row(&row)
@@ -1956,5 +1996,40 @@ mod tests {
             rows(&items, &Filter::default()),
             [(2, 0), (0, 1), (1, 0), (3, 0)]
         );
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_prompt_starts_on_the_safe_choice_and_a_reprompt_has_no_session_only_options() {
+        let cwd = Path::new("/work/app");
+        let first = trust_options(cwd, None);
+        assert_eq!((first[0].1, first[0].0), (false, None), "{first:?}");
+        assert_eq!(first[0].2, "Don't trust this time");
+        assert!(first.iter().any(|o| o.0.is_none() && o.1), "a session-only trust is offered");
+        assert_eq!(first.last().unwrap().0, Some(cwd));
+        assert!(!first.last().unwrap().1, "never trust is last");
+        let again = trust_options(cwd, Some(true));
+        assert!(again.iter().all(|o| o.0.is_some()), "{again:?}");
+    }
+
+    #[test]
+    fn the_summary_names_what_runs_before_what_only_informs() {
+        let dir = std::env::temp_dir().join(format!("typo-trust-summary-{}", std::process::id()));
+        let project = dir.join(".pi");
+        std::fs::create_dir_all(project.join("skills/one")).unwrap();
+        std::fs::create_dir_all(project.join("extensions")).unwrap();
+        std::fs::write(project.join("extensions/e.ts"), "//").unwrap();
+        std::fs::write(project.join("settings.json"), r#"{"hooks":{"Stop":[{"hooks":[{"command":"a"}]}]}}"#).unwrap();
+        let lines = trust_summary_lines(&dir);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("! 1 hook command (Stop) that runs"), "{lines:?}");
+        assert!(lines[1].starts_with("! 1 extension that runs code"), "{lines:?}");
+        assert!(lines[2].starts_with("· 1 skill"), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
     }
 }

@@ -1,0 +1,24 @@
+╰───────────────────────────────────────────────────────────
+ /provider setup  /model switch/add  /theme colors  @ files
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instab
+instabox-snapshots, lilygo-t-display-s3-amoled, mcp-builder,
+skill-learner, solidity-security-audit, xlsx
+ Summarize the crate layout in two bullet points.
+ - src/main.rs: CLI entry point and argument parsing.
+ - src/interactive.rs: Fullscreen TUI loop and editor state.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+/copy
+────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/...
+↑1.2k ↓400 $0.010 1.2%/128k (auto)         mock-gpt • medium

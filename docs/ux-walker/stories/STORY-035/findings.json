@@ -1,0 +1,72 @@
+[
+  {
+    "id": "F-STORY-035-001",
+    "story_id": "STORY-035",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Viewport usage",
+    "score": "fail",
+    "description": "Closing the interactive `/mcp` picker (via `Esc` or after completing a picker action such as `Reconnect`) collapses the fullscreen TUI layout to rows 1–5/6 at the top of the terminal, hiding the Welcome Card/transcript and leaving rows 6–36 completely blank until the user submits another command.",
+    "expected": "Dismissing the `/mcp` picker should immediately restore the full-height fullscreen layout with the transcript above and the editor + status footer anchored at the bottom of the terminal (rows 32–36).",
+    "actual": "In `screens/step-11-after-picker-esc.txt` (after `Esc`) and `screens/step-4-docs-tools.txt` (after `Reconnect`), the editor and footer jump to rows 1–6 while rows 6–36 render completely empty.",
+    "screenshot": "screens/step-11-after-picker-esc.txt",
+    "suggested_fix": "Trigger a full fullscreen-viewport redraw (re-anchoring the editor/footer to terminal bottom and restoring transcript rows) immediately when any modal picker closes.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-035-002",
+    "story_id": "STORY-035",
+    "severity": "high",
+    "category": "error-handling",
+    "criterion": "Loading states",
+    "score": "fail",
+    "description": "Enabled MCP servers remain stuck in `starting` state while the TUI session sits idle after launch (verified after 5 full seconds) and in non-interactive `typo -p /mcp`, preventing users from viewing a server's `Tools` in `/mcp` until they first send a prompt or explicitly run `/mcp reconnect <server>`.",
+    "expected": "Background MCP startup should finish connecting enabled servers asynchronously within ~1s of launch so `/mcp` displays `docs · connected · codemode` (with the `Tools` action available) and `tracker · needs sign-in · codemode`, and non-interactive `/mcp` waits briefly or reports real connection state.",
+    "actual": "After 5s idle in PTY (`screens/step-1-mcp-picker.txt`) both `docs` and `tracker` remain `starting`, hiding `Tools` in `MCP server docs` (`screens/step-3-docs-actions.txt`). Non-interactive `typo -p /mcp` prints `docs: starting (codemode)` for all servers.",
+    "screenshot": "screens/step-1-mcp-picker.txt",
+    "suggested_fix": "Ensure background MCP connection tasks are polled/driven while the TUI is idle (and awaited before printing status in non-interactive `/mcp`), rather than stalling until the first turn or manual reconnect.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-035-003",
+    "story_id": "STORY-035",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Overflow/clipping",
+    "score": "fail",
+    "description": "Slash-command notification messages clip mid-word at the terminal right edge without wrapping or ellipsis (truncating the `mcp.json` path), and showing the slash-command banner scrolls the top rows of the Welcome Card off-screen even when 10–16 blank rows remain empty inside the transcript viewport.",
+    "expected": "Long notification messages should wrap cleanly (or truncate with a readable ellipsis preserving filenames), and displaying a 4-row notification banner should absorb unused empty space in the transcript viewport rather than pushing the Welcome Card top border off-screen.",
+    "actual": "In `screens/step-10-empty-mcp.txt`, line 31 clips mid-word to `No MCP servers configured. Add them to /var/folders/.../agent-e.` (losing `/mcp.json or .pi/mcp.json.`), and lines 1–6 clip the top 2 rows of the Welcome Card (`geometry_audit()` reports `Unmatched box borders: top=[], bot=[5]`) despite 16 empty lines in rows 12–27. Same Welcome Card clipping recurs in `step-8` and `step-9`.",
+    "screenshot": "screens/step-10-empty-mcp.txt",
+    "suggested_fix": "Wrap slash-command notifications to terminal width and clamp fullscreen transcript scroll offset against actual content height instead of scrolling top content off-screen while blank padding lines exist.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-035-004",
+    "story_id": "STORY-035",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Feedback",
+    "score": "warn",
+    "description": "Switching an MCP server out of `deferred` mode to `hidden` or `codemode` leaves `tool_search` permanently declared in active model tools even when zero `deferred` servers remain, and running `/mcp reconnect <server>` on a `hidden` server reports `Reconnected ... (connected · 4 tools)` instead of warning that the server has no active tool exposure.",
+    "expected": "When no `deferred` MCP servers remain, `tool_search` should be withdrawn from active tool declarations; reconnecting a `hidden` server should print `MCP server \"docs\" has no active tool exposure.`.",
+    "actual": "After switching `docs` from `deferred` to `hidden` and then `codemode`, HTTP requests still include `\"tool_search\"` in `tools`. Running `/mcp reconnect docs` while `docs` has `\"exposure\": \"hidden\"` prints `Reconnected to MCP server \"docs\" (connected · 4 tools).` (`screens/step-17-reconnect-hidden.txt`).",
+    "screenshot": "screens/step-17-reconnect-hidden.txt",
+    "suggested_fix": "Recompute whether `tool_search` should remain active whenever any server's exposure or enabled state changes, and guard `/mcp reconnect <server>` to emit the no-active-exposure warning when `exposure == \"hidden\"`.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-035-005",
+    "story_id": "STORY-035",
+    "severity": "low",
+    "category": "a11y",
+    "criterion": "Keyboard nav",
+    "score": "warn",
+    "description": "Pressing `Ctrl+U` inside the `/mcp` picker does not clear the `Search:` filter input in either Kitty or VT100 terminal protocols.",
+    "expected": "`Ctrl+U` should clear the current filter query in the `/mcp` picker (`Search:`), consistent with standard terminal line-editing and the main Typo prompt editor.",
+    "actual": "Sending `Ctrl+U` (`\\x1b[117;5:1u` in Kitty or `\\x15` in VT100) while `Search: docs` is active leaves `Search: docs` unchanged.",
+    "screenshot": "screens/step-2-picker-filtered.txt",
+    "suggested_fix": "Handle `Ctrl+U` in the interactive picker's search input handler to clear the filter string and refresh matching options.",
+    "files_likely_involved": []
+  }
+]

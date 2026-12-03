@@ -1035,6 +1035,62 @@ pub fn merge_settings(global: &Value, project: &Value) -> Value {
     merged
 }
 
+/// What a project folder would load and run if trusted, for the trust prompt. Items that run
+/// code come first and are marked.
+pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
+    let project = cwd.join(".pi");
+    let count_dir = |name: &str| fs::read_dir(project.join(name)).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
+    let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut out = Vec::new();
+    if let Some(settings) = read("settings.json") {
+        let mut commands = 0;
+        let mut events = Vec::new();
+        for (event, groups) in settings["hooks"].entries() {
+            let n: usize = groups.members().map(|g| g["hooks"].len()).sum();
+            if n > 0 {
+                commands += n;
+                events.push(event.to_owned());
+            }
+        }
+        if commands > 0 {
+            out.push((true, format!("{} ({}) that {} on your machine", plural(commands, "hook command", "hook commands"), events.join(", "), if commands == 1 { "runs" } else { "run" })));
+        }
+        if settings["statusLine"].is_object() || settings["statusLine"].is_string() {
+            out.push((true, "a status line command".to_owned()));
+        }
+    }
+    let servers = read("mcp.json").map_or(0, |m| m["mcpServers"].len());
+    if servers > 0 {
+        out.push((true, format!("{} that Typo would start", plural(servers, "MCP server", "MCP servers"))));
+    }
+    let extensions = count_dir("extensions");
+    if extensions > 0 {
+        out.push((true, format!("{} that {} code", plural(extensions, "extension", "extensions"), if extensions == 1 { "runs" } else { "run" })));
+    }
+    if let Some(harnesses) = read("harnesses.json") {
+        let n = harnesses.len();
+        if n > 0 {
+            out.push((true, format!("{} to launch", plural(n, "external harness", "external harnesses"))));
+        }
+    }
+    for (name, one, many) in [("skills", "skill", "skills"), ("agents", "agent", "agents"), ("prompts", "prompt template", "prompt templates"), ("themes", "theme", "themes")] {
+        let n = count_dir(name);
+        if n > 0 {
+            out.push((false, plural(n, one, many)));
+        }
+    }
+    if read("permissions.json").is_some() {
+        out.push((false, "permission rules".to_owned()));
+    }
+    for name in ["SYSTEM.md", "APPEND_SYSTEM.md"] {
+        if project.join(name).exists() {
+            out.push((false, format!("{name} (changes the system prompt)")));
+        }
+    }
+    out
+}
+
 pub struct Resources {
     pub(crate) runtime_key: Option<std::sync::Arc<(String, String)>>,
     pub(crate) extension_sources: Vec<String>,

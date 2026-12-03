@@ -1,0 +1,26 @@
+[
+  {
+    "id": "F-006-1",
+    "story": "STORY-006",
+    "severity": "high",
+    "category": "visual",
+    "title": "Switching to fullscreen (live or via --tui-mode fullscreen) displays 'Theme: obsidian' without painting the #000000 canvas background",
+    "description": "When a session starts in regular mode (no 'theme' key in settings.json) and live-switches to fullscreen via /settings — or launches with '--tui-mode fullscreen' overriding saved '\"tuiMode\": \"regular\"' — the Welcome Card displays 'Theme: obsidian  (run /theme to change)', yet Typo never emits the #000000 canvas background (48;2;0;0;0). All 4,320 terminal cells remain unpainted (native terminal background), causing broken contrast on light terminals and visual inconsistency with standard fullscreen launch.",
+    "expected": "Entering fullscreen mode when the resolved theme is Obsidian should paint the full #000000 canvas background (matching a fresh fullscreen launch), or display 'Theme: system' if intentionally staying on the native terminal palette.",
+    "actual": "Welcome Card prints 'Theme: obsidian  (run /theme to change)' while 0 cells have rgb(0,0,0) background (4,320 cells have empty default background '').",
+    "evidence": "docs/ux-walker/stories/STORY-006/screens/step-6-live-fullscreen.txt",
+    "suggested_fix": "Re-resolve default_obsidian and refresh/reapply the active theme canvas background whenever transitioning from regular to fullscreen mode (and when '--tui-mode fullscreen' is passed with no explicit saved theme)."
+  },
+  {
+    "id": "F-006-2",
+    "story": "STORY-006",
+    "severity": "low",
+    "category": "flow",
+    "title": "Opening /settings in regular TUI mode temporarily enters alternate screen",
+    "description": "While running in '--tui-mode regular' (whose purpose is staying in the terminal's normal scrollback without alternate screen), running /settings enters the alternate screen (\\x1b[?1049h) while the settings menu is open and exits it on Esc.",
+    "expected": "Regular-mode interactive menus should either render inline (preserving scrollback visibility) or clearly behave consistently with regular mode expectations.",
+    "actual": "Opening /settings sets alt_screen=true until Esc is pressed.",
+    "evidence": "docs/ux-walker/stories/STORY-006/screens/step-3-settings-open.txt",
+    "suggested_fix": "Render /settings inline below the prompt in regular mode, or document that modal overlays temporarily use the alternate screen."
+  }
+]

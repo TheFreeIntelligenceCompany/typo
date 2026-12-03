@@ -5,11 +5,15 @@ use std::process::ExitCode;
 
 const TOPICS: &[(&str, &str)] = &[
     ("index", include_str!("guide/index.md")),
+    ("settings", include_str!("guide/settings.md")),
     ("tools", include_str!("guide/tools.md")),
     ("mcp", include_str!("guide/mcp.md")),
     ("skills", include_str!("guide/skills.md")),
     ("secrets", include_str!("guide/secrets.md")),
     ("subagents", include_str!("guide/subagents.md")),
+    ("hooks", include_str!("guide/hooks.md")),
+    ("schedule", include_str!("guide/schedule.md")),
+    ("statusline", include_str!("guide/statusline.md")),
     ("permissions", include_str!("guide/permissions.md")),
     ("automation", include_str!("guide/automation.md")),
 ];

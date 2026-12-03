@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Setup & Appearance
+  /provider         Add API key, OAuth login, custom provider, or model
+  /setup            Alias for /provider
+  /login [name]     Sign in with OAuth or API key
+  /logout           Remove stored provider credentials
+  /model [ref|add]  Select active model or add a model ID
+  /theme [name]     Switch color mode (obsidian, ember, nord, paper, system)
+  /settings         Open full settings menu
+
+Session & Navigation
+  /new, /clear      Start a fresh session
+  /resume           Resume a previous session
+  /session          Show session stats and token usage
+  /name <title>     Set session display name
+  /tree             Navigate session branches
+  /fork, /clone     Fork from a message or clone current session
+  /compact [hint]   Compact conversation context
+  /export, /import  Export HTML/JSONL or import a session
+
+Utilities
+  /thinking [lvl]   Set reasoning effort level
+  /hotkeys          Show keyboard shortcuts
+  /reload           Reload config, skills, prompts, themes, extensions
+  /exit, /quit, /q  Exit typo
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/uxw_020_ul4gjytl/ws (main)
+0.0%/0 (auto)                                                                               no-model

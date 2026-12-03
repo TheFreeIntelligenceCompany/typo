@@ -1,0 +1,36 @@
+Settings
+Search: hide
+> Hide thinking    true
+  HTTP idle timeout    5 min
+  Default thinking level per model    none
+Hide thinking blocks in assistant responses
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

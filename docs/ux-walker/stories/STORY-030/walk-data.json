@@ -1,0 +1,219 @@
+{
+  "steps": [
+    {
+      "screen": "step-01",
+      "note": "Editor padding check (step-01)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-02",
+      "note": "Startup with TYPO_AGENT_DIR='' and PI_CODING_AGENT_DIR (no onboarding)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-03",
+      "note": "Editor padding check (step-03)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-04",
+      "note": "/session output (step-04)",
+      "geometry": {
+        "cols": 140,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-05",
+      "note": "/session output (step-05)",
+      "geometry": {
+        "cols": 140,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-06",
+      "note": "/session output (step-06)",
+      "geometry": {
+        "cols": 140,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-07",
+      "note": "/session output (step-07)",
+      "geometry": {
+        "cols": 140,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-08",
+      "note": "Child env check (step-08)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    {
+      "screen": "step-09",
+      "note": "Editor padding check (step-09)",
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    }
+  ],
+  "checks": {
+    "typo_over_pi_padding": [
+      "> Editor padding    3"
+    ],
+    "pi_dir_suppresses_onboarding": true,
+    "empty_typo_falls_back_pi_padding": [
+      "> Editor padding    1"
+    ],
+    "session_typo_over_pi": [
+      "File: /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-typo/2026-11-28T21-55-25-747Z_01a22427-ebb3l"
+    ],
+    "expected_sessions_typo": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-typo",
+    "session_cli_over_env": [
+      "File: /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-cli/2026-11-28T21-55-26-648Z_01a22427-ef38-l"
+    ],
+    "expected_sessions_cli": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-cli",
+    "session_pi_fallback": [
+      "File: /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-pi/2026-11-28T21-55-27-532Z_01a22427-f2ac-7l"
+    ],
+    "expected_sessions_pi": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-pi",
+    "session_from_settings": [
+      "File: /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-settings/2026-11-28T21-55-28-420Z_01a22427-l"
+    ],
+    "expected_sessions_settings": "/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-story-030-c8ug0ag9/sessions-settings",
+    "no_session_output": [
+      "File: In-memory"
+    ],
+    "offline_1_child_env": [
+      "!!env | grep -E '^(AI_AGENT|PI_CODING_AGENT|PI_OFFLINE|PI_SKIP_VERSION_CHECK)=' | sort",
+      "AI_AGENT=pi",
+      "PI_CODING_AGENT=true",
+      "PI_OFFLINE=1",
+      "PI_SKIP_VERSION_CHECK=1"
+    ],
+    "child_env_typo_offline_true": [
+      "!!env | grep -E '^(AI_AGENT|PI_CODING_AGENT|PI_OFFLINE|PI_SKIP_VERSION_CHECK)=' | sort",
+      "AI_AGENT=pi",
+      "PI_CODING_AGENT=true",
+      "PI_OFFLINE=1",
+      "PI_SKIP_VERSION_CHECK=1"
+    ],
+    "child_env_pi_offline_yes": [
+      "!!env | grep -E '^(AI_AGENT|PI_CODING_AGENT|PI_OFFLINE|PI_SKIP_VERSION_CHECK)=' | sort",
+      "AI_AGENT=pi",
+      "PI_CODING_AGENT=true",
+      "PI_OFFLINE=1",
+      "PI_SKIP_VERSION_CHECK=1"
+    ],
+    "child_env_typo_offline_0": [
+      "!!env | grep -E '^(AI_AGENT|PI_CODING_AGENT|PI_OFFLINE|PI_SKIP_VERSION_CHECK)=' | sort",
+      "AI_AGENT=pi",
+      "PI_CODING_AGENT=true"
+    ],
+    "file_url_agent_dir_padding": [
+      "> Editor padding    2"
+    ],
+    "http_proxy_child_env": [
+      "!!env | grep -E '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy)=' | sort",
+      "HTTP_PROXY=http://127.0.0.1:8899",
+      "HTTPS_PROXY=http://127.0.0.1:8899"
+    ]
+  }
+}

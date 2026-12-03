@@ -1,0 +1,141 @@
+PASS prov_env_command_and_headers             1.6s
+PASS prov_credential_precedence               1.6s
+PASS prov_invalid_models_json_reported        0.7s
+PASS prov_model_overrides                     0.6s
+PASS prov_retry_500_then_success              1.1s
+PASS prov_retry_429                           1.7s
+PASS prov_quota_not_retried                   1.4s
+PASS prov_retry_limit_and_disable             2.4s
+FAIL prov_idle_timeout                       12.9s
+     (1, 12.931449890136719, '', 'Stream ended without finish_reason\n')
+PASS prov_malformed_stream                    0.7s
+PASS prov_stream_without_finish               0.7s
+PASS prov_truncated_tool_call_not_executed    0.7s
+PASS prov_overflow_compacts_and_retries       1.2s
+PASS prov_threshold_auto_compaction           1.0s
+FAIL prov_anthropic_api                       1.2s
+     ('Anthropic stream ended without a stop reason\n', [{'path': '/v1/messages?beta=true', 'headers': {'accept': 'application/json', 'content-type': 'application/json', 'user-agent': 'pi (darwin 25.6.0; arm64)', 'x-stainless-arch': 'arm64', 'x-stainless-lang': 'js', 'x-stainless-os': 'MacOS', 'x-stainless-package-version': '0.124.0', 'x-stainless-retry-count': '0', 'x-stainless-runtime': 'node', 'x-stainless-runtime-version': 'v24.3.0', 'x-stainless-timeout': '300', 'anthropic-dangerous-direct-browser-access': 'true', 'anthropic-version': '2023-06-01', 'x-api-key': 'ak', 'connection': 'keep-alive'
+PASS prov_openai_responses_api                0.5s
+PASS cli_double_dash_prompt                   0.4s
+PASS cli_model_thinking_suffix                1.0s
+PASS cli_fuzzy_and_list_models                1.0s
+PASS cli_models_scope_picks_first             0.5s
+PASS cli_session_name_and_ids                 1.1s
+PASS cli_conflicting_session_flags            2.1s
+PASS cli_tool_selection_flags                 2.3s
+PASS cli_default_tools_setting                0.5s
+PASS cli_export_default_name                  0.9s
+PASS cli_rpc_rejects_at_file                  0.5s
+FAIL cli_json_stdout_is_clean                 1.1s
+     ['NOISE-LOAD', 'NOISE-EVENT']
+PASS cli_session_dir_precedence               3.6s
+PASS cli_auth_check                           1.6s
+PASS tool_read_pagination                     1.6s
+PASS tool_bash_truncation                     1.4s
+PASS tool_bash_timeout_and_exit_code          2.3s
+PASS tool_edit_errors                         1.2s
+PASS tool_edit_preserves_crlf_and_bom         1.1s
+PASS tool_parallel_edits_same_file            1.2s
+FAIL tool_unicode_nested_path                 1.0s
+     RESULTS:Successfully wrote to dir with space/ünï/файл 😀.txt
+     ---
+     ENOENT: no such file or directory, access '/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pidog-2g9nm8tj/tool_unicode_nested_path/proj/dir with space/ünï/файл 😀.txt'
+     
+PASS tool_shell_environment                   0.8s
+PASS tool_shell_settings                      1.6s
+PASS tool_grep_with_managed_rg                1.3s
+PASS tool_codemode_parallel                   1.4s
+PASS tool_image_attachment_and_block          1.9s
+PASS res_context_file_hierarchy               0.8s
+PASS res_system_md_and_trust                  2.0s
+PASS res_default_project_trust                1.6s
+PASS res_template_arguments                   0.5s
+PASS res_skill_visibility                     0.4s
+PASS res_explicit_paths_with_discovery_off    1.1s
+PASS pkg_filters_project_scope_uninstall      2.6s
+PASS mcp_http_headers_hidden_and_resources    0.7s
+PASS mcp_add_http_flags_and_list_json         1.1s
+PASS ext_flags                                1.8s
+PASS ext_tool_hooks_and_prompt                0.9s
+PASS ext_register_provider                    0.8s
+PASS ext_virtual_model                        0.9s
+PASS ext_entries_and_messages_persist         1.0s
+PASS ext_register_mcp_server                  1.1s
+FAIL ext_execute_tool_nested                  1.0s
+     RESULTS:undefined is not an object (evaluating 'r.content[0]')
+     
+PASS ext_throwing_tool_and_handler            0.9s
+     fixture before-compaction.jsonl: ok, 1.4s
+     fixture large-session.jsonl: ok, 1.1s
+PASS session_load_upstream_fixtures           2.5s
+PASS session_truncated_last_line              2.4s
+FAIL session_interrupted_tool_call_resumes    1.9s
+     (-15, False, "Warning: No project session found with id 'int'; creating a new session with that id.\n")
+PASS rpc_abort_streaming_closes_connection    2.8s
+PASS tui_escape_aborts_stream                 8.0s
+PASS tui_prompt_history                       6.1s
+PASS tui_kill_ring_and_undo                   6.1s
+PASS tui_large_paste_marker                   4.2s
+PASS tui_wide_characters                      4.0s
+FAIL tui_terminal_injection_is_neutralised    2.7s
+     model output set the terminal title / cleared screen: 'PWNED-TITLE'
+PASS tui_double_escape_tree                   4.7s
+PASS tui_tree_label                           6.9s
+PASS tui_resume_rename_delete                 8.1s
+FAIL tui_save_defaults_ctrl_s                15.0s
+     never saw 'Select model'. Screen tail:
+     x.
+     
+      Default thinking level: high
+     
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     
+     Only showing models from configured providers. Use /login to add providers.
+     
+     >
+     
+     → ✓ echo [mock] · default
+         flaky [mock]
+         ratelimit [mock]
+         quota [mock]
+         alwaysfail [mock]
+         stall [mock]
+         garbage [mock]
+         cutoff [mock]
+         slow [mock]
+         trunc [mock]
+       (1/14)
+     
+       Model Name: echo
+     
+       Model catalogs refreshed.
+     
+       Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────
+PASS tui_scoped_models_save                   5.2s
+PASS tui_settings_toggle_persists             4.6s
+PASS tui_reload_context_and_keys              6.8s
+PASS tui_sigterm_restores_terminal            2.2s
+FAIL tui_quiet_startup_and_verbose           32.7s
+     never saw '\\[Skills\\]|pi-port 0|Trust project'. Screen tail:
+     .
+      ripgrep not found. Downloading...
+      fd installed to
+      /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pidog-2g9nm8tj/tui_quiet_startup_and_verbose/agent/bin/fd
+      ripgrep installed to
+      /var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/pidog-2g9nm8tj/tui_quiet_startup_and_verbose/agent/bin/rg
+     
+      Warning: tmux extended-keys is off. Modified Enter keys may not work. Add `set -g extended-keys on` to ~/.tmux.conf
+      and restart tmux.
+     
+     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     
+     ─────────────────────────────────────────────────────────────────────────────────────
+PASS tui_exit_resume_hint                     4.7s
+PASS tui_theme_colours                        7.1s
+FAIL tui_user_message_distinguished           3.2s
+     user message has no styling: [' styled']
+PASS tui_thinking_display                     3.9s
+PASS tui_retry_is_visible_and_cancellable    11.6s
+
+72 passed, 10 failed

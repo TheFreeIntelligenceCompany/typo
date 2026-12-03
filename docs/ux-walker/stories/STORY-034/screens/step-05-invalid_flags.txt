@@ -1,0 +1,126 @@
+[
+  {
+    "case": "bad_both_url_and_cmd",
+    "args": [
+      "mcp",
+      "add",
+      "bad1",
+      "--url",
+      "https://example.test/mcp",
+      "--",
+      "node",
+      "server.js"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "Usage: typo mcp add <server> [options] (--url <url> | -- <command> [args...])\nUse \"typo mcp --help\" for usage.\n"
+  },
+  {
+    "case": "bad_url_with_env",
+    "args": [
+      "mcp",
+      "add",
+      "bad2",
+      "--url",
+      "https://example.test/mcp",
+      "--env",
+      "FOO=bar"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "--env only applies to stdio servers.\n"
+  },
+  {
+    "case": "bad_url_with_cwd",
+    "args": [
+      "mcp",
+      "add",
+      "bad2b",
+      "--url",
+      "https://example.test/mcp",
+      "--cwd",
+      "/tmp"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "--cwd only applies to stdio servers.\n"
+  },
+  {
+    "case": "bad_stdio_with_header",
+    "args": [
+      "mcp",
+      "add",
+      "bad3",
+      "--header",
+      "X-Key=1",
+      "--",
+      "node",
+      "server.js"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "--header only applies to HTTP servers (--url).\n"
+  },
+  {
+    "case": "bad_stdio_with_bearer",
+    "args": [
+      "mcp",
+      "add",
+      "bad3b",
+      "--bearer-token-env-var",
+      "TOK",
+      "--",
+      "node",
+      "server.js"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "--bearer-token-env-var only applies to HTTP servers (--url).\n"
+  },
+  {
+    "case": "bad_stdio_with_oauth",
+    "args": [
+      "mcp",
+      "add",
+      "bad3c",
+      "--oauth-client-id",
+      "cid",
+      "--",
+      "node",
+      "server.js"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "--oauth-client-id only applies to HTTP servers (--url).\n"
+  },
+  {
+    "case": "bad_malformed_env",
+    "args": [
+      "mcp",
+      "add",
+      "bad4",
+      "--env",
+      "MALFORMED",
+      "--",
+      "node",
+      "server.js"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "--env expects KEY=VALUE, got \"MALFORMED\".\n"
+  },
+  {
+    "case": "bad_server_name",
+    "args": [
+      "mcp",
+      "add",
+      "bad name!",
+      "--",
+      "node",
+      "server.js"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "invalid server name \"bad name!\" (use letters, digits, \"_\" and \"-\")\n"
+  }
+]

@@ -1,0 +1,36 @@
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+Search: deepseek/deepseek-chat
+→ ✓ deepseek/deepseek-chat-v3-0324 [openrouter]
+  ✓ deepseek/deepseek-chat-v3.1 [openrouter]
+    deepseek/deepseek-chat [openrouter]
+  ✓ deepseek/deepseek-v4.1-flash:batch [openrouter]
+Model Name: DeepSeek: DeepSeek V3 0324
+Unsaved changes
+Enter toggle   Ctrl+A enable all   Ctrl+X clear all   Ctrl+P provider
+Alt+↑/Alt+↓ reorder   Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

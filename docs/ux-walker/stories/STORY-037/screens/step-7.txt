@@ -1,0 +1,8 @@
+=== typo update --extension ./local-pkg (offline) ===
+$ typo update --extension ./local-pkg
+exit=0
+--- stdout ---
+Updated ./local-pkg
+
+--- stderr ---
+

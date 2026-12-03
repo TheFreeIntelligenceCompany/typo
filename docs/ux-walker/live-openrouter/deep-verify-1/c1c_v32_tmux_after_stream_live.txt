@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c1c_tmux_t1zdaokz                     │
+│  Model:      ● openrouter/deepseek/deepseek-v3.2                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+ What is 37 * 43?
+ The user asks for a calculation: 37 * 43. I can compute it manually: 37 * 40 = 1480, plus 37 * 3 = 111, total 1591.
+ Let's double-check: 37 * 43 = 37 * (40 + 3) = 3740 + 373 = 1480 + 111 = 1591. Correct.
+
+ I should answer with the result. No need to use tools. Let's respond.
+
+ 37 × 43 = 1591.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c1c_tmux_t1zdaokz
+↑1.1k ↓116 R576 CH34.1% $0.000 1.4%/131k (auto)                                             deepseek/deepseek-v3.2 • low

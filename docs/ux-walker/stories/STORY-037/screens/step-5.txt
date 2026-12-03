@@ -1,0 +1,9 @@
+=== typo update --models ./local-pkg ===
+$ typo update --models ./local-pkg
+exit=1
+--- stdout ---
+
+--- stderr ---
+--models cannot be combined with a positional source
+Usage: typo update [source|self|pi] [--self|--extensions|--models|--all] [--extension <source>] [--approve|--no-approve] [--force]
+

@@ -1,0 +1,2 @@
+=== Step 1: @file guard in --mode rpc ===
+rc=1 stdout='' stderr='Error: @file arguments are not supported in RPC mode\n'

@@ -1,0 +1,36 @@
+Settings
+Search: thinking
+  Hide thinking    false
+> Default thinking level per model    none
+Override the default thinking level for specific models. Shift+Tab cycles in-session.
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

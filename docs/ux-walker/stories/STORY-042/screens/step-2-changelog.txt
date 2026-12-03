@@ -1,0 +1,38 @@
+ Added
+ • Fast Rust TUI harness with Kitty keyboard protocol.
+ • Full `/bug` report export wizard with offline zip support.
+ • See [the docs](https://github.com/earendil-works/pi/blob/v0.1.0/packages/coding-agent/docs/README.md) for details.
+
+ [0.0.9] - 2026-10-15
+
+ Fixed
+ • Fixed scrollback wrapping on narrow viewports.
+
+─────────────────────────────────────────────────────────────────────��─────────────────────────────────────────────────
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/changelog
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ What's New
+
+ [0.0.9] - 2026-10-15
+
+ Fixed
+ • Fixed scrollback wrapping on narrow viewports.
+
+ [0.1.0] - 2026-11-28
+
+ Added
+ • Fast Rust TUI harness with Kitty keyboard protocol.
+ • Full `/bug` report export wizard with offline zip support.
+ • See [the docs](https://github.com/earendil-works/pi/blob/v0.1.0/packages/coding-agent/docs/README.md) for details.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s042_r45gwad7/workspace
+0.0%/128k (auto)                                                                                     mock-model • medium

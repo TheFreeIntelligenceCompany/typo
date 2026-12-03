@@ -1,0 +1,9 @@
+=== re-install + typo uninstall ./local-pkg ===
+$ typo install ./local-pkg
+exit=0
+--- stdout ---
+Installing ./local-pkg...
+Installed ./local-pkg
+
+--- stderr ---
+

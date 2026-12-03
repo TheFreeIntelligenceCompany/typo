@@ -1,0 +1,35 @@
+pass pi   L0 [openai-completions] navigateTree uses the default summarizer
+FAIL rust L0 [openai-completions] navigateTree uses the default summarizer
+    AssertionError: requests=0 notes=['JUMP-ERROR Branch summarization is unavailable for this extension navigation'] summaries=[]
+pass pi   L0 [openai-completions] navigateTree without summarize saves no summary
+FAIL rust L0 [openai-completions] navigateTree without summarize saves no summary
+    AssertionError: summary saved: [{'type': 'thinking_level_change', 'thinkingLevel': 'off', 'id': 'a94a8a3b', 'parentId': 'a2', 'timestamp': '2026-11-28T05:23:41.577Z'}, {'summary': 'Summary provided by extension', 'usage': {'input': 10, 'output': 20, 'cacheRead': 30, 'cacheWrite': 40, 'totalTokens': 100, 'cost': {'input': 0.1, 'output': 0.2, 'cacheRead': 0.3, 'cacheWrite': 0.4, 'total': 1}}, 'id': '5a841397', 'parentId': None, 'timestamp': '2026-11-28T05:23:41.696Z'}]
+pass pi   L0 [openai-completions] empty reply is accepted
+FAIL rust L0 [openai-completions] empty reply is accepted
+    AssertionError: no 'Navigated to' on screen:
+    Empty compaction summary
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    ~/project
+    ↑2 ↓2 0.0%/200k (auto)                                                                                                                                                                     summary-model
+pass pi   L0 [openai-completions] provider rejection keeps the upstream error prefix
+FAIL rust L0 [openai-completions] provider rejection keeps the upstream error prefix
+    AssertionError: error lines ['400: {"type":"api_error","message":"FIXTURE-REJECTED"}']
+pass pi   L0 [openai-completions] transient provider failure is retried
+FAIL rust L0 [openai-completions] transient provider failure is retried
+    AssertionError: no 'Navigated to' on screen:
+    503: {"type":"api_error","message":"service unavailable"}
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    ~/project
+    ↑2 ↓2 0.0%/200k (auto)                                                                                                                                                                     summary-model
+pass pi   L0 [openai-completions] navigateTree reports summarization retry events
+FAIL rust L0 [openai-completions] navigateTree reports summarization retry events
+    AssertionError: 0 requests, events []
+pass pi   L0 [openai-completions] hook instructions and label apply to navigateTree
+FAIL rust L0 [openai-completions] hook instructions and label apply to navigateTree
+    AssertionError: 0 requests
+pass pi   L0 [openai-completions] navigateTree surfaces a provider rejection
+FAIL rust L0 [openai-completions] navigateTree surfaces a provider rejection
+    AssertionError: notes ['JUMP-ERROR Branch summarization is unavailable for this extension navigation']
+8 passed, 8 failed

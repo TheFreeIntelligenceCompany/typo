@@ -1,0 +1,38 @@
+Attach a summary written by Mock Model instead?
+The transcript is sent to mock with your credentials and tokens. Only the generated summary is attached; the transcript
+stays on your machine.
+→ Yes, generate a summary
+  No
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

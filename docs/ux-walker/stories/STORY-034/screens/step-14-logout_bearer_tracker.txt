@@ -1,0 +1,9 @@
+# 14: logout_bearer_tracker
+$ typo mcp logout tracker
+exit_code=1
+
+--- STDOUT ---
+
+--- STDERR ---
+MCP server "tracker" does not use OAuth. Only HTTP servers without an Authorization header do.
+

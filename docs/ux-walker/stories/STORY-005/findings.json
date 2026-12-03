@@ -1,0 +1,14 @@
+[
+  {
+    "id": "F-005-1",
+    "story": "STORY-005",
+    "severity": "low",
+    "category": "layout",
+    "title": "Long indented skill paths in --verbose mode wrap onto flush-left lines leaving blank lines above them",
+    "description": "When launching with --verbose and user skills have long filesystem paths (e.g. '    ~/.agents/skills/synced/<uuid>/canvas-design/SKILL.md' exceeding 120 columns), line wrapping breaks immediately after the 4-space leading indent, leaving a blank line above each long path and rendering the path flush at column 0 instead of indented under 'user'.",
+    "expected": "Long paths under --verbose should start at the 4-space indent on their own line (truncating or wrapping cleanly at column 4) without inserting stray blank lines.",
+    "actual": "Lines 15, 19, 21, and 26 are blank while lines 16, 20, 22, and 27 start at column 0 with '~/.agents/skills/synced/...'.",
+    "evidence": "docs/ux-walker/stories/STORY-005/screens/step-5-verbose-override.txt",
+    "suggested_fix": "Use character-level soft wrap (or middle-ellipsis truncation) preserving the 4-space indent when a single path token exceeds available line width."
+  }
+]

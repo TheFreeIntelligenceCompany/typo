@@ -1,0 +1,1 @@
+Mock reply to: [{"type": "text", "text": "Summarize README"}]

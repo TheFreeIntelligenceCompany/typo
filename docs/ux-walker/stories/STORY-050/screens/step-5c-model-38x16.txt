@@ -1,0 +1,16 @@
+Select model
+Search:
+> openai/gpt-4o  GPT-4o · default
+  anthropic/claude-fable-5  Claude Fa
+  anthropic/claude-fable-5-1  Claude
+  anthropic/claude-haiku-4-5  Claude
+  anthropic/claude-haiku-4-5-20251001
+  anthropic/claude-opus-4-5  Claude O
+  anthropic/claude-opus-4-5-20251101
+  anthropic/claude-opus-4-6  Claude O
+  anthropic/claude-opus-4-7  Claude O
+  anthropic/claude-opus-4-8  Claude O
+  anthropic/claude-opus-5  Claude Opu
+  anthropic/claude-opus-5-5  Claude O
+↑↓ select   Enter open   Esc cancel
+

@@ -1,0 +1,36 @@
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Switched to DeepSeek: DeepSeek V3.2
+ Reply with only the word MANGO.
+ MANGO
+Switched to DeepSeek: DeepSeek V3
+ Reply with only the word PAPAYA.
+ PAPAYA
+Switched to DeepSeek: DeepSeek V3.2
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite2_8qwxnyhq/work
+↑10k ↓8 R512 CH0.0% $0.003 4.2%/131k (auto)                                        deepseek/deepseek-v3.2 • thinking off

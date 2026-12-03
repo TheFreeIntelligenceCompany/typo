@@ -1,0 +1,36 @@
+Session Tree   default
+Search: ltlru
+No matching entries
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

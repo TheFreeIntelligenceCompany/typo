@@ -1,0 +1,36 @@
+│  Directory:  ~/develop/pi-port                                                                                       │
+│  Model:      not set — run /provider or /login                                                                       │
+│  Theme:      paper/obsidian  (run /theme to change)                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────��──────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+[Context]
+  ~/AGENTS.md
+[Skills]
+  canvas-design, docs, docx, import-memory, instabox, instabox-basic-setup, instabox-move-repo, instabox-snapshots,
+lilygo-t-display-s3-amoled, mcp-builder, morning, pdf, pptx, skill-creator, skill-learner, solidity-security-audit, xlsx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────��─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/theme nonexistent
+─────────────────────────────────────────────────────────────────────────────────────────────��─────────────────────────
+Unknown theme "nonexistent". Available themes: system, obsidian, ember, nord, paper, dark, light
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────���─────────────────────────────────────────────────
+~/develop/pi-port (main)
+0.0%/0 (auto)                                                                                                   no-model

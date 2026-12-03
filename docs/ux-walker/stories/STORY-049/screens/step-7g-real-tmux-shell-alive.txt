@@ -1,0 +1,30 @@
+echo PRE_LAUNCH_MARKER_049
+env TYPO_AGENT_DIR=/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s49_realtmux_htgymny7/agent
+ TYPO_SKIP_ONBOARDING=1 OPENAI_API_KEY=sk-test-tmux /Users/dennison/develop/pi-port/target/release/t
+ypo
+dennison@Dennisons-M1-Pro---podcast-2 pi-port % echo PRE_LAUNCH_MARKER_049
+PRE_LAUNCH_MARKER_049
+env TYPO_AGENT_DIR=/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s49_realtmux_htgymny7/agent
+ TYPO_SKIP_ONBOARDING=1 OPENAI_API_KEY=sk-test-tmux /Users/dennison/develop/pi-port/target/release/t
+ypo
+dennison@Dennisons-M1-Pro---podcast-2 pi-port % env TYPO_AGENT_DIR=/var/folders/9p/36kvv42n3nl4p20d9
+c2v3pym0000gn/T/typo_s49_realtmux_htgymny7/agent TYPO_SKIP_ONBOARDING=1 OPENAI_API_KEY=sk-test-tmux
+/Users/dennison/develop/pi-port/target/release/typo
+dennison@Dennisons-M1-Pro---podcast-2 pi-port % echo POST_EXIT_ALIVE_049
+POST_EXIT_ALIVE_049
+dennison@Dennisons-M1-Pro---podcast-2 pi-port %
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

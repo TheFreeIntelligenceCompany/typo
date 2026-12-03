@@ -1,0 +1,8 @@
+=== untrusted typo remove ./local-pkg -l ===
+$ typo remove ./local-pkg -l
+exit=1
+--- stdout ---
+
+--- stderr ---
+Project is not trusted. Use --approve to modify local package config.
+

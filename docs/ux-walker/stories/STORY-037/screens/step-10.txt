@@ -1,0 +1,8 @@
+=== typo update --extension nonexistent ===
+$ typo update --extension nonexistent
+exit=1
+--- stdout ---
+
+--- stderr ---
+Error: No matching package found for nonexistent
+

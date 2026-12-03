@@ -1,0 +1,36 @@
+Session Tree   default
+Search:
+  system:
+  user: baseline setup
+  assistant: Reply for: baseline setup
+›   user: explore s3-fifo [baseline-bench]
+    assistant: Reply for: explore s3-fifo
+    user: benchmark lru cache
+    assistant: Reply for: benchmark lru cache
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

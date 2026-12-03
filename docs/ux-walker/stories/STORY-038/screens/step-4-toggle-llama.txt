@@ -1,0 +1,22 @@
+Global Resources   Tab switch mode · Space toggle · Esc close
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s038_d5jt6chc/agent/settings.json
+> llama
+
+  Built-in
+    Extensions
+>     [ ] llama.cpp
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

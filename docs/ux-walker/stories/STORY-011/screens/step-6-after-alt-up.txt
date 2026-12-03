@@ -1,0 +1,36 @@
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+Search:
+→ ✓ gpt-5 [openai]
+  ✓ claude-sonnet-4-5 [anthropic]
+  ✓ mock-fast [mock]
+    claude-fable-5 [anthropic]
+    claude-fable-5-1 [anthropic]
+    claude-haiku-4-5 [anthropic]
+    claude-haiku-4-5-20251001 [anthropic]
+    claude-opus-4-5 [anthropic]
+Model Name: GPT-5
+Unsaved changes
+Enter toggle   Ctrl+A enable all   Ctrl+X clear all   Ctrl+P provider
+Alt+↑/Alt+↓ reorder   Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

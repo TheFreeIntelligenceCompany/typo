@@ -1,0 +1,14 @@
+pass pi   L0 [openai-completions] compaction retries a transient failure
+FAIL rust L0 [openai-completions] compaction retries a transient failure
+    AssertionError: response {'type': 'response', 'success': False, 'id': 'r0', 'command': 'compact', 'error': '503: {"type":"api_error","message":"service unavailable"}'}
+pass pi   L0 [openai-completions] compaction labels a provider rejection
+FAIL rust L0 [openai-completions] compaction labels a provider rejection
+    AssertionError: response {'type': 'response', 'success': False, 'id': 'r0', 'command': 'compact', 'error': '400: {"type":"api_error","message":"FIXTURE-REJECTED"}'}
+pass pi   L0 [openai-completions] compaction accepts an empty reply
+FAIL rust L0 [openai-completions] compaction accepts an empty reply
+    AssertionError: response {'type': 'response', 'success': False, 'id': 'r0', 'command': 'compact', 'error': 'Empty compaction summary'}
+pass pi   L0 [openai-completions] compaction rejects a length stop
+pass rust L0 [openai-completions] compaction rejects a length stop
+pass pi   L0 [openai-completions] compaction rejects a tool call
+pass rust L0 [openai-completions] compaction rejects a tool call
+7 passed, 3 failed

@@ -1,0 +1,80 @@
+[
+  {
+    "id": "F-STORY-023-01",
+    "severity": "high",
+    "category": "a11y",
+    "criterion": "Keyboard navigation (Kitty keyboard protocol)",
+    "score": "fail",
+    "description": "In Kitty keyboard protocol mode (which Typo itself enables via `CSI > 7 u`), pressing `Shift+L` (`\\x1b[108;2:1u`) or `Shift+T` (`\\x1b[116;2:1u`) inside `/tree` fails to trigger label editing or timestamp toggling and instead types lowercase `l` and `t` into the `Search:` filter input.",
+    "expected": "Kitty-encoded `Shift+L` opens the `Label (empty to remove):` dialog and `Shift+T` toggles label timestamps without mutating the search query.",
+    "actual": "Kitty `Shift+L` and `Shift+T` are treated as plain lowercase search characters (`Search: lt`); only legacy raw ASCII `L`/`T` bytes activate the shortcuts.",
+    "screenshot": "docs/ux-walker/stories/STORY-023/screens/step-5b-labeled.txt",
+    "suggested_fix": "Match both uppercase character events (`'L'`/`'T'`) and Kitty CSI-u shifted lowercase key events (`'l'`/`'t'` with `SHIFT` modifier) before forwarding keystrokes to the search input.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-023-02",
+    "severity": "high",
+    "category": "layout",
+    "criterion": "Viewport usage & broken elements",
+    "score": "fail",
+    "description": "Returning to the main fullscreen TUI from `/tree` drops out of bottom-pinned fullscreen layout (clustering rows 1–10 with rows 11–36 blank), and pressing `Enter` on the already-active `*` leaf erases the entire visible transcript leaving only `Already at this point` + editor + footer at rows 1–6.",
+    "expected": "Exiting `/tree` preserves the full 36-row bottom-pinned layout, and `Already at this point` leaves the existing session transcript intact.",
+    "actual": "Transcript disappears on `Already at this point` (`step-7`), and composer/footer float near the top of the screen on all `/tree` exits (`step-7`, `step-9`, `step-10b`, `step-11`).",
+    "screenshot": "docs/ux-walker/stories/STORY-023/screens/step-7-already-at-point.txt",
+    "suggested_fix": "Re-render the full fullscreen transcript and bottom-pinned composer/footer layout whenever closing the `/tree` modal.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-023-03",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Empty states",
+    "score": "warn",
+    "description": "Running `/tree` in a brand-new empty session opens the full `Session Tree   default` overlay showing `No matching entries` instead of printing `No entries in session` and staying in the editor.",
+    "expected": "Running `/tree` on an empty session prints `No entries in session` and keeps focus in the prompt editor.",
+    "actual": "Typo switches to an empty `Session Tree` screen with `No matching entries`, forcing the user to press `Esc` to return.",
+    "screenshot": "docs/ux-walker/stories/STORY-023/screens/step-1-empty-guard.txt",
+    "suggested_fix": "Check whether the session has zero navigable entries before opening the `/tree` modal and emit `No entries in session` inline.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-023-04",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Navigation / current location indicator",
+    "score": "warn",
+    "description": "Adding a label (`[baseline-bench]`) in `/tree` causes the `*` active-leaf indicator to disappear from all visible rows in `default` filter mode, because the hidden appended `label` entry becomes the new leaf.",
+    "expected": "The `*` active-leaf marker remains visible on the active conversation message (or nearest visible ancestor) after labeling an entry.",
+    "actual": "`*` vanishes from `assistant: Reply for: explore s3-fifo`, and pressing `Enter` on that assistant message subsequently opens `Summarize branch?` instead of `Already at this point`.",
+    "screenshot": "docs/ux-walker/stories/STORY-023/screens/step-5c-timestamps.txt",
+    "suggested_fix": "Track or resolve the active visible leaf ancestor when metadata-only entries like `label` are appended so `*` stays visible in `default` mode.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-023-05",
+    "severity": "low",
+    "category": "simplicity",
+    "criterion": "Information density / clean tree nodes",
+    "score": "warn",
+    "description": "An empty `system:` row with no preview text appears at the top of `Session Tree   default`.",
+    "expected": "Only meaningful navigable nodes (or a descriptive preview for system entries) are shown in `default` filter mode.",
+    "actual": "Row 3 renders a blank `system:` entry in `default` mode.",
+    "screenshot": "docs/ux-walker/stories/STORY-023/screens/step-2-double-esc-tree.txt",
+    "suggested_fix": "Hide empty system/header entries in `default` mode (showing them only in `all` mode) or display a short label.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-023-06",
+    "severity": "low",
+    "category": "disclosure",
+    "criterion": "Help text / shortcut discoverability & branch summary visibility",
+    "score": "warn",
+    "description": "The `/tree` footer hints omit all filter mode shortcuts (`Ctrl+D`/`T`/`U`/`L`/`A`/`O`) and `Ctrl+X` copy, and after switching branches with `Summarize with custom prompt`, the generated `branch_summary` (written to JSONL) is not visibly shown in the redrawn transcript.",
+    "expected": "Footer hints surface at least `^O filter` / `^X copy` for discoverability, and switching with a branch summary displays a brief summary block or notice in the transcript.",
+    "actual": "Footer only lists `↑↓ select   Enter navigate   Esc cancel` and `Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time`; `step-10b` shows only `Navigated to selected point`.",
+    "screenshot": "docs/ux-walker/stories/STORY-023/screens/step-10b-branch-summarized.txt",
+    "suggested_fix": "Add compact `^O filter` and `^X copy` hints to the `/tree` footer, and render a compact `Branch summary` block when navigating with summarization.",
+    "files_likely_involved": []
+  }
+]

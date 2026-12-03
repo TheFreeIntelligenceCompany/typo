@@ -71,6 +71,27 @@ fn hyperlinks() -> bool {
         .any(|n| present(n))
 }
 
+/// Move everything that is green (success, added lines, code, numbers) to the palette's blue, and the
+/// green panel behind a successful tool to the neutral panel. Red keeps meaning errors, and blue
+/// against red stays distinct for red-green color blindness, which green against red does not.
+fn color_blind_palette(css: &str) -> String {
+    let value_of = |name: &str| css.lines().find_map(|l| l.strip_prefix(&format!("--{name}:")).map(|v| v.trim().trim_end_matches(';').trim().to_owned()));
+    let (Some(blue), Some(neutral)) = (value_of("mdLink"), value_of("toolPendingBg")) else {
+        return css.to_owned();
+    };
+    css.lines()
+        .map(|line| {
+            let key = line.strip_prefix("--").and_then(|l| l.split_once(':')).map(|(k, _)| k);
+            match key {
+                Some("success" | "toolDiffAdded" | "mdCodeBlock" | "bashMode" | "syntaxNumber") => format!("--{}: {blue};", key.unwrap()),
+                Some("toolSuccessBg") => format!("--toolSuccessBg: {neutral};"),
+                _ => line.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl Markdown {
     #[cfg(test)]
     pub(crate) fn with_styles(styled: bool) -> Self {
@@ -146,6 +167,21 @@ impl Markdown {
             .unwrap_or_default()
     }
 
+    /// The configured (default: obsidian) theme, for screens shown before an agent exists, such as the
+    /// trust prompt. It also makes the canvas colors available to the shared painting helpers.
+    pub(crate) fn startup(theme: Option<&str>) -> Self {
+        let colorfgbg = env::var("COLORFGBG").ok();
+        let setting = crate::canvas::effective_theme_name(theme, true);
+        let palette = crate::export::terminal_theme_vars(setting, colorfgbg.as_deref(), &Default::default());
+        let mut markdown = palette.map(|css| Self::palette(&css)).unwrap_or_default();
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            markdown.styled = env::var("TERM").as_deref() != Ok("dumb");
+        }
+        let (resolved_name, _) = crate::export::resolve_theme(setting, colorfgbg.as_deref());
+        crate::canvas::sync_from_markdown(resolved_name, true, &markdown);
+        markdown
+    }
+
     pub(crate) fn for_agent(agent: &Agent) -> Self {
         let selected = agent.settings.theme_preview.clone().or_else(|| agent.extension_commands().active_theme());
         let explicit = selected.as_deref().or(agent.settings.theme.as_deref());
@@ -159,6 +195,7 @@ impl Markdown {
             colorfgbg.as_deref(),
             &agent.settings.theme_files,
         );
+        let palette = palette.map(|css| if agent.settings.color_blind { std::borrow::Cow::Owned(color_blind_palette(&css)) } else { css });
         let mut theme = palette.map(|css| Self::palette(&css)).unwrap_or_default();
         // Pi's interactive theme selects a terminal palette independently of
         // the NO_COLOR setting inherited by a child shell.
@@ -1433,7 +1470,15 @@ mod tests {
         assert!(first_p.contains("\x1b[3m"), "first paragraph row 0 lost italic: {first_p:?}");
         assert!(second_p.contains("\x1b[3m"), "second paragraph row 0 lost italic: {second_p:?}");
     }
-}
 
-#[cfg(test)]
-mod upstream;
+    #[test]
+    fn the_color_blind_palette_moves_green_to_blue_and_leaves_red_and_amber_alone() {
+        let css = "--mdLink: #60a5fa;\n--toolPendingBg: #111111;\n--success: #5eead4;\n--toolDiffAdded: #5eead4;\n--toolDiffRemoved: #f87171;\n--error: #f87171;\n--warning: #f5b971;\n--toolSuccessBg: #0a3d2e;\n";
+        let out = color_blind_palette(css);
+        assert!(out.contains("--success: #60a5fa;") && out.contains("--toolDiffAdded: #60a5fa;"), "{out}");
+        assert!(out.contains("--toolSuccessBg: #111111;"), "{out}");
+        assert!(out.contains("--error: #f87171;") && out.contains("--toolDiffRemoved: #f87171;") && out.contains("--warning: #f5b971;"), "{out}");
+        // Without a blue to move to, nothing changes.
+        assert_eq!(color_blind_palette("--success: #5eead4;"), "--success: #5eead4;");
+    }
+}

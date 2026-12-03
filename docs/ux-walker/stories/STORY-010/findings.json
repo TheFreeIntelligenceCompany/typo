@@ -1,0 +1,38 @@
+[
+  {
+    "id": "F-STORY-010-01",
+    "severity": "high",
+    "category": "happy-path",
+    "criterion": "One way per task",
+    "score": "fail",
+    "description": "Running `/model <partial-query>` (e.g. `/model sonnet`) is intercepted by inline autocomplete when pressing `Enter`, immediately switching to the top fuzzy match instead of opening the `Select model` picker pre-filtered to `Search: sonnet`.",
+    "expected": "Pressing `Enter` on `/model sonnet` opens `Select model` with `Search: sonnet` populated so the user can choose among all matching Sonnet models.",
+    "actual": "Inline autocomplete highlights `→ claude-sonnet-4-5 anthropic` while typing `/model sonnet`, and `Enter` accepts it directly without opening the picker.",
+    "screenshot": "docs/ux-walker/stories/STORY-010/screens/step-9-preseeded-query.txt",
+    "suggested_fix": "Only accept inline `/model` autocomplete on `Tab` (or when the user explicitly navigates with arrows), letting `Enter` submit the literal `/model sonnet` command to open the pre-seeded picker."
+  },
+  {
+    "id": "F-STORY-010-02",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "warn",
+    "description": "Returning from `/model` picker with a status message (`Default model: ...`, `Model: ...`, `No models available...`) drops the Welcome Card and leaves a corrupted wrapped `[Skills]` line ending in `..., instabox-snapshots, lilx`.",
+    "expected": "Restoring the main transcript after closing a modal renders intact lines without clipping or merging wrapped text into `lilx`.",
+    "actual": "Row 2 renders `...instabox-snapshots, lilx` (truncated/merged fragment of `lilygo-t-display-s3-amoled...xlsx`) above the status message.",
+    "screenshot": "docs/ux-walker/stories/STORY-010/screens/step-5-ctrl-s-default.txt",
+    "suggested_fix": "Ensure full-screen transcript restoration wraps and clears lines consistently after modal exit."
+  },
+  {
+    "id": "F-STORY-010-03",
+    "severity": "medium",
+    "category": "consistency",
+    "criterion": "Component consistency",
+    "score": "warn",
+    "description": "`Ctrl+U` does not clear the `Search:` field inside the `/model` (`Select model`) picker, unlike `/scoped-models` and API key dialogs where `Ctrl+U` clears input.",
+    "expected": "Pressing `Ctrl+U` inside `Select model` clears the search query so users can quickly start a new search.",
+    "actual": "`Search: zzznotamodel` remains unchanged after pressing `Ctrl+U`, forcing character-by-character `Backspace`.",
+    "screenshot": "docs/ux-walker/stories/STORY-010/screens/step-3-no-match.txt",
+    "suggested_fix": "Handle `Ctrl+U` (and `Ctrl+W`) consistently in the generic fuzzy selector search input."
+  }
+]

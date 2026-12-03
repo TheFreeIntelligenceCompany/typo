@@ -1,0 +1,36 @@
+Settings
+Search: tui mode
+> TUI mode    fullscreen
+Interface layout; regular mode uses the terminal's normal scrollback
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

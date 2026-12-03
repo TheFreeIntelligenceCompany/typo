@@ -1,0 +1,36 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.0                                                                      │
+│   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                      │
+│                                                                                                                      │
+│  Directory:  /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c1b_9i5xkh7g                          │
+│  Model:      ● openrouter/deepseek/deepseek-chat                                                                     │
+│  Theme:      obsidian  (run /theme to change)                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  @ files  ! shell
+
+ Give a 4-item numbered list about Rust ownership using bold terms and inline code, plus a 4-line fenced Python code
+ block.
+ Here’s your requested content:
+
+ 1. Ownership Rules: In Rust, each value has a single owner, and the owner is let x = String::from("hello");.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 2. Borrowing: You can borrow references to values using
+⠦ Working
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_dv1_c1b_9i5xkh7g
+0.0%/128k (auto)                                                                                  deepseek/deepseek-chat

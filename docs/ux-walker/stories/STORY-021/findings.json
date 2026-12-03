@@ -1,0 +1,67 @@
+[
+  {
+    "id": "F-STORY-021-01",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Feedback / live state accuracy",
+    "score": "warn",
+    "description": "Running /session while an assistant turn is actively streaming omits the `Name:` line from Session Info, even though idle /session includes `Name: <name>`.",
+    "expected": "Mid-turn /session displays `Name: Retry backoff audit` above `File:` and `ID: pay-402`.",
+    "actual": "Mid-turn /session jumps directly from `Session Info` to `File:` and `ID: pay-402`, omitting `Name:` completely.",
+    "screenshot": "docs/ux-walker/stories/STORY-021/screens/step-2.txt",
+    "suggested_fix": "Read the current session display name from the live session journal/state in the streaming /session handler just as the idle handler does.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-021-02",
+    "severity": "medium",
+    "category": "happy-path",
+    "criterion": "Interaction feedback",
+    "score": "warn",
+    "description": "Running `/name <new-name>` mid-turn prints `Session name set: Retry backoff + jitter` immediately, but Footer Line 1 continues displaying the old name until the streaming turn finishes.",
+    "expected": "Footer Line 1 updates immediately to `Retry backoff + jitter` when `/name` succeeds mid-turn.",
+    "actual": "Footer Line 1 remains `• Retry backoff a...` while chunks continue streaming and only refreshes after the turn completes.",
+    "screenshot": "docs/ux-walker/stories/STORY-021/screens/step-3.txt",
+    "suggested_fix": "Trigger a footer state refresh immediately when the mid-turn `/name` command updates the session name.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-021-03",
+    "severity": "medium",
+    "category": "visual",
+    "criterion": "Layout quality / visual correctness",
+    "score": "warn",
+    "description": "Running `/session` and `/name` mid-turn interleaves their output blocks between streamed text chunks and splits a single streaming assistant reply into multiple separate lines (`chunk-0`, `chunk-1`, `chunk-2..11`).",
+    "expected": "Mid-turn status/info commands render cleanly without fracturing the in-flight assistant message into separate visual blocks.",
+    "actual": "`chunk-0`, `Session Info`, `chunk-1`, `Session name set: ...`, and `chunk-2..11` appear interleaved as separate rows in the transcript.",
+    "screenshot": "docs/ux-walker/stories/STORY-021/screens/step-3.txt",
+    "suggested_fix": "Render mid-turn info notices in a status toast/area or keep the active streaming assistant block contiguous below/above transient notices.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-021-04",
+    "severity": "low",
+    "category": "layout",
+    "criterion": "Text fit & wrap",
+    "score": "warn",
+    "description": "Long working directory paths in Footer Line 1 crowd out the session display name, truncating both `Retry backoff audit` and `Retry backoff + jitter` to `Retry backoff a...` / `Retry backoff +...` at 120 columns.",
+    "expected": "The session name remains readable alongside a shortened/middle-truncated cwd path.",
+    "actual": "The full absolute cwd path consumes ~90 columns, leaving only ~18 characters for the session name.",
+    "screenshot": "docs/ux-walker/stories/STORY-021/screens/step-1.txt",
+    "suggested_fix": "Middle-truncate or abbreviate parent directory segments of the cwd before truncating the user-assigned session name.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-021-05",
+    "severity": "low",
+    "category": "error-handling",
+    "criterion": "Edge case alignment with spec",
+    "score": "warn",
+    "description": "Reusing an existing `--session-id pay-402` silently reopens the existing session (matching `--help`: 'Create or reopen a session with this ID') instead of returning `Session already exists with id 'pay-402'` as specified in TMP-04-1.",
+    "expected": "Either reject duplicate `--session-id` with `Session already exists with id 'pay-402'` or clearly notify the user that an existing session was reopened.",
+    "actual": "Typo silently opens the existing `pay-402` session with exit code 0.",
+    "screenshot": "docs/ux-walker/stories/STORY-021/screens/step-10a-dup-id.txt",
+    "suggested_fix": "Clarify intended contract between `--session-id` reopen vs collision error, and show a brief 'Reopened existing session' status notice if reopening is intentional.",
+    "files_likely_involved": []
+  }
+]

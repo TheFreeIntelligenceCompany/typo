@@ -1,0 +1,36 @@
+Custom provider (ollama) — Step 4/5: API key (optional)
+Paste an API key, or press Enter to leave blank for local servers (Ollama/vLLM)
+
+› (optional — press Enter for local server)
+
+Enter save (or skip if blank)   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

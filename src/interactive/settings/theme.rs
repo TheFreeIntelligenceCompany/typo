@@ -275,6 +275,15 @@ fn draw_theme_list(
         );
     }
     push_row(&mut screen, "");
+    // A sample of what the interface will look like in this theme, if the screen has room.
+    let used = screen.matches("\r\n").count() + 2;
+    let sample = sample_preview(&md, term.width.min(100), term.height.saturating_sub(used));
+    for row in &sample {
+        push_row(&mut screen, row);
+    }
+    if !sample.is_empty() {
+        push_row(&mut screen, "");
+    }
     push_row(
         &mut screen,
         &md.paint("dim", &crate::footer::truncate(hint, term.width, "…")),
@@ -282,6 +291,34 @@ fn draw_theme_list(
     term.output.write_all(screen.as_bytes())?;
     term.output.flush()?;
     Ok(())
+}
+
+/// A short transcript in the previewed theme: a prompt, a reply with a code block and a diff,
+/// a tool call, and the status colors. Empty when there is not room for it.
+fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
+    let mut sample: Vec<String> = Vec::new();
+    let mut block = |text: String| sample.extend(text.lines().map(str::to_owned));
+    block(md.render("Fix the failing test in cart.py", width, "user", false));
+    block(md.render("The discount is applied before the quantity. A one-line change:", width, "assistant", false));
+    block(md.render("```python\ndef total(items, discount=0.0):\n    return round(subtotal * (1 - discount), 2)\n```", width, "assistant", false));
+    block(format!(
+        " {} {}",
+        crate::canvas::accent("● Ran"),
+        crate::canvas::muted("python3 -m pytest -q")
+    ));
+    block(format!("   {}", crate::canvas::error("- subtotal += item[\"price\"]")));
+    block(format!("   {}", crate::canvas::success("+ subtotal += item[\"price\"] * item[\"qty\"]")));
+    block(format!(
+        " {}   {}   {}",
+        crate::canvas::success("✓ 12 passed"),
+        crate::canvas::warning("⚠ 1 skipped"),
+        crate::canvas::error("✗ 0 failed")
+    ));
+    sample.retain(|line| !line.trim().is_empty());
+    if rows < sample.len() + 1 {
+        return Vec::new();
+    }
+    sample
 }
 
 fn draw_automatic(
@@ -625,6 +662,7 @@ pub(super) fn onboarding_picker(
     }
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let mut selected = 0usize;
+    let color_blind_at_start = agent.settings.color_blind;
     preview_theme(agent, &items[selected].value, &available);
     let header = [
         "Welcome to Typo",
@@ -633,7 +671,8 @@ pub(super) fn onboarding_picker(
     ];
     loop {
         let hint = format!(
-            "  ↑↓ preview live · {} save & continue · {} keep Obsidian",
+            "  ↑↓ preview · c color-blind: {} · {} save · {} skip",
+            if agent.settings.color_blind { "on" } else { "off" },
             term.key_label(Key::Enter, "Enter"),
             term.key_label(Key::Cancel, "Esc")
         );
@@ -650,8 +689,13 @@ pub(super) fn onboarding_picker(
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                 agent.settings.theme_preview = None;
+                agent.settings.color_blind = color_blind_at_start;
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
+            }
+            Key::Text('c') => {
+                agent.settings.color_blind = !agent.settings.color_blind;
+                preview_theme(agent, &items[selected].value, &available);
             }
             Key::Up | Key::Text('k') => {
                 selected = (selected + items.len() - 1) % items.len();
@@ -672,6 +716,13 @@ pub(super) fn onboarding_picker(
                 let choice = items[selected].value.clone();
                 agent.settings.theme_preview = None;
                 let _ = apply(agent, sink, setting, &choice)?;
+                if agent.settings.color_blind != color_blind_at_start {
+                    let on = agent.settings.color_blind;
+                    crate::resources::update_global_settings(|settings| {
+                        settings["colorBlindFriendly"] = on.into();
+                        Ok(())
+                    })?;
+                }
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
             }

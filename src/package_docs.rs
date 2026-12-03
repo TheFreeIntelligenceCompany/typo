@@ -75,21 +75,28 @@ pub(crate) fn docs_section_body() -> String {
 }
 
 pub(crate) fn docs_section_body_for(found: &PackageDocs) -> String {
-    format!(
-        "Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):\n\
-         - Main documentation: {}\n\
-         - Additional docs: {}\n\
-         - Examples: {} (extensions, custom tools, SDK)\n\
-         - When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n\
-         - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), pi packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n\
-         - When working on pi topics, read the docs and examples, and follow .md cross-references before implementing\n\
-         - Always read pi .md files completely and follow links to related docs (e.g., tui.md for TUI API details)\n\
-         Typo guide (built in, always matches this version): run `typo guide` for a topic list, and `typo guide <topic>` for tools, mcp, skills, secrets, subagents, permissions or automation. Use it when asked how to extend or configure Typo.\n\
-         Secrets: never ask the user to paste a password, token or API key into the chat, and never write one into a file, command line or config. Run `typo guide secrets` first: the user pastes it into the vault (`typo secret set NAME`) or you write a script that reads it from the clipboard and sends it straight to where it belongs.",
-        found.readme.display(),
-        found.docs.display(),
-        found.examples.display()
-    )
+    let mut body = String::new();
+    // The reference docs ship beside the program in release archives. A plain copy of the
+    // binary has none, so do not point the agent at folders that do not exist.
+    if found.docs.is_dir() {
+        body.push_str(&format!(
+            "Reference documentation (Pi-compatible; read only when the user asks about Typo itself, its SDK, extensions, themes, skills, or TUI):\n\
+             - Main documentation: {}\n\
+             - Additional docs: {}\n\
+             - Examples: {} (extensions, custom tools, SDK)\n\
+             - Resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n\
+             - For: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n\
+             - Read the relevant .md files completely and follow links to related docs before implementing\n",
+            found.readme.display(),
+            found.docs.display(),
+            found.examples.display()
+        ));
+    }
+    body.push_str(
+        "Typo guide (built in, always matches this version): run `typo guide` for the topics, or `typo guide <topic>` for tools, mcp, skills, secrets, subagents, hooks, schedule, statusline, permissions or automation. Use it when asked how to extend or configure Typo.\n\
+         Secrets: never ask the user to paste a password, token or API key into the chat, and never write one into a file, command line or config. Run `typo guide secrets` first: the user pastes it into the vault (`typo secret set NAME`), or you write a script that reads it from the clipboard and sends it straight to where it belongs.",
+    );
+    body
 }
 
 /// Provider login guidance from the same package as the system prompt.
@@ -173,6 +180,16 @@ mod tests {
             "- Examples: {} (extensions, custom tools, SDK)",
             root.join("examples").display()
         )));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_docs_folder_is_not_advertised_but_the_guide_always_is() {
+        let root = staging("nodocs");
+        let body = docs_section_body_for(&lookup_from(&root));
+        assert!(!body.contains("Additional docs"), "{body}");
+        assert!(body.contains("typo guide"), "{body}");
+        assert!(body.contains("never ask the user to paste"), "{body}");
         let _ = fs::remove_dir_all(&root);
     }
 }

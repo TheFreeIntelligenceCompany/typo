@@ -1,0 +1,113 @@
+{
+  "check1a_kitty_markdown": {
+    "saw_working": true,
+    "mid_capture_count": 10,
+    "mid_spinner_with_tokens": [
+      {
+        "idx": 3,
+        "ts": 1.45,
+        "assistant_line_count": 1,
+        "sample": "Here\u2019"
+      },
+      {
+        "idx": 4,
+        "ts": 1.8,
+        "assistant_line_count": 2,
+        "sample": "Here\u2019s your requested content:"
+      },
+      {
+        "idx": 5,
+        "ts": 2.18,
+        "assistant_line_count": 2,
+        "sample": "Here\u2019s your requested content:"
+      },
+      {
+        "idx": 6,
+        "ts": 2.58,
+        "assistant_line_count": 4,
+        "sample": "Here\u2019s your requested content:"
+      },
+      {
+        "idx": 7,
+        "ts": 2.98,
+        "assistant_line_count": 6,
+        "sample": "Here\u2019s your requested content:"
+      },
+      {
+        "idx": 8,
+        "ts": 3.38,
+        "assistant_line_count": 6,
+        "sample": "Here\u2019s your requested content:"
+      },
+      {
+        "idx": 9,
+        "ts": 3.78,
+        "assistant_line_count": 7,
+        "sample": "Here\u2019s your requested content:"
+      }
+    ],
+    "geometry_audit": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    }
+  },
+  "check1b_tmux_markdown": {
+    "saw_working": true,
+    "mid_snaps": 8
+  },
+  "check1c_v32_thinking": {
+    "kitty": {
+      "saw_working": true,
+      "mid_count": 8,
+      "has_1591": true,
+      "geometry_audit": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [
+          1003,
+          1006
+        ],
+        "issues": []
+      }
+    },
+    "tmux": {
+      "saw_working": true,
+      "has_1591": true
+    }
+  },
+  "check2_3_queue_spinner": {
+    "followup_queued_while_streaming": true,
+    "mid_spinner_with_tokens_count": 1,
+    "followup_marker_rendered_in_transcript": true,
+    "followup_visible_at_bottom": true,
+    "saw_second_phase": true,
+    "geometry_audit": {
+      "cols": 120,
+      "rows": 36,
+      "alt_screen": true,
+      "kitty_pushed": true,
+      "kitty_popped": false,
+      "cursor_visible": false,
+      "mouse_modes": [
+        1003,
+        1006
+      ],
+      "issues": []
+    },
+    "steering_queued_while_streaming": true,
+    "steering_marker_rendered_in_transcript": true
+  }
+}

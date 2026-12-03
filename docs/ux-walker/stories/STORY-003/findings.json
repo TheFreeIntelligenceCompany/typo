@@ -1,0 +1,26 @@
+[
+  {
+    "id": "F-003-1",
+    "story": "STORY-003",
+    "severity": "low",
+    "category": "layout",
+    "title": "Quick-command bar wraps with misaligned left indent at 52-column card width",
+    "description": "At the 52-column Welcome Card threshold (52x24), the quick-command bar below the card (' /provider setup  /model switch/add  /theme colors  @ files  ! shell') exceeds 52 columns and wraps onto two lines. Line 9 has a 1-space leading indent while line 10 ('@ files  ! shell') starts flush at column 0.",
+    "expected": "Wrapped lines of the quick-command bar should preserve the same 1-space leading indent (or truncate/omit secondary shortcuts cleanly at 52-68 cols).",
+    "actual": "Line 9 starts at column 1 (' /provider setup ...') while wrapped line 10 starts at column 0 ('@ files  ! shell').",
+    "evidence": "docs/ux-walker/stories/STORY-003/screens/step-6-edge-52x24.txt",
+    "suggested_fix": "Apply a consistent hanging 1-space indent when wrapping the quick-command bar, or condense spacing when width is between 52 and 68 columns."
+  },
+  {
+    "id": "F-003-2",
+    "story": "STORY-003",
+    "severity": "low",
+    "category": "layout",
+    "title": "/theme picker subtitle hard-clips mid-word at 40 columns",
+    "description": "In a 40x20 terminal, opening /theme properly hides inline theme descriptions so labels stay legible, but line 3 ('Select a theme, or choose automatic to f') hard-clips mid-word without an ellipsis or word wrap.",
+    "expected": "The /theme subtitle should wrap cleanly at word boundaries or truncate with an ellipsis at narrow widths.",
+    "actual": "Line 3 ends abruptly at 'Select a theme, or choose automatic to f'.",
+    "evidence": "docs/ux-walker/stories/STORY-003/screens/step-8b-edge-40x20-theme.txt",
+    "suggested_fix": "Word-wrap the /theme picker subtitle or use ellipsis-aware truncation on narrow viewports."
+  }
+]

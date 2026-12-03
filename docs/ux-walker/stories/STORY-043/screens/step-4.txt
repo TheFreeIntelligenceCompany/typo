@@ -1,0 +1,8 @@
+=== Step 4: Alternate paths (image @file, --continue, -p ---msg) ===
+[image] rc=0 stdout='Image received and analyzed.\n' stderr=''
+[image] user_content=[{"type": "text", "text": "<file name=\"/private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo-s43-7kl_d43s/work/diagram.png\"></file>\nInspect the image."}, {"type": "text", "text": "(image omitted: model does not support images)"}]
+[continue1] rc=0 stdout='Image received and analyzed.\n' stderr=''
+[continue2] rc=0 stdout='Image received and analyzed.\n' stderr=''
+[continue2] user_msgs_in_req=[[{"type": "text", "text": "First persistent prompt"}], [{"type": "text", "text": "Second continued prompt"}]]
+[triple-dash] rc=0 stdout='Image received and analyzed.\n' stderr=''
+[triple-dash] user_msgs=[[{"type": "text", "text": "---not-a-flag"}]]

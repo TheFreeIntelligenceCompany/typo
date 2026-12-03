@@ -1,0 +1,89 @@
+{
+  "build": {
+    "rc": 0,
+    "elapsed_s": 2.923,
+    "stderr_tail": "n unique<Idx>(lookup: &Idx, range: Range<usize>) -> Vec<UniqueItem<'_, Idx>>\n   |                                                                         +++\n\nwarning: `similar` (lib) generated 1 warning (run `cargo fix --lib -p similar` to apply 1 suggestion)\nwarning: methods `clear_provider`, `set_virtual_clock`, and `tick` are never used\n   --> src/editor_completion.rs:449:12\n    |\n409 | impl Menu {\n    | --------- methods in this implementation\n...\n449 |     pub fn clear_provider(&mut self) {\n    |            ^^^^^^^^^^^^^^\n...\n459 |     pub fn set_virtual_clock(&mut self) {\n    |            ^^^^^^^^^^^^^^^^^\n...\n463 |     pub fn tick(&mut self, milliseconds: u64, data: &Value) -> Result<(...\n    |            ^^^^\n    |\n    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default\n\nwarning: methods `search_overlay_bounds`, `search_result`, and `search_query` are never used\n   --> src/editor_viewport.rs:534:12\n    |\n381 | impl Viewport {\n    | ------------- methods in this implementation\n...\n534 |     pub fn search_overlay_bounds(&self) -> Option<(usize, usize, usize,...\n    |            ^^^^^^^^^^^^^^^^^^^^^\n...\n538 |     pub fn search_result(&self) -> (Option<usize>, usize) {\n    |            ^^^^^^^^^^^^^\n...\n542 |     pub fn search_query(&self) -> &str {\n    |            ^^^^^^^^^^^^\n\nwarning: `typo` (lib) generated 2 warnings\n   Compiling typo v0.1.0 (/Users/dennison/develop/pi-port)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.84s\n"
+  },
+  "run": {
+    "rc": 0,
+    "elapsed_s": 3.94,
+    "path_env": "/usr/bin:/bin",
+    "node_in_path": "",
+    "curl_in_path": "/usr/bin/curl",
+    "stderr": "",
+    "parse_err": null,
+    "payload": {
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-chat",
+      "session_path_is_none": true,
+      "stop_reason": "stop",
+      "text": "The server status is **healthy** and has been running for **42 hours**.",
+      "contains_42": true,
+      "usage": {
+        "input": 823,
+        "output": 17,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 840,
+        "cost": {
+          "input": 0.00021184020000000002,
+          "output": 1.74879e-05,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0.00022932810000000003
+        }
+      },
+      "tool_invocations": [
+        "{}"
+      ],
+      "events": [
+        "Raw(agent_start)",
+        "Raw(turn_start)",
+        "Raw(message_start)",
+        "Raw(message_end)",
+        "Raw(message_start)",
+        "Raw(message_end)",
+        "Raw(message_start)",
+        "Raw(message_update:toolcall_start)",
+        "Raw(message_update:toolcall_delta)",
+        "Raw(message_update:toolcall_delta)",
+        "Raw(message_update:toolcall_delta)",
+        "Raw(message_update:toolcall_end)",
+        "Raw(message_end)",
+        "ToolStart(name=get_server_status, call_id=call_0VMVwV9EjV4q5gAM4NiYrZfT, args={})",
+        "ToolEnd(name=get_server_status, call_id=call_0VMVwV9EjV4q5gAM4NiYrZfT, is_error=false, result={\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"status\\\":\\\"healthy\\\",\\\"uptime_hours\\\":42}\"}],\"details\":{}})",
+        "Raw(message_start)",
+        "Raw(message_end)",
+        "TurnEnd",
+        "Raw(turn_start)",
+        "Raw(message_start)",
+        "Raw(message_update:text_start)",
+        "TextDelta(3)",
+        "TextDelta(14)",
+        "TextDelta(6)",
+        "TextDelta(9)",
+        "TextDelta(8)",
+        "TextDelta(13)",
+        "TextDelta(7)",
+        "TextDelta(8)",
+        "TextDelta(3)",
+        "Raw(message_update:text_end)",
+        "Raw(message_end)",
+        "TurnEnd",
+        "Raw(agent_end)"
+      ],
+      "message_count": 5
+    },
+    "raw_stdout": null
+  },
+  "checks": {
+    "saw_ToolStart": true,
+    "saw_ToolEnd": true,
+    "saw_TextDelta": true,
+    "saw_TurnEnd": 2,
+    "tool_invocations_count": 1,
+    "contains_42": true,
+    "zero_node_verified": true
+  }
+}

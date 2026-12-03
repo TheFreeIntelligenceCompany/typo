@@ -1,0 +1,44 @@
+[
+  {
+    "id": "F-STORY-018-001",
+    "story_id": "STORY-018",
+    "severity": "high",
+    "category": "visual",
+    "criterion": "Broken elements",
+    "score": "fail",
+    "description": "Inline ! and !! shell execution outputs vanish completely from the fullscreen transcript whenever another ! command or an LLM turn redraws the transcript, even though the bashExecution entries remain persisted in the session JSONL and projected into LLM context.",
+    "expected": "Completed ! and !! bashExecution entries should remain visible in the fullscreen transcript scrollback across subsequent commands and LLM turns.",
+    "actual": "In step-2.txt, !echo hello_bang disappears as soon as !!echo secret_bang runs; in step-5.txt, all three prior !/!! executions are completely absent from the transcript (row 1 is the Welcome Card followed immediately by LLM turns).",
+    "screenshot": "screens/step-5.txt",
+    "suggested_fix": "Include role='bashExecution' messages when rebuilding/rendering the fullscreen transcript lines from session history.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-018-002",
+    "story_id": "STORY-018",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Feedback",
+    "score": "warn",
+    "description": "Aborting a running inline shell command (!sleep 10) with Esc cancels the child process and displays '(cancelled)' on screen, but does not persist '\"cancelled\": true' in the session JSONL.",
+    "expected": "Cancelled inline shell executions should record a bashExecution entry with cancelled=true in the session JSONL.",
+    "actual": "Session JSONL contains no '\"cancelled\": true' record after aborting !sleep 10 via Esc.",
+    "screenshot": "screens/step-6-bang-abort.txt",
+    "suggested_fix": "Persist the cancelled bashExecution record with cancelled: true when the child process is aborted via Esc/Ctrl+C.",
+    "files_likely_involved": []
+  },
+  {
+    "id": "F-STORY-018-003",
+    "story_id": "STORY-018",
+    "severity": "medium",
+    "category": "error-handling",
+    "criterion": "Form validation",
+    "score": "warn",
+    "description": "Submitting bare '!' (with no shell command) falls through to the LLM and sends literal '!' as a user message, triggering an unintended API request; additionally, the transient ! output box pads blank lines above it and clips the top of the Welcome Card.",
+    "expected": "Submitting bare '!' or '!!' should be ignored (or show a usage hint) without sending a literal '!' prompt to the LLM, and shell output should render inline without clipping the Welcome Card.",
+    "actual": "Mock server received a user turn with content '!' and replied to it (step-4.txt lines 9-10), and step-1.txt/step-2.txt clip the top of the Welcome Card.",
+    "screenshot": "screens/step-4.txt",
+    "suggested_fix": "Consume empty '!' / '!!' submissions locally as a no-op (or show a dim hint) instead of falling through to LLM submission.",
+    "files_likely_involved": []
+  }
+]

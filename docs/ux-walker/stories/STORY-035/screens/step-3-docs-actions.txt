@@ -1,0 +1,36 @@
+MCP server docs
+Search:
+> Reconnect
+  Exposure
+  Disable
+↑↓ select   Enter open   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

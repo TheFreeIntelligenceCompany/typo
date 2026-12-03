@@ -1,0 +1,35 @@
+Session Tree   default
+Search:
+  system:
+  user: Write a single continuous 3-sentence paragraph (over 220 characters) explaining how TCP congestion control adap
+› assistant: TCP congestion control dynamically adjusts the rate of data transmis [0m… [0m [my-label · 2026-11-29T02:44:
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

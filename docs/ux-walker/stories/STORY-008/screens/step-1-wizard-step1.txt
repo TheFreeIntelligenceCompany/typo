@@ -1,0 +1,36 @@
+Custom provider — Step 1/5: Provider ID
+Short identifier used in --provider and /model (e.g. ollama, lmstudio, deepseek, my-proxy)
+
+› ollama
+
+Enter save   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

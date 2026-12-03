@@ -1,0 +1,16 @@
+[
+  {
+    "id": "F-053-001",
+    "story_id": "STORY-053",
+    "severity": "medium",
+    "category": "disclosure",
+    "criterion": "Labels/copy",
+    "score": "warn",
+    "description": "The /hotkeys command completely omits the image-paste binding (app.clipboard.pasteImage — Ctrl+V on macOS/Linux, Alt+V on Windows/WSL), making image pasting undiscoverable via /hotkeys and hiding the platform-specific WSL Alt+V override.",
+    "expected": "/hotkeys should list the active paste-image binding (formatted as Ctrl+V on macOS/Linux and Alt+V on Windows/WSL) under Editing or Other.",
+    "actual": "/hotkeys lists Ctrl+Y ('Paste the most-recently-deleted text') and Option+Y, but has no entry for pasting clipboard images on either macOS or WSL_DISTRO_NAME=Ubuntu.",
+    "screenshot": "screens/step-1a-hotkeys-macos-ready.txt",
+    "suggested_fix": "Add the resolved app.clipboard.pasteImage keybinding entry to the /hotkeys help output.",
+    "files_likely_involved": []
+  }
+]

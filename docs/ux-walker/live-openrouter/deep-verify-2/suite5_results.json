@@ -1,0 +1,194 @@
+{
+  "results": {
+    "install": {
+      "rc": 0,
+      "stdout": "Installing ./local-pkg...\nInstalled ./local-pkg\n",
+      "stderr": ""
+    },
+    "list_after_install": {
+      "rc": 0,
+      "stdout": "User packages:\n  ../../../../../../../private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/work/local-pkg\n    /private/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_suite5_d7o9y0ax/work/local-pkg\n",
+      "stderr": ""
+    },
+    "config_exit_code": 0,
+    "remove": {
+      "rc": 0,
+      "stdout": "Removing ./local-pkg...\nRemoved ./local-pkg\n",
+      "stderr": ""
+    },
+    "list_after_remove": {
+      "rc": 0,
+      "stdout": "No packages installed.\n",
+      "stderr": ""
+    },
+    "auth_check": {
+      "rc": 0,
+      "key_leaked": false,
+      "json": {
+        "status": "ready",
+        "provider": "openrouter",
+        "authType": "api_key"
+      },
+      "stderr": ""
+    },
+    "auth_print_api_key": {
+      "rc": 0,
+      "matches_expected_key": true,
+      "stdout_len": 73,
+      "expected_len": 73,
+      "stderr": ""
+    }
+  },
+  "captures": [
+    {
+      "capture": "11a_config_open",
+      "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/11a_config_open.txt",
+      "notes": "ok=True",
+      "key_leaked": false,
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      },
+      "bg_summary": {
+        "top_bgs": [
+          [
+            "default",
+            4320
+          ]
+        ],
+        "total_cells": 4320
+      }
+    },
+    {
+      "capture": "11b_config_arrows",
+      "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/11b_config_arrows.txt",
+      "notes": "",
+      "key_leaked": false,
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      },
+      "bg_summary": {
+        "top_bgs": [
+          [
+            "default",
+            4320
+          ]
+        ],
+        "total_cells": 4320
+      }
+    },
+    {
+      "capture": "11c_config_filter_demo",
+      "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/11c_config_filter_demo.txt",
+      "notes": "",
+      "key_leaked": false,
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      },
+      "bg_summary": {
+        "top_bgs": [
+          [
+            "default",
+            4320
+          ]
+        ],
+        "total_cells": 4320
+      }
+    },
+    {
+      "capture": "11d_config_space_toggle",
+      "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/11d_config_space_toggle.txt",
+      "notes": "",
+      "key_leaked": false,
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      },
+      "bg_summary": {
+        "top_bgs": [
+          [
+            "default",
+            4320
+          ]
+        ],
+        "total_cells": 4320
+      }
+    },
+    {
+      "capture": "11e_config_tab_local",
+      "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/11e_config_tab_local.txt",
+      "notes": "",
+      "key_leaked": false,
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      },
+      "bg_summary": {
+        "top_bgs": [
+          [
+            "default",
+            4320
+          ]
+        ],
+        "total_cells": 4320
+      }
+    },
+    {
+      "capture": "11f_config_tab_global_back",
+      "path": "/Users/dennison/develop/pi-port/docs/ux-walker/live-openrouter/deep-verify-2/11f_config_tab_global_back.txt",
+      "notes": "",
+      "key_leaked": false,
+      "geometry": {
+        "cols": 120,
+        "rows": 36,
+        "alt_screen": true,
+        "kitty_pushed": true,
+        "kitty_popped": false,
+        "cursor_visible": false,
+        "mouse_modes": [],
+        "issues": []
+      },
+      "bg_summary": {
+        "top_bgs": [
+          [
+            "default",
+            4320
+          ]
+        ],
+        "total_cells": 4320
+      }
+    }
+  ]
+}

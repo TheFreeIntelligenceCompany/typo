@@ -168,6 +168,26 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+## Color-blind friendly colors (`colorBlindFriendly`)
+
+`"colorBlindFriendly": true` (or press `c` in the first-run color picker, or use the toggle in `/settings`) shows success, added lines, code and numbers in the palette's blue instead of green, and the panel behind a successful tool in the neutral color. Red still means errors and amber warnings, so no meaning rests on telling red from green.
+
+## Status line (`statusLine`)
+
+`{ "statusLine": { "type": "command", "command": "~/bin/statusline.sh", "refreshInterval": 30 } }` shows up to three lines from a command under the built-in footer. The command receives a JSON object (session, model, directory, git branch, token totals, cost, context use) on standard input, runs in the background whenever that changes, and keeps its previous output if it fails or exceeds 3 seconds; only color escape sequences are kept. The shape follows Claude Code's. See `typo guide statusline`.
+
+## Scheduled jobs and triggers (`typo cron`, `typo trigger`)
+
+`typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/`, a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.
+
+`typo trigger serve` listens on loopback (default `127.0.0.1:7717`) and starts a run for `POST /trigger/<name>`. Triggers live in `triggers.json`; each needs a bearer token (`tokenSecret`) or an HMAC-SHA256 signature secret (`hmacSecret`) from the vault, and a trigger with neither is refused at startup. The prompt template fills in `{{body}}`, `{{body.a.b}}`, `{{header.x}}` and `{{query.x}}`. Runs default to the read-only permission mode because the payload is untrusted. `typo trigger install` keeps the listener running (launchd on macOS, a systemd user unit on Linux). See `typo guide schedule`.
+
+Scheduled runs set `TYPO_AUTOMATION=1` and `TYPO_AUTO_UPDATE=off`, and do not inherit your shell environment: keep API keys in `/login` or the vault.
+
+## Hooks (`hooks`)
+
+Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. Commands for an event run in parallel, time out after 60 seconds by default, and cannot override the hard safety floor or a `deny` rule. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.
+
 ## Auto-update (`autoUpdate`)
 
 An interactive Typo checks GitHub for a newer release at most every 12 hours, on a background thread a few seconds after start (never in `-p`, `--mode json` or `--mode rpc`, and never with `--offline`). What happens next depends on how Typo was installed:
@@ -200,7 +220,19 @@ Values are stored in `secrets.json` (mode 0600, written atomically under a lock)
 
 The agent cannot read `secrets.json` or run `typo secret get` while permissions are active (`ask`, `auto`, `read-only`); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
 
-`typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `tools`, `mcp`, `skills`, `secrets`, `subagents`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
+`typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `settings`, `tools`, `mcp`, `skills`, `secrets`, `subagents`, `hooks`, `schedule`, `statusline`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
+
+## The built-in `typo` skill and `/dream`
+
+Typo keeps a `typo` skill in the skill list of every session. It teaches the agent to change settings (which key, which file, `/reload` afterwards), to pick the smallest mechanism for a new capability (setting, MCP server, skill, hook, schedule, extension) and to follow the secrets rule. Its guide topics are written beside it as files, so the agent reads text that matches the running version and does not depend on the `typo` found on the PATH.
+
+`/dream` reviews how agents have been working. It runs `typo dream`, a digest of your recorded sessions (tools that fail, shell commands and file reads that repeat, the largest tool outputs, how sessions start, where you corrected the agent), then looks at the few most expensive signals in the session files and proposes changes: better prompts or `AGENTS.md` rules, new skills, scripts that return less output, settings. It changes nothing until you say which suggestions to apply. `/dream 7d` limits the period (`24h`, `7d`, `all`; default 14 days).
+
+```sh
+typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
+```
+
+Output is shortened and has vault values replaced by their names. `--no-skills` leaves out the `typo` skill and `--no-prompt-templates` leaves out `/dream`. Both are kept in `<agent folder>/builtin/` and rewritten when Typo is updated, so do not edit them: to change one, create your own skill named `typo` or template named `dream`, which wins.
 
 ## Context Files, Templates, and Skills
 

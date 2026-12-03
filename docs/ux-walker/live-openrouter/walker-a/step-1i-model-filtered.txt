@@ -1,0 +1,36 @@
+Select model
+Search: deepseek-chat
+> openrouter/deepseek/deepseek-chat  DeepSeek: DeepSeek V3
+  openrouter/deepseek/deepseek-chat-v3-0324  DeepSeek: DeepSeek V3 0324
+  openrouter/deepseek/deepseek-chat-v3.1  DeepSeek: DeepSeek V3.1
+  openrouter/deepseek/deepseek-v4.1-flash:batch  DeepSeek: DeepSeek V4.1 Flash (batch)
+↑↓ select   Enter select   Esc cancel   ^S set default
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

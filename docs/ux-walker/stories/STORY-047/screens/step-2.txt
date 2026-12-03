@@ -1,0 +1,8 @@
+=== Step 2: rust_embed with PATH=/usr/bin:/bin (no node) ===
+node not found
+Embedded Typo session ready: provider=Some("local-mock") model=Some("demo-model")
+Assistant reply: Measured throughput_tps is 4200 tok/s (from native Rust tool).
+Native Rust tool invocations: ["throughput_tps"]
+Streamed events captured: 5
+rust_embed: OK
+EXIT_CODE=0

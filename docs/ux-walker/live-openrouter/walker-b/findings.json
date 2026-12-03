@@ -1,0 +1,207 @@
+{
+  "walker": "Live OpenRouter UX Walker B",
+  "provider": "openrouter",
+  "model": "deepseek/deepseek-chat",
+  "binary": "/Users/dennison/develop/pi-port/target/release/typo",
+  "timestamp": "2026-11-29T02:27:40Z",
+  "journeys": [
+    {
+      "id": "J1",
+      "story": "STORY-032",
+      "title": "Real Multi-Tool Coding Turn in Fullscreen TUI + Ctrl+O",
+      "status": "fail_ui_pass_functional",
+      "elapsed_s": 13.06,
+      "checks": {
+        "tools_invoked": ["read", "edit", "write", "bash"],
+        "tool_errors": 0,
+        "app_py_modified": true,
+        "result_txt_created": true,
+        "python_verification_stdout": "hello typo",
+        "read_output_collapsed": true,
+        "ctrlo_expand_banner_immediate": true,
+        "ctrlo_expand_banner_2s": true,
+        "ctrlo_expand_lines_visible": true,
+        "ctrlo_collapse_restored": true,
+        "live_stream_render_clean": false
+      },
+      "captures": [
+        "j1_01_startup.txt",
+        "j1_02_mid_turn.txt",
+        "j1_03_after_turn.txt",
+        "j1_04_scrolled_up_1.txt",
+        "j1_05_ctrlo_expand_immediate.txt",
+        "j1_06_ctrlo_expand_2s.txt",
+        "j1_07_ctrlo_expand_up1.txt",
+        "j1_08_ctrlo_collapse_immediate.txt",
+        "j1_09_ctrlo_collapse_2s.txt"
+      ]
+    },
+    {
+      "id": "J2",
+      "story": "STORY-018",
+      "title": "Real Inline Shell ! vs !! Context Inclusion/Exclusion",
+      "status": "fail_ui_pass_functional",
+      "elapsed_s": 5.54,
+      "checks": {
+        "bang_output_displayed": true,
+        "double_bang_output_displayed": true,
+        "bang_visible_after_llm_turn": true,
+        "double_bang_visible_after_llm_turn": true,
+        "llm_saw_secret_in_context": true,
+        "llm_excluded_hidden_from_context": true,
+        "live_stream_render_clean": false
+      },
+      "captures": [
+        "j2_01_startup.txt",
+        "j2_02_after_bang.txt",
+        "j2_03_after_double_bang.txt",
+        "j2_04_after_llm.txt",
+        "j2_05_scrolled_up.txt"
+      ]
+    },
+    {
+      "id": "J3",
+      "story": "STORY-033",
+      "title": "Real CLI Tool Filtering (-t read, -nt)",
+      "status": "pass",
+      "checks": {
+        "t_read_rc": 0,
+        "t_read_elapsed_s": 0.55,
+        "t_read_only_read_listed": true,
+        "nt_rc": 0,
+        "nt_elapsed_s": 2.22,
+        "nt_no_tools_reported": true
+      },
+      "captures": [
+        "j3_01_t_read.txt",
+        "j3_02_nt.txt"
+      ]
+    },
+    {
+      "id": "J4",
+      "story": "STORY-035+STORY-036",
+      "title": "Real Local Stdio MCP Server (direct + codemode)",
+      "status": "pass_with_findings",
+      "checks": {
+        "direct_add_rc": 0,
+        "direct_list_connected": true,
+        "direct_print_rc": 0,
+        "direct_print_elapsed_s": 4.89,
+        "direct_mcp_tool_called": true,
+        "direct_exact_quote_returned": true,
+        "codemode_add_rc": 0,
+        "codemode_list_connected": true,
+        "codemode_print_rc": 0,
+        "codemode_print_elapsed_s": 5.01,
+        "codemode_mcp_tool_called": true,
+        "codemode_exact_quote_returned_print": true,
+        "codemode_json_run_empty_output_hallucination": true
+      },
+      "captures": [
+        "j4_direct_mcp_list.txt",
+        "j4_direct_print_run.txt",
+        "j4_direct_json_events.txt",
+        "j4_codemode_mcp_list.txt",
+        "j4_codemode_print_run.txt",
+        "j4_codemode_json_events.txt"
+      ]
+    },
+    {
+      "id": "J5",
+      "story": "STORY-039+STORY-040",
+      "title": "Real AGENTS.md Context + --skill + --prompt-template",
+      "status": "pass",
+      "checks": {
+        "cli_template_rc": 0,
+        "cli_template_has_alice": true,
+        "cli_template_has_agents_ok": true,
+        "cli_skill_rc": 0,
+        "cli_skill_has_handshake_code": true,
+        "cli_skill_has_agents_ok": true,
+        "tui_shows_agents_skill_template": true,
+        "tui_template_reply_has_bob": true,
+        "tui_template_reply_has_agents_ok": true
+      },
+      "captures": [
+        "j5_01_agents_and_template_cli.txt",
+        "j5_02_agents_and_skill_cli.txt",
+        "j5_03_tui_startup.txt",
+        "j5_04_tui_typing_template.txt",
+        "j5_05_tui_after_template.txt"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "BUG-WB-01",
+      "severity": "P0",
+      "category": "tui_streaming_render",
+      "stories": ["STORY-032", "STORY-018"],
+      "title": "Fullscreen TUI live-streaming duplicates/stutters lines containing inline markdown",
+      "summary": "In default --tui-mode fullscreen, when a real streaming LLM emits inline markdown (backticks, bold, lists with inline code), the terminal output duplicates partial line prefixes 2x-5x on the same row. Verified in both Kitty PTY and real tmux (120x36). Plain text without markdown in fullscreen renders cleanly, and markdown in --tui-mode regular renders cleanly. Pressing Ctrl+O immediately restores clean text.",
+      "root_cause_evidence": "Raw ANSI trace (diag_02_raw_tail_repr.txt) shows Typo positioning at row 15 col 1 (\\x1b[15;1H\\x1b[K), writing the prior partial render ending with an unclosed backtick, then emitting \\x1b[J (ED, which clears to end of display without moving cursor to col 1) and immediately writing the re-rendered line inline after the old text.",
+      "evidence_files": [
+        "j1_03_after_turn.txt",
+        "j1_05_ctrlo_expand_immediate.txt",
+        "j2_04_after_llm.txt",
+        "diag_01_pty_screen.txt",
+        "diag_02_raw_tail_repr.txt",
+        "diag_03_tmux_after_stream.txt",
+        "diag_04_tmux_after_ctrlo.txt",
+        "diag_var_fullscreen_plain.txt",
+        "diag_var_fullscreen_markdown.txt",
+        "diag_var_regular_markdown.txt"
+      ]
+    },
+    {
+      "id": "BUG-WB-02",
+      "severity": "P2",
+      "category": "tui_layout_scroll",
+      "stories": ["STORY-032"],
+      "title": "Fullscreen scrollbar overwrites Welcome Card right border and clipped line endings; Jump-to-latest pill overlays content",
+      "summary": "When scrolled up with PageUp in fullscreen TUI, the column-120 scrollbar (┃/│) overwrites the Welcome Card right border (╮/│/╯) and last character of full-width lines (e.g. 'xlsx' -> 'xls┃', 'SKILL.md' -> 'SKILL.m│'). The '↓ Jump to latest message · End' overlay sits directly over the last visible transcript line without clearing the row, slicing off trailing text.",
+      "evidence_files": [
+        "j1_04_scrolled_up_1.txt",
+        "j1_07_ctrlo_expand_up1.txt",
+        "j1_07b_ctrlo_expand_up2.txt"
+      ]
+    },
+    {
+      "id": "BUG-WB-03",
+      "severity": "P2",
+      "category": "codemode_llm_ux",
+      "stories": ["STORY-036"],
+      "title": "Code Mode silent empty Output on trailing expression causes LLM hallucination; mcp_servers hint induces wrong namespace call",
+      "summary": "In --exposure codemode, DeepSeek first attempted tools.mcp__tickets.lookup_ticket(42) based on '- mcp__tickets (codemode)' in <mcp_servers> (wasting turns before discovering flat tools.mcp__tickets__lookup_ticket). Then when it wrote 'const ticket = await tools.mcp__tickets__lookup_ticket({ id: \"42\" }); ticket;' without explicit 'return' or 'console.log()', the MCP call succeeded but Code Mode returned empty 'Output:' with no hint, causing DeepSeek to hallucinate '{\"title\":\"Fix bug in login flow\",\"status\":\"open\"}'.",
+      "evidence_files": [
+        "j4_codemode_json_events.txt",
+        "j4_codemode_print_run.txt"
+      ]
+    },
+    {
+      "id": "BUG-WB-04",
+      "severity": "P3",
+      "category": "tui_tool_presentation",
+      "stories": ["STORY-032"],
+      "title": "Parallel tool calls stack unlabelled outputs with live-vs-rebuilt order mismatch; read collapse off-by-one; Ctrl+O expands startup [Skills]",
+      "summary": "When DeepSeek emitted 3 parallel tool calls (edit, write, bash), all 3 headers rendered together followed by an unlabelled stack of outputs whose order changed between live completion (write then edit) and Ctrl+O rebuild (edit then write). Additionally, a 25-line file with trailing newline showed 10 lines + '... (16 more lines)' (26 total), and Ctrl+O also expanded the startup [Skills] list into 17 full file paths.",
+      "evidence_files": [
+        "j1_03_after_turn.txt",
+        "j1_05_ctrlo_expand_immediate.txt",
+        "j1_07_ctrlo_expand_up1.txt"
+      ]
+    },
+    {
+      "id": "UX-WB-05",
+      "severity": "P3",
+      "category": "prompt_hygiene",
+      "stories": ["STORY-035", "STORY-039"],
+      "title": "Global ~/.agents/skills loaded even with isolated TYPO_AGENT_DIR; <docs> points to target/release/README.md",
+      "summary": "With a fresh temp TYPO_AGENT_DIR (and without --no-skills), Typo auto-discovers 17 user skills from ~/.agents/skills (~4.5k prompt tokens). Also, the system prompt <docs> section points to <binary_dir>/README.md (target/release/README.md) which does not exist in cargo build layouts.",
+      "evidence_files": [
+        "j1_03_after_turn.txt",
+        "j4_direct_json_events.txt"
+      ]
+    }
+  ]
+}

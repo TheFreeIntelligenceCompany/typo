@@ -1,0 +1,22 @@
+Global Resources   Tab switch mode · Space toggle · Esc close
+/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s038_d5jt6chc/agent/settings.json
+>
+
+      [x] lilygo-t-display-s3-amoled
+      [x] mcp-builder
+      [x] morning
+      [x] pdf
+      [x] pptx
+      [x] skill-creator
+      [x] skill-learner
+>     [x] solidity-security-audit
+      [x] xlsx
+  User (/var/folders/9p/36kvv42n3nl4p20d9c2v3pym0000gn/T/typo_s038_d5jt6chc/agent/)
+    Skills
+      [x] api-design
+      [x] ci-fix
+      [x] code-review
+  (16/37)
+
+
+

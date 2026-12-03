@@ -1,0 +1,9 @@
+=== typo uninstall ./local-pkg ===
+$ typo uninstall ./local-pkg
+exit=0
+--- stdout ---
+Removing ./local-pkg...
+Removed ./local-pkg
+
+--- stderr ---
+

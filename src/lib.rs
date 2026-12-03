@@ -13,8 +13,18 @@ mod anthropic;
 mod anthropic_oauth;
 mod auth_command;
 mod auto_update;
+mod automation;
+mod clock;
 mod secret_command;
+mod builtin_files;
+mod dream;
 mod guide;
+mod deferred_tools;
+mod fsutil;
+mod hooks;
+mod proc;
+mod status_line;
+mod trigger;
 mod azure;
 pub mod background_shells;
 mod bedrock;
@@ -211,22 +221,13 @@ mod session_picker {
                 if trusted { "trusted" } else { "untrusted" }
             );
         }
-        eprintln!("Trust allows typo to load project settings and execute project extensions.");
-        let mut options = vec![(Some(cwd.as_path()), true, "Trust".to_owned())];
-        if let Some(parent) = cwd.parent() {
-            options.push((
-                Some(parent),
-                true,
-                format!("Trust parent folder ({})", parent.display()),
-            ));
-        }
         if current.is_none() {
-            options.push((None, true, "Trust (this session only)".to_owned()));
+            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.\nThis folder contains:");
+            for line in crate::session_picker::trust_summary_lines(&cwd) {
+                eprintln!("  {line}");
+            }
         }
-        options.push((Some(cwd.as_path()), false, "Do not trust".to_owned()));
-        if current.is_none() {
-            options.push((None, false, "Do not trust (this session only)".to_owned()));
-        }
+        let options = crate::session_picker::trust_options(&cwd, current);
         for (index, (_, _, label)) in options.iter().enumerate() {
             eprintln!("  {}. {label}", index + 1);
         }
@@ -683,6 +684,15 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "secret") {
         args.next();
         secret_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "trigger") {
+        args.next();
+        trigger::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "cron") {
+        args.next();
+        automation::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "dream") {
+        args.next();
+        dream::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "guide") {
         args.next();
         guide::run(args.collect())
@@ -747,6 +757,8 @@ pub struct Args {
     pub peer_bus: bool,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
+    /// `--permission-mode`: overrides `permissionMode` from settings for this run.
+    pub permission_mode: Option<String>,
     pub allow_self_exec: bool,
     pub reload_handoff: Option<String>,
     pub raw_args: Vec<String>,
@@ -946,6 +958,18 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             }
             "--hot-reload-policy" => {
                 out.error("--hot-reload-policy requires ask, auto, or deny".to_owned());
+            }
+            "--permission-mode" if next.is_some_and(|s| !s.starts_with('-')) => {
+                let raw = it.next().unwrap();
+                match crate::permissions::PermissionMode::parse(&raw) {
+                    Some(_) => out.permission_mode = Some(raw),
+                    None => out.error(format!(
+                        "Invalid --permission-mode \"{raw}\" (expected unrestricted, ask, auto, or read-only)"
+                    )),
+                }
+            }
+            "--permission-mode" => {
+                out.error("--permission-mode requires unrestricted, ask, auto, or read-only".to_owned());
             }
             "--reload-handoff" if next.is_some_and(|s| !s.starts_with('-')) => {
                 out.reload_handoff = it.next();
@@ -1183,6 +1207,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
         opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
         opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
+        opt(None, "--permission-mode", Some("unrestricted|ask|auto|read-only"), false, "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"),
         opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
         opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")
     ];
@@ -1244,7 +1269,10 @@ pub fn describe_cli() -> JsonValue {
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
             { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
+            { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
+            { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
+            { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },

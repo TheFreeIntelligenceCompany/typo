@@ -1130,8 +1130,10 @@ fn select_model(
                         ""
                     };
                     format!("{prefix}{defense_prefix}{id}  {name}{cost_tag}{default_tag}")
+                } else if name.is_empty() || name == id {
+                    format!("{provider}/{id}{default_tag}")
                 } else {
-                    format!("{id}  {name}{default_tag}")
+                    format!("{provider}/{id}  {name}{default_tag}")
                 };
                 crate::session_picker::ModelPickerItem {
                     provider_key,
@@ -2593,13 +2595,8 @@ fn slash_help_text() -> String {
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
     row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
-    row(&mut out, "/usage, /buy-credits", "Check FreePi credits or open top-up packs");
-    row(&mut out, "/dashboard, /update", "Open FreePi dashboard or check for CLI updates");
-    row(&mut out, "/invite, /referrals", "Share your referral code or inspect referral bonuses");
-    row(&mut out, "/redeem <code>", "Redeem a FreePi credit or promo code");
-    row(&mut out, "/close-other-session", "Release another active FreePi session lease");
-    row(&mut out, "/tools, /copy-code", "Set tool display mode or copy a fenced code block");
-    row(&mut out, "/feedback, /tos", "Send feedback or view Terms / Privacy (/privacy-policy)");
+    row(&mut out, "/usage, /buy-credits", "Credits, top-up packs, /dashboard, /redeem, /invite, /referrals");
+    row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
     out.trim_end().to_owned()
 }
 

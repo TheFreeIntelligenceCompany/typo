@@ -675,6 +675,30 @@ pub fn select_model(
     let mut cursor: usize = 0;
 
     loop {
+        let filter = Query::parse_filter(&query);
+        // When a search query is active and the current tab has no matches,
+        // automatically jump to the first provider tab that does match.
+        if !query.is_empty() {
+            let cur_key = tabs.get(active_tab).map(|(k, _)| k.as_str()).unwrap_or("");
+            let cur_has_match = cur_key != ADD_TAB_KEY
+                && search.iter().enumerate().any(|(i, s)| {
+                    items[i].provider_key == cur_key
+                        && (!only_scoped || items[i].scoped)
+                        && filter.score(s).is_some()
+                });
+            if !cur_has_match
+                && let Some(idx) = tabs.iter().position(|(k, _)| {
+                    k != ADD_TAB_KEY
+                        && search.iter().enumerate().any(|(i, s)| {
+                            items[i].provider_key == *k
+                                && (!only_scoped || items[i].scoped)
+                                && filter.score(s).is_some()
+                        })
+                })
+            {
+                active_tab = idx;
+            }
+        }
         let is_add_tab = tabs
             .get(active_tab)
             .is_some_and(|(k, _)| k == ADD_TAB_KEY);
@@ -683,7 +707,6 @@ pub fn select_model(
             .map(|(k, _)| k.as_str())
             .unwrap_or("");
 
-        let filter = Query::parse_filter(&query);
         let mut rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
         } else {
@@ -711,11 +734,15 @@ pub fn select_model(
         cursor = cursor.min(rows.len().saturating_sub(1));
 
         // Centered floating modal geometry — never clears the underlying screen.
-        let box_w = term.width.saturating_sub(4).clamp(50, 92);
+        let box_w = term.width.saturating_sub(4).clamp(40, 92).min(term.width.max(20));
         let inner_w = box_w.saturating_sub(4);
-        let max_box_h = term.height.saturating_sub(2).clamp(12, 22);
         let overhead = 6 + usize::from(has_scope); // top, tabs, div, search, div, hint, bottom
-        let list_h = max_box_h.saturating_sub(overhead).max(4);
+        let list_h = if term.height < 10 {
+            term.height.saturating_sub(4).max(1)
+        } else {
+            let max_box_h = term.height.saturating_sub(2).clamp(12, 22);
+            max_box_h.saturating_sub(overhead).max(4)
+        };
         let start = cursor
             .saturating_sub(list_h / 2)
             .min(rows.len().saturating_sub(list_h));
@@ -878,7 +905,7 @@ pub fn select_model(
             for row_idx in 0..list_h {
                 let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
                     let is_sel = (start + row_idx) == cursor;
-                    let prefix = if is_sel { "▸ " } else { "  " };
+                    let prefix = if is_sel { "> " } else { "  " };
                     let text = pad_to(&format!("{prefix}{}", items[i].label), inner_w);
                     if is_sel {
                         crate::canvas::selected_row(&text)
@@ -904,7 +931,11 @@ pub fn select_model(
         )));
 
         // Hint footer
-        let hint = "←→ provider tab · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel";
+        let hint = if inner_w >= 70 {
+            "←→ provider tab · ↑↓ select · Enter pick · Ctrl+S default · Esc cancel"
+        } else {
+            "←→ tab · ↑↓ · Enter · Esc cancel"
+        };
         modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),

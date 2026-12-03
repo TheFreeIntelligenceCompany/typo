@@ -201,14 +201,18 @@ pub fn refresh_scoped(
     cancel: &crate::provider::Cancellation,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut errors = BTreeMap::new();
-    let wanted = providers.is_none_or(|ids| {
+    let explicitly_requested = providers.is_some_and(|ids| {
         ids.iter()
             .any(|id| freepi::is_freepi_provider(id.as_str()))
     });
+    let jwt = freepi::credentials::load_credential(dir, &freepi::base_url()).map(|c| c.token);
+    let has_env_key = std::env::var("FREEPI_API_KEY")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty());
+    let wanted = explicitly_requested || (providers.is_none() && (jwt.is_some() || has_env_key));
     if !wanted || cancel.aborted() {
         return Ok(errors);
     }
-    let jwt = freepi::credentials::load_credential(dir, &freepi::base_url()).map(|c| c.token);
     if let Err(err) = refresh(dir, jwt.as_deref())
         && !cancel.aborted()
     {
@@ -230,6 +234,12 @@ pub fn refresh_background(offline: bool) {
             };
             let jwt =
                 freepi::credentials::load_credential(&dir, &freepi::base_url()).map(|c| c.token);
+            let has_env_key = std::env::var("FREEPI_API_KEY")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty());
+            if jwt.is_none() && !has_env_key {
+                return;
+            }
             let _ = refresh(&dir, jwt.as_deref());
         });
 }

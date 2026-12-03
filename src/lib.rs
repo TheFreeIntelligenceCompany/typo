@@ -17,6 +17,7 @@ mod automation;
 mod clock;
 mod secret_command;
 mod guide;
+mod deferred_tools;
 mod fsutil;
 mod hooks;
 mod proc;

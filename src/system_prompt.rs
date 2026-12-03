@@ -144,6 +144,12 @@ pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'st
                 "Only a few tools are loaded up front. Before saying a capability is unavailable (a database, an API, a browser, documentation lookup), find a tool for it in codemode with searchTools(query), then call tools.<name>(args).",
             ],
         ),
+        "load_tools" => (
+            "Load optional tools that are not listed yet",
+            &[
+                "Some of Typo's own tools are not loaded up front (scheduling, classifying, saving skills). Before saying you cannot do something like that, call load_tools with a few words describing it, then use the tools it adds.",
+            ],
+        ),
         "tool_search" => (
             "Search for tools that are not loaded yet and load the matches",
             &[

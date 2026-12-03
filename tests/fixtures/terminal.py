@@ -252,20 +252,15 @@ module.exports = pi => {
         assert "reloaded project instructions" in body["messages"][0]["content"]
         assert body["messages"][-1]["content"][0]["text"] == "Review the new template for example"
         assert any(m["content"] == [{"type": "text", "text": "third question"}] for m in body["messages"])
+        # Declared by default; the rarely used ones (scheduled_job, cron_*, classify,
+        # save_capability, reload_harness) wait behind load_tools.
         typo_runtime_tools = {
             "subagent",
             "send_message",
             "list_peers",
             "wait_subagent",
-            "save_capability",
-            "reload_harness",
             "todo",
-            "cron_create",
-            "cron_list",
-            "cron_update",
-            "cron_delete",
-            "scheduled_job",
-            "classify",
+            "load_tools",
         }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
         assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1

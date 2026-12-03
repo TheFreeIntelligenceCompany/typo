@@ -217,6 +217,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "wait_for_message"
             | "list_subagents"
             | "tool_search"
+            | "load_tools"
             | "classify"
     )
 }

@@ -1428,6 +1428,7 @@ impl Agent {
             && !args.no_subagents
             && !args.no_tools;
         if include_harness {
+            let mut deferred_any = false;
             for def in crate::hot_reload::harness_tool_definitions()
                 .into_iter()
                 .chain(crate::tasks_loop::tool_definitions())
@@ -1442,12 +1443,24 @@ impl Agent {
                 if args.tool_allowlist && !args.tools.iter().any(|t| t == tname) {
                     continue;
                 }
+                // Rarely needed tools wait behind `load_tools`, unless asked for by name.
+                if !args.tool_allowlist && crate::deferred_tools::is_deferred(tname) {
+                    deferred_any = true;
+                    continue;
+                }
                 if !definitions
                     .members()
                     .any(|existing| existing["function"]["name"] == tname)
                 {
                     definitions.push(def)?;
                 }
+            }
+            let loader = crate::deferred_tools::NAME;
+            if deferred_any
+                && !args.exclude_tools.iter().any(|x| x == loader)
+                && !definitions.members().any(|existing| existing["function"]["name"] == loader)
+            {
+                definitions.push(crate::deferred_tools::definition())?;
             }
         } else if args.tool_allowlist && !args.no_tools {
             // Allow explicitly requesting `todo`, `cron_*`, or `classify` via `--tools` even in headless/print mode.
@@ -5090,6 +5103,9 @@ impl Agent {
                 _ => Err(format!("Unknown harness tool {name}").into()),
             };
         }
+        if name == crate::deferred_tools::NAME {
+            return self.load_deferred_tools(&arguments);
+        }
         if crate::tasks_loop::is_tasks_loop_tool(name) {
             return self.execute_tasks_loop_tool(name, arguments);
         }
@@ -5231,6 +5247,55 @@ impl Agent {
                 }
             }
         }
+    }
+
+    /// `load_tools`: find the optional tools that match a description and add them to the tool list
+    /// from the next model call.
+    fn load_deferred_tools(&mut self, arguments: &Value) -> Result<Value, Error> {
+        let query = arguments["query"].as_str().unwrap_or("").trim();
+        if query.is_empty() {
+            return Err("load_tools needs a `query`".into());
+        }
+        let candidates: Vec<Value> = crate::hot_reload::harness_tool_definitions()
+            .into_iter()
+            .chain(crate::tasks_loop::tool_definitions())
+            .chain(std::iter::once(crate::decision::tool_definition()))
+            .filter(|def| {
+                def["function"]["name"].as_str().is_some_and(|name| {
+                    crate::deferred_tools::is_deferred(name)
+                        && !self.args.exclude_tools.iter().any(|x| x == name)
+                        && !self.definitions.members().any(|d| d["function"]["name"] == name)
+                })
+            })
+            .collect();
+        let chosen: Vec<Value> = crate::deferred_tools::search(query, &candidates).into_iter().map(|i| candidates[i].clone()).collect();
+        let text = if chosen.is_empty() {
+            if candidates.is_empty() {
+                "Every optional tool is already loaded.".to_owned()
+            } else {
+                format!(
+                    "No match for `{query}`. Not loaded yet:\n{}",
+                    candidates.iter().map(crate::deferred_tools::describe).collect::<Vec<_>>().join("\n")
+                )
+            }
+        } else {
+            let mut next = self.definitions.clone();
+            for def in &chosen {
+                next.push(def.clone())?;
+            }
+            let prompt = self.messages[0]["content"].as_str().unwrap_or_default().to_owned();
+            self.estimate.replace_system(&prompt, &self.definitions, &prompt, &next);
+            self.definitions = next;
+            self.extensions.update_tools(&self.definitions)?;
+            format!(
+                "Loaded {} tool{}; call {} from your next message:\n{}",
+                chosen.len(),
+                if chosen.len() == 1 { "" } else { "s" },
+                if chosen.len() == 1 { "it" } else { "them" },
+                chosen.iter().map(crate::deferred_tools::describe).collect::<Vec<_>>().join("\n")
+            )
+        };
+        Ok(object! { isError: false, content: [{ "type": "text", text: text.as_str() }], details: {} })
     }
 
     fn execute_tasks_loop_tool(&mut self, name: &str, arguments: Value) -> Result<Value, Error> {

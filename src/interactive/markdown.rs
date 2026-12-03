@@ -167,6 +167,21 @@ impl Markdown {
             .unwrap_or_default()
     }
 
+    /// The configured (default: obsidian) theme, for screens shown before an agent exists, such as the
+    /// trust prompt. It also makes the canvas colors available to the shared painting helpers.
+    pub(crate) fn startup(theme: Option<&str>) -> Self {
+        let colorfgbg = env::var("COLORFGBG").ok();
+        let setting = crate::canvas::effective_theme_name(theme, true);
+        let palette = crate::export::terminal_theme_vars(setting, colorfgbg.as_deref(), &Default::default());
+        let mut markdown = palette.map(|css| Self::palette(&css)).unwrap_or_default();
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            markdown.styled = env::var("TERM").as_deref() != Ok("dumb");
+        }
+        let (resolved_name, _) = crate::export::resolve_theme(setting, colorfgbg.as_deref());
+        crate::canvas::sync_from_markdown(resolved_name, true, &markdown);
+        markdown
+    }
+
     pub(crate) fn for_agent(agent: &Agent) -> Self {
         let selected = agent.settings.theme_preview.clone().or_else(|| agent.extension_commands().active_theme());
         let explicit = selected.as_deref().or(agent.settings.theme.as_deref());

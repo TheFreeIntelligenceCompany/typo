@@ -492,6 +492,9 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         .position(|(path, value, _)| path.is_some_and(|p| Some((p, *value)) == saved));
     let mut selected = initial.unwrap_or(0);
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    // No agent, and so no theme, exists yet: paint in the user's configured theme (default obsidian).
+    let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
+    let _ = crate::interactive::markdown::Markdown::startup(configured.as_deref());
     loop {
         let mut screen = crate::canvas::clear_screen_seq();
         let push_row = |buf: &mut String, row: &str| {

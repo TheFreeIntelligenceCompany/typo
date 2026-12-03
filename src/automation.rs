@@ -734,22 +734,22 @@ pub(crate) fn tool_definition() -> Value {
         "type": "function",
         function: {
             name: "scheduled_job",
-            description: "Manage durable scheduled jobs: headless Typo runs that fire on a schedule even when no session is open (the user must have run `typo cron install` once). Use this for work that must outlive the session; use cron_create for a loop that only runs while this session is open. Actions: list, create, show, update, pause, resume, delete, run (start now in the background), logs (the latest run's output). A job runs with no one to approve anything, so its permission mode is capped at your own and defaults to read-only; give `permission_mode` only when the user asked for more.",
+            description: "Durable scheduled jobs: headless runs that fire on a schedule even when no session is open (needs `typo cron install` once). Prefer cron_create for a loop that only lives while this session is open. A job has no one to approve anything, so its permission_mode is capped at yours and defaults to read-only.",
             parameters: {
                 "type": "object",
                 properties: {
                     action: { "type": "string", "enum": ["list", "create", "show", "update", "pause", "resume", "delete", "run", "logs"] },
-                    job: { "type": "string", description: "Job id or name (for every action except list and create)." },
-                    schedule: { "type": "string", description: "Interval (`30s`, `5m`, `2h`) or 5-field cron in the user's local time (`0 9 * * 1-5`)." },
-                    prompt: { "type": "string", description: "What each run should do. It starts with no memory of this conversation, so make it self-contained." },
-                    name: { "type": "string", description: "Short label." },
-                    cwd: { "type": "string", description: "Working directory (default: this session's)." },
-                    model: { "type": "string", description: "provider/model for the job (default: the user's default)." },
-                    permission_mode: { "type": "string", "enum": ["read-only", "ask", "auto", "unrestricted"], description: "Capped at this session's mode; default read-only." },
-                    tools: { "type": "string", description: "Comma-separated built-in tools the job may use." },
-                    timeout: { "type": "string", description: "Stop a run after this long (`90s`, `30m`; default 30m)." },
-                    max_runs: { "type": "integer", description: "Stop the job after this many runs (0 removes the cap on update)." },
-                    lines: { "type": "integer", description: "For logs: how many recent runs to show (default 1)." }
+                    job: { "type": "string", description: "Job id or name." },
+                    schedule: { "type": "string", description: "`30s`, `5m`, `2h`, or 5-field cron in local time." },
+                    prompt: { "type": "string", description: "What each run does. Runs start with no memory of this chat: be self-contained." },
+                    name: { "type": "string" },
+                    cwd: { "type": "string", description: "Default: this session's." },
+                    model: { "type": "string", description: "provider/model." },
+                    permission_mode: { "type": "string", "enum": ["read-only", "ask", "auto", "unrestricted"] },
+                    tools: { "type": "string", description: "Comma-separated built-in tools." },
+                    timeout: { "type": "string", description: "`90s`, `30m` (default 30m)." },
+                    max_runs: { "type": "integer" },
+                    lines: { "type": "integer", description: "logs: how many recent runs (default 1)." }
                 },
                 required: ["action"]
             }

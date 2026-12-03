@@ -1,0 +1,153 @@
+//! `typo cron` through the real binary. Runs need no model: a prompt that a `UserPromptSubmit` hook
+//! blocks still goes through the whole machinery (tick, headless process, log, result).
+#![cfg(unix)]
+use std::process::{Command, Output, Stdio};
+
+struct Env {
+    dir: std::path::PathBuf,
+}
+
+impl Env {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("typo-cron-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("agent")).unwrap();
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+        Self { dir }
+    }
+
+    fn typo(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_typo"))
+            .args(["cron"])
+            .args(args)
+            .current_dir(self.dir.join("work"))
+            .env("TYPO_AGENT_DIR", self.dir.join("agent"))
+            .env("HOME", &self.dir)
+            .env("TYPO_OFFLINE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    fn out(&self, args: &[&str]) -> String {
+        let output = self.typo(args);
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// A hook that blocks every prompt after `delay` seconds, so a run needs no model.
+    fn block_prompts(&self, delay: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = self.dir.join("block.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ncat >/dev/null\nsleep {delay}\necho 'blocked for the test' >&2\nexit 2\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            self.dir.join("agent/settings.json"),
+            format!(r#"{{"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"command":"{}"}}]}}]}}}}"#, script.display()),
+        )
+        .unwrap();
+    }
+
+    fn jobs(&self) -> json::JsonValue {
+        json::parse(&std::fs::read_to_string(self.dir.join("agent/automation/jobs.json")).unwrap()).unwrap()
+    }
+
+    fn make_due(&self) {
+        self.make_due_from(0);
+    }
+
+    /// Only the jobs from `first` on become due.
+    fn make_due_from(&self, first: usize) {
+        let mut jobs = self.jobs();
+        for index in 0..jobs["jobs"].len() {
+            jobs["jobs"][index]["nextFireAt"] = if index >= first { 1u64 } else { 9_999_999_999_999u64 }.into();
+        }
+        std::fs::write(self.dir.join("agent/automation/jobs.json"), jobs.dump()).unwrap();
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn jobs_are_added_listed_paused_resumed_and_removed_by_name_or_id() {
+    let env = Env::new("crud");
+    let added = env.out(&["add", "*/10 * * * *", "check the build", "--name", "build", "--permission-mode", "read-only"]);
+    assert!(added.contains("Added j-") && added.contains("(build)"), "{added}");
+    let listing = env.out(&["list"]);
+    assert!(listing.contains("build") && listing.contains("[*/10 * * * *]") && listing.contains("never run"), "{listing}");
+    let json = json::parse(&env.out(&["list", "--json"])).unwrap();
+    assert_eq!(json[0]["permissionMode"], "read-only");
+    assert!(env.out(&["show", "build"]).contains("check the build"));
+    assert!(env.out(&["pause", "build"]).contains("Paused"));
+    assert!(env.out(&["list"]).contains("paused"));
+    assert!(env.out(&["resume", "build"]).contains("Resumed"));
+    assert!(env.out(&["next", "2"]).lines().count() == 2);
+    assert!(env.out(&["rm", "build"]).contains("Removed 1 job"));
+    assert!(env.out(&["list"]).contains("No scheduled jobs"));
+    assert!(!env.typo(&["show", "build"]).status.success());
+    for bad in [&["add", "not a schedule", "x"][..], &["add", "5m", "x", "--permission-mode", "bogus"], &["add", "5m"], &["add", "5m", "x", "--timeout", "soon"]] {
+        assert!(!env.typo(bad).status.success(), "{bad:?}");
+    }
+}
+
+#[test]
+fn tick_runs_due_jobs_once_records_the_result_and_keeps_the_log() {
+    let env = Env::new("tick");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--max-runs", "1"]);
+    assert_eq!(env.out(&["tick"]).trim(), "", "nothing is due yet");
+    env.make_due();
+    assert!(env.out(&["tick"]).contains("started 1 job"));
+    assert_eq!(env.out(&["tick"]).trim(), "", "a second tick must not start it again");
+    let jobs = env.jobs();
+    let job = &jobs["jobs"][0];
+    assert_eq!(job["runs"], 1);
+    assert_eq!(job["last"]["status"], "ok");
+    assert_eq!(job["enabled"], false, "maxRuns reached");
+    let log = env.out(&["logs", "hi"]);
+    assert!(log.contains("blocked for the test") && log.contains("# ok"), "{log}");
+    assert!(env.out(&["logs", "hi", "--list"]).contains(".log"));
+}
+
+#[test]
+fn a_run_that_overstays_its_timeout_is_stopped_and_an_overlapping_one_is_skipped() {
+    let env = Env::new("timeout");
+    env.block_prompts(8);
+    env.out(&["add", "1h", "slow", "--name", "slow", "--timeout", "2s"]);
+    env.make_due();
+    let started = std::time::Instant::now();
+    env.out(&["tick"]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(15), "the run must be stopped, not waited out");
+    let jobs = env.jobs();
+    let status = jobs["jobs"][0]["last"]["status"].as_str().unwrap().to_owned();
+    assert!(status.starts_with("timed out after 2s"), "{status}");
+
+    // While one run holds the job, a tick that finds it due again skips instead of piling up.
+    env.out(&["add", "1h", "slow2", "--name", "slow2", "--timeout", "5s"]);
+    let id = env.jobs()["jobs"][1]["id"].as_str().unwrap().to_owned();
+    let first = std::thread::spawn({
+        let dir = env.dir.clone();
+        let id = id.clone();
+        move || {
+            Command::new(env!("CARGO_BIN_EXE_typo"))
+                .args(["cron", "run", &id])
+                .env("TYPO_AGENT_DIR", dir.join("agent"))
+                .env("HOME", &dir)
+                .env("TYPO_OFFLINE", "1")
+                .current_dir(dir.join("work"))
+                .output()
+                .unwrap()
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    env.make_due_from(1);
+    env.out(&["tick"]);
+    let jobs = env.jobs();
+    let skipped = jobs["jobs"].members().any(|j| j["id"] == id.as_str() && j["last"]["status"].as_str().is_some_and(|s| s.starts_with("skipped")));
+    let _ = first.join();
+    assert!(skipped, "{jobs:#}");
+}

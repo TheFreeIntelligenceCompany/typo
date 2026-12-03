@@ -1362,7 +1362,9 @@ impl Agent {
                     &agent_dir,
                     cwd,
                     project_trusted,
-                    resources.setting("permissionMode").as_str(),
+                    args.permission_mode
+                        .as_deref()
+                        .or(resources.setting("permissionMode").as_str()),
                     resources.setting("permissionClassifierModel").as_str(),
                     resources.setting("permissionClassifierThreshold").as_f64(),
                 )

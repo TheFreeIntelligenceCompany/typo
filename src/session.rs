@@ -36,7 +36,7 @@ pub fn timestamp(ms: u64) -> String {
     )
 }
 
-fn local_utc_offset_ms() -> Option<i64> {
+pub(crate) fn local_utc_offset_ms() -> Option<i64> {
     static OFFSET_MS: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
     *OFFSET_MS.get_or_init(|| {
         #[cfg(windows)]

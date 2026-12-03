@@ -1,0 +1,895 @@
+//! Durable automations: `typo cron` jobs that run on a schedule even when no Typo is open.
+//!
+//! Jobs live in `automation/jobs.json` under the agent directory. The operating system's own
+//! scheduler (launchd on macOS, cron on Linux) runs `typo cron tick` every minute; each tick
+//! starts the jobs that are due as headless `typo -p` runs, one at a time per job, with a
+//! timeout, and keeps every run's output in `automation/runs/<job>/`. Triggers
+//! (`typo trigger`) start runs through the same engine.
+use crate::{Error, tasks_loop::ScheduleSpec};
+use json::{JsonValue as Value, object};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const HELP: &str = "Usage:
+  typo cron add <schedule> <prompt> [options]   Schedule a headless run
+  typo cron list [--json]                       Jobs, next run and last result
+  typo cron show <job>                          Everything about one job
+  typo cron run <job>                           Run it now and wait for the result
+  typo cron pause <job> | resume <job>          Stop or restart a job's schedule
+  typo cron rm <job|all>                        Delete (its logs are kept)
+  typo cron logs <job> [--list] [--last N]      Show the latest run's output, or list runs
+  typo cron next [N]                            The next N runs across all jobs
+  typo cron tick                                Start every due job (the OS scheduler calls this)
+  typo cron install | uninstall | status        Let the operating system run `tick` every minute
+
+<schedule> is an interval (`30s`, `5m`, `2h`) or a five-field cron expression in local time
+(`'0 9 * * 1-5'`). <job> is an id or a name.
+
+Options for add:
+  --name NAME             Short name (default: the first words of the prompt)
+  --cwd DIR               Working directory (default: the current one)
+  --model PROVIDER/MODEL  Model for this job (default: your default model)
+  --permission-mode MODE  unrestricted, ask, auto or read-only (default: auto). Nobody is there to
+                          approve prompts, so anything that would ask is refused.
+  --tools a,b,c           Limit the built-in tools
+  --timeout DURATION      Kill the run after this long (default: 30m)
+  --max-runs N            Stop after N runs
+Prompts can also be given on standard input: `echo 'summarize the day' | typo cron add 0\\ 18\\ \\*\\ \\*\\ \\* -`.";
+
+const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
+const MAX_PARALLEL: usize = 4;
+
+// ---------------------------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------------------------
+
+pub(crate) fn dir() -> Result<PathBuf, Error> {
+    let dir = crate::resources::agent_dir()?.join("automation");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(unix)]
+fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use rustix::fs::{FlockOperation, flock};
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
+    let op = if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
+    match flock(&file, op) {
+        Ok(()) => Ok(Some(file)),
+        Err(error) if !wait && error == rustix::io::Errno::WOULDBLOCK => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn lock(path: &Path, _wait: bool) -> Result<Option<fs::File>, Error> {
+    Ok(Some(fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?))
+}
+
+fn write_private(path: &Path, text: &str) -> Result<(), Error> {
+    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temporary)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Job {
+    pub id: String,
+    pub name: String,
+    pub schedule: String,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub permission_mode: String,
+    pub tools: Option<String>,
+    pub timeout_secs: u64,
+    pub enabled: bool,
+    pub max_runs: Option<u64>,
+    pub runs: u64,
+    pub created_ms: u64,
+    pub next_fire_ms: u64,
+    pub last: Option<Last>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Last {
+    pub at_ms: u64,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub log: String,
+}
+
+impl Job {
+    fn to_json(&self) -> Value {
+        let mut value = object! {
+            id: self.id.as_str(), name: self.name.as_str(), schedule: self.schedule.as_str(),
+            prompt: self.prompt.as_str(), cwd: self.cwd.to_string_lossy().as_ref(),
+            permissionMode: self.permission_mode.as_str(), timeoutSecs: self.timeout_secs,
+            enabled: self.enabled, runs: self.runs, createdAt: self.created_ms, nextFireAt: self.next_fire_ms,
+        };
+        if let Some(model) = &self.model {
+            value["model"] = model.as_str().into();
+        }
+        if let Some(tools) = &self.tools {
+            value["tools"] = tools.as_str().into();
+        }
+        if let Some(max) = self.max_runs {
+            value["maxRuns"] = max.into();
+        }
+        if let Some(last) = &self.last {
+            value["last"] = object! { at: last.at_ms, status: last.status.as_str(), durationMs: last.duration_ms, log: last.log.as_str() };
+            if let Some(code) = last.exit_code {
+                value["last"]["exitCode"] = code.into();
+            }
+        }
+        value
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let last = value["last"].is_object().then(|| Last {
+            at_ms: value["last"]["at"].as_u64().unwrap_or(0),
+            status: value["last"]["status"].as_str().unwrap_or("").to_owned(),
+            exit_code: value["last"]["exitCode"].as_i32(),
+            duration_ms: value["last"]["durationMs"].as_u64().unwrap_or(0),
+            log: value["last"]["log"].as_str().unwrap_or("").to_owned(),
+        });
+        Some(Self {
+            id: value["id"].as_str()?.to_owned(),
+            name: value["name"].as_str()?.to_owned(),
+            schedule: value["schedule"].as_str()?.to_owned(),
+            prompt: value["prompt"].as_str()?.to_owned(),
+            cwd: PathBuf::from(value["cwd"].as_str()?),
+            model: value["model"].as_str().map(str::to_owned),
+            permission_mode: value["permissionMode"].as_str().unwrap_or("auto").to_owned(),
+            tools: value["tools"].as_str().map(str::to_owned),
+            timeout_secs: value["timeoutSecs"].as_u64().unwrap_or(DEFAULT_TIMEOUT_SECS),
+            enabled: value["enabled"].as_bool().unwrap_or(true),
+            max_runs: value["maxRuns"].as_u64(),
+            runs: value["runs"].as_u64().unwrap_or(0),
+            created_ms: value["createdAt"].as_u64().unwrap_or(0),
+            next_fire_ms: value["nextFireAt"].as_u64().unwrap_or(0),
+            last,
+        })
+    }
+}
+
+/// The next time a schedule fires after `after_ms`. Cron fields are local wall-clock time, so the
+/// expression is evaluated in a clock shifted by the current UTC offset.
+pub(crate) fn next_fire(schedule: &str, after_ms: u64) -> Result<u64, Error> {
+    let spec = ScheduleSpec::parse(schedule)?;
+    Ok(match spec {
+        ScheduleSpec::IntervalMs(_) => spec.next_fire_ms(after_ms),
+        ScheduleSpec::Cron(_) => {
+            let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
+            let shift = |ms: u64, by: i64| (ms as i128 + i128::from(by)).clamp(0, i128::from(u64::MAX)) as u64;
+            shift(spec.next_fire_ms(shift(after_ms, offset)), -offset)
+        }
+    })
+}
+
+struct Store {
+    jobs: Vec<Job>,
+}
+
+impl Store {
+    fn path() -> Result<PathBuf, Error> {
+        Ok(dir()?.join("jobs.json"))
+    }
+
+    fn load() -> Result<Self, Error> {
+        let path = Self::path()?;
+        let jobs = match fs::read_to_string(&path) {
+            Ok(text) if !text.trim().is_empty() => json::parse(&text)
+                .map_err(|e| format!("Cannot read {}: {e}", path.display()))?["jobs"]
+                .members()
+                .filter_map(Job::from_json)
+                .collect(),
+            _ => Vec::new(),
+        };
+        Ok(Self { jobs })
+    }
+
+    fn save(&self) -> Result<(), Error> {
+        let jobs: Vec<Value> = self.jobs.iter().map(Job::to_json).collect();
+        write_private(&Self::path()?, &object! { jobs: jobs }.pretty(2))
+    }
+
+    fn find(&self, key: &str) -> Result<usize, Error> {
+        if let Some(index) = self.jobs.iter().position(|j| j.id == key) {
+            return Ok(index);
+        }
+        let matches: Vec<usize> = self.jobs.iter().enumerate().filter(|(_, j)| j.name == key).map(|(i, _)| i).collect();
+        match matches.as_slice() {
+            [one] => Ok(*one),
+            [] => Err(format!("No job `{key}`. List them with: typo cron list").into()),
+            _ => Err(format!("Several jobs are named `{key}`; use an id.").into()),
+        }
+    }
+}
+
+/// Run `change` on the store under an exclusive lock and save the result.
+fn with_store<T>(change: impl FnOnce(&mut Store) -> Result<T, Error>) -> Result<T, Error> {
+    let _guard = lock(&dir()?.join(".store.lock"), true)?;
+    let mut store = Store::load()?;
+    let result = change(&mut store)?;
+    store.save()?;
+    Ok(result)
+}
+
+fn new_id() -> String {
+    let mut bytes = [0u8; 4];
+    let _ = getrandom::getrandom(&mut bytes);
+    format!("j-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running
+// ---------------------------------------------------------------------------------------------
+
+/// What to run: shared by cron jobs and triggers.
+pub(crate) struct RunSpec {
+    /// Names the run's folder under `automation/runs/` and the overlap lock.
+    pub key: String,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub permission_mode: String,
+    pub tools: Option<String>,
+    pub timeout: Duration,
+    /// Extra environment for the run (for example `TYPO_TRIGGER`).
+    pub env: Vec<(String, String)>,
+}
+
+pub(crate) struct RunRecord {
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub log: PathBuf,
+}
+
+fn log_name(started_ms: u64) -> String {
+    format!("{}.log", crate::clock::file_stamp(started_ms))
+}
+
+/// Start `typo -p` headless with the prompt on standard input. All output goes to a log file, so it
+/// survives the parent. A run of the same key that is still going makes this one a skip.
+pub(crate) fn execute(spec: &RunSpec) -> Result<RunRecord, Error> {
+    let runs = dir()?.join("runs").join(&spec.key);
+    fs::create_dir_all(&runs)?;
+    let started_ms = crate::session::millis();
+    let log_path = runs.join(log_name(started_ms));
+    let Some(_running) = lock(&runs.join(".running"), false)? else {
+        return Ok(RunRecord { status: "skipped (previous run still going)".into(), exit_code: None, duration_ms: 0, log: log_path });
+    };
+    let mut log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+    writeln!(log, "# {} · {} · {}", spec.key, crate::clock::short(started_ms), spec.cwd.display())?;
+    writeln!(log, "# permission mode: {} · timeout: {}s", spec.permission_mode, spec.timeout.as_secs())?;
+    writeln!(log, "# prompt: {}\n", spec.prompt.lines().next().unwrap_or(""))?;
+    log.flush()?;
+
+    let mut command = Command::new(std::env::current_exe()?);
+    command.arg("-p").args(["--permission-mode", &spec.permission_mode]);
+    command.arg("--session-dir").arg(dir()?.join("sessions").join(&spec.key));
+    if let Some(model) = &spec.model {
+        command.args(["--model", model]);
+    }
+    if let Some(tools) = &spec.tools {
+        command.args(["--tools", tools]);
+    }
+    command
+        .current_dir(&spec.cwd)
+        // A scheduled run must not update the program under a sibling run, nor ask anyone anything.
+        .env("TYPO_AUTO_UPDATE", "off")
+        .env("TYPO_AUTOMATION", "1")
+        .envs(spec.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped())
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let started = Instant::now();
+    let mut child = command.spawn().map_err(|e| format!("Could not start typo: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let prompt = spec.prompt.clone();
+        thread::spawn(move || {
+            let _ = stdin.write_all(prompt.as_bytes());
+        });
+    }
+    let (status, exit_code) = loop {
+        match child.try_wait()? {
+            Some(status) if status.success() => break ("ok".to_owned(), status.code()),
+            Some(status) => break (format!("failed (exit {})", status.code().map_or_else(|| "signal".to_owned(), |c| c.to_string())), status.code()),
+            None if started.elapsed() >= spec.timeout => {
+                // Ask first: Typo reaps the tools' own process groups when it is told to stop,
+                // and a hard kill would orphan them. Kill only what ignores the request.
+                #[cfg(unix)]
+                {
+                    use rustix::process::{Pid, Signal, kill_process_group};
+                    let _ = kill_process_group(Pid::from_child(&child), Signal::TERM);
+                }
+                #[cfg(not(unix))]
+                let _ = child.kill();
+                let grace = Instant::now() + Duration::from_secs(10);
+                while child.try_wait()?.is_none() && Instant::now() < grace {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                #[cfg(unix)]
+                {
+                    use rustix::process::{Pid, Signal, kill_process_group};
+                    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                break (format!("timed out after {}s", spec.timeout.as_secs()), None);
+            }
+            None => thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    writeln!(log, "\n# {status} · {:.1}s", duration_ms as f64 / 1000.0)?;
+    Ok(RunRecord { status, exit_code, duration_ms, log: log_path })
+}
+
+fn spec_for(job: &Job) -> RunSpec {
+    RunSpec {
+        key: job.id.clone(),
+        prompt: job.prompt.clone(),
+        cwd: job.cwd.clone(),
+        model: job.model.clone(),
+        permission_mode: job.permission_mode.clone(),
+        tools: job.tools.clone(),
+        timeout: Duration::from_secs(job.timeout_secs),
+        env: vec![("TYPO_JOB_ID".into(), job.id.clone()), ("TYPO_JOB_NAME".into(), job.name.clone())],
+    }
+}
+
+fn record_result(id: &str, record: &RunRecord, at_ms: u64) -> Result<(), Error> {
+    with_store(|store| {
+        if let Some(job) = store.jobs.iter_mut().find(|j| j.id == id) {
+            job.last = Some(Last {
+                at_ms,
+                status: record.status.clone(),
+                exit_code: record.exit_code,
+                duration_ms: record.duration_ms,
+                log: record.log.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// Claim every due job (advancing its schedule so a second tick does not start it again), then run
+/// the claimed jobs, a few at a time.
+fn tick() -> Result<usize, Error> {
+    let now = crate::session::millis();
+    write_private(&dir()?.join("last-tick"), &now.to_string())?;
+    let claimed: Vec<Job> = with_store(|store| {
+        let mut due = Vec::new();
+        for job in store.jobs.iter_mut().filter(|j| j.enabled && j.next_fire_ms <= now) {
+            job.runs += 1;
+            if job.max_runs.is_some_and(|max| job.runs >= max) {
+                job.enabled = false;
+            }
+            // From now, not from the missed time: a job that was missed runs once, not many times.
+            job.next_fire_ms = next_fire(&job.schedule, now).unwrap_or(u64::MAX);
+            due.push(job.clone());
+        }
+        Ok(due)
+    })?;
+    for batch in claimed.chunks(MAX_PARALLEL) {
+        thread::scope(|scope| {
+            for job in batch {
+                scope.spawn(move || {
+                    let started = crate::session::millis();
+                    match execute(&spec_for(job)) {
+                        Ok(record) => {
+                            let _ = record_result(&job.id, &record, started);
+                        }
+                        Err(error) => eprintln!("{}: {error}", job.id),
+                    }
+                });
+            }
+        });
+    }
+    Ok(claimed.len())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Presentation
+// ---------------------------------------------------------------------------------------------
+
+/// Local wall-clock time to the minute (`2026-12-02 09:00`), UTC-marked if the offset is unknown.
+fn local_short(ms: u64) -> String {
+    let text = crate::session::local_datetime(ms);
+    format!("{}{}", &text[..16.min(text.len())], text.get(19..).unwrap_or(""))
+}
+
+fn relative(target_ms: u64, now_ms: u64) -> String {
+    let (past, secs) = if target_ms >= now_ms { (false, (target_ms - now_ms) / 1000) } else { (true, (now_ms - target_ms) / 1000) };
+    let text = match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        3600..=86_399 => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
+        _ => format!("{}d {}h", secs / 86_400, secs % 86_400 / 3600),
+    };
+    if past { format!("{text} ago") } else { format!("in {text}") }
+}
+
+fn last_summary(job: &Job, now_ms: u64) -> String {
+    job.last.as_ref().map_or_else(|| "never run".to_owned(), |l| format!("{} {}", l.status, relative(l.at_ms, now_ms)))
+}
+
+fn print_job_table(jobs: &[Job]) {
+    let now = crate::session::millis();
+    if jobs.is_empty() {
+        println!("No scheduled jobs. Add one with: typo cron add '0 9 * * 1-5' 'summarize yesterday’s commits'");
+        return;
+    }
+    for job in jobs {
+        let state = if job.enabled { relative(job.next_fire_ms, now) } else { "paused".to_owned() };
+        println!("{}  {}  [{}]  next {state}  ·  {}", job.id, job.name, job.schedule, last_summary(job, now));
+    }
+}
+
+fn parse_duration(text: &str) -> Option<u64> {
+    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------------------------
+
+fn add(args: &[String]) -> Result<ExitCode, Error> {
+    let mut positional = Vec::new();
+    let (mut name, mut cwd, mut model, mut tools, mut max_runs) = (None, None, None, None, None);
+    let mut mode = "auto".to_owned();
+    let mut timeout = DEFAULT_TIMEOUT_SECS;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |flag: &str| iter.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        match arg.as_str() {
+            "--name" => name = Some(value("--name")?),
+            "--cwd" => cwd = Some(PathBuf::from(value("--cwd")?)),
+            "--model" => model = Some(value("--model")?),
+            "--tools" => tools = Some(value("--tools")?),
+            "--permission-mode" => mode = value("--permission-mode")?,
+            "--timeout" => {
+                let raw = value("--timeout")?;
+                timeout = parse_duration(&raw).ok_or_else(|| format!("Invalid --timeout `{raw}` (try 90s, 30m, 2h)"))?;
+            }
+            "--max-runs" => max_runs = Some(value("--max-runs")?.parse::<u64>().map_err(|_| "--max-runs needs a number")?),
+            "-" => positional.push("-".to_owned()),
+            flag if flag.starts_with("--") => return Err(format!("Unknown option {flag}\n\n{HELP}").into()),
+            other => positional.push(other.to_owned()),
+        }
+    }
+    let [schedule, prompt_parts @ ..] = positional.as_slice() else {
+        return Err(format!("Give a schedule and a prompt\n\n{HELP}").into());
+    };
+    let mut prompt = prompt_parts.join(" ");
+    if prompt == "-" {
+        prompt = std::io::read_to_string(std::io::stdin())?;
+    }
+    let prompt = prompt.trim().to_owned();
+    if prompt.is_empty() {
+        return Err("The prompt is empty.".into());
+    }
+    if crate::permissions::PermissionMode::parse(&mode).is_none() {
+        return Err(format!("Invalid --permission-mode `{mode}` (unrestricted, ask, auto or read-only)").into());
+    }
+    let now = crate::session::millis();
+    let next = next_fire(schedule, now)?;
+    let cwd = std::path::absolute(cwd.unwrap_or(std::env::current_dir()?))?;
+    if !cwd.is_dir() {
+        return Err(format!("{} is not a directory", cwd.display()).into());
+    }
+    let name = name.unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
+    let job = Job {
+        id: new_id(), name, schedule: schedule.trim().to_owned(), prompt, cwd, model, permission_mode: mode,
+        tools, timeout_secs: timeout, enabled: true, max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
+    };
+    with_store(|store| {
+        store.jobs.push(job.clone());
+        Ok(())
+    })?;
+    println!("Added {} ({}). Next run {}.", job.id, job.name, relative(next, now));
+    if !installed() {
+        println!("Nothing runs these yet: let the system start them every minute with `typo cron install`.");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn show(key: &str) -> Result<ExitCode, Error> {
+    let store = Store::load()?;
+    let job = &store.jobs[store.find(key)?];
+    let now = crate::session::millis();
+    println!("{}  {}", job.id, job.name);
+    println!("  schedule   {}{}", job.schedule, if job.enabled { "" } else { "  (paused)" });
+    println!("  next run   {}", if job.enabled { format!("{} ({})", local_short(job.next_fire_ms), relative(job.next_fire_ms, now)) } else { "paused".into() });
+    println!("  directory  {}", job.cwd.display());
+    println!("  model      {}", job.model.as_deref().unwrap_or("default"));
+    println!("  mode       {}", job.permission_mode);
+    println!("  timeout    {}s", job.timeout_secs);
+    println!("  runs       {}{}", job.runs, job.max_runs.map_or_else(String::new, |m| format!(" of {m}")));
+    println!("  last       {}", last_summary(job, now));
+    println!("  prompt     {}", job.prompt);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_now(key: &str) -> Result<ExitCode, Error> {
+    let job = {
+        let store = Store::load()?;
+        store.jobs[store.find(key)?].clone()
+    };
+    println!("Running {} ({})…", job.id, job.name);
+    let started = crate::session::millis();
+    let record = execute(&spec_for(&job))?;
+    record_result(&job.id, &record, started)?;
+    with_store(|store| {
+        if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
+            j.runs += 1;
+        }
+        Ok(())
+    })?;
+    if let Ok(text) = fs::read_to_string(&record.log) {
+        print!("{text}");
+    }
+    println!("\n{} · {:.1}s · {}", record.status, record.duration_ms as f64 / 1000.0, record.log.display());
+    Ok(if record.status == "ok" { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+fn set_enabled(key: &str, enabled: bool) -> Result<ExitCode, Error> {
+    let now = crate::session::millis();
+    let id = with_store(|store| {
+        let index = store.find(key)?;
+        let job = &mut store.jobs[index];
+        job.enabled = enabled;
+        if enabled {
+            job.next_fire_ms = next_fire(&job.schedule, now)?;
+        }
+        Ok(job.id.clone())
+    })?;
+    println!("{} {id}.", if enabled { "Resumed" } else { "Paused" });
+    Ok(ExitCode::SUCCESS)
+}
+
+fn remove(key: &str) -> Result<ExitCode, Error> {
+    let removed = with_store(|store| {
+        if key.eq_ignore_ascii_case("all") {
+            let count = store.jobs.len();
+            store.jobs.clear();
+            return Ok(count);
+        }
+        let index = store.find(key)?;
+        store.jobs.remove(index);
+        Ok(1)
+    })?;
+    println!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" });
+    Ok(ExitCode::SUCCESS)
+}
+
+fn logs(args: &[String]) -> Result<ExitCode, Error> {
+    let key = args.iter().find(|a| !a.starts_with("--") && a.parse::<usize>().is_err()).ok_or("Give a job")?;
+    let list = args.iter().any(|a| a == "--list");
+    let last = args.iter().position(|a| a == "--last").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
+    let store = Store::load()?;
+    let job = &store.jobs[store.find(key)?];
+    let folder = dir()?.join("runs").join(&job.id);
+    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
+        .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "log")).collect())
+        .unwrap_or_default();
+    files.sort();
+    if files.is_empty() {
+        println!("{} has not run yet.", job.id);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if list {
+        for file in &files {
+            let status = fs::read_to_string(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
+            println!("{}  {}", file.file_name().unwrap_or_default().to_string_lossy(), status.trim_start_matches("# "));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    for file in files.iter().rev().take(last).rev() {
+        print!("{}", fs::read_to_string(file)?);
+        println!();
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn next(args: &[String]) -> Result<ExitCode, Error> {
+    let count = args.first().and_then(|n| n.parse::<usize>().ok()).unwrap_or(10);
+    let now = crate::session::millis();
+    let store = Store::load()?;
+    let mut upcoming: Vec<(u64, &Job)> = Vec::new();
+    for job in store.jobs.iter().filter(|j| j.enabled) {
+        let mut at = job.next_fire_ms;
+        for _ in 0..count {
+            upcoming.push((at, job));
+            match next_fire(&job.schedule, at) {
+                Ok(following) if following > at => at = following,
+                _ => break,
+            }
+        }
+    }
+    upcoming.sort_by_key(|(at, _)| *at);
+    if upcoming.is_empty() {
+        println!("Nothing is scheduled.");
+    }
+    for (at, job) in upcoming.into_iter().take(count) {
+        println!("{}  ({})  {}  {}", local_short(at), relative(at, now), job.id, job.name);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Operating-system scheduler
+// ---------------------------------------------------------------------------------------------
+
+const ENVIRONMENT_NOTE: &str = "Scheduled runs do not see your shell's environment variables. Keep API keys where Typo finds them without it: /login (auth.json), or `typo secret set NAME` for a `$NAME` in models.json.";
+const LAUNCHD_LABEL: &str = "com.typo.cron";
+const CRON_MARK: &str = "# typo-cron";
+
+/// The program to schedule: the `typo` on PATH when there is one (it survives updates, as a
+/// managed install's shim does), otherwise this executable.
+fn scheduled_program() -> Result<PathBuf, Error> {
+    let name = if cfg!(windows) { "typo.exe" } else { "typo" };
+    if let Some(found) = std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file()))
+    {
+        return Ok(std::path::absolute(found)?);
+    }
+    Ok(std::env::current_exe()?)
+}
+
+#[cfg(target_os = "macos")]
+fn plist_path() -> Result<PathBuf, Error> {
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    Ok(PathBuf::from(home).join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist")))
+}
+
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(target_os = "macos")]
+fn plist(program: &Path) -> Result<String, Error> {
+    let log = dir()?.join("tick.log");
+    let mut environment = format!("<key>PATH</key><string>{}</string>", xml(&std::env::var("PATH").unwrap_or_default()));
+    for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"] {
+        if let Ok(value) = std::env::var(name) {
+            environment.push_str(&format!("<key>{name}</key><string>{}</string>", xml(&value)));
+        }
+    }
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LAUNCHD_LABEL}</string>\n<key>ProgramArguments</key><array><string>{}</string><string>cron</string><string>tick</string></array>\n<key>StartInterval</key><integer>60</integer>\n<key>RunAtLoad</key><true/>\n<key>StandardOutPath</key><string>{}</string>\n<key>StandardErrorPath</key><string>{}</string>\n<key>EnvironmentVariables</key><dict>{environment}</dict>\n</dict></plist>\n",
+        xml(&program.to_string_lossy()),
+        xml(&log.to_string_lossy()),
+        xml(&log.to_string_lossy()),
+    ))
+}
+
+fn crontab_line(program: &Path) -> Result<String, Error> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let mut env = format!("PATH={}", quote(&std::env::var("PATH").unwrap_or_default()));
+    for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR"] {
+        if let Ok(value) = std::env::var(name) {
+            env.push_str(&format!(" {name}={}", quote(&value)));
+        }
+    }
+    let log = dir()?.join("tick.log");
+    Ok(format!("* * * * * {env} {} cron tick >> {} 2>&1 {CRON_MARK}", quote(&scheduled_program()?.to_string_lossy()), quote(&log.to_string_lossy())))
+}
+
+fn crontab(args: &[&str], input: Option<&str>) -> Result<(bool, String), Error> {
+    let mut child = Command::new("crontab").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("crontab is not available: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Some(text) = input {
+            stdin.write_all(text.as_bytes())?;
+        }
+    }
+    let output = child.wait_with_output()?;
+    Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
+fn installed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return plist_path().is_ok_and(|p| p.is_file());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        return crontab(&["-l"], None).is_ok_and(|(ok, text)| ok && text.contains(CRON_MARK));
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+fn install() -> Result<ExitCode, Error> {
+    let program = scheduled_program()?;
+    #[cfg(target_os = "macos")]
+    {
+        let path = plist_path()?;
+        fs::create_dir_all(path.parent().ok_or("No LaunchAgents folder")?)?;
+        fs::write(&path, plist(&program)?)?;
+        let uid = rustix::process::getuid().as_raw();
+        let target = format!("gui/{uid}");
+        let _ = Command::new("launchctl").args(["bootout", &format!("{target}/{LAUNCHD_LABEL}")]).stderr(Stdio::null()).status();
+        let status = Command::new("launchctl").args(["bootstrap", &target]).arg(&path).status().map_err(|e| format!("launchctl failed: {e}"))?;
+        if !status.success() {
+            return Err("launchctl could not load the job. The file is at ".to_owned().add_path(&path).into());
+        }
+        println!("Installed. launchd runs `{} cron tick` every minute.\nRemove it with: typo cron uninstall\n{ENVIRONMENT_NOTE}", program.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let (_, current) = crontab(&["-l"], None).unwrap_or((false, String::new()));
+        let mut lines: Vec<&str> = current.lines().filter(|l| !l.contains(CRON_MARK)).collect();
+        let line = crontab_line(&program)?;
+        lines.push(&line);
+        let (ok, _) = crontab(&["-"], Some(&format!("{}\n", lines.join("\n"))))?;
+        if !ok {
+            return Err("crontab rejected the new table".into());
+        }
+        println!("Installed. cron runs `{} cron tick` every minute.\nRemove it with: typo cron uninstall\n{ENVIRONMENT_NOTE}", program.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[allow(unreachable_code)]
+    Err("`typo cron install` supports macOS and Linux. On Windows, run `typo cron tick` from Task Scheduler every minute.".into())
+}
+
+trait AddPath {
+    fn add_path(self, path: &Path) -> String;
+}
+impl AddPath for String {
+    fn add_path(mut self, path: &Path) -> String {
+        self.push_str(&path.display().to_string());
+        self
+    }
+}
+
+fn uninstall() -> Result<ExitCode, Error> {
+    #[cfg(target_os = "macos")]
+    {
+        let path = plist_path()?;
+        let uid = rustix::process::getuid().as_raw();
+        let _ = Command::new("launchctl").args(["bootout", &format!("gui/{uid}/{LAUNCHD_LABEL}")]).stderr(Stdio::null()).status();
+        let existed = fs::remove_file(&path).is_ok();
+        println!("{}", if existed { "Uninstalled." } else { "It was not installed." });
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let (_, current) = crontab(&["-l"], None).unwrap_or((false, String::new()));
+        let kept: Vec<&str> = current.lines().filter(|l| !l.contains(CRON_MARK)).collect();
+        let existed = kept.len() != current.lines().count();
+        let (ok, _) = crontab(&["-"], Some(&if kept.is_empty() { String::new() } else { format!("{}\n", kept.join("\n")) }))?;
+        if !ok {
+            return Err("crontab rejected the new table".into());
+        }
+        println!("{}", if existed { "Uninstalled." } else { "It was not installed." });
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[allow(unreachable_code)]
+    Err("Nothing to uninstall on this platform.".into())
+}
+
+fn status() -> Result<ExitCode, Error> {
+    let now = crate::session::millis();
+    let tick = fs::read_to_string(dir()?.join("last-tick")).ok().and_then(|t| t.trim().parse::<u64>().ok());
+    let store = Store::load()?;
+    println!("scheduler   {}", if installed() { "installed (the system runs `typo cron tick` every minute)" } else { "not installed: run `typo cron install`" });
+    println!("last tick   {}", tick.map_or_else(|| "never".to_owned(), |t| relative(t, now)));
+    println!("jobs        {} ({} active)", store.jobs.len(), store.jobs.iter().filter(|j| j.enabled).count());
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
+    let Some((command, rest)) = args.split_first() else {
+        println!("{HELP}");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let key = || rest.first().map(String::as_str).ok_or_else(|| Error::from(format!("Give a job\n\n{HELP}")));
+    match command.as_str() {
+        "-h" | "--help" | "help" => {
+            println!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
+        "add" | "create" => add(rest),
+        "list" | "ls" => {
+            let store = Store::load()?;
+            if rest.iter().any(|a| a == "--json") {
+                println!("{}", Value::Array(store.jobs.iter().map(Job::to_json).collect()).dump());
+            } else {
+                print_job_table(&store.jobs);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "show" => show(key()?),
+        "run" => run_now(key()?),
+        "pause" | "disable" => set_enabled(key()?, false),
+        "resume" | "enable" => set_enabled(key()?, true),
+        "rm" | "remove" | "delete" => remove(key()?),
+        "logs" | "log" => logs(rest),
+        "next" => next(rest),
+        "tick" => {
+            let started = tick()?;
+            if started > 0 {
+                println!("started {started} job{}", if started == 1 { "" } else { "s" });
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "install" => install(),
+        "uninstall" => uninstall(),
+        "status" => status(),
+        other => Err(format!("Unknown cron command `{other}`\n\n{HELP}").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_survive_a_round_trip_through_json() {
+        let job = Job {
+            id: "j-1".into(), name: "n".into(), schedule: "5m".into(), prompt: "p".into(), cwd: "/tmp".into(),
+            model: Some("a/b".into()), permission_mode: "auto".into(), tools: Some("read".into()), timeout_secs: 60,
+            enabled: false, max_runs: Some(3), runs: 1, created_ms: 5, next_fire_ms: 9,
+            last: Some(Last { at_ms: 7, status: "ok".into(), exit_code: Some(0), duration_ms: 12, log: "x.log".into() }),
+        };
+        assert_eq!(Job::from_json(&job.to_json()), Some(job));
+        assert!(Job::from_json(&json::parse("{}").unwrap()).is_none());
+    }
+
+    #[test]
+    fn intervals_and_local_cron_expressions_give_a_future_time() {
+        let now = 1_796_000_000_000;
+        assert_eq!(next_fire("5m", now).unwrap(), now + 300_000);
+        let daily = next_fire("0 9 * * *", now).unwrap();
+        assert!(daily > now && daily - now <= 86_400_000 + 60_000);
+        assert!(next_fire("not a schedule", now).is_err());
+        assert!(next_fire("1s", now).is_err(), "the scheduler ticks once a minute; sub-5s is rejected upstream");
+    }
+
+    #[test]
+    fn relative_times_read_naturally() {
+        assert_eq!(relative(130_000, 0), "in 2m");
+        assert_eq!(relative(0, 7_300_000), "2h 1m ago");
+        assert_eq!(relative(40_000, 0), "in 40s");
+    }
+
+    #[test]
+    fn a_name_or_an_id_finds_the_job_and_duplicates_are_refused() {
+        let job = |id: &str, name: &str| Job {
+            id: id.into(), name: name.into(), schedule: "5m".into(), prompt: "p".into(), cwd: "/".into(), model: None,
+            permission_mode: "auto".into(), tools: None, timeout_secs: 1, enabled: true, max_runs: None, runs: 0,
+            created_ms: 0, next_fire_ms: 0, last: None,
+        };
+        let store = Store { jobs: vec![job("j-a", "daily"), job("j-b", "weekly"), job("j-c", "weekly")] };
+        assert_eq!(store.find("j-b").unwrap(), 1);
+        assert_eq!(store.find("daily").unwrap(), 0);
+        assert!(store.find("weekly").unwrap_err().to_string().contains("Several"));
+        assert!(store.find("nope").unwrap_err().to_string().contains("No job"));
+    }
+}

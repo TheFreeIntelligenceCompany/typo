@@ -13,6 +13,8 @@ mod anthropic;
 mod anthropic_oauth;
 mod auth_command;
 mod auto_update;
+mod automation;
+mod clock;
 mod secret_command;
 mod guide;
 mod hooks;
@@ -629,6 +631,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "secret") {
         args.next();
         secret_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "cron") {
+        args.next();
+        automation::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "guide") {
         args.next();
         guide::run(args.collect())
@@ -685,6 +690,8 @@ pub struct Args {
     pub peer_bus: bool,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
+    /// `--permission-mode`: overrides `permissionMode` from settings for this run.
+    pub permission_mode: Option<String>,
     pub allow_self_exec: bool,
     pub reload_handoff: Option<String>,
     pub raw_args: Vec<String>,
@@ -880,6 +887,18 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             }
             "--hot-reload-policy" => {
                 out.error("--hot-reload-policy requires ask, auto, or deny".to_owned());
+            }
+            "--permission-mode" if next.is_some_and(|s| !s.starts_with('-')) => {
+                let raw = it.next().unwrap();
+                match crate::permissions::PermissionMode::parse(&raw) {
+                    Some(_) => out.permission_mode = Some(raw),
+                    None => out.error(format!(
+                        "Invalid --permission-mode \"{raw}\" (expected unrestricted, ask, auto, or read-only)"
+                    )),
+                }
+            }
+            "--permission-mode" => {
+                out.error("--permission-mode requires unrestricted, ask, auto, or read-only".to_owned());
             }
             "--reload-handoff" if next.is_some_and(|s| !s.starts_with('-')) => {
                 out.reload_handoff = it.next();
@@ -1109,6 +1128,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
         opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
         opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
+        opt(None, "--permission-mode", Some("unrestricted|ask|auto|read-only"), false, "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"),
         opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
         opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")
     ];
@@ -1169,6 +1189,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
+            { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },

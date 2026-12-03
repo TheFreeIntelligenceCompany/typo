@@ -736,27 +736,6 @@ impl PromptResources {
         }
         let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
-        let freepi_tools_active = !args.no_tools
-            && (args
-                .provider
-                .as_deref()
-                .is_some_and(crate::freepi::is_freepi_provider)
-                || crate::resources::agent_dir()
-                    .ok()
-                    .and_then(|d| {
-                        crate::freepi::credentials::load_credential(&d, &crate::freepi::base_url())
-                    })
-                    .is_some());
-        if freepi_tools_active {
-            for def in crate::freepi::tools::definitions() {
-                let name = def["function"]["name"].as_str().unwrap_or("");
-                if !args.exclude_tools.iter().any(|ex| ex == name)
-                    && (!args.tool_allowlist || selected.iter().any(|s| s == name))
-                {
-                    let _ = definitions.push(def);
-                }
-            }
-        }
         let initialization = crate::extensions::Extensions::initialize(
             resources,
             args,
@@ -3489,13 +3468,6 @@ impl Agent {
         args: Value,
         cancel: &provider::Cancellation,
     ) -> Result<Value, Error> {
-        if let Some(reason) = crate::freepi::guard::check_tool_call(name, &args) {
-            return Err(reason.into());
-        }
-        if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute(name, &args, &self.settings.shell.cwd)?;
-            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
-        }
         let connection = self.selected()?;
         let shell = if matches!(name, "bash" | "powershell") {
             Some(self.contextual_shell(connection))
@@ -4910,13 +4882,6 @@ impl Agent {
         report_shell_start: bool,
         reservation: Option<&crate::file_mutation::Reservation>,
     ) -> Result<Value, Error> {
-        if let Some(reason) = crate::freepi::guard::check_tool_call(name, args) {
-            return Err(reason.into());
-        }
-        if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute(name, args, &shell.cwd)?;
-            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
-        }
         if !matches!(name, "bash" | "powershell") {
             return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);
         }
@@ -7805,36 +7770,10 @@ impl Agent {
                 }
             }
         }
-        let is_freepi = self
-            .connection
-            .as_ref()
-            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
-        let append_prompt = if is_freepi {
-            if self.prompt_resources.append_system_prompt.is_empty() {
-                crate::freepi::AGENT_RULES.to_owned()
-            } else {
-                format!(
-                    "{}\n\n{}",
-                    self.prompt_resources.append_system_prompt,
-                    crate::freepi::AGENT_RULES
-                )
-            }
-        } else {
-            self.prompt_resources.append_system_prompt.clone()
-        };
-        if is_freepi {
-            crate::freepi::begin_turn(Some(prompt));
-            if let Ok(dir) = crate::resources::agent_dir()
-                && let Some(cred) =
-                    crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-            {
-                crate::freepi::ads::refresh_banner_background(cred.token);
-            }
-        }
         let mut options = object! {
             cwd:self.settings.shell.cwd.to_string_lossy().as_ref(),sections:Value::new_object(),
             selectedTools:selected, toolSnippets:snippets,toolGuidelines:guidelines,promptGuidelines:Value::new_array(),
-            appendSystemPrompt:append_prompt.as_str(),
+            appendSystemPrompt:self.prompt_resources.append_system_prompt.as_str(),
             contextFiles:self.prompt_resources.context_files.clone(),
             skills:self.prompt_resources.skills.metadata(),
         };
@@ -9083,27 +9022,10 @@ impl Agent {
                 );
                 let response_started = std::time::Instant::now();
                 let res = sink.run_with_message_updates(|| {
-                    let filtered_defs;
-                    let active_defs = if crate::freepi::is_freepi_provider(&conn.provider) {
-                        definitions
-                    } else {
-                        filtered_defs = Value::from(
-                            definitions
-                                .members()
-                                .filter(|d| {
-                                    !d["function"]["name"]
-                                        .as_str()
-                                        .is_some_and(crate::freepi::tools::is_freepi_tool)
-                                })
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                        );
-                        &filtered_defs
-                    };
                     provider::complete(
                         &conn,
                         &messages,
-                        active_defs,
+                        definitions,
                         &self.provider_options(output_limit, observer.as_ref(), Some(&start)),
                         &mut stream,
                         sink,

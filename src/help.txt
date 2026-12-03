@@ -6,7 +6,6 @@ Usage: typo [options] [@file ...] [message ...]
        typo --export session.jsonl [output.html]
        typo acp [options]
        typo auth --help
-       typo logout
        typo mcp --help
        typo secret --help
        typo guide [topic]
@@ -42,10 +41,6 @@ Models & speed
       --fast                  Shorthand for --service-tier fast
       --service-tier TIER     Speed tier: off (standard), fast, ultrafast, priority, flex
       --api-key KEY           Override the provider credential for this run (prefer env vars)
-      --device-login          Sign in to FreePi using GitHub device-code flow
-      --redeem CODE           Redeem a FreePi credit or promo code on startup
-      --ref CODE              Record a FreePi referral code for first-touch attribution
-      --src CHANNEL           Record a FreePi signup channel for attribution
 
 Sessions
   -c, --continue              Continue the latest session for this project
@@ -136,9 +131,7 @@ Examples
   typo --continue -p 'What changed?'
 
 Environment & exit codes
-  API keys: FREEPI_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY.
-  FREEPI_BASE_URL overrides the FreePi API origin (default: https://api.freepi.ai).
-  FREEPI_DEVICE_LOGIN=1 forces GitHub device-code login; FREEPI_NO_GRAVITY_PIXEL=1 opts out of ad context.
+  API keys: OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY.
   TYPO_AGENT_DIR selects config dir (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR).
   TYPO_SESSION_DIR selects session storage (fallback: PI_CODING_AGENT_SESSION_DIR).
   PI_OFFLINE=1 disables startup network checks.

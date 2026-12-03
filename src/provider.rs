@@ -978,13 +978,6 @@ fn complete_inner(
     let observer = options.observer;
     let (key, mut header_options) =
         connection.prepare_headers(options.cache_session(), &sink.cancel)?;
-    if crate::freepi::is_freepi_provider(&connection.provider)
-        || crate::freepi::is_freepi_url(&connection.url)
-    {
-        for (name, value) in crate::freepi::guard::take_completion_headers(false) {
-            header_options[name.as_str()] = value.into();
-        }
-    }
     if let Some(hook) = observer.filter(|h| h.listens("before_provider_headers")) {
         header_options = hook.dispatch(
             &object! {"type":"before_provider_headers",headers:header_options},

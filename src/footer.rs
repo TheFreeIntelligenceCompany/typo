@@ -408,12 +408,6 @@ impl Footer {
         self.custom = status.lines();
     }
 
-    pub(crate) fn is_freepi(&self) -> bool {
-        self.model
-            .as_ref()
-            .is_some_and(|m| crate::freepi::is_freepi_provider(&m.provider))
-    }
-
     pub(crate) fn watches_branch(&self) -> bool {
         self.git.paths.is_some() || self.status_line.is_some()
     }
@@ -591,14 +585,6 @@ impl Footer {
 
         let pwd = truncate(&pwd_styled, width, &theme.paint("dim", "..."));
         let mut lines = vec![pwd, stats_line];
-        if self.is_freepi()
-            && let Ok(st) = crate::freepi::state().lock()
-            && let Some(ref me) = st.latest_me
-            && let Some(meter) = crate::freepi::credits::format_meter_status(me)
-        {
-            let styled = theme.paint("dim", &meter);
-            lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
-        }
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);
             lines.push(truncate(&status, width, &theme.paint("dim", "...")));

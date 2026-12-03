@@ -102,12 +102,6 @@ pub(super) fn provider_auth(
         return Ok(crate::cloudflare::Route::load(provider, vars).is_ok());
     }
     Ok(match provider {
-        "free-pi" | "free-pi-defense" => crate::resources::agent_dir()
-            .ok()
-            .and_then(|dir| {
-                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-            })
-            .is_some(),
         "amazon-bedrock" => {
             vars["AWS_PROFILE"].as_str().is_some_and(|s| !s.is_empty())
                 || [

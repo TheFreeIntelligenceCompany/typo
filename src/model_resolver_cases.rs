@@ -186,13 +186,9 @@ fn run_cli(case: &Value, models: &[Value]) -> Value {
 }
 
 fn run_defaults() -> Value {
-    // Providers Typo adds on top of Pi are not part of the Pi parity table.
-    const TYPO_ONLY: [&str; 1] = ["free-pi"];
     let mut table = Value::new_object();
     for (provider, id) in catalog::DEFAULT_MODELS {
-        if !TYPO_ONLY.contains(provider) {
-            table[*provider] = (*id).into();
-        }
+        table[*provider] = (*id).into();
     }
     table
 }

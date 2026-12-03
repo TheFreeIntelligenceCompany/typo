@@ -24,14 +24,6 @@ static BUILTINS: std::sync::LazyLock<JsonValue> = std::sync::LazyLock::new(|| {
 });
 
 pub fn validate(name: &str, args: JsonValue) -> Result<JsonValue, Error> {
-    if crate::freepi::tools::is_freepi_tool(name) {
-        if let Some(def) = crate::freepi::tools::definitions()
-            .into_iter()
-            .find(|d| d["function"]["name"] == name)
-        {
-            return crate::tool_arguments::validate(name, args, &def["function"]["parameters"]);
-        }
-    }
     if !BUILTINS.has_key(name) {
         return Err(format!("Tool {name} not found").into());
     }

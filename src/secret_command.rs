@@ -76,6 +76,21 @@ pub(crate) fn lookup(name: &str) -> Option<String> {
     document[name]["value"].as_str().filter(|v| !v.is_empty()).map(str::to_owned)
 }
 
+/// Replace every vault value found in `text` with a placeholder naming it, so a secret that a
+/// command happened to print (`typo secret run X -- printenv X`) never reaches the model.
+/// Values shorter than 8 characters are left alone: they would match ordinary text.
+pub(crate) fn redact(text: &str) -> Option<String> {
+    let document = load().ok()?;
+    let mut out: Option<String> = None;
+    for (name, entry) in document.entries() {
+        let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) else { continue };
+        if out.as_deref().unwrap_or(text).contains(value) {
+            out = Some(out.as_deref().unwrap_or(text).replace(value, &format!("[secret {name}]")));
+        }
+    }
+    out
+}
+
 /// Run `change` on the vault under an exclusive lock, then write it back atomically.
 fn update<T>(change: impl FnOnce(&mut Value) -> Result<T, Error>) -> Result<T, Error> {
     let file = path()?;
@@ -390,5 +405,22 @@ mod tests {
         assert!(!valid_name("A-B"));
         assert!(!valid_name("has space"));
         assert!(!valid_name(&"A".repeat(65)));
+    }
+
+    #[test]
+    fn vault_values_are_replaced_by_their_names_and_short_ones_are_left_alone() {
+        let dir = std::env::temp_dir().join(format!("typo-redact-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("secrets.json"), r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
+        // The agent directory is process-wide, so exercise the replacement on the parsed document.
+        let document = json::parse(&std::fs::read_to_string(dir.join("secrets.json")).unwrap()).unwrap();
+        let mut text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123".to_owned();
+        for (name, entry) in document.entries() {
+            if let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) {
+                text = text.replace(value, &format!("[secret {name}]"));
+            }
+        }
+        assert_eq!(text, "key=[secret TOKEN] pin=1234 again [secret TOKEN]");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

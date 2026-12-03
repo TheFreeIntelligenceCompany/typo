@@ -5642,6 +5642,19 @@ impl Agent {
     }
 
     fn normalize_tool_payload(&self, result: &mut Value) -> Result<(), Error> {
+        // Whatever a tool printed, a vault secret in it is replaced before the model sees it.
+        if let Some(text) = result["content"].as_str().and_then(crate::secret_command::redact) {
+            result["content"] = text.into();
+        } else {
+            let indexes: Vec<usize> = (0..result["content"].len()).collect();
+            for index in indexes {
+                if result["content"][index]["type"] == "text"
+                    && let Some(text) = result["content"][index]["text"].as_str().and_then(crate::secret_command::redact)
+                {
+                    result["content"][index]["text"] = text.into();
+                }
+            }
+        }
         if result["content"]
             .members()
             .any(|block| block["type"] == "image")

@@ -382,39 +382,84 @@ pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<Strin
             ("chmod -r 777 /", "recursive world-writable root chmod"),
             ("chmod -r 0777 /", "recursive world-writable root chmod"),
             ("chmod --recursive 777 /", "recursive world-writable root chmod"),
-            ("agent/secrets.json", "direct access to the secrets vault"),
-            ("typo secret get", "printing a secret"),
         ] {
             if normalized.contains(needle) {
                 return Some(format!("Blocked by hard safety floor: {desc}"));
             }
         }
     }
-    if matches!(tool_name, "read" | "write" | "edit")
-        && let Some(path) = arguments["path"]
-            .as_str()
-            .or_else(|| arguments["file_path"].as_str())
-    {
-        let normalized_path = normalize_lexical_path(path).to_ascii_lowercase();
-        let is_auth_store = normalized_path == ".typo/agent/auth.json"
-            || normalized_path == ".pi/agent/auth.json"
-            || normalized_path.ends_with("/.typo/agent/auth.json")
-            || normalized_path.ends_with("/.pi/agent/auth.json");
-        let is_ssh_key = normalized_path.contains("/.ssh/id_rsa")
-            || normalized_path.contains("/.ssh/id_ed25519")
-            || normalized_path.contains("/.ssh/id_ecdsa")
-            || normalized_path.starts_with(".ssh/id_rsa")
-            || normalized_path.starts_with(".ssh/id_ed25519")
-            || normalized_path.starts_with(".ssh/id_ecdsa");
-        let is_vault = normalized_path.ends_with("/agent/secrets.json")
-            || normalized_path == "secrets.json";
-        if is_auth_store || is_ssh_key || is_vault {
-            return Some(format!(
-                "Blocked by hard safety floor: direct access to credential file `{path}`"
-            ));
-        }
+    credential_violation(tool_name, arguments)
+}
+
+/// Where Typo keeps credentials: `auth.json` (API keys, OAuth tokens) and `secrets.json` (the
+/// vault), as real paths, so a symlink or a custom `TYPO_AGENT_DIR` cannot hide them.
+fn credential_files() -> Vec<std::path::PathBuf> {
+    let Ok(dir) = crate::resources::agent_dir() else { return Vec::new() };
+    let dir = dir.canonicalize().unwrap_or(dir);
+    ["auth.json", "secrets.json"].iter().map(|name| dir.join(name)).collect()
+}
+
+fn expand_home(path: &str) -> std::path::PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map_or_else(|| path.into(), |home| std::path::Path::new(&home).join(rest)),
+        None => path.into(),
     }
-    None
+}
+
+/// Is `path` a credential file, or (for tools that search recursively) the folder holding them?
+fn is_credential_path(path: &str, recursive: bool) -> bool {
+    let lexical = normalize_lexical_path(path).to_ascii_lowercase();
+    let by_name = ["/.typo/agent/auth.json", "/.pi/agent/auth.json", "/.typo/agent/secrets.json", "/.pi/agent/secrets.json"];
+    if by_name.iter().any(|n| lexical.ends_with(n) || lexical == n.trim_start_matches('/')) {
+        return true;
+    }
+    if lexical.contains("/.ssh/id_") || lexical.starts_with(".ssh/id_") {
+        return true;
+    }
+    let candidate = expand_home(path);
+    let real = candidate.canonicalize().unwrap_or(candidate);
+    let files = credential_files();
+    if files.iter().any(|f| *f == real) {
+        return true;
+    }
+    recursive && files.first().and_then(|f| f.parent()).is_some_and(|dir| real == dir)
+}
+
+/// Direct access to credential files. Unlike the rest of the safety floor this holds in every
+/// mode, `unrestricted` included: an unattended run must not be able to hand the vault to a model.
+pub fn credential_violation(tool_name: &str, arguments: &Value) -> Option<String> {
+    let blocked = |what: &str| Some(format!("Blocked by hard safety floor: direct access to {what}"));
+    match tool_name {
+        "read" | "write" | "edit" | "grep" | "find" | "ls" => {
+            let recursive = matches!(tool_name, "grep" | "find");
+            for key in ["path", "file_path", "directory", "dir", "cwd"] {
+                if let Some(path) = arguments[key].as_str()
+                    && is_credential_path(path, recursive)
+                {
+                    return blocked(&format!("credential file `{path}`"));
+                }
+            }
+            None
+        }
+        "bash" | "powershell" => {
+            let command = arguments["command"].as_str()?;
+            let text = command.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            if text.contains("typo secret get") || text.contains("typo secret path") {
+                return blocked("the secrets vault (`typo secret get`)");
+            }
+            let agent_dir = crate::resources::agent_dir().ok().map(|d| d.to_string_lossy().to_ascii_lowercase());
+            let in_agent_dir = text.contains(".typo/agent") || text.contains(".pi/agent") || agent_dir.as_deref().is_some_and(|d| text.contains(d));
+            let names_file = text.contains("secrets.json") || text.contains("auth.json");
+            let guessing = text.contains("secr") || text.contains("auth.") || text.contains('*') || text.contains('?') || text.contains('[');
+            // `cat ~/.typo/agent/secrets.json`, `cd ~/.typo/agent && cat secrets.json`,
+            // `cat ~/.typo/agent/secr*`: naming the folder and then the file or a glob for it.
+            if (names_file && (in_agent_dir || text.contains("typo_agent_dir") || text.contains("pi_coding_agent_dir"))) || (in_agent_dir && guessing) {
+                return blocked("the credential store");
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 impl PermissionPolicy {
@@ -522,7 +567,12 @@ impl PermissionPolicy {
             }
         }
 
-        // 2. Unrestricted mode permits everything not explicitly denied.
+        // 2a. Credential files are protected in every mode.
+        if let Some(reason) = credential_violation(tool_name, arguments) {
+            return PolicyVerdict::Deny { reason };
+        }
+
+        // 2b. Unrestricted mode permits everything not explicitly denied.
         if self.mode == PermissionMode::Unrestricted {
             return PolicyVerdict::Allow {
                 source: "mode:unrestricted".into(),
@@ -855,6 +905,32 @@ mod tests {
             hard_safety_violation("bash", &object! { command: "typo secret run GITHUB_TOKEN -- gh api user" })
                 .is_none()
         );
+        // Searching tools, custom folders and tricky shell lines are covered too, in every mode.
+        for (tool, args) in [
+            ("grep", object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" }),
+            ("find", object! { path: "/Users/me/.pi/agent/auth.json" }),
+            ("ls", object! { path: "/Users/me/.typo/agent/secrets.json" }),
+            ("bash", object! { command: "cd ~/.typo/agent && cat secrets.json" }),
+            ("bash", object! { command: "cat ~/.typo/agent/secr*" }),
+            ("bash", object! { command: "cat $TYPO_AGENT_DIR/secrets.json" }),
+            ("bash", object! { command: "typo secret get X | cat" }),
+        ] {
+            assert!(credential_violation(tool, &args).is_some(), "{tool} {}", args.dump());
+        }
+        for (tool, args) in [
+            ("grep", object! { pattern: "x", path: "src" }),
+            ("bash", object! { command: "cat config/secrets.json" }),
+            ("bash", object! { command: "cargo test" }),
+            ("read", object! { path: "README.md" }),
+        ] {
+            assert!(credential_violation(tool, &args).is_none(), "{tool} {}", args.dump());
+        }
+        let mut open = PermissionPolicy::default();
+        open.mode = PermissionMode::Unrestricted;
+        assert!(matches!(
+            open.evaluate_static("grep", &object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" }),
+            PolicyVerdict::Deny { .. }
+        ), "unrestricted mode still protects credentials");
         // Safe allowlisted command passes Layer 1
         assert!(matches!(
             policy.evaluate_static("bash", &object! { command: "cargo test --locked" }),

@@ -214,22 +214,13 @@ mod session_picker {
                 if trusted { "trusted" } else { "untrusted" }
             );
         }
-        eprintln!("Trust allows typo to load project settings and execute project extensions.");
-        let mut options = vec![(Some(cwd.as_path()), true, "Trust".to_owned())];
-        if let Some(parent) = cwd.parent() {
-            options.push((
-                Some(parent),
-                true,
-                format!("Trust parent folder ({})", parent.display()),
-            ));
-        }
         if current.is_none() {
-            options.push((None, true, "Trust (this session only)".to_owned()));
+            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.\nThis folder contains:");
+            for line in crate::session_picker::trust_summary_lines(&cwd) {
+                eprintln!("  {line}");
+            }
         }
-        options.push((Some(cwd.as_path()), false, "Do not trust".to_owned()));
-        if current.is_none() {
-            options.push((None, false, "Do not trust (this session only)".to_owned()));
-        }
+        let options = crate::session_picker::trust_options(&cwd, current);
         for (index, (_, _, label)) in options.iter().enumerate() {
             eprintln!("  {}. {label}", index + 1);
         }

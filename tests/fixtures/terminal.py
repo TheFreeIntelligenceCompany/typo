@@ -126,9 +126,9 @@ module.exports = pi => {
         while b"Esc cancel" not in trust_screen:
             assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], trust_screen
             trust_screen.extend(os.read(master, 8192))
-        assert b"Trust project folder?" in trust_screen and b"Trust (this session only)" in trust_screen
+        assert b"Trust this folder?" in trust_screen and b"Trust this session only" in trust_screen and b"This folder contains:" in trust_screen
         assert not (root / "trusted-loaded").exists()
-        os.write(master, b"jj\r")
+        os.write(master, b"j\r")  # the cursor starts on "Don't trust this time"; one down is "Trust this session only"
         opening = read_prompt(b"terminal answer", timeout=30)
         assert (root / "trusted-loaded").read_text() == "yes"
         assert not (root / "trust.json").exists()
@@ -264,6 +264,7 @@ module.exports = pi => {
             "cron_list",
             "cron_update",
             "cron_delete",
+            "scheduled_job",
             "classify",
         }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}

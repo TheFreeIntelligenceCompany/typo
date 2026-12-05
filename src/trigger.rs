@@ -36,7 +36,8 @@ request answer 409.
 
 The prompt template can use {{body}} (the whole body), {{body.a.b}} (a field of a JSON body),
 {{header.x-name}} and {{query.name}}. Treat the payload as untrusted text: a trigger's runs
-default to the read-only permission mode.
+default to the read-only permission mode. Re-adding an existing name updates the trigger and
+keeps its credentials unless you pass a secret flag.
 
 Options for add:
   --token-secret NAME     Vault secret holding the bearer token (default: a new one is generated)
@@ -464,7 +465,11 @@ mod service {
     }
 
     fn log() -> Result<PathBuf, Error> {
-        Ok(automation::dir()?.join("trigger.log"))
+        let path = automation::dir()?.join("trigger.log");
+        // launchd and systemd append to this file themselves, so create it owner-only first
+        // rather than letting them leave a world-readable file.
+        automation::private_log(&path)?;
+        Ok(path)
     }
 
     #[cfg(target_os = "macos")]
@@ -639,25 +644,42 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
             return Err(format!("`{secret}` is not a secret name (letters, digits and underscores)").into());
         }
     }
+    let mut all = load()?;
+    let prior = all.iter().find(|t| t.name == *name).map(|t| (t.token_secret.clone(), t.hmac_secret.clone()));
     let mut generated = None;
+    let mut kept = false;
     if token_secret.is_none() && hmac_secret.is_none() {
-        let secret = format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"));
-        let token = random_token();
-        crate::secret_command::store(&secret, &token)?;
-        token_secret = Some(secret.clone());
-        generated = Some((secret, token));
+        match prior.clone() {
+            // Re-adding a trigger without secret flags keeps its credentials: rotating the
+            // token would start failing its callers' requests with no warning.
+            Some((token, hmac)) if token.is_some() || hmac.is_some() => {
+                token_secret = token;
+                hmac_secret = hmac;
+                kept = true;
+            }
+            _ => {
+                let secret = format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"));
+                let token = random_token();
+                crate::secret_command::store(&secret, &token)?;
+                token_secret = Some(secret.clone());
+                generated = Some((secret, token));
+            }
+        }
     }
     let cwd = std::path::absolute(cwd.map_or_else(std::env::current_dir, Ok)?)?;
     if !cwd.is_dir() {
         return Err(format!("{} is not a directory", cwd.display()).into());
     }
     let trigger = Trigger { name: name.clone(), prompt, token_secret, hmac_secret, cwd, model, permission_mode: mode, tools, timeout_secs: timeout };
-    let mut all = load()?;
     all.retain(|t| t.name != trigger.name);
     all.push(trigger);
     all.sort_by(|a, b| a.name.cmp(&b.name));
     save(&all)?;
-    println!("Added trigger `{name}`: POST /trigger/{name}");
+    match (prior.is_some(), kept) {
+        (true, true) => println!("Updated trigger `{name}`: POST /trigger/{name} (kept its existing credentials)"),
+        (true, false) => println!("Updated trigger `{name}`: POST /trigger/{name}"),
+        (false, _) => println!("Added trigger `{name}`: POST /trigger/{name}"),
+    }
     if let Some((secret, token)) = generated {
         use std::io::IsTerminal;
         if std::io::stdout().is_terminal() {
@@ -769,6 +791,39 @@ mod tests {
         assert!(render("all: {{body}}", &r).contains("\"service\": \"api\""));
         assert_eq!(render("raw: {{body}}", &request("plain text")), "raw: plain text");
         assert_eq!(render("open {{ never closed", &r), "open {{ never closed");
+    }
+
+    /// `add` reads and writes the trigger list and the vault, both located through the agent
+    /// directory's environment, so this runs in a child process with a private agent dir.
+    #[test]
+    fn re_adding_a_trigger_keeps_its_credentials() {
+        const CHILD: &str = "TYPO_TEST_TRIGGER_READD_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            add(&["t1".to_owned(), "hi".to_owned()]).unwrap();
+            let first = load().unwrap().into_iter().find(|t| t.name == "t1").unwrap();
+            let secret = first.token_secret.clone().unwrap();
+            let token = secret_value(&secret).unwrap();
+            add(&["t1".to_owned(), "other".to_owned()]).unwrap();
+            let all = load().unwrap();
+            assert_eq!(all.len(), 1, "re-adding replaces the trigger, not adds a second");
+            let updated = &all[0];
+            assert_eq!(updated.prompt, "other");
+            assert_eq!(updated.token_secret.as_deref(), Some(secret.as_str()), "the secret name is kept");
+            assert_eq!(secret_value(&secret).as_deref(), Some(token.as_str()), "the stored token is not rotated");
+            // Explicit secret flags still take effect on a re-add.
+            add(&["t1".to_owned(), "third".to_owned(), "--token-secret".to_owned(), "MY_OWN_TOKEN".to_owned()]).unwrap();
+            assert_eq!(load().unwrap()[0].token_secret.as_deref(), Some("MY_OWN_TOKEN"));
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-trigger-readd-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "trigger::tests::re_adding_a_trigger_keeps_its_credentials"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

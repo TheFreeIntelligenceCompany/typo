@@ -1,5 +1,14 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument is not valid UTF-8: …` and exits 1.
+- **Fixed:** `typo --list-models | head` no longer panics on a broken pipe; the listing is written once and a closed reader exits 0.
+- **Fixed:** SIGINT in print (`-p`/`--mode json`) mode now aborts the turn like SIGTERM/SIGHUP — running tools are reaped, the aborted assistant message is persisted, and `typo` exits 130. Interactive Ctrl+C handling is unchanged.
+- **Fixed:** a built-in value flag at the end of the command line (e.g. `typo --provider`) reports `Error: Option --provider requires a value` instead of `Unknown option`.
+- **Security:** automation output is no longer world-readable: `automation/` and `automation/runs/<key>/` are created 0700 and run logs, `tick.log` and `trigger.log` 0600. (Existing files keep their mode.)
+- **Fixed:** `typo trigger add` on an existing name no longer silently rotates its bearer token. It keeps the stored credentials (and says so) unless `--token-secret` or `--hmac-secret` is passed.
+
 ## 0.1.4
 
 - **Added:** a built-in `typo` skill that shows the agent how to use, configure and extend Typo (changing settings, choosing between a setting, MCP server, skill, hook, schedule or extension, the secrets rule). Its guide topics, including the new `settings` topic, are written beside it so the agent reads text for the running version.

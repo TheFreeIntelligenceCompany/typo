@@ -1192,7 +1192,7 @@ impl Editor {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        viewport.append(&format!("\n{indented}\n"));
+        viewport.append_note(&format!("\n{indented}\n"));
         self.viewport_pending = true;
     }
 
@@ -2596,13 +2596,18 @@ impl Editor {
                     action = previous;
                 }
                 Key::Resize => {
-                    if self.viewport.is_some() {
+                    if let Some(viewport) = &mut self.viewport {
+                        // Same session at a new width: keep command notices.
+                        viewport.keep_notes = true;
                         on_event(
                             self,
                             EditorEvent::LoadTranscript,
                             pastes.expand(&before),
                             pastes.expand(&after),
                         )?;
+                        if let Some(viewport) = &mut self.viewport {
+                            viewport.keep_notes = false;
+                        }
                     }
                     if let Some(host) = &self.widget_host {
                         host.resize_widgets(self.term.width, self.term.height)?;

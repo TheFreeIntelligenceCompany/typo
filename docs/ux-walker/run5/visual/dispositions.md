@@ -9,7 +9,7 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 | V03 | Fenced code block has no fence or label under the system theme | Open: needs a design decision on code-block styling for the system theme |
 | V04 | No blank row before each user prompt | Fixed (e23d99e) |
 | V05 | Two cursors and editor rule stubs beside dialogs | Open: dialog overlay rework |
-| V06 | Notice lost after resize | Open: needs a reproduction of the reflow path |
+| V06 | Notice lost after resize | Fixed: reproduced at 120x36 → 80x24; notices are kept across the resize reload and re-inserted after their turn |
 | V07 | Collapsed bash output shows the head | Fixed (8b58809): shows the last lines, as Pi does |
 | V08 | Write card shows no content | Fixed (ed814d3): first 4 lines and a total |
 | V09 | `/session` all dim | Fixed (2537c96): bold headings, dim labels, plain values |

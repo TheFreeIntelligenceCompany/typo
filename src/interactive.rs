@@ -1383,7 +1383,7 @@ fn command(
                 .ok_or("Usage: /import <path.jsonl>")?;
             // Check the file before asking to replace the session with it.
             let resolved = crate::export::resolve(input)?;
-            if !resolved.is_file() {
+            if !resolved.exists() {
                 return Err(format!("Cannot import {}: no such file", printable(input)).into());
             }
             let message = format!("Replace current session with {input}?");
@@ -1954,9 +1954,9 @@ fn command(
         }
         "/name" | "/rename" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
-                println!("Session name: {}", printable(name));
+                emit_notice(fullscreen, format!("Session name: {}", printable(name)));
             } else {
-                println!("Usage: /name <name>");
+                emit_notice(fullscreen, "Usage: /name <name>");
             }
         }
         "/name" | "/rename" => {

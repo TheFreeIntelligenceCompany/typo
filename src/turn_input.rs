@@ -75,7 +75,10 @@ impl Hooks {
         let streaming = crate::working_indicator::pending_output();
         let now = Instant::now();
         let mut next = self.next_frame.lock().unwrap();
-        if streaming || now >= *next {
+        let overdue = self.deferred.lock().unwrap().1.is_some_and(|since| {
+            since.elapsed() >= std::time::Duration::from_secs(2)
+        });
+        if streaming || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
         }
@@ -203,15 +206,16 @@ impl Hooks {
         // Hold notices until the reply finishes a paragraph, so they don't split
         // one; a reply that stalls mid-paragraph shows them after two seconds.
         let mut deferred = self.deferred.lock().unwrap();
-        let paragraph = ends_paragraph(&output);
-        if deferred.1.is_some_and(|since| {
-            paragraph || since.elapsed() >= std::time::Duration::from_secs(2)
-        }) {
-            output.append(&mut deferred.0);
-            if paragraph {
-                output.push(b'\n');
+        if let Some(since) = deferred.1 {
+            if let Some(at) = paragraph_end(&output) {
+                let mut notice = std::mem::take(&mut deferred.0);
+                notice.push(b'\n');
+                output.splice(at..at, notice);
+                deferred.1 = None;
+            } else if since.elapsed() >= std::time::Duration::from_secs(2) {
+                output.append(&mut deferred.0);
+                deferred.1 = None;
             }
-            deferred.1 = None;
         }
         (rewind, output)
     }
@@ -251,7 +255,9 @@ impl Hooks {
         // A reply is streaming a paragraph; `take_output` adds the notice
         // after it.
         let mut deferred = self.deferred.lock().unwrap();
-        let target: &mut Vec<u8> = if stream.is_empty() && deferred.1.is_none() {
+        let idle = (stream.is_empty() || stream.ends_with(b"\n"))
+            && !crate::working_indicator::pending_output();
+        let target: &mut Vec<u8> = if idle && deferred.1.is_none() {
             &mut stream
         } else {
             deferred.1.get_or_insert_with(Instant::now);
@@ -554,13 +560,21 @@ impl LiveTurn {
     }
 }
 
-/// Whether flushed rows end with a blank row, ignoring styling.
-fn ends_paragraph(output: &[u8]) -> bool {
-    let Some(body) = output.strip_suffix(b"\n") else {
-        return false;
-    };
-    let last = body.rsplit(|&b| b == b'\n').next().unwrap_or_default();
-    crate::interactive::strip_ansi_and_controls(&String::from_utf8_lossy(last), false).trim().is_empty()
+/// The byte offset just past the last blank row (ignoring styling) in
+/// flushed rows: where a paragraph ended.
+fn paragraph_end(output: &[u8]) -> Option<usize> {
+    let mut end = None;
+    let mut start = 0;
+    for (i, &byte) in output.iter().enumerate() {
+        if byte == b'\n' {
+            let row = String::from_utf8_lossy(&output[start..i]);
+            if crate::interactive::strip_ansi_and_controls(&row, false).trim().is_empty() {
+                end = Some(i + 1);
+            }
+            start = i + 1;
+        }
+    }
+    end
 }
 
 pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
@@ -989,13 +1003,14 @@ mod progress_rewrite_tests {
 
 #[cfg(test)]
 mod paragraph_tests {
-    use super::ends_paragraph;
+    use super::paragraph_end;
 
     #[test]
-    fn blank_styled_row_ends_a_paragraph() {
-        assert!(ends_paragraph(b"last words.\n\n"));
-        assert!(ends_paragraph(b"last words.\n\x1b[0m \x1b[48;2;0;0;0m  \n"));
-        assert!(!ends_paragraph(b"middle of a\nparagraph\n"));
-        assert!(!ends_paragraph(b""));
+    fn finds_the_last_blank_row_anywhere_in_a_drain() {
+        assert_eq!(paragraph_end(b"last words.\n\n"), Some(13));
+        assert_eq!(paragraph_end(b"one.\n\x1b[0m  \nnext line\n"), Some(12));
+        assert_eq!(paragraph_end(b"middle of a\nparagraph\n"), None);
+        assert_eq!(paragraph_end(b""), None);
+        assert_eq!(paragraph_end(b"\n"), Some(1));
     }
 }

@@ -26,6 +26,9 @@ pub(crate) struct Hooks {
     done: Arc<AtomicBool>,
     /// Bytes streamed by the turn that are not yet on screen.
     stream: Arc<Mutex<Vec<u8>>>,
+    /// Command output waiting for the streamed reply to finish a paragraph,
+    /// and when it started waiting.
+    deferred: Arc<Mutex<(Vec<u8>, Option<Instant>)>>,
     /// Ticks the spinner and stream flushes.
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
@@ -44,6 +47,7 @@ impl Hooks {
             shutdown: Arc::default(),
             done: Arc::default(),
             stream: Arc::default(),
+            deferred: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
@@ -186,11 +190,28 @@ impl Hooks {
             if !stream.is_empty() && !stream.ends_with(b"\n") {
                 stream.push(b'\n');
             }
-            return (rewind, std::mem::take(&mut *stream));
+            let mut output = std::mem::take(&mut *stream);
+            let mut deferred = self.deferred.lock().unwrap();
+            output.append(&mut deferred.0);
+            deferred.1 = None;
+            return (rewind, output);
         }
         let mut output = Vec::new();
         if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
             output.extend(stream.drain(..=end));
+        }
+        // Hold notices until the reply finishes a paragraph, so they don't split
+        // one; a reply that stalls mid-paragraph shows them after two seconds.
+        let mut deferred = self.deferred.lock().unwrap();
+        let paragraph = ends_paragraph(&output);
+        if deferred.1.is_some_and(|since| {
+            paragraph || since.elapsed() >= std::time::Duration::from_secs(2)
+        }) {
+            output.append(&mut deferred.0);
+            if paragraph {
+                output.push(b'\n');
+            }
+            deferred.1 = None;
         }
         (rewind, output)
     }
@@ -198,7 +219,8 @@ impl Hooks {
         if crate::working_indicator::pending_output() {
             return true;
         }
-        self.stream().contains(&b'\n')
+        let stream = self.stream();
+        stream.contains(&b'\n') || self.deferred.lock().unwrap().1.is_some()
     }
     /// Publish the live cursor and collect extension draft edits.
     pub(crate) fn sync_draft(&self, before: String, after: String) -> Vec<EditorChange> {
@@ -226,12 +248,18 @@ impl Hooks {
     /// next editor frame flushes complete lines, just like streamed text.
     fn write_output(&self, text: &str) {
         let mut stream = self.stream();
-        if !stream.is_empty() && !stream.ends_with(b"\n") {
-            stream.push(b'\n');
-        }
-        stream.extend_from_slice(text.as_bytes());
+        // A reply is streaming a paragraph; `take_output` adds the notice
+        // after it.
+        let mut deferred = self.deferred.lock().unwrap();
+        let target: &mut Vec<u8> = if stream.is_empty() && deferred.1.is_none() {
+            &mut stream
+        } else {
+            deferred.1.get_or_insert_with(Instant::now);
+            &mut deferred.0
+        };
+        target.extend_from_slice(text.as_bytes());
         if !text.ends_with('\n') {
-            stream.push(b'\n');
+            target.push(b'\n');
         }
         *self.next_frame.lock().unwrap() = Instant::now();
     }
@@ -522,8 +550,17 @@ impl LiveTurn {
         Ok(())
     }
     fn write(&self, text: &str) {
-        self.hooks.write_output(text);
+        self.hooks.write_output(&crate::interactive::notice_block(text));
     }
+}
+
+/// Whether flushed rows end with a blank row, ignoring styling.
+fn ends_paragraph(output: &[u8]) -> bool {
+    let Some(body) = output.strip_suffix(b"\n") else {
+        return false;
+    };
+    let last = body.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+    crate::interactive::strip_ansi_and_controls(&String::from_utf8_lossy(last), false).trim().is_empty()
 }
 
 pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
@@ -947,5 +984,18 @@ mod progress_rewrite_tests {
         let mut split = b"c\r\x1b[2A\x1b[J\x1b[39mfinal\n".to_vec();
         assert_eq!(apply_progress_rewrites(&mut split), 2);
         assert_eq!(split, b"\x1b[39mfinal\n");
+    }
+}
+
+#[cfg(test)]
+mod paragraph_tests {
+    use super::ends_paragraph;
+
+    #[test]
+    fn blank_styled_row_ends_a_paragraph() {
+        assert!(ends_paragraph(b"last words.\n\n"));
+        assert!(ends_paragraph(b"last words.\n\x1b[0m \x1b[48;2;0;0;0m  \n"));
+        assert!(!ends_paragraph(b"middle of a\nparagraph\n"));
+        assert!(!ends_paragraph(b""));
     }
 }

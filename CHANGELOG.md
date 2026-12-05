@@ -36,6 +36,8 @@
 - **Security:** curl transport errors hide `user:password@` in proxy URLs; curl's stderr is drained while the request runs so a full pipe cannot stall it; the approval prompt falls back to the call's arguments for tools other than bash and write, escapes bidirectional-text controls, and sizes its preview to the terminal so the question stays on screen.
 - **Changed:** `/session` shows bold section headings, dim labels and plain values, as Pi does; it was all dim.
 - **Fixed:** command notices (for example "Permission mode set to ask") no longer disappear when the terminal is resized; they return to the turn they followed. `/new`, `/resume` and other session changes still clear them.
+- **Fixed:** after `/new`, `/clear`, `/resume`, `/fork` or `/clone`, `ask` mode blocked every tool as "non-interactive" instead of showing the approval prompt. The new session now keeps the terminal's approval prompt, fullscreen setting and update fingerprint.
+- **Fixed:** "1 earlier line" / "+1 more line" grammar in tool cards, and a double blank row after `/session`.
 
 ## 0.1.4
 

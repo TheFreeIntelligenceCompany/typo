@@ -2009,7 +2009,17 @@ impl Agent {
         self.session_event(shutdown, sink)?;
         self.publish_cache_warms(sink)?;
         let expanded = self.settings.transcript_display.lock().unwrap().expanded;
+        // The host installs these once at startup; the next session is loaded fresh and
+        // would otherwise lose them (ask mode then blocked every tool after /new).
+        let interactive = self.interactive_prompt_available;
+        let prompter = self.permission_prompter.take();
+        let fingerprint = self.binary_fingerprint.take();
+        let fullscreen = self.settings.fullscreen;
         *self = next;
+        self.interactive_prompt_available = interactive;
+        self.permission_prompter = prompter;
+        self.binary_fingerprint = fingerprint;
+        self.settings.fullscreen = fullscreen;
         self.set_tools_expanded(expanded)?;
         self.session_event(start, sink)
     }

@@ -307,7 +307,7 @@ pub(crate) struct SessionInfo<'a> {
 /// Styled after wrapping so long paths still wrap; continuation rows (indented
 /// three or more columns) stay plain.
 pub(crate) fn session_info_block(info: &SessionInfo<'_>) -> String {
-    notice_block(&session_info_text(info))
+    notice_block(session_info_text(info).trim_end())
         .split('\n')
         .map(|line| {
             let lead = line.len() - line.trim_start_matches(' ').len();

@@ -771,8 +771,9 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             }
             if lines.len() > PREVIEW {
                 out.push(crate::canvas::dim(&format!(
-                    "     … (+{} more lines, {} total)",
+                    "     … (+{} more {}, {} total)",
                     lines.len() - PREVIEW,
+                    if lines.len() - PREVIEW == 1 { "line" } else { "lines" },
                     lines.len()
                 )));
             }
@@ -1282,7 +1283,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 if body_lines.len() > body_limit {
                     let hidden = body_lines.len() - body_limit;
                     out.push(crate::canvas::dim(&format!(
-                        "     … ({hidden} earlier lines · Ctrl+O to expand)"
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
                     )));
                     for line in &body_lines[hidden..] {
                         let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
@@ -1304,7 +1305,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 let hidden = lines.len().saturating_sub(preview_n);
                 if hidden > 0 {
                     out.push(crate::canvas::dim(&format!(
-                        "     … ({hidden} earlier lines · Ctrl+O to expand)"
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
                     )));
                 }
                 for line in &lines[hidden..] {
@@ -1317,7 +1318,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                     out.push(format!(
                         "   {} {}",
                         crate::canvas::success("✓"),
-                        crate::canvas::dim(&format!("… ({hidden} earlier lines · Ctrl+O to expand)"))
+                        crate::canvas::dim(&format!("… ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }))
                     ));
                 }
                 for (i, line) in lines[hidden..].iter().enumerate() {

@@ -1787,7 +1787,17 @@ fn command(
         }
         "/compact" => {
             sink.set_terminal_progress(true)?;
+            // Summarizing can take a while; show it like a turn's working line.
+            #[cfg(any(unix, windows))]
+            let label = crate::working_indicator::swap_message("Compacting context");
+            #[cfg(any(unix, windows))]
+            crate::working_indicator::active(true)?;
             let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
+            #[cfg(any(unix, windows))]
+            {
+                crate::working_indicator::active(false)?;
+                crate::working_indicator::swap_message(&label);
+            }
             sink.set_terminal_progress(false)?;
             if let Err(failure) = &compacted {
                 agent.session_event_result(
@@ -1796,9 +1806,14 @@ fn command(
                 )?;
             }
             let result = compacted?;
-            println!(
-                "Compacted {} tokens to approximately {}",
-                result["tokensBefore"], result["estimatedTokensAfter"]
+            let (before, after) = (&result["tokensBefore"], &result["estimatedTokensAfter"]);
+            emit_notice(
+                fullscreen,
+                if after.as_f64() >= before.as_f64() && before.as_f64().is_some() {
+                    format!("Compacted {before} tokens to approximately {after}; the summary did not make the context smaller.")
+                } else {
+                    format!("Compacted {before} tokens to approximately {after}")
+                },
             );
             agent.show_compaction_cost(&result, sink)?;
         }
@@ -3749,12 +3764,17 @@ pub fn run(
                                     | "/bug"
                                     | "/llama"
                             );
-                            if fullscreen && had_overlay {
-                                let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                            let message = printable(&e.to_string());
+                            if fullscreen {
+                                if had_overlay {
+                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                }
                                 flush_notices(&mut editor);
-                                editor.show_status(&crate::canvas::error(&printable(&e.to_string())));
+                                // A bare eprintln lands inside the editor frame in fullscreen.
+                                editor.show_status(&crate::canvas::error(&message));
                             } else {
-                                eprintln!("{}", printable(&e.to_string()));
+                                // Margin only: the terminal wraps, and errors must stay copyable whole.
+                                eprintln!("{}", crate::canvas::error(&format!(" {}", message.replace('\n', "\n "))));
                             }
                         }
                         #[cfg(not(any(unix, windows)))]

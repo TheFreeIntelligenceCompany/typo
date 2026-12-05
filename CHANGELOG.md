@@ -17,6 +17,7 @@
 - **Fixed:** Ctrl+O lists typo's own `/dream` prompt and `typo` skill under "built-in" instead of "path".
 - **Fixed:** command output (`/session`, `/permissions`, notices) has the transcript's one-column margin in both modes, and long paths wrap under their label instead of running off the edge. In regular mode slash commands echo as a `❯` line instead of leaving the editor frame and cursor behind.
 - **Fixed:** print mode no longer starts the next positional prompt after Ctrl+C/SIGTERM, an interrupted `session_start` hook still runs shutdown and exits 130, and two Ctrl+C presses force an exit even after SIGTERM.
+- **Fixed:** `/compact` shows "Compacting context" on the working line while it summarizes, and says so when the summary did not make the context smaller. Command errors in fullscreen appear as a status line instead of inside the editor frame.
 
 ## 0.1.4
 

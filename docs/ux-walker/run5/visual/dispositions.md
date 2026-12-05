@@ -15,6 +15,6 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 | V09 | `/session` all dim | Fixed (2537c96): bold headings, dim labels, plain values |
 | V10 | Left margins differ between dialogs and the transcript | Open: touches four pickers |
 | V11 | Hint separators differ | Not changed: Pi mixes two spaces and " · " the same way |
-| V12 | `/tree` unselected rows cut without an ellipsis at 120 columns | Open: rows are clipped with an ellipsis in code; needs a reproduction |
+| V12 | `/tree` unselected rows cut without an ellipsis at 120 columns | Not reproduced: at 120 columns, long single-line and pasted multi-line messages both end with an ellipsis on the current build |
 | V13 | `@` completion repeats the name in the description | Not changed: Pi shows the display path, which equals the name at the top level, and cuts it without an ellipsis |
 | V14 | `/model` at 80 columns cuts "· default" and repeats the provider prefix | Open |

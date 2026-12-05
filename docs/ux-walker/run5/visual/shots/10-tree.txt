@@ -1,0 +1,36 @@
+Session Tree   default  (15/15)
+Search:
+  [system]
+  user: Line one of a multi-line prompt
+  assistant: Could you please provide more context or specify what you would like me to do with "line one of a multi-li…
+  user: second line that is intentionally long so that it wraps across the editor width and we can see how wrapping and…
+  assistant: If you would like to create a multi-line prompt with the lines specified, I can write that to a text file …
+  user: Reply with markdown only, no tools: an H1 heading, an H2 heading, a 3-item bullet list with one nested item, a …
+  assistant: # H1 Heading ## H2 Heading - Item 1 - Item 2 - Nested Item - Item 3 1. First item 2. Second item ```rust f…
+  user: Do these steps with tools, one tool per step, then say done: 1) read calc.py 2) run bash: seq 1 60 3) edit calc…
+  [read: calc.py:1-100]
+  [bash: seq 1 60]
+  [edit: calc.py]
+  [write: notes.txt]
+  assistant: Done.
+  user: In two sentences: why is the sky blue? No tools.
+› assistant: Sunlight gets scattered by molecules in Earth's atmosphere, and blue light scatters more efficiently tha… *
+↑↓ select   Enter navigate   Esc cancel
+Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

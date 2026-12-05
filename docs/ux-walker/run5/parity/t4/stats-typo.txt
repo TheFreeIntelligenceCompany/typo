@@ -1,0 +1,18 @@
+typo: tool calls 10 {'bash': 5, 'read': 3, 'edit': 2} assistant msgs 9 cost 0.0681
+tool errors: 2
+   ('bash', '{"content": [{"type": "text", "text": "/bin/bash: line 2: python: command not found\\n/bin/bash: line 3: python: command not found\\n/bin/bash: line 4: python: command not found\\n/bin/bash: line 5: pyth')
+   ('bash', '{"content": [{"type": "text", "text": "Error: invalid priority \'urgent\' (choose from: low, med, high)\\nError: invalid due date \'tomorrow\' (expected format: YYYY-MM-DD)\\nError: no task with id \'9\\nErro')
+abnormal stops: []
+final text: Error messages now look correct and tests pass.
+
+I improved the error messages in `tasker/cli.py` while keeping success output and test behavior unchanged:
+
+- **Invalid priority**: now shows the bad value and valid choices (`invalid priority 'urgent' (choose from: low, med, high)`).
+- **Invalid due date**: shows the bad value and expected format (`invalid due date 'tomorrow' (expected format: YYYY-MM-DD)`).
+- **Empty title**: `title cannot be empty` instead of `empty`.
+- **Unknown task id** (`done`/`rm`): now raises `KeyError` with a clear message (`no task with id '9'`) instead of an unhandled `KeyError` traceback; `main()` was updated to print `KeyError` messages cleanly (using `e.args[0]`, avoiding the stray quoting `str(KeyError)` would otherwise produce).
+- **Already-done task**: `task 1 is already marked done` instead of `error`.
+- **Invalid `--status`**: lists valid choices (`invalid status 'bogus' (choose from: all, open, done)`).
+- **Import file issues**: missing file now gives `import file not found: '/path'` (instead of an unhandled traceback), and malformed JSON gives a clear `is not valid JSON` message with the parse error.
+
+Verified with `PYTHONPATH=. ~/r5/venv/bin/python -m pytest -q -p no:cacheprovider` — both existing tests still pass — and manually exercised each error path to confirm the new messages and that exit codes remain 1.

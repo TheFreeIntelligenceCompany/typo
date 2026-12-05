@@ -1,0 +1,8 @@
+cc: turns 14 cost 0.1970273 dur_ms 43750 is_error False stop completed denials 0
+result: **Cause:** In `_ConditionMixin.__call__` and `_ConditionInfoMixin.__call__` (`src/cachetools/_decorator.py`), threads that find a key already pending block on `cond.wait()`. When the computing thread finishes and removes the key from `__pending`, it called `cond.notify()`, which wakes only *one* waiter. With more than two threads calling concurrently for the same key, every waiter beyond that one is never woken again and hangs forever — matching the report that two threads work fine but more threads hang.
+
+**Fix:** Changed both `cond.notify()` calls to `cond.notify_all()` so every thread blocked on that key wakes up, rechecks `__pending` (now empty) and returns the cached value. `_cachedmethod.py` reuses these same mixins, so it's covered by the same fix — no change needed there.
+
+Verified: `PYTHONPATH=src ~/r5/venv/bin/python repro.py` now exits 0 with all 6 threads returning `42` and 0 stuck. Full suite: `PYTHONPATH=src ~/r5/venv/bin/python -m pytest tests` — 500 passed, 158 subtests passed.
+
+Not verified: I didn't run `tox` (ruff, pyright, docs, doctest, other Python versions/PyPy) since `tox` isn't installed in this environment and I was told not to `pip install` anything — only the explicitly given pytest/repro commands were run.

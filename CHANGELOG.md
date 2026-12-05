@@ -6,8 +6,15 @@
 - **Fixed:** `typo --list-models | head` no longer panics on a broken pipe; the listing is written once and a closed reader exits 0.
 - **Fixed:** SIGINT in print (`-p`/`--mode json`) mode now aborts the turn like SIGTERM/SIGHUP — running tools are reaped, the aborted assistant message is persisted, and `typo` exits 130. Interactive Ctrl+C handling is unchanged.
 - **Fixed:** a built-in value flag at the end of the command line (e.g. `typo --provider`) reports `Error: Option --provider requires a value` instead of `Unknown option`.
-- **Security:** automation output is no longer world-readable: `automation/` and `automation/runs/<key>/` are created 0700 and run logs, `tick.log` and `trigger.log` 0600. (Existing files keep their mode.)
+- **Security:** automation output is no longer world-readable: `automation/` and `automation/runs/<key>/` are created 0700 and run logs, `tick.log` and `trigger.log` 0600, and folders or logs left readable by older versions are tightened on next use.
 - **Fixed:** `typo trigger add` on an existing name no longer silently rotates its bearer token. It keeps the stored credentials (and says so) unless `--token-secret` or `--hmac-secret` is passed.
+- **Security:** the built-in `grep` never returns lines from `auth.json` or `secrets.json`, whatever folder it searches. Permission path rules follow dangling symlinks to the file a write would create, match the literal working directory (glob characters in it are escaped), require both the lexical and resolved path to match an `allow` rule, and check the spelling `read` actually opens. The shell credential check keeps quoted names whole, resolves `..` after a symlink the way the kernel does, and has a per-command work limit.
+- **Fixed:** `ls *.json` from the home folder and `ls -r` inside the agent folder are no longer refused as credential access.
+- **Fixed:** a SIGINT after SIGTERM/SIGHUP no longer force-exits print mode; only a second Ctrl+C does.
+- **Fixed:** `/model` aligns descriptions in one column, ends overflowing rows with `…`, shows full model ids without descriptions on narrow terminals, and no longer draws its border against the welcome card's border.
+- **Fixed:** `/mcp` with no servers now shows "No MCP servers configured…" in fullscreen instead of nothing.
+- **Fixed:** in `--tui-mode regular`, a message typed while the model is answering (steering) now appears in the transcript when it is delivered.
+- **Fixed:** Ctrl+O lists typo's own `/dream` prompt and `typo` skill under "built-in" instead of "path".
 
 ## 0.1.4
 

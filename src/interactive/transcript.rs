@@ -2085,7 +2085,8 @@ impl Live {
             "message_start" if event["message"]["role"] == "user" => {
                 if !self.seen_user_prompt {
                     self.seen_user_prompt = true;
-                } else if fullscreen {
+                } else {
+                    // Steered messages arrive mid-run; the editor never echoed them.
                     let text = crate::session_message::user_text(&event["message"]);
                     if !text.trim().is_empty() {
                         let rendered = self.markdown.render(

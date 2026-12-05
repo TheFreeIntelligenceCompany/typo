@@ -905,11 +905,42 @@ pub fn select_model(
                 ));
             }
         } else {
+            // Labels are `id  description`: align descriptions in one column across the
+            // visible page (ids capped at 60% of the row) and end overflow with `…`.
+            let split = |label: &str| -> (String, String) {
+                match label.split_once("  ") {
+                    Some((id, desc)) => (id.to_owned(), desc.trim_start().to_owned()),
+                    None => (label.to_owned(), String::new()),
+                }
+            };
+            let natural_id_w = rows
+                .iter()
+                .skip(start)
+                .take(list_h)
+                .map(|&(i, _)| crate::width::visible_width(&split(&items[i].label).0))
+                .max()
+                .unwrap_or(0);
+            // The id is what tells rows apart: when ids and a readable description can't
+            // both fit (narrow terminals), show ids only rather than truncating every id.
+            let show_desc = natural_id_w + 2 + 12 <= inner_w.saturating_sub(2);
+            let id_w = natural_id_w.min((inner_w.saturating_sub(2)) * 3 / 5);
             for row_idx in 0..list_h {
                 let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
                     let is_sel = (start + row_idx) == cursor;
                     let prefix = if is_sel { "> " } else { "  " };
-                    let text = pad_to(&format!("{prefix}{}", items[i].label), inner_w);
+                    let (id, desc) = split(&items[i].label);
+                    let line = if desc.is_empty() || !show_desc {
+                        format!("{prefix}{id}")
+                    } else {
+                        let id = clipped_ellipsis(&id, id_w);
+                        let gap = id_w - crate::width::visible_width(&id) + 2;
+                        format!("{prefix}{id}{}{desc}", " ".repeat(gap))
+                    };
+                    let line = clipped_ellipsis(&line, inner_w);
+                    let text = format!(
+                        "{line}{}",
+                        " ".repeat(inner_w.saturating_sub(crate::width::visible_width(&line)))
+                    );
                     if is_sel {
                         crate::canvas::selected_row(&text)
                     } else {
@@ -960,8 +991,16 @@ pub fn select_model(
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // Blank one column on each side so borders underneath never touch the modal's
+        // own border (at 80 columns the welcome card's edges otherwise read as `╭╭`/`││`).
+        let gutter = usize::from(left_col > 1 && left_col + box_w <= term.width);
+        let pad = " ".repeat(gutter);
         for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+            frame.push_str(&format!(
+                "\x1b[{};{}H\x1b[0m{pad}{line}\x1b[0m{pad}",
+                top_row + i,
+                left_col - gutter
+            ));
         }
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()?;
@@ -1188,8 +1227,16 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // Blank one column on each side so borders underneath never touch the modal's
+        // own border (at 80 columns the welcome card's edges otherwise read as `╭╭`/`││`).
+        let gutter = usize::from(left_col > 1 && left_col + box_w <= term.width);
+        let pad = " ".repeat(gutter);
         for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+            frame.push_str(&format!(
+                "\x1b[{};{}H\x1b[0m{pad}{line}\x1b[0m{pad}",
+                top_row + i,
+                left_col - gutter
+            ));
         }
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()?;

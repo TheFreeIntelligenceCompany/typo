@@ -77,8 +77,9 @@ pub(crate) fn install_signal_handler(
         for signal in signals.forever() {
             if set_process_signal(signal) {
                 cancel.lock().unwrap().abort();
-            } else if signal == SIGINT {
-                // A second Ctrl+C means "stop now", even if shutdown is stuck.
+            } else if signal == SIGINT && process_signal() == SIGINT {
+                // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
+                // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
                 std::process::exit(130);
             }
         }

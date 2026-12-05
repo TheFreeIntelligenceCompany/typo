@@ -29,8 +29,11 @@ fn tool_call_label(call: &Value) -> String {
             .as_str()
             .or_else(|| args["file_path"].as_str().filter(|_| key == "path"))
             .unwrap_or(default);
+        // Only at a path boundary: HOME=/home/al must not shorten /home/alice.
         match p.strip_prefix(home.as_str()) {
-            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+                format!("~{rest}")
+            }
             _ => p.to_owned(),
         }
     };
@@ -43,7 +46,7 @@ fn tool_call_label(call: &Value) -> String {
                 let start = offset.unwrap_or(1);
                 display.push_str(&format!(":{start}"));
                 if let Some(limit) = limit {
-                    display.push_str(&format!("-{}", start + limit.max(1) - 1));
+                    display.push_str(&format!("-{}", start.saturating_add(limit.max(1) - 1)));
                 }
             }
             format!("[read: {display}]")

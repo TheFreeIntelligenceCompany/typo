@@ -37,3 +37,16 @@ anthropic/claude-sonnet-5 in print mode, each result verified independently by t
 | Node LRU+TTL cache bug | 6/6 tests pass | 5 | 20s | $0.029 |
 
 No harness defect stopped a task. The one reported defect (`structuredContent.truncated` is false for a 60 KB bash output) is by design: structured output carries the full text up to 1 MB, and only the model-facing text is cut to 50 KB, which says so.
+
+## Side by side with Claude Code
+
+The same prompts and starting states, the same model (anthropic/claude-sonnet-5 through OpenRouter), Claude Code in `-p` mode. Each result was checked with the same tests and counts as typo's. Claude Code counts are `num_turns`, typo counts are tool calls, so they compare only roughly.
+
+| Task | typo: result / calls / wall / cost | Claude Code: result / turns / wall / cost |
+|---|---|---|
+| 161-site rename plus argument swap in a 4,563-line file | pass / 6 / 21s / $0.039 | pass / 13 / 38s / $0.212 |
+| Node LRU+TTL cache bug | pass / 5 / 20s / $0.029 | pass / 6 / 22s / $0.134 |
+| click, two injected bugs | pass / 9 / 38s / $0.058 | pass / 7 / 28s / $0.140 |
+| Rust low-stock feature across 5 modules | pass / 17 / 64s / $0.099 | pass / 16 / 54s / $0.187 |
+
+Both harnesses solved every task. Typo cost 1.9 to 5.4 times less on each task: Claude Code re-reads a larger context each turn (about 380k cache-read tokens on the rename task). Typo was faster on the rename and cache tasks, and Claude Code was faster on the two-bug and Rust tasks. In Claude Code's copy of the click task, the virtualenv was repointed at the task's own source; typo's original run may have needed extra discovery because of that setup difference. Claude Code outputs are in `coding-cc/`.

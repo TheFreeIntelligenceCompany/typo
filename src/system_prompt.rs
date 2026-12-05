@@ -87,8 +87,7 @@ fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, json::JsonValue
                 "<project_instructions path=\"{}\">\n{content}\n</project_instructions>",
                 path.display()
             ));
-            loaded_files
-                .push(json::object! {path:path.to_string_lossy().as_ref(), content:content});
+            loaded_files.push(json::object! {path:path.to_string_lossy().as_ref(), content:content});
         }
     }
     let body = if files.is_empty() {
@@ -413,37 +412,20 @@ mod tests {
     #[test]
     fn tool_discovery_guidance_appears_only_with_the_tools_that_do_the_searching() {
         let mut with = json::JsonValue::new_object();
-        tool_sections(
-            &mut with,
-            &["read", "codemode", "tool_search"],
-            &Default::default(),
-        );
+        tool_sections(&mut with, &["read", "codemode", "tool_search"], &Default::default());
         let rules = with["rules"].as_str().unwrap();
         assert!(rules.contains("searchTools(query)"), "{rules}");
-        assert!(
-            rules.contains("call tool_search with a short, specific query"),
-            "{rules}"
-        );
+        assert!(rules.contains("call tool_search with a short, specific query"), "{rules}");
         let mut without = json::JsonValue::new_object();
         tool_sections(&mut without, &["read", "bash"], &Default::default());
         let rules = without["rules"].as_str().unwrap();
-        assert!(
-            !rules.contains("searchTools") && !rules.contains("tool_search"),
-            "{rules}"
-        );
+        assert!(!rules.contains("searchTools") && !rules.contains("tool_search"), "{rules}");
     }
 
     #[test]
     fn the_default_preamble_is_short_and_names_no_other_product() {
         assert!(DEFAULT_PREAMBLE.len() < 1200, "{}", DEFAULT_PREAMBLE.len());
-        assert!(
-            DEFAULT_PREAMBLE
-                .starts_with("You are an expert coding assistant operating inside Typo")
-        );
-        assert!(
-            !DEFAULT_PREAMBLE
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|word| word.eq_ignore_ascii_case("pi"))
-        );
+        assert!(DEFAULT_PREAMBLE.starts_with("You are an expert coding assistant operating inside Typo"));
+        assert!(!DEFAULT_PREAMBLE.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("pi")));
     }
 }

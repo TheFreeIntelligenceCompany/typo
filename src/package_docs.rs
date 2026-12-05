@@ -122,8 +122,10 @@ mod tests {
     use std::fs;
 
     fn staging(label: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("typo-package-docs-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "typo-package-docs-{label}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -152,7 +154,10 @@ mod tests {
         assert_eq!(package_dir_from(None, &root.join("typo")), root.clone());
         // Binary under bin/ of the package root (cargo-dist style layout).
         fs::create_dir_all(root.join("bin")).unwrap();
-        assert_eq!(package_dir_from(None, &root.join("bin/typo")), root.clone());
+        assert_eq!(
+            package_dir_from(None, &root.join("bin/typo")),
+            root.clone()
+        );
         let found = lookup_from(&root);
         assert_eq!(found.docs, root.join("docs"));
         assert_eq!(found.examples, root.join("examples"));

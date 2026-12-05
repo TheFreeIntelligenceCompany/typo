@@ -223,11 +223,7 @@ impl Layout {
             .partition_point(|row| row.start <= cursor)
             .saturating_sub(1);
         let cursor_unit_len = pastes.motion(&text[cursor..], false, false);
-        Self {
-            rows,
-            cursor_row,
-            cursor_unit_len,
-        }
+        Self { rows, cursor_row, cursor_unit_len }
     }
 
     pub fn row_count(&self) -> usize {
@@ -649,18 +645,7 @@ mod tests {
         let mut frame = Frame::default();
         let mut scroll = 0;
         layout
-            .draw(
-                "",
-                0,
-                80,
-                24,
-                &widgets,
-                1,
-                &mut frame,
-                &mut scroll,
-                None,
-                &mut out,
-            )
+            .draw("", 0, 80, 24, &widgets, 1, &mut frame, &mut scroll, None, &mut out)
             .unwrap();
         let rendered = String::from_utf8(out).unwrap();
         // 1 bottom border + 2 footer lines + 1 breathing row = 4 rows up, 1 column right

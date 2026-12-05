@@ -1,5 +1,6 @@
 use crate::{Error, session_message};
 use json::{JsonValue as Value, object};
+use typo::Args;
 use std::{
     collections::{BinaryHeap, HashMap, HashSet},
     env,
@@ -8,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-use typo::Args;
 
 pub fn millis() -> u64 {
     SystemTime::now()
@@ -2135,10 +2135,7 @@ mod discovery_tests {
             u64::MAX,
         ] {
             let formatted = local_datetime(ts);
-            assert!(
-                formatted.len() >= 19,
-                "short datetime for {ts}: {formatted}"
-            );
+            assert!(formatted.len() >= 19, "short datetime for {ts}: {formatted}");
             if ts >= u64::MAX - 86_400_000 {
                 assert!(
                     !formatted.starts_with("1970-"),

@@ -1169,19 +1169,11 @@ mod tests {
         let mut conn = Connection::for_upstream_test(model.clone(), "off", None);
         let std_body = request(&conn, &history, &defs, &opts, false).unwrap();
         assert!(!std_body.has_key("speed"));
-        assert!(
-            !betas(&model, &std_body, &Value::Null, false, false)
-                .iter()
-                .any(|b| b == "fast-mode-2026-02-01")
-        );
+        assert!(!betas(&model, &std_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
 
         conn.default_service_tier = Some("fast".into());
         let fast_body = request(&conn, &history, &defs, &opts, false).unwrap();
         assert_eq!(fast_body["speed"], "fast");
-        assert!(
-            betas(&model, &fast_body, &Value::Null, false, false)
-                .iter()
-                .any(|b| b == "fast-mode-2026-02-01")
-        );
+        assert!(betas(&model, &fast_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
     }
 }

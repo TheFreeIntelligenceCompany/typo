@@ -166,8 +166,7 @@ impl ReloadWindow {
 
     pub fn try_record(&mut self, max_per_window: u32) -> Result<(u32, u64), String> {
         let now = now_ms();
-        if self.window_start_ms == 0 || now.saturating_sub(self.window_start_ms) >= RELOAD_WINDOW_MS
-        {
+        if self.window_start_ms == 0 || now.saturating_sub(self.window_start_ms) >= RELOAD_WINDOW_MS {
             self.window_start_ms = now;
             self.count = 0;
         }
@@ -224,8 +223,7 @@ impl BinaryFingerprint {
 /// Development hot-reload (`TYPO_DEV_RELOAD=1`): watch the running executable so a rebuild
 /// is picked up automatically once the prompt is empty and no turn is running.
 pub fn dev_reload_watch() -> Option<BinaryFingerprint> {
-    let on =
-        std::env::var("TYPO_DEV_RELOAD").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false"));
+    let on = std::env::var("TYPO_DEV_RELOAD").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false"));
     on.then(BinaryFingerprint::capture_current).flatten()
 }
 
@@ -277,10 +275,7 @@ fn program_name() -> &'static str {
 /// A Cargo build output (`target/debug` or `target/release`) is a development build:
 /// it is never replaced by an installed release.
 fn is_development_build(path: &Path) -> bool {
-    let parts: Vec<_> = path
-        .components()
-        .map(|c| c.as_os_str().to_owned())
-        .collect();
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_owned()).collect();
     parts
         .windows(2)
         .any(|pair| pair[0] == "target" && (pair[1] == "debug" || pair[1] == "release"))
@@ -299,11 +294,7 @@ pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -
         let root = PathBuf::from(root);
         if let Ok(version) = fs::read_to_string(root.join("current-version")) {
             let version = version.trim();
-            let release = root
-                .join("releases")
-                .join(version)
-                .join("bin")
-                .join(program_name());
+            let release = root.join("releases").join(version).join("bin").join(program_name());
             if version_newer(version, running)
                 && !version.contains(['/', '\\'])
                 && release.is_file()
@@ -399,10 +390,7 @@ pub fn exec_replace(binary: &Path, args: &[String], handoff_path: &Path) -> Resu
     cmd.env(ENV_HANDOFF, handoff_path);
     // The packaged docs and examples belong to the release being started, not the old one.
     if std::env::var_os("PI_PACKAGE_DIR").is_some()
-        && let Some(package) = binary
-            .parent()
-            .filter(|p| p.ends_with("bin"))
-            .and_then(Path::parent)
+        && let Some(package) = binary.parent().filter(|p| p.ends_with("bin")).and_then(Path::parent)
     {
         cmd.env("PI_PACKAGE_DIR", package);
     }
@@ -682,7 +670,9 @@ pub fn write_capability(
             (
                 path,
                 content,
-                format!("Call `reload_harness(mode: \"resources\")` to register `/{name}`."),
+                format!(
+                    "Call `reload_harness(mode: \"resources\")` to register `/{name}`."
+                ),
             )
         }
         _ => unreachable!(),
@@ -767,18 +757,10 @@ mod tests {
 
     #[test]
     fn cargo_build_outputs_are_development_builds() {
-        assert!(super::is_development_build(Path::new(
-            "/work/typo/target/debug/typo"
-        )));
-        assert!(super::is_development_build(Path::new(
-            "/work/typo/target/release/typo"
-        )));
-        assert!(!super::is_development_build(Path::new(
-            "/opt/homebrew/Cellar/typo-code/0.1.1/bin/typo"
-        )));
-        assert!(!super::is_development_build(Path::new(
-            "/home/me/.local/share/typo/releases/0.1.1/bin/typo"
-        )));
+        assert!(super::is_development_build(Path::new("/work/typo/target/debug/typo")));
+        assert!(super::is_development_build(Path::new("/work/typo/target/release/typo")));
+        assert!(!super::is_development_build(Path::new("/opt/homebrew/Cellar/typo-code/0.1.1/bin/typo")));
+        assert!(!super::is_development_build(Path::new("/home/me/.local/share/typo/releases/0.1.1/bin/typo")));
     }
     use super::*;
 

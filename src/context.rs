@@ -244,9 +244,9 @@ pub fn transcript_tokens(messages: &Value) -> u64 {
                 sum.saturating_add(message_tokens(message))
             })
     } else {
-        messages.members().fold(0, |sum, message| {
-            sum.saturating_add(message_tokens(message))
-        })
+        messages
+            .members()
+            .fold(0, |sum, message| sum.saturating_add(message_tokens(message)))
     }
 }
 
@@ -403,11 +403,7 @@ impl Estimate {
         model: &Value,
         policy: &crate::context_budget::ResolvedPolicy,
         providers: Option<&crate::catalog::ProviderRegistrations>,
-    ) -> (
-        std::borrow::Cow<'a, Value>,
-        u64,
-        crate::context_budget::FitReport,
-    ) {
+    ) -> (std::borrow::Cow<'a, Value>, u64, crate::context_budget::FitReport) {
         let (projected, limit, report) =
             crate::context_budget::fit_outbound_request(messages, tools, policy, providers);
         match projected {
@@ -420,11 +416,7 @@ impl Estimate {
                 } else {
                     self.output_limit(model)
                 };
-                (
-                    std::borrow::Cow::Borrowed(messages),
-                    effective_limit,
-                    report,
-                )
+                (std::borrow::Cow::Borrowed(messages), effective_limit, report)
             }
         }
     }

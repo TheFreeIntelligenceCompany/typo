@@ -4,9 +4,7 @@ mod managed_update;
 pub(crate) use managed_update::cleanup_on_startup;
 #[cfg(unix)]
 pub(crate) use managed_update::update_standalone;
-pub(crate) use managed_update::{
-    detect as detect_managed, is_newer, latest_version, update_managed,
-};
+pub(crate) use managed_update::{detect as detect_managed, is_newer, latest_version, update_managed};
 mod self_update;
 mod source;
 mod transport;

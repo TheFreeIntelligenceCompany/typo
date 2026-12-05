@@ -21,14 +21,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let skill = root.join("skills/typo/SKILL.md");
     let dream = root.join("prompts/dream.md");
     let mut files = vec![(skill.clone(), SKILL), (dream.clone(), DREAM)];
-    let topics: Vec<_> = crate::guide::names()
-        .filter_map(|name| {
-            Some((
-                root.join(format!("skills/typo/guide/{name}.md")),
-                crate::guide::topic(name)?,
-            ))
-        })
-        .collect();
+    let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
     files.extend(topics);
     for (path, text) in files {
         if fs::read_to_string(&path).ok().as_deref() != Some(text) {
@@ -52,27 +45,16 @@ mod tests {
         assert!(built.skill.is_file() && built.dream.is_file());
         // Both are found by their frontmatter, so a file that does not parse would silently vanish.
         for (path, name) in [(&built.skill, "typo"), (&built.dream, "dream")] {
-            let (fields, body) =
-                crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(
-                fields["description"].as_str().is_some_and(|d| d.len() > 20),
-                "{name} has no description"
-            );
+            let (fields, body) = crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(fields["description"].as_str().is_some_and(|d| d.len() > 20), "{name} has no description");
             assert!(body.len() > 100, "{name} is empty");
         }
         assert!(dir.join("builtin/skills/typo/guide/settings.md").is_file());
         let before = std::fs::metadata(&built.skill).unwrap().modified().unwrap();
         std::fs::write(dir.join("builtin/skills/typo/guide/hooks.md"), "stale").unwrap();
         super::sync(&dir).expect("synced again");
-        assert_eq!(
-            std::fs::metadata(&built.skill).unwrap().modified().unwrap(),
-            before,
-            "an unchanged file is not rewritten"
-        );
-        assert_ne!(
-            std::fs::read_to_string(dir.join("builtin/skills/typo/guide/hooks.md")).unwrap(),
-            "stale"
-        );
+        assert_eq!(std::fs::metadata(&built.skill).unwrap().modified().unwrap(), before, "an unchanged file is not rewritten");
+        assert_ne!(std::fs::read_to_string(dir.join("builtin/skills/typo/guide/hooks.md")).unwrap(), "stale");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

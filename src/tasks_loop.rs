@@ -155,11 +155,7 @@ impl TodoList {
         for raw in data["items"].members() {
             let fallback = format!("t{}", self.items.len() + 1);
             if let Ok(item) = TodoItem::from_json(raw, fallback) {
-                if let Some(num) = item
-                    .id
-                    .strip_prefix('t')
-                    .and_then(|n| n.parse::<usize>().ok())
-                {
+                if let Some(num) = item.id.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()) {
                     self.next_seq = self.next_seq.max(num);
                 }
                 self.items.push(item);
@@ -196,11 +192,7 @@ impl TodoList {
                         }
                         item.id = format!("t{n}");
                     }
-                    if let Some(num) = item
-                        .id
-                        .strip_prefix('t')
-                        .and_then(|s| s.parse::<usize>().ok())
-                    {
+                    if let Some(num) = item.id.strip_prefix('t').and_then(|s| s.parse::<usize>().ok()) {
                         max_seq = max_seq.max(num);
                     }
                     next.push(item);
@@ -214,11 +206,7 @@ impl TodoList {
                 let mut item = TodoItem::from_json(args, fallback)?;
                 if self.items.iter().any(|existing| existing.id == item.id) {
                     item.id = self.next_id();
-                } else if let Some(num) = item
-                    .id
-                    .strip_prefix('t')
-                    .and_then(|s| s.parse::<usize>().ok())
-                {
+                } else if let Some(num) = item.id.strip_prefix('t').and_then(|s| s.parse::<usize>().ok()) {
                     self.next_seq = self.next_seq.max(num);
                 }
                 self.items.push(item);
@@ -233,10 +221,7 @@ impl TodoList {
                 let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
                     return Err(format!("Todo item `{id}` not found").into());
                 };
-                if let Some(title) = args["title"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                if let Some(title) = args["title"].as_str().map(str::trim).filter(|s| !s.is_empty())
                 {
                     item.title = title.to_owned();
                 }
@@ -361,12 +346,7 @@ impl TodoList {
                 } else {
                     ""
                 };
-                rows.push(format!(
-                    "   {} [{}] {}{v}",
-                    item.status.icon(),
-                    item.id,
-                    item.title
-                ));
+                rows.push(format!("   {} [{}] {}{v}", item.status.icon(), item.id, item.title));
             }
         }
         rows
@@ -474,20 +454,18 @@ pub enum ScheduleSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CronExpr {
     pub raw: String,
-    minutes: Vec<u8>, // 0..=59
-    hours: Vec<u8>,   // 0..=23
-    doms: Vec<u8>,    // 1..=31
-    months: Vec<u8>,  // 1..=12
-    dows: Vec<u8>,    // 0..=6 (0 = Sunday)
+    minutes: Vec<u8>,   // 0..=59
+    hours: Vec<u8>,     // 0..=23
+    doms: Vec<u8>,      // 1..=31
+    months: Vec<u8>,    // 1..=12
+    dows: Vec<u8>,      // 0..=6 (0 = Sunday)
 }
 
 impl ScheduleSpec {
     pub fn parse(raw: &str) -> Result<Self, Error> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            return Err(
-                "Schedule cannot be empty (use e.g. `5m`, `30s`, `2h`, or `*/5 * * * *`)".into(),
-            );
+            return Err("Schedule cannot be empty (use e.g. `5m`, `30s`, `2h`, or `*/5 * * * *`)".into());
         }
         if let Some(ms) = parse_interval_ms(trimmed) {
             if ms < 5_000 {
@@ -561,7 +539,11 @@ fn parse_cron_field(field: &str, min: u8, max: u8, allow_sunday_7: bool) -> Resu
             (a, b)
         } else {
             let v = parse_cron_num(range_part, min, max, allow_sunday_7)?;
-            if part.contains('/') { (v, max) } else { (v, v) }
+            if part.contains('/') {
+                (v, max)
+            } else {
+                (v, v)
+            }
         };
         let mut cur = start;
         while cur <= end {
@@ -619,13 +601,7 @@ fn days_in_month(year: u64, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
+        2 => if is_leap_year(year) { 29 } else { 28 },
         _ => 30,
     }
 }
@@ -634,17 +610,10 @@ fn utc_to_secs(year: u64, month: u8, day: u8, hour: u8, min: u8) -> Option<u64> 
     let y = year.checked_sub(u64::from(month <= 2))?;
     let era = y / 400;
     let yoe = y - era * 400;
-    let mp = if month > 2 {
-        u64::from(month - 3)
-    } else {
-        u64::from(month + 9)
-    };
+    let mp = if month > 2 { u64::from(month - 3) } else { u64::from(month + 9) };
     let doy = (153 * mp + 2) / 5 + u64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era
-        .checked_mul(146_097)?
-        .checked_add(doe)?
-        .checked_sub(719_468)?;
+    let days = era.checked_mul(146_097)?.checked_add(doe)?.checked_sub(719_468)?;
     days.checked_mul(86_400)?
         .checked_add(u64::from(hour) * 3_600)?
         .checked_add(u64::from(min) * 60)
@@ -670,7 +639,10 @@ impl CronExpr {
             doms.iter().any(|&d| d <= max_day)
         });
         if !any_valid_date {
-            return Err(format!("Cron expression `{raw}` matches no valid calendar date").into());
+            return Err(format!(
+                "Cron expression `{raw}` matches no valid calendar date"
+            )
+            .into());
         }
         Ok(Self {
             raw: raw.trim().to_owned(),
@@ -972,7 +944,10 @@ impl CronScheduler {
         for job in self.jobs.values() {
             let state = if job.enabled { "active" } else { "paused" };
             let in_s = job.next_fire_ms.saturating_sub(now_ms) / 1000;
-            let max_str = job.max_runs.map(|m| format!("/{m}")).unwrap_or_default();
+            let max_str = job
+                .max_runs
+                .map(|m| format!("/{m}"))
+                .unwrap_or_default();
             let label = job
                 .name
                 .as_deref()
@@ -1107,18 +1082,14 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
 pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
     let trimmed = arg.trim();
     if trimmed.is_empty() {
-        return Err(
-            "Usage: /loop <5m | */5 * * * *> <prompt> | /loop list | /loop delete <id|all>".into(),
-        );
+        return Err("Usage: /loop <5m | */5 * * * *> <prompt> | /loop list | /loop delete <id|all>".into());
     }
     let tokens: Vec<&str> = trimmed.split_whitespace().collect();
     // Single-token interval form: `<interval> <prompt...>`
     if parse_interval_ms(tokens[0]).is_some() {
         let rest = trimmed[tokens[0].len()..].trim();
         if rest.is_empty() {
-            return Err(
-                "Missing prompt after loop interval (e.g. `/loop 5m check git status`)".into(),
-            );
+            return Err("Missing prompt after loop interval (e.g. `/loop 5m check git status`)".into());
         }
         return Ok((tokens[0].to_owned(), rest.to_owned()));
     }

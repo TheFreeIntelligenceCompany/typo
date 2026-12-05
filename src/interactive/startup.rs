@@ -133,8 +133,7 @@ fn listed_section<'a>(
     } else {
         labels.sort();
         let wrap_w = super::terminal_width().saturating_sub(2).max(32);
-        let wrapped =
-            crate::session_picker::wrap_with_hang(&labels.join(", "), "   ", "   ", wrap_w);
+        let wrapped = crate::session_picker::wrap_with_hang(&labels.join(", "), "   ", "   ", wrap_w);
         for row in wrapped {
             lines.push(crate::canvas::dim(&row));
         }
@@ -235,8 +234,7 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
                 .context_paths
                 .iter()
                 .map(|path| {
-                    if !expanded && let Ok(relative) = path.strip_prefix(&agent.settings.shell.cwd)
-                    {
+                    if !expanded && let Ok(relative) = path.strip_prefix(&agent.settings.shell.cwd) {
                         return printable(&relative.to_string_lossy());
                     }
                     display_path(path)

@@ -5,6 +5,7 @@ use crate::{
     session::Session,
     session_list::{Item, clean, scan},
 };
+use typo::Args;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -13,7 +14,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use typo::Args;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -64,10 +64,7 @@ pub(crate) fn wrap_with_hang(
     let mut current_w = 0usize;
     let mut is_first = true;
 
-    let flush = |out: &mut Vec<String>,
-                 current: &mut String,
-                 current_w: &mut usize,
-                 is_first: &mut bool| {
+    let flush = |out: &mut Vec<String>, current: &mut String, current_w: &mut usize, is_first: &mut bool| {
         let prefix = if *is_first { first_prefix } else { hang_prefix };
         out.push(format!("{prefix}{current}"));
         current.clear();
@@ -502,22 +499,9 @@ pub fn trust_options(cwd: &Path, current: Option<bool>) -> Vec<(Option<&Path>, b
         options.push((Some(cwd), true, "Trust this folder".to_owned()));
     }
     if let Some(parent) = cwd.parent() {
-        options.push((
-            Some(parent),
-            true,
-            format!("Trust the parent folder ({})", parent.display()),
-        ));
+        options.push((Some(parent), true, format!("Trust the parent folder ({})", parent.display())));
     }
-    options.push((
-        Some(cwd),
-        false,
-        if current.is_none() {
-            "Never trust this folder"
-        } else {
-            "Do not trust this folder"
-        }
-        .to_owned(),
-    ));
+    options.push((Some(cwd), false, if current.is_none() { "Never trust this folder" } else { "Do not trust this folder" }.to_owned()));
     options
 }
 
@@ -527,10 +511,7 @@ pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
     if items.is_empty() {
         return vec!["Nothing in it that Typo would load or run.".to_owned()];
     }
-    items
-        .into_iter()
-        .map(|(runs, text)| format!("{} {text}", if runs { "!" } else { "·" }))
-        .collect()
+    items.into_iter().map(|(runs, text)| format!("{} {text}", if runs { "!" } else { "·" })).collect()
 }
 
 pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, Error> {
@@ -554,9 +535,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
     let mut selected = initial.unwrap_or(0);
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     // No agent, and so no theme, exists yet: paint in the user's configured theme (default obsidian).
-    let configured = crate::resources::config(&dir, "settings.json")
-        .ok()
-        .and_then(|s| s["theme"].as_str().map(str::to_owned));
+    let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
     let _ = crate::interactive::markdown::Markdown::startup(configured.as_deref());
     loop {
         let mut screen = crate::canvas::clear_screen_seq();
@@ -612,18 +591,11 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 push_row(&mut screen, "");
             }
             if term.height >= tight + 1 {
-                push_row(
-                    &mut screen,
-                    &crate::canvas::bold_accent("This folder contains:"),
-                );
+                push_row(&mut screen, &crate::canvas::bold_accent("This folder contains:"));
             }
             for line in summary {
                 let clipped_line = clipped_ellipsis(&line, term.width.saturating_sub(2));
-                let styled = if line.starts_with('!') {
-                    crate::canvas::warning(&clipped_line)
-                } else {
-                    crate::canvas::muted(&clipped_line)
-                };
+                let styled = if line.starts_with('!') { crate::canvas::warning(&clipped_line) } else { crate::canvas::muted(&clipped_line) };
                 push_row(&mut screen, &format!("  {styled}"));
             }
             if roomy {
@@ -723,10 +695,7 @@ pub fn select_model(
 ) -> Result<Option<ModelPick>, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::ModelSelector)?;
     let mut query = initial.to_owned();
-    let search: Vec<_> = items
-        .iter()
-        .map(|it| it.search_text.to_lowercase())
-        .collect();
+    let search: Vec<_> = items.iter().map(|it| it.search_text.to_lowercase()).collect();
     let has_scope = items.iter().any(|it| it.scoped);
     let mut only_scoped = has_scope;
 
@@ -775,8 +744,13 @@ pub fn select_model(
             }
             auto_tab = false;
         }
-        let is_add_tab = tabs.get(active_tab).is_some_and(|(k, _)| k == ADD_TAB_KEY);
-        let active_key = tabs.get(active_tab).map(|(k, _)| k.as_str()).unwrap_or("");
+        let is_add_tab = tabs
+            .get(active_tab)
+            .is_some_and(|(k, _)| k == ADD_TAB_KEY);
+        let active_key = tabs
+            .get(active_tab)
+            .map(|(k, _)| k.as_str())
+            .unwrap_or("");
 
         let mut rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
@@ -805,11 +779,7 @@ pub fn select_model(
         cursor = cursor.min(rows.len().saturating_sub(1));
 
         // Centered floating modal geometry — never clears the underlying screen.
-        let box_w = term
-            .width
-            .saturating_sub(4)
-            .clamp(40, 92)
-            .min(term.width.max(20));
+        let box_w = term.width.saturating_sub(4).clamp(40, 92).min(term.width.max(20));
         let inner_w = box_w.saturating_sub(4);
         let overhead = 6 + usize::from(has_scope); // top, tabs, div, search, div, hint, bottom
         let list_h = if term.height < 10 {
@@ -1180,11 +1150,7 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         };
 
         let no_color = std::env::var_os("NO_COLOR").is_some();
-        let lav = if no_color {
-            ""
-        } else {
-            "\x1b[38;2;167;152;226m"
-        };
+        let lav = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
         let bold = if no_color { "" } else { "\x1b[1m" };
         let reset = if no_color { "" } else { "\x1b[0m" };
         let border_ch = |s: &str| format!("{lav}{s}{reset}");
@@ -1269,10 +1235,7 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         push_plain(&mut modal_lines, "", false);
 
         // Divider above choices
-        modal_lines.push(border_ch(&format!(
-            "├{}┤",
-            "─".repeat(box_w.saturating_sub(2))
-        )));
+        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
 
         // Choices
         for (i, opt) in options.iter().enumerate() {
@@ -1288,10 +1251,7 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         }
 
         // Divider above hint
-        modal_lines.push(border_ch(&format!(
-            "├{}┤",
-            "─".repeat(box_w.saturating_sub(2))
-        )));
+        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
 
         let hint = "↑↓ select · Enter confirm · Esc cancel";
         modal_lines.push(format!(
@@ -1302,10 +1262,7 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         ));
 
         // Bottom border
-        modal_lines.push(border_ch(&format!(
-            "╰{}╯",
-            "─".repeat(box_w.saturating_sub(2))
-        )));
+        modal_lines.push(border_ch(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2)))));
 
         let modal_h = modal_lines.len();
         let top_row = term.height.saturating_sub(modal_h) / 2 + 1;
@@ -1383,16 +1340,11 @@ pub fn settings_menu(
     rows: &mut [SettingRow<'_>],
     handler: &mut impl SettingsHandler,
 ) -> Result<(), Error> {
-    let choices: Vec<Vec<String>> = rows
-        .iter()
-        .map(|row| match row.choices {
-            SettingChoices::Static(values) => {
-                values.iter().map(|&value| value.to_owned()).collect()
-            }
-            SettingChoices::Dynamic(choices) => choices(&row.current),
-            SettingChoices::Submenu => Vec::new(),
-        })
-        .collect();
+    let choices: Vec<Vec<String>> = rows.iter().map(|row| match row.choices {
+        SettingChoices::Static(values) => values.iter().map(|&value| value.to_owned()).collect(),
+        SettingChoices::Dynamic(choices) => choices(&row.current),
+        SettingChoices::Submenu => Vec::new(),
+    }).collect();
     let mut query = String::new();
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let mut selected = 0usize;
@@ -1466,10 +1418,9 @@ pub fn settings_menu(
         let description = active.map_or("No matching settings", |i| rows[i].description);
         let desc_line = crate::footer::truncate(description, term.width, "…");
         push_row(&mut screen, &crate::canvas::muted(&desc_line));
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped(
-            &term.selection_hint("change", true),
-            term.width,
-        ))));
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+            &clipped(&term.selection_hint("change", true), term.width),
+        )));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         let key = term.key()?;
@@ -1495,7 +1446,10 @@ pub fn settings_menu(
                     ) {
                         let values = &choices[i];
                         if !values.is_empty() {
-                            let cur = values.iter().position(|v| v == &row.current).unwrap_or(0);
+                            let cur = values
+                                .iter()
+                                .position(|v| v == &row.current)
+                                .unwrap_or(0);
                             let next = if key == Key::Left {
                                 (cur + values.len() - 1) % values.len()
                             } else {
@@ -1805,7 +1759,10 @@ fn delete_session(
         return Err("Cannot delete the currently active session".into());
     }
     let hint = term.selection_hint("confirm", false);
-    let max_path = term.width.saturating_sub(hint.width() + 10).max(16);
+    let max_path = term
+        .width
+        .saturating_sub(hint.width() + 10)
+        .max(16);
     let display_path = clipped_middle(&path.to_string_lossy(), max_path);
     let question = format!("Delete {display_path}? {hint}");
     write!(term.output, "\r\n{question}")?;
@@ -1907,10 +1864,7 @@ pub fn select(
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!(
-                "{} {indent}{display_title}",
-                if n == selected { "›" } else { " " }
-            );
+            let prefix = format!("{} {indent}{display_title}", if n == selected { "›" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix
@@ -2188,10 +2142,7 @@ mod trust_tests {
         let first = trust_options(cwd, None);
         assert_eq!((first[0].1, first[0].0), (false, None), "{first:?}");
         assert_eq!(first[0].2, "Don't trust this time");
-        assert!(
-            first.iter().any(|o| o.0.is_none() && o.1),
-            "a session-only trust is offered"
-        );
+        assert!(first.iter().any(|o| o.0.is_none() && o.1), "a session-only trust is offered");
         assert_eq!(first.last().unwrap().0, Some(cwd));
         assert!(!first.last().unwrap().1, "never trust is last");
         let again = trust_options(cwd, Some(true));
@@ -2205,26 +2156,13 @@ mod trust_tests {
         std::fs::create_dir_all(project.join("skills/one")).unwrap();
         std::fs::create_dir_all(project.join("extensions")).unwrap();
         std::fs::write(project.join("extensions/e.ts"), "//").unwrap();
-        std::fs::write(
-            project.join("settings.json"),
-            r#"{"hooks":{"Stop":[{"hooks":[{"command":"a"}]}]}}"#,
-        )
-        .unwrap();
+        std::fs::write(project.join("settings.json"), r#"{"hooks":{"Stop":[{"hooks":[{"command":"a"}]}]}}"#).unwrap();
         let lines = trust_summary_lines(&dir);
         assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(
-            lines[0].starts_with("! 1 hook command (Stop) that runs"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[1].starts_with("! 1 extension that runs code"),
-            "{lines:?}"
-        );
+        assert!(lines[0].starts_with("! 1 hook command (Stop) that runs"), "{lines:?}");
+        assert!(lines[1].starts_with("! 1 extension that runs code"), "{lines:?}");
         assert!(lines[2].starts_with("· 1 skill"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            trust_summary_lines(&dir),
-            ["Nothing in it that Typo would load or run."]
-        );
+        assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
     }
 }

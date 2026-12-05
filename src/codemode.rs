@@ -153,12 +153,14 @@ fn discover(
         };
         return Ok(Some(models.into()));
     }
-    let query = args[0].as_str().ok_or_else(|| match name {
-        "describeTool" => "describeTool() expects a tool name",
-        "describeNamespace" => "describeNamespace() expects a namespace name",
-        "searchTools" => "searchTools() expects a query string",
-        _ => "Unknown discovery helper",
-    })?;
+    let query = args[0]
+        .as_str()
+        .ok_or_else(|| match name {
+            "describeTool" => "describeTool() expects a tool name",
+            "describeNamespace" => "describeNamespace() expects a namespace name",
+            "searchTools" => "searchTools() expects a query string",
+            _ => "Unknown discovery helper",
+        })?;
     let sample = declarations::sample;
     let namespace_matches = |ns: &Value, query: &str| {
         ns.as_str().is_some_and(|s| {

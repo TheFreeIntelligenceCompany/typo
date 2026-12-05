@@ -26,18 +26,11 @@ pub(super) fn user_agent() -> &'static str {
             other => other,
         };
         #[cfg(unix)]
-        let release = rustix::system::uname()
-            .release()
-            .to_string_lossy()
-            .into_owned();
+        let release = rustix::system::uname().release().to_string_lossy().into_owned();
         #[cfg(windows)]
         let release = std::env::var_os("SystemRoot")
-            .and_then(|dir| {
-                std::process::Command::new(std::path::PathBuf::from(dir).join("System32/cmd.exe"))
-                    .args(["/d", "/c", "ver"])
-                    .output()
-                    .ok()
-            })
+            .and_then(|dir| std::process::Command::new(std::path::PathBuf::from(dir).join("System32/cmd.exe"))
+                .args(["/d", "/c", "ver"]).output().ok())
             .and_then(|output| {
                 String::from_utf8_lossy(&output.stdout)
                     .split(|c: char| !c.is_ascii_digit() && c != '.')
@@ -220,16 +213,8 @@ pub(crate) fn resolve_described(
 }
 
 pub(crate) fn missing_environment(description: &str, names: &[String]) -> Error {
-    let source = if names.len() == 1 {
-        "variable"
-    } else {
-        "variables"
-    };
-    format!(
-        "Failed to resolve {description} from environment {source}: {}",
-        names.join(", ")
-    )
-    .into()
+    let source = if names.len() == 1 { "variable" } else { "variables" };
+    format!("Failed to resolve {description} from environment {source}: {}", names.join(", ")).into()
 }
 
 /// `env?.[name] || process.env[name]`, including JavaScript string coercion
@@ -290,8 +275,8 @@ pub(crate) fn expand_environment_by(
                 continue;
             }
         };
-        let resolved =
-            lookup(name).ok_or_else(|| format!("Missing environment variable {name}"))?;
+        let resolved = lookup(name)
+            .ok_or_else(|| format!("Missing environment variable {name}"))?;
         value.push_str(&resolved);
     }
     value.push_str(rest);
@@ -396,8 +381,7 @@ fn key_spec(
             // when the stored key is missing or cannot be resolved. models.json
             // `apiKey` is only consulted when nothing is stored.
             if (provider == "amazon-bedrock" || descriptor["api"] == "bedrock-converse-stream")
-                && let Some(token) =
-                    crate::bedrock::env_value(&stored["env"], "AWS_BEARER_TOKEN_BEDROCK")
+                && let Some(token) = crate::bedrock::env_value(&stored["env"], "AWS_BEARER_TOKEN_BEDROCK")
             {
                 return Ok((token, KeySource::Literal));
             }
@@ -542,18 +526,9 @@ pub(crate) fn provider_key(
 pub(crate) enum SdkThinking {
     Omitted,
     Disabled,
-    Managed {
-        display: Value,
-        effort: Value,
-    },
-    Adaptive {
-        display: Value,
-        effort: Option<Value>,
-    },
-    Budget {
-        display: Value,
-        budget_tokens: u64,
-    },
+    Managed { display: Value, effort: Value },
+    Adaptive { display: Value, effort: Option<Value> },
+    Budget { display: Value, budget_tokens: u64 },
 }
 
 #[derive(Clone)]
@@ -877,9 +852,7 @@ impl Connection {
             sdk_call: sdk_options.is_some(),
             operation_transport: None,
             sdk_has_chatgpt_token: sdk_options.map(|options| {
-                options["apiKey"]
-                    .as_str()
-                    .is_some_and(|key| !key.starts_with("sk-"))
+                options["apiKey"].as_str().is_some_and(|key| !key.starts_with("sk-"))
             }),
             fallback_template: fallback_template.map(str::to_owned),
             copilot_oauth: provider == "github-copilot"
@@ -1057,10 +1030,7 @@ impl Connection {
         } else if !key.is_empty() {
             result["apiKey"] = key.into();
         }
-        if matches!(
-            self.provider.as_str(),
-            "cloudflare-ai-gateway" | "cloudflare-workers-ai"
-        ) {
+        if matches!(self.provider.as_str(), "cloudflare-ai-gateway" | "cloudflare-workers-ai") {
             let mut resolved = Value::new_object();
             for name in ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] {
                 if name == "CLOUDFLARE_GATEWAY_ID" && self.provider != "cloudflare-ai-gateway" {
@@ -1155,12 +1125,7 @@ impl Connection {
         let allows_header_removal = self.stream_host.is_none()
             && matches!(
                 self.descriptor["api"].as_str(),
-                Some(
-                    "mistral-conversations"
-                        | "anthropic-messages"
-                        | "openai-completions"
-                        | "openai-responses"
-                )
+                Some("mistral-conversations" | "anthropic-messages" | "openai-completions" | "openai-responses")
             );
         for (_, value) in options["headers"].entries() {
             if !(value.is_string() || (allows_header_removal && value.is_null())) {
@@ -1215,10 +1180,8 @@ impl Connection {
                 h.push(format!("Authorization: Bearer {key}"));
             }
             h
-        } else if matches!(
-            self.key_source,
-            KeySource::BearerHeader | KeySource::HeaderOnly
-        ) || self.descriptor["api"] == "llama-cpp-classify" && key.is_empty()
+        } else if matches!(self.key_source, KeySource::BearerHeader | KeySource::HeaderOnly)
+            || self.descriptor["api"] == "llama-cpp-classify" && key.is_empty()
         {
             Vec::new()
         } else if self.provider == "cloudflare-ai-gateway" && !self.sdk_call {

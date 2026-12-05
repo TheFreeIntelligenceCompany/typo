@@ -386,9 +386,7 @@ pub(super) fn request(
     let model = &conn.descriptor;
     let direct_chatgpt = conn.provider == "openai"
         && model["baseUrl"] == "https://api.openai.com/v1"
-        && conn
-            .sdk_has_chatgpt_token
-            .unwrap_or_else(|| !api_key.starts_with("sk-"));
+        && conn.sdk_has_chatgpt_token.unwrap_or_else(|| !api_key.starts_with("sk-"));
     let compat = &model["compat"];
     let azure = model["api"] == "azure-openai-responses";
     let codex = model["api"] == "openai-codex-responses";
@@ -1500,18 +1498,8 @@ mod tests {
             request_metadata: None,
         };
         for (api, provider, model_id, tier) in [
-            (
-                "openai-codex-responses",
-                "openai-codex",
-                "gpt-6.1-sol",
-                "ultrafast",
-            ),
-            (
-                "openai-codex-responses",
-                "openai-codex",
-                "gpt-5.3-codex-spark",
-                "fast",
-            ),
+            ("openai-codex-responses", "openai-codex", "gpt-6.1-sol", "ultrafast"),
+            ("openai-codex-responses", "openai-codex", "gpt-5.3-codex-spark", "fast"),
             ("openai-responses", "openai", "gpt-5.5", "priority"),
             ("openai-responses", "openai", "gpt-5.5", "flex"),
         ] {
@@ -1521,15 +1509,9 @@ mod tests {
                 None,
             );
             conn.default_service_tier = Some(tier.into());
-            let body = request(
-                &conn,
-                &history,
-                &defs,
-                &opts,
-                &GrammarTools::default(),
-                "test-key",
-            )
-            .unwrap();
+            let body =
+                request(&conn, &history, &defs, &opts, &GrammarTools::default(), "test-key")
+                    .unwrap();
             assert_eq!(body["service_tier"], tier);
         }
     }

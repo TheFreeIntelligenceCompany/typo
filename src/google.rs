@@ -581,8 +581,8 @@ mod tests {
     #[test]
     fn signed_empty_blocks_survive_only_for_same_model() {
         let signed_thinking = assistant_msg(json::array![
-            object! {type:"thinking",thinking:"",thinkingSignature:SIG},
-            object! {type:"toolCall",id:"call_1",name:"bash",arguments:{command:"ls"}}
+            object!{type:"thinking",thinking:"",thinkingSignature:SIG},
+            object!{type:"toolCall",id:"call_1",name:"bash",arguments:{command:"ls"}}
         ]);
         let parts = assistant_parts(&signed_thinking, true, "gemini-3-pro-preview").unwrap();
         assert_eq!(parts.len(), 2);
@@ -590,9 +590,9 @@ mod tests {
         assert_eq!(parts[0]["thought"], true);
 
         let unsigned = assistant_msg(json::array![
-            object! {type:"thinking",thinking:""},
-            object! {type:"text",text:"   "},
-            object! {type:"toolCall",id:"call_1",name:"bash",arguments:{command:"ls"}}
+            object!{type:"thinking",thinking:""},
+            object!{type:"text",text:"   "},
+            object!{type:"toolCall",id:"call_1",name:"bash",arguments:{command:"ls"}}
         ]);
         let parts = assistant_parts(&unsigned, true, "gemini-3-pro-preview").unwrap();
         assert_eq!(parts.len(), 1);
@@ -606,10 +606,7 @@ mod tests {
     #[test]
     fn system_text_accepts_block_arrays() {
         assert_eq!(
-            system_text(&json::array![
-                object! {type:"text",text:"a"},
-                object! {type:"text",text:"b"}
-            ]),
+            system_text(&json::array![object!{type:"text",text:"a"},object!{type:"text",text:"b"}]),
             Some("a\n\nb".into())
         );
         assert_eq!(system_text(&Value::Null), None);

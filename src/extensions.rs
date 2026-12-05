@@ -5,6 +5,7 @@ mod custom_ui;
 pub(crate) mod oauth;
 use crate::{Error, events::Events, provider::Cancellation, resource_paths, resources::Resources};
 use json::{JsonValue as Value, object};
+use typo::Args;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -18,7 +19,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use typo::Args;
 
 pub(crate) enum SessionAction {
     Model(Value),
@@ -274,10 +274,7 @@ pub(crate) struct OrderedHookCompletion {
     /// `None` when the completion only orders arbitration. The follow-up
     /// prompt queued during preflight has no RPC request to settle, so it
     /// must not publish a preflight completion.
-    pub(crate) completion: Option<(
-        SyncSender<crate::rpc::Input>,
-        crate::rpc::PreflightCompletion,
-    )>,
+    pub(crate) completion: Option<(SyncSender<crate::rpc::Input>, crate::rpc::PreflightCompletion)>,
     pub(crate) delivered: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -394,8 +391,7 @@ impl Read for FetchBody {
             if count > 0 {
                 return Ok(count);
             }
-            self.host
-                .send(&object! {op:"model_operation_hook_read",hookId:self.hook_id})
+            self.host.send(&object! {op:"model_operation_hook_read",hookId:self.hook_id})
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
         }
         loop {
@@ -1362,12 +1358,15 @@ eval(source.toString('utf8'));"#,
                     let args = &operation["args"];
                     let gateway = args[2]["gateway"].as_str();
                     match args[0].as_str() {
-                        Some(provider) => {
-                            match oauth::refresh_credential(provider, &args[1], gateway, &cancel) {
-                                Ok(result) => reply["result"] = result,
-                                Err(error) => reply["error"] = error.to_string().into(),
-                            }
-                        }
+                        Some(provider) => match oauth::refresh_credential(
+                            provider,
+                            &args[1],
+                            gateway,
+                            &cancel,
+                        ) {
+                            Ok(result) => reply["result"] = result,
+                            Err(error) => reply["error"] = error.to_string().into(),
+                        },
                         None => reply["error"] = "Missing OAuth provider".into(),
                     }
                     active.lock().unwrap().remove(&id);
@@ -1376,12 +1375,7 @@ eval(source.toString('utf8'));"#,
                 }
                 if operation["name"] == "models.getProviderAuth" {
                     let provider = operation["args"][0].as_str().unwrap_or_default();
-                    match crate::catalog::provider_auth_result(
-                        provider,
-                        &providers,
-                        &cancel,
-                        &operation["args"][1],
-                    ) {
+                    match crate::catalog::provider_auth_result(provider, &providers, &cancel, &operation["args"][1]) {
                         Ok(result) => reply["result"] = result.into(),
                         Err(error) => {
                             reply["error"] =
@@ -1401,10 +1395,7 @@ eval(source.toString('utf8'));"#,
                         .and_then(|()| {
                             // A caller may supply a model with static headers even when
                             // its provider has no entry in the registry.
-                            if reference["api"].is_string()
-                                && reference["provider"].is_string()
-                                && reference["id"].is_string()
-                            {
+                            if reference["api"].is_string() && reference["provider"].is_string() && reference["id"].is_string() {
                                 return Ok(reference.clone());
                             }
                             let snapshot = host.registry_snapshot.lock().unwrap();
@@ -1494,11 +1485,7 @@ eval(source.toString('utf8'));"#,
                         if operation["sdkProvider"] == true {
                             crate::model_call::Request::from_sdk_provider(name, &operation["args"])
                         } else {
-                            crate::model_call::Request::prepare(
-                                name,
-                                &operation["args"],
-                                &providers,
-                            )
+                            crate::model_call::Request::prepare(name, &operation["args"], &providers)
                         }
                     });
                 match result {
@@ -1948,8 +1935,9 @@ eval(source.toString('utf8'));"#,
                             let tool = reply["ensureTool"]["name"]
                                 .as_str()
                                 .and_then(crate::tools_manager::Tool::from_name);
-                            let path =
-                                tool.and_then(|tool| crate::tools_manager::ensure(tool, |_| {}));
+                            let path = tool.and_then(|tool| {
+                                crate::tools_manager::ensure(tool, |_| {})
+                            });
                             let mut response = object! {
                                 op:"tool_ensure_result",
                                 ensureId:reply["ensureTool"]["id"].clone(),
@@ -2719,11 +2707,7 @@ impl Extensions {
         if paths.is_empty() {
             let mut all = Value::new_object();
             if !source_errors.is_empty() {
-                all["errors"] = source_errors
-                    .into_iter()
-                    .map(Value::from)
-                    .collect::<Vec<_>>()
-                    .into();
+                all["errors"] = source_errors.into_iter().map(Value::from).collect::<Vec<_>>().into();
             }
             return Ok((None, all));
         }
@@ -2774,8 +2758,7 @@ impl Extensions {
             );
         #[cfg(any(unix, windows))]
         {
-            request["kittyProtocolActive"] =
-                crate::keyboard_protocol::is_kitty_protocol_active().into();
+            request["kittyProtocolActive"] = crate::keyboard_protocol::is_kitty_protocol_active().into();
         }
         request["terminalCapabilities"] = crate::terminal_image::capabilities_json(
             crate::terminal_image::effective_capabilities(fullscreen),
@@ -2789,7 +2772,11 @@ impl Extensions {
             .as_ref()
             .into();
         if resources.bootstrap_host.is_none() {
-            request["agentDir"] = resources.agent.to_string_lossy().as_ref().into();
+            request["agentDir"] = resources
+                .agent
+                .to_string_lossy()
+                .as_ref()
+                .into();
             request["physicalModelIds"] =
                 crate::catalog::physical_model_ids(&resources.providers())?;
             use base64::{Engine, engine::general_purpose::STANDARD};
@@ -2813,9 +2800,11 @@ impl Extensions {
         // Factory registrations are queued until the runtime is bound, as in
         // Pi's ExtensionRunner.bindCore(). Invalid providers become extension
         // errors at this point instead of failing discovery/loading.
-        host.request(object! {op:"bind_core"}, &Cancellation::default(), |_| {
-            Ok(())
-        })?;
+        host.request(
+            object! {op:"bind_core"},
+            &Cancellation::default(),
+            |_| Ok(()),
+        )?;
         Ok((Some(host), all))
     }
 

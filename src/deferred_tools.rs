@@ -60,19 +60,9 @@ pub(crate) fn search(query: &str, candidates: &[Value]) -> Vec<usize> {
         .enumerate()
         .filter_map(|(index, def)| {
             let name = def["function"]["name"].as_str()?;
-            let described = format!(
-                "{name} {}",
-                def["function"]["description"].as_str().unwrap_or("")
-            );
+            let described = format!("{name} {}", def["function"]["description"].as_str().unwrap_or(""));
             let haystack = words(&described);
-            let overlap = query_words
-                .iter()
-                .filter(|w| {
-                    haystack
-                        .iter()
-                        .any(|h| h == *w || h.starts_with(w.as_str()) || w.starts_with(h.as_str()))
-                })
-                .count();
+            let overlap = query_words.iter().filter(|w| haystack.iter().any(|h| h == *w || h.starts_with(w.as_str()) || w.starts_with(h.as_str()))).count();
             let named = lowered.contains(name) as usize * 10;
             let score = overlap + named;
             (score > 0).then_some((index, score))
@@ -85,13 +75,7 @@ pub(crate) fn search(query: &str, candidates: &[Value]) -> Vec<usize> {
 /// One line per tool for the result the model reads.
 pub(crate) fn describe(def: &Value) -> String {
     let function = &def["function"];
-    let first = function["description"]
-        .as_str()
-        .unwrap_or("")
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim();
+    let first = function["description"].as_str().unwrap_or("").lines().next().unwrap_or("").trim();
     format!("- {}: {first}", function["name"].as_str().unwrap_or(""))
 }
 
@@ -106,31 +90,14 @@ mod tests {
     #[test]
     fn a_named_tool_wins_and_a_description_finds_the_right_one() {
         let all = vec![
-            tool(
-                "scheduled_job",
-                "Durable scheduled jobs that run on a schedule when no session is open",
-            ),
+            tool("scheduled_job", "Durable scheduled jobs that run on a schedule when no session is open"),
             tool("cron_create", "Schedule a recurring in-session prompt"),
-            tool(
-                "classify",
-                "Run a fast decision model over many items to score or filter them",
-            ),
-            tool(
-                "save_capability",
-                "Save a reusable skill, plugin, agent or prompt",
-            ),
+            tool("classify", "Run a fast decision model over many items to score or filter them"),
+            tool("save_capability", "Save a reusable skill, plugin, agent or prompt"),
         ];
-        let names = |q: &str| {
-            search(q, &all)
-                .into_iter()
-                .map(|i| all[i]["function"]["name"].as_str().unwrap().to_owned())
-                .collect::<Vec<_>>()
-        };
+        let names = |q: &str| search(q, &all).into_iter().map(|i| all[i]["function"]["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(names("use scheduled_job")[0], "scheduled_job");
-        assert_eq!(
-            names("run a job every morning on a schedule")[0],
-            "scheduled_job"
-        );
+        assert_eq!(names("run a job every morning on a schedule")[0], "scheduled_job");
         assert_eq!(names("classify these 200 items")[0], "classify");
         assert_eq!(names("save a new skill")[0], "save_capability");
         assert!(names("completely unrelated words here").is_empty());
@@ -139,15 +106,9 @@ mod tests {
 
     #[test]
     fn the_loader_names_every_deferred_tool_so_the_agent_knows_what_exists() {
-        let text = definition()["function"]["description"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let text = definition()["function"]["description"].as_str().unwrap().to_owned();
         for name in DEFERRED {
-            assert!(
-                text.contains(name),
-                "{name} is missing from the load_tools description"
-            );
+            assert!(text.contains(name), "{name} is missing from the load_tools description");
         }
     }
 }

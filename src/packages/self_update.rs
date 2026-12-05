@@ -27,9 +27,7 @@ fn run_standalone(executable: &Path, force: bool) -> Result<(), Error> {
         return Ok(());
     }
     super::managed_update::update_standalone(executable, &latest)?;
-    println!(
-        "Updated {name} from {current} to {latest}. Run /reload in an open session to switch."
-    );
+    println!("Updated {name} from {current} to {latest}. Run /reload in an open session to switch.");
     Ok(())
 }
 

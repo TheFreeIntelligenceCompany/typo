@@ -1120,10 +1120,7 @@ mod tests {
             parse_release_asset_sha256(&release_json, "sample.tar.gz").as_deref(),
             Some(expected.as_str())
         );
-        assert_eq!(
-            parse_release_asset_sha256(&release_json, "missing.tar.gz"),
-            None
-        );
+        assert_eq!(parse_release_asset_sha256(&release_json, "missing.tar.gz"), None);
         assert!(verify_archive_sha256(&archive, &expected).is_ok());
         assert!(verify_archive_sha256(&archive, &"f".repeat(64)).is_err());
         fs::remove_dir_all(dir).unwrap();

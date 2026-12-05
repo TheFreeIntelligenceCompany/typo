@@ -283,11 +283,7 @@ pub(crate) fn bash(text: &str, bold: bool) -> String {
         return text.to_owned();
     }
     let weight = if bold { "\x1b[1m" } else { "" };
-    format!(
-        "{}{weight}{text}\x1b[22m{}",
-        theme.bash_mode,
-        theme.reset_to_base()
-    )
+    format!("{}{weight}{text}\x1b[22m{}", theme.bash_mode, theme.reset_to_base())
 }
 
 pub(crate) fn success(text: &str) -> String {

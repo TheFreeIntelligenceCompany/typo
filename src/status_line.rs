@@ -39,9 +39,7 @@ pub(crate) struct StatusLine {
 
 impl std::fmt::Debug for StatusLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StatusLine")
-            .field("command", &self.command)
-            .finish()
+        f.debug_struct("StatusLine").field("command", &self.command).finish()
     }
 }
 
@@ -51,43 +49,24 @@ impl StatusLine {
         let (command, refresh) = if let Some(command) = setting.as_str() {
             (command, None)
         } else if setting.is_object() && setting["type"].as_str().is_none_or(|t| t == "command") {
-            (
-                setting["command"].as_str()?,
-                setting["refreshInterval"]
-                    .as_f64()
-                    .filter(|s| *s >= 1.0)
-                    .and_then(crate::proc::timeout_from_seconds),
-            )
+            (setting["command"].as_str()?, setting["refreshInterval"].as_f64().filter(|s| *s >= 1.0).and_then(crate::proc::timeout_from_seconds))
         } else {
             return None;
         };
         let command = command.trim();
-        (!command.is_empty()).then(|| {
-            Arc::new(Self {
-                command: command.to_owned(),
-                refresh,
-                state: Mutex::new(State::default()),
-            })
-        })
+        (!command.is_empty()).then(|| Arc::new(Self { command: command.to_owned(), refresh, state: Mutex::new(State::default()) }))
     }
 
     pub(crate) fn lines(&self) -> Vec<String> {
-        self.state
-            .lock()
-            .map(|s| s.lines.clone())
-            .unwrap_or_default()
+        self.state.lock().map(|s| s.lines.clone()).unwrap_or_default()
     }
 
     /// Run the command in the background if `input` changed or a refresh is due.
     pub(crate) fn update(self: &Arc<Self>, input: &Value, cwd: &Path) {
         let text = input.dump();
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
+        let Ok(mut state) = self.state.lock() else { return };
         let changed = state.last_input != text;
-        let due = self
-            .refresh
-            .is_some_and(|every| state.last_run.is_none_or(|at| at.elapsed() >= every));
+        let due = self.refresh.is_some_and(|every| state.last_run.is_none_or(|at| at.elapsed() >= every));
         let spaced = state.last_run.is_none_or(|at| at.elapsed() >= MIN_GAP);
         if state.busy || !(changed || due) || !spaced {
             return;
@@ -98,18 +77,16 @@ impl StatusLine {
         drop(state);
         let me = Arc::clone(self);
         let cwd = cwd.to_path_buf();
-        let _ = thread::Builder::new()
-            .name("typo-statusline".into())
-            .spawn(move || {
-                let lines = run(&me.command, &text, &cwd);
-                if let Ok(mut state) = me.state.lock() {
-                    if let Some(lines) = lines {
-                        state.lines = lines;
-                    }
-                    state.busy = false;
-                    state.last_run = Some(Instant::now());
+        let _ = thread::Builder::new().name("typo-statusline".into()).spawn(move || {
+            let lines = run(&me.command, &text, &cwd);
+            if let Ok(mut state) = me.state.lock() {
+                if let Some(lines) = lines {
+                    state.lines = lines;
                 }
-            });
+                state.busy = false;
+                state.last_run = Some(Instant::now());
+            }
+        });
     }
 }
 
@@ -156,11 +133,7 @@ fn colors_only(line: &str) -> String {
                     }
                     body.push(next);
                 }
-                if end == Some('m')
-                    && body
-                        .chars()
-                        .all(|b| b.is_ascii_digit() || b == ';' || b == ':')
-                {
+                if end == Some('m') && body.chars().all(|b| b.is_ascii_digit() || b == ';' || b == ':') {
                     out.push_str(&format!("\x1b[{body}m"));
                 }
             }
@@ -240,33 +213,20 @@ mod tests {
 
     #[test]
     fn output_is_trimmed_to_three_lines_with_only_colors_kept() {
-        let lines = clean(
-            "\x1b[32mgreen\x1b[0m   \n\nsecond\x1b]0;title\x07\nthird\x1b[2J\x1b[31;1mred\nfourth\n",
-        );
+        let lines = clean("\x1b[32mgreen\x1b[0m   \n\nsecond\x1b]0;title\x07\nthird\x1b[2J\x1b[31;1mred\nfourth\n");
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert_eq!(lines[0], "\x1b[32mgreen\x1b[0m");
         assert_eq!(lines[1], "second");
-        assert_eq!(
-            lines[2], "third\x1b[31;1mred",
-            "cursor and clear sequences are dropped, colors kept"
-        );
+        assert_eq!(lines[2], "third\x1b[31;1mred", "cursor and clear sequences are dropped, colors kept");
     }
 
     #[cfg(unix)]
     #[test]
     fn the_command_gets_the_json_and_a_failing_or_slow_one_keeps_the_old_lines() {
         let dir = std::env::temp_dir();
-        let got = run(
-            r#"cat | tr -d '\n' | sed 's/.*"session_id":"\([^"]*\)".*/id=\1/'"#,
-            r#"{"session_id":"abc"}"#,
-            &dir,
-        )
-        .unwrap();
+        let got = run(r#"cat | tr -d '\n' | sed 's/.*"session_id":"\([^"]*\)".*/id=\1/'"#, r#"{"session_id":"abc"}"#, &dir).unwrap();
         assert_eq!(got, ["id=abc"]);
-        assert!(
-            run("exit 3", "{}", &dir).is_none(),
-            "a failing command must not blank the line"
-        );
+        assert!(run("exit 3", "{}", &dir).is_none(), "a failing command must not blank the line");
         let started = Instant::now();
         assert!(run("sleep 30", "{}", &dir).is_none());
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -275,9 +235,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn updates_run_in_the_background_only_when_the_input_changed() {
-        let status =
-            StatusLine::from_settings(&json::parse(r#""echo \"ran $(date +%s%N)\"""#).unwrap())
-                .unwrap();
+        let status = StatusLine::from_settings(&json::parse(r#""echo \"ran $(date +%s%N)\"""#).unwrap()).unwrap();
         let dir = std::env::temp_dir();
         status.update(&object! { a: 1 }, &dir);
         for _ in 0..100 {

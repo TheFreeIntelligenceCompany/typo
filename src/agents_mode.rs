@@ -75,11 +75,7 @@ impl AgentModes {
         }
 
         let mut modes: Vec<AgentMode> = by_key.into_values().collect();
-        modes.sort_by(|a, b| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-        });
+        modes.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
         Self { modes, diagnostics }
     }
 
@@ -197,9 +193,7 @@ pub fn parse_agent_markdown(
             }
             active_list_key = None;
             let Some((k, v)) = trimmed.split_once(':') else {
-                return Err(format!(
-                    "invalid frontmatter line (expected `key: value`): {trimmed}"
-                ));
+                return Err(format!("invalid frontmatter line (expected `key: value`): {trimmed}"));
             };
             let key = k.trim().to_ascii_lowercase();
             let val = unquote(v.trim());
@@ -271,9 +265,9 @@ pub fn parse_agent_markdown(
                     other => return Err(format!("invalid boolean for `{key}`: {other}")),
                 },
                 "maxsubagentdepth" | "max_subagent_depth" if !val.is_empty() => {
-                    let parsed = val
-                        .parse::<u32>()
-                        .map_err(|_| format!("invalid integer for `{key}`: {val}"))?;
+                    let parsed = val.parse::<u32>().map_err(|_| {
+                        format!("invalid integer for `{key}`: {val}")
+                    })?;
                     max_subagent_depth = Some(parsed);
                 }
                 "tools" => {

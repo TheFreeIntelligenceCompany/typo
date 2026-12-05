@@ -487,7 +487,9 @@ fn wrap_single_line(line: &str, width: usize) -> Vec<String> {
 
     for token in tokens {
         let token_width = crate::width::visible_width(&token);
-        let is_whitespace = token.trim_matches(typo::ecmascript_whitespace).is_empty();
+        let is_whitespace = token
+            .trim_matches(typo::ecmascript_whitespace)
+            .is_empty();
 
         // Token itself is too long - break it character by character.
         if token_width > width && !is_whitespace {

@@ -32,9 +32,7 @@ fn tool_call_label(call: &Value) -> String {
         // Only at a path boundary: HOME=/home/al must not shorten /home/alice.
         let home = home.trim_end_matches(['/', '\\']);
         match p.strip_prefix(home) {
-            Some(rest)
-                if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) =>
-            {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
                 format!("~{rest}")
             }
             _ => p.to_owned(),
@@ -126,7 +124,9 @@ fn rows(session: &Session) -> Vec<Row> {
                 match role {
                     "user" => format!("user: {text}"),
                     "assistant" if !text.is_empty() => format!("assistant: {text}"),
-                    "assistant" if msg["stopReason"] == "aborted" => "assistant: (aborted)".into(),
+                    "assistant" if msg["stopReason"] == "aborted" => {
+                        "assistant: (aborted)".into()
+                    }
                     "assistant" if msg["stopReason"] == "error" => format!(
                         "assistant: {}",
                         flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
@@ -172,14 +172,13 @@ fn rows(session: &Session) -> Vec<Row> {
             "custom" => format!("[custom: {}]", field("customType")),
             "context_edit" => format!(
                 "[context {}: {}]",
-                if e["replacement"].is_null() {
-                    "omit"
-                } else {
-                    "replace"
-                },
+                if e["replacement"].is_null() { "omit" } else { "replace" },
                 field("targetId")
             ),
-            "label" => format!("[label: {}]", e["label"].as_str().unwrap_or("(cleared)")),
+            "label" => format!(
+                "[label: {}]",
+                e["label"].as_str().unwrap_or("(cleared)")
+            ),
             "session_info" => match e["name"].as_str() {
                 Some(name) if !name.is_empty() => format!("[title: {name}]"),
                 _ => "[title: empty]".into(),
@@ -569,7 +568,12 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
             super::emit_notice(agent.settings.fullscreen, "No entries in session");
             return Ok(());
         }
-        let Some(index) = select(session, selected.as_deref(), &filter_mode)? else {
+        let Some(index) = select(
+            session,
+            selected.as_deref(),
+            &filter_mode,
+        )?
+        else {
             return Ok(());
         };
         let entry = &session.transcript[index];

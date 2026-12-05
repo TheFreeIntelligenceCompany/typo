@@ -19,17 +19,17 @@ mod share;
 #[cfg(any(unix, windows))]
 mod shells;
 mod startup;
+pub(crate) mod transcript;
 #[cfg(any(unix, windows))]
 pub(crate) mod tasks;
-pub(crate) mod transcript;
 #[cfg(any(unix, windows))]
 mod tree;
 use crate::{Error, agent::Agent, events::Events, session::Session};
 use json::JsonValue as Value;
+use typo::Args;
 #[cfg(not(any(unix, windows)))]
 use std::io::BufRead;
 use std::io::{self, Write};
-use typo::Args;
 
 pub(crate) fn printable(text: &str) -> String {
     text.chars()
@@ -213,14 +213,8 @@ pub(crate) fn notice_block(text: &str) -> String {
             }
             let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
             let first = if lead.is_empty() { " " } else { lead };
-            if line.contains('\x1b')
-                || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width
-            {
-                return vec![format!(
-                    "{}{}",
-                    if lead.is_empty() { " " } else { "" },
-                    line
-                )];
+            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width {
+                return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
             }
             let hang = format!("{first}  ");
             crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), first, &hang, width)
@@ -378,9 +372,7 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     let report = info.report;
     if info.cost > 0. || report.misses > 0 {
         writeln!(out, "\nCost\nTotal: ${:.3}", info.cost).unwrap();
-        if report.models.len() != 1
-            || info.selected != report.models.first().map(|r| r.name.as_str())
-        {
+        if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
             for row in &report.models {
                 writeln!(
                     out,
@@ -400,12 +392,7 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
                 report.misses
             );
             if report.missed_cost >= 0.0001 {
-                writeln!(
-                    out,
-                    "Cache Re-billed: ${:.3} ({detail})",
-                    report.missed_cost
-                )
-                .unwrap();
+                writeln!(out, "Cache Re-billed: ${:.3} ({detail})", report.missed_cost).unwrap();
             } else {
                 writeln!(out, "Cache Re-billed: {detail}").unwrap();
             }
@@ -491,10 +478,9 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
                 )
             ) =>
         {
-            if let Some(header) = event["toolName"]
-                .as_str()
-                .and_then(|n| transcript::render_bus_tool_call(n, &event["args"], terminal_width()))
-            {
+            if let Some(header) = event["toolName"].as_str().and_then(|n| {
+                transcript::render_bus_tool_call(n, &event["args"], terminal_width())
+            }) {
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
             }
         }
@@ -859,9 +845,7 @@ fn toggle_free_mode(
             .unwrap_or_else(|| "free-pi".into());
         emit_notice(
             fullscreen,
-            format!(
-                "Already in FreePi Mode ({active}). Run /free off to switch to your own provider."
-            ),
+            format!("Already in FreePi Mode ({active}). Run /free off to switch to your own provider."),
         );
         return Ok(());
     }
@@ -897,8 +881,8 @@ fn toggle_free_mode(
             return Ok(());
         }
         freepi_models.sort_by_key(|m| {
-            let free_tier =
-                m["freepiTier"].as_str() == Some("free_unlimited") || m["freepiFree"] == true;
+            let free_tier = m["freepiTier"].as_str() == Some("free_unlimited")
+                || m["freepiFree"] == true;
             (!free_tier, m["id"].as_str().unwrap_or("").to_owned())
         });
         let chosen = if let Some(ref q) = model_query {
@@ -1038,8 +1022,7 @@ fn select_model(
                 vec![p.to_owned()]
             }
         });
-        let cancel =
-            crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(20));
+        let cancel = crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(20));
         let (counts, errors) = crate::catalog::refresh_providers_with_counts(
             filter.as_deref(),
             true,
@@ -1277,8 +1260,7 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
     Ok(())
 }
 
-const RELOADED: &str =
-    "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
+const RELOADED: &str = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
 
 /// The reload notice, preceded by any `-e` path that has since disappeared and,
 /// like Pi, any models.json error (so a broken file is never reported as reloaded).
@@ -1290,12 +1272,7 @@ fn reload_notice(agent: &Agent) -> String {
     agent
         .missing_extensions
         .iter()
-        .map(|path| {
-            format!(
-                "Extension path does not exist: {}\n",
-                printable(&path.to_string_lossy())
-            )
-        })
+        .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
         .chain(models_error)
         .chain([RELOADED.to_owned()])
         .collect()
@@ -1364,10 +1341,7 @@ fn command(
             let block = crate::freepi::commands::extract_code_block(&last, idx)
                 .ok_or("No matching fenced code block found in the last assistant message")?;
             crate::clipboard::copy(&block)?;
-            emit_notice(
-                fullscreen,
-                format!("Copied code block #{idx} to clipboard."),
-            );
+            emit_notice(fullscreen, format!("Copied code block #{idx} to clipboard."));
         }
         "/changelog" if arg.trim().is_empty() => changelog::show()?,
         "/trust" if arg.trim().is_empty() => {
@@ -1400,10 +1374,7 @@ fn command(
             })?;
             emit_notice(
                 fullscreen,
-                format!(
-                    "Session exported to: {}",
-                    printable(&file.to_string_lossy())
-                ),
+                format!("Session exported to: {}", printable(&file.to_string_lossy())),
             );
         }
         "/import" => {
@@ -1435,12 +1406,16 @@ fn command(
                 Some(parent) => parent.to_owned(),
                 None => Session::directory(args, &cwd.to_string_lossy())?,
             };
-            let Some(session) = Session::import(&resolved, &directory, |target| {
-                Ok(
-                    agent.session_event_result(Agent::before_switch(Some(target)), sink)?["cancel"]
-                        != true,
-                )
-            })
+            let Some(session) = Session::import(
+                &resolved,
+                &directory,
+                |target| {
+                    Ok(
+                        agent.session_event_result(Agent::before_switch(Some(target)), sink)?["cancel"]
+                            != true,
+                    )
+                },
+            )
             .map_err(|e| format!("Cannot import {}: {e}", printable(input)))?
             else {
                 emit_notice(fullscreen, "Import cancelled");
@@ -1489,22 +1464,10 @@ fn command(
             let mut text = if lines.is_empty() {
                 "No hooks configured. Add a `hooks` section to settings.json; see `typo guide hooks`.".to_owned()
             } else {
-                format!(
-                    "{} hook{}:\n{}",
-                    lines.len(),
-                    if lines.len() == 1 { "" } else { "s" },
-                    lines
-                        .iter()
-                        .map(|l| format!("  {l}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                )
+                format!("{} hook{}:\n{}", lines.len(), if lines.len() == 1 { "" } else { "s" }, lines.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"))
             };
             for warning in &hooks.warnings {
-                text.push_str(&format!(
-                    "\n{}",
-                    crate::canvas::warning(&format!("  ! {warning}"))
-                ));
+                text.push_str(&format!("\n{}", crate::canvas::warning(&format!("  ! {warning}"))));
             }
             emit_notice(fullscreen, printable(&text));
         }
@@ -1664,15 +1627,10 @@ fn command(
                     let _ = session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot);
                 }
                 emit_notice(fullscreen, summary);
-            } else if let Some(title) = trimmed
-                .strip_prefix("add ")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            } else if let Some(title) = trimmed.strip_prefix("add ").map(str::trim).filter(|s| !s.is_empty()) {
                 let (summary, snapshot) = {
                     let mut list = agent.todos.lock().unwrap();
-                    let (summary, _) =
-                        list.execute(&json::object! { action: "add", title: title })?;
+                    let (summary, _) = list.execute(&json::object! { action: "add", title: title })?;
                     (summary, list.to_json())
                 };
                 if let Some(session) = agent.session.as_mut() {
@@ -1703,10 +1661,7 @@ fn command(
                     ),
                 };
                 emit_notice(fullscreen, msg);
-            } else if matches!(
-                trimmed.to_ascii_lowercase().as_str(),
-                "stop" | "off" | "cancel"
-            ) {
+            } else if matches!(trimmed.to_ascii_lowercase().as_str(), "stop" | "off" | "cancel") {
                 *agent.goal.lock().unwrap() = None;
                 emit_notice(fullscreen, "Goal mode stopped.");
             } else {
@@ -1722,9 +1677,7 @@ fn command(
                     }
                 }
                 if objective.is_empty() {
-                    return Err(
-                        "Usage: /goal [--max N] <objective> | /goal status | /goal stop".into(),
-                    );
+                    return Err("Usage: /goal [--max N] <objective> | /goal status | /goal stop".into());
                 }
                 let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
                 let prompt = state.initial_prompt();
@@ -1732,9 +1685,7 @@ fn command(
                 agent.pending_goal_prompt = Some(prompt);
                 emit_notice(
                     fullscreen,
-                    format!(
-                        "Goal mode started (max {max_cont} verification continuations): {objective}"
-                    ),
+                    format!("Goal mode started (max {max_cont} verification continuations): {objective}"),
                 );
             }
         }
@@ -1752,28 +1703,19 @@ fn command(
                 let removed = agent.crons.lock().unwrap().delete(target.trim())?;
                 emit_notice(fullscreen, format!("Deleted {removed} loop job(s)."));
             } else if let Some(id) = trimmed.strip_prefix("pause ") {
-                let job = agent.crons.lock().unwrap().update(
-                    id.trim(),
-                    None,
-                    None,
-                    Some(false),
-                    None,
-                    now_ms,
-                )?;
+                let job = agent
+                    .crons
+                    .lock()
+                    .unwrap()
+                    .update(id.trim(), None, None, Some(false), None, now_ms)?;
                 emit_notice(fullscreen, format!("Paused {}.", job.id));
             } else if let Some(id) = trimmed.strip_prefix("resume ") {
-                let job = agent.crons.lock().unwrap().update(
-                    id.trim(),
-                    None,
-                    None,
-                    Some(true),
-                    None,
-                    now_ms,
-                )?;
-                emit_notice(
-                    fullscreen,
-                    format!("Resumed {} [{}].", job.id, job.schedule_raw),
-                );
+                let job = agent
+                    .crons
+                    .lock()
+                    .unwrap()
+                    .update(id.trim(), None, None, Some(true), None, now_ms)?;
+                emit_notice(fullscreen, format!("Resumed {} [{}].", job.id, job.schedule_raw));
             } else {
                 let (schedule, prompt) = crate::tasks_loop::parse_loop_command(trimmed)?;
                 let job = agent
@@ -1821,19 +1763,13 @@ fn command(
                 agent.permissions.session_allowed_tools = session_allowed;
                 emit_notice(
                     fullscreen,
-                    format!(
-                        "Reloaded permissions.\n{}",
-                        agent.permissions.format_summary()
-                    ),
+                    format!("Reloaded permissions.\n{}", agent.permissions.format_summary()),
                 );
             } else if let Some(mode) = crate::permissions::PermissionMode::parse(trimmed) {
                 agent.permissions.mode = mode;
                 emit_notice(
                     fullscreen,
-                    format!(
-                        "Permission mode set to `{}` for this session.",
-                        mode.as_str()
-                    ),
+                    format!("Permission mode set to `{}` for this session.", mode.as_str()),
                 );
             } else {
                 return Err(format!(
@@ -1891,9 +1827,7 @@ fn command(
             emit_notice(
                 fullscreen,
                 if after.as_f64() >= before.as_f64() && before.as_f64().is_some() {
-                    format!(
-                        "Compacted {before} tokens to approximately {after}; the summary did not make the context smaller."
-                    )
+                    format!("Compacted {before} tokens to approximately {after}; the summary did not make the context smaller.")
                 } else {
                     format!("Compacted {before} tokens to approximately {after}")
                 },
@@ -1981,10 +1915,7 @@ fn command(
                 agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
             if had_running {
-                emit_notice(
-                    fullscreen,
-                    "New session started (stopped running subagents)",
-                );
+                emit_notice(fullscreen, "New session started (stopped running subagents)");
             } else {
                 emit_notice(fullscreen, "New session started");
             }
@@ -2022,10 +1953,7 @@ fn command(
                 agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
             if had_running {
-                emit_notice(
-                    fullscreen,
-                    "New session started (stopped running subagents)",
-                );
+                emit_notice(fullscreen, "New session started (stopped running subagents)");
             } else {
                 emit_notice(fullscreen, "New session started");
             }
@@ -2044,10 +1972,7 @@ fn command(
                 json::object! {"type":"session_info_changed",name:name.as_str()},
                 sink,
             )?;
-            emit_notice(
-                fullscreen,
-                format!("Session name set: {}", printable(&name)),
-            );
+            emit_notice(fullscreen, format!("Session name set: {}", printable(&name)));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
             if name == "/usage" {
@@ -2075,11 +2000,12 @@ fn command(
                 &session.transcript,
             );
             let cost = stats["cost"].as_f64().unwrap_or(0.);
-            let report =
-                crate::usage::Report::from_entries(&session.transcript, |provider, model| {
-                    agent.model_cache_read_price(provider, model)
-                });
-            let cache_status = agent.cache_warmer.status(agent.settings.cache_warming_mode);
+            let report = crate::usage::Report::from_entries(&session.transcript, |provider, model| {
+                agent.model_cache_read_price(provider, model)
+            });
+            let cache_status = agent
+                .cache_warmer
+                .status(agent.settings.cache_warming_mode);
             let selected = agent
                 .connection
                 .as_ref()
@@ -2094,7 +2020,7 @@ fn command(
                     report: &report,
                     cost,
                     selected: selected.as_deref(),
-                }),
+                })
             );
         }
         _ if line.starts_with('!') => {
@@ -2212,13 +2138,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     if agent.settings.show_cache_miss_notices {
         for entry in crate::session_message::context_entries(entries.clone()) {
             let label = match entry["type"].as_str() {
-                Some("branch_summary")
-                    if entry["summary"]
-                        .as_str()
-                        .is_some_and(|text| !text.is_empty()) =>
-                {
-                    "Branch summary"
-                }
+                Some("branch_summary") if entry["summary"].as_str().is_some_and(|text| !text.is_empty()) => "Branch summary",
                 Some("compaction") => "Compaction",
                 _ => continue,
             };
@@ -2232,10 +2152,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         .as_ref()
         .map(|warning| notice_text(&markdown, &format!("Warning: {warning}")));
     let entry_count = entries.len();
-    let warning_at = agent
-        .anthropic_warning_at
-        .unwrap_or(entry_count)
-        .min(entry_count);
+    let warning_at = agent.anthropic_warning_at.unwrap_or(entry_count).min(entry_count);
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
     for (index, entry) in entries.into_iter().enumerate() {
@@ -2334,8 +2251,10 @@ fn show_model_config_error(fullscreen: bool) -> Result<(), Error> {
                         || crate::canvas::CURATED_THEMES
                             .iter()
                             .any(|(id, _, _)| *id == theme);
-                    let custom_theme_exists =
-                        dir.join("themes").join(format!("{theme}.json")).is_file();
+                    let custom_theme_exists = dir
+                        .join("themes")
+                        .join(format!("{theme}.json"))
+                        .is_file();
                     if !known && !custom_theme_exists {
                         let msg = format!(
                             "settings.json warning: unknown theme \"{theme}\" (falling back to default)"
@@ -2438,10 +2357,7 @@ fn fast_command(
             Some("fast") if is_openai => Some("ultrafast".into()),
             _ => None,
         }
-    } else if matches!(
-        raw.as_str(),
-        "off" | "standard" | "auto" | "default" | "none"
-    ) {
+    } else if matches!(raw.as_str(), "off" | "standard" | "auto" | "default" | "none") {
         None
     } else if matches!(raw.as_str(), "fast" | "ultrafast" | "priority" | "flex") {
         Some(raw)
@@ -2549,8 +2465,7 @@ fn agent_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                 names.push(Some(m.name.clone()));
             }
             let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-            if let Some(choice) =
-                crate::session_picker::select_dialog("Select Agent Mode (/agent)", &refs)?
+            if let Some(choice) = crate::session_picker::select_dialog("Select Agent Mode (/agent)", &refs)?
                 && let Some(pos) = labels.iter().position(|l| l == &choice)
             {
                 let selected = names[pos].as_deref();
@@ -2584,10 +2499,7 @@ fn agent_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
     let low = raw.to_ascii_lowercase();
     if matches!(low.as_str(), "off" | "default" | "none" | "clear") {
         agent.set_active_agent(None)?;
-        emit_notice(
-            fullscreen,
-            crate::canvas::muted("Agent mode: default (off)"),
-        );
+        emit_notice(fullscreen, crate::canvas::muted("Agent mode: default (off)"));
         return Ok(());
     }
     let activated = agent.set_active_agent(Some(raw))?;
@@ -2671,10 +2583,7 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
         }
         "peers" => {
             let low = arg.to_ascii_lowercase();
-            if matches!(
-                low.as_str(),
-                "on" | "enable" | "off" | "disable" | "ui" | "open"
-            ) {
+            if matches!(low.as_str(), "on" | "enable" | "off" | "disable" | "ui" | "open") {
                 None
             } else {
                 Some("Usage: /peers [on|off|ui]".to_owned())
@@ -2684,16 +2593,7 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
             let low = arg.to_ascii_lowercase();
             if matches!(
                 low.as_str(),
-                "off"
-                    | "standard"
-                    | "auto"
-                    | "default"
-                    | "none"
-                    | "fast"
-                    | "ultrafast"
-                    | "priority"
-                    | "flex"
-                    | "spark"
+                "off" | "standard" | "auto" | "default" | "none" | "fast" | "ultrafast" | "priority" | "flex" | "spark"
             ) {
                 None
             } else {
@@ -2735,140 +2635,36 @@ fn slash_help_text() -> String {
         }
     };
     section(&mut out, "Quick Start & Appearance");
-    row(
-        &mut out,
-        "/provider, /setup",
-        "Guided setup: API key, OAuth, custom provider, or model",
-    );
-    row(
-        &mut out,
-        "/login, /logout",
-        "Sign in with OAuth/API key or remove credentials",
-    );
-    row(
-        &mut out,
-        "/model, /scoped-models",
-        "Select/add model or choose Ctrl+P cycle list",
-    );
-    row(
-        &mut out,
-        "/theme [name]",
-        "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)",
-    );
-    row(
-        &mut out,
-        "/settings, /trust",
-        "Open settings menu or manage project folder trust",
-    );
+    row(&mut out, "/provider, /setup", "Guided setup: API key, OAuth, custom provider, or model");
+    row(&mut out, "/login, /logout", "Sign in with OAuth/API key or remove credentials");
+    row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
+    row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
+    row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
     section(&mut out, "Sessions, Subagents & Peers");
-    row(
-        &mut out,
-        "/new, /clear, /resume",
-        "Fresh session or resume/search saved sessions",
-    );
-    row(
-        &mut out,
-        "/session, /status",
-        "Session info, token counts, and cost (/usage)",
-    );
-    row(
-        &mut out,
-        "/tree, /fork, /clone",
-        "Browse branches (Shift+L label), fork, or clone",
-    );
-    row(
-        &mut out,
-        "/name, /compact, /share",
-        "Rename session, compact context, or share (/export, /import)",
-    );
-    row(
-        &mut out,
-        "/tasks, /subagents",
-        "Open 3-pane subagent & peer task browser",
-    );
-    row(
-        &mut out,
-        "/shells",
-        "Inspect, tail, or stop background shell tasks",
-    );
-    row(
-        &mut out,
-        "/peers [on|off|ui]",
-        "Toggle same-folder peer bus or inspect peers",
-    );
-    row(
-        &mut out,
-        "/fast [tier]",
-        "Codex/Anthropic speed tier: off, fast, ultrafast, priority, flex",
-    );
+    row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
+    row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
+    row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
+    row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
+    row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
+    row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
+    row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
+    row(&mut out, "/fast [tier]", "Codex/Anthropic speed tier: off, fast, ultrafast, priority, flex");
     section(&mut out, "Tools, Shortcuts & Utilities");
-    row(
-        &mut out,
-        "@<file>, !<cmd>",
-        "Attach files (@) or run shell (! in context, !! hidden)",
-    );
-    row(
-        &mut out,
-        "/thinking, /copy",
-        "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)",
-    );
-    row(
-        &mut out,
-        "/mcp, /reload, /hooks",
-        "Manage MCP servers, reload settings, or list configured hooks",
-    );
-    row(
-        &mut out,
-        "/hotkeys, /changelog",
-        "Show shortcuts or release changelog (/bug, /help, /?)",
-    );
-    row(
-        &mut out,
-        "/goal, /loop, /todo",
-        "Verified completion loop, scheduled prompts, task checklist",
-    );
-    row(
-        &mut out,
-        "/permissions [mode]",
-        "Tool permissions: unrestricted, ask, auto, read-only, reload",
-    );
+    row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
+    row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
+    row(&mut out, "/mcp, /reload, /hooks", "Manage MCP servers, reload settings, or list configured hooks");
+    row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
+    row(&mut out, "/goal, /loop, /todo", "Verified completion loop, scheduled prompts, task checklist");
+    row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
     row(&mut out, "/agent, /mode", "Switch the agent persona");
-    row(
-        &mut out,
-        "/dream",
-        "Suggest prompt, skill and script changes from past sessions",
-    );
-    row(
-        &mut out,
-        "/reload-app",
-        "Hot-reload the Typo binary, keeping running subagents",
-    );
-    row(
-        &mut out,
-        "/exit, /quit, /q",
-        "Exit Typo (or press Ctrl+D on empty prompt)",
-    );
+    row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
+    row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
+    row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
-    row(
-        &mut out,
-        "/free [on|off|model]",
-        "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)",
-    );
-    row(
-        &mut out,
-        "/usage, /buy-credits",
-        "Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals",
-    );
-    row(
-        &mut out,
-        "/whats-new, /gift",
-        "FreePi release notes, gift codes, /close-other-session",
-    );
-    row(
-        &mut out,
-        "/update, /feedback",
-        "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy",
-    );
+    row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
+    row(&mut out, "/usage, /buy-credits", "Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals");
+    row(&mut out, "/whats-new, /gift", "FreePi release notes, gift codes, /close-other-session");
+    row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
     out.trim_end().to_owned()
 }
 
@@ -2997,12 +2793,7 @@ fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
         .extension_commands()
         .terminal_header()
         .unwrap_or_else(|| {
-            agent
-                .settings
-                .show_startup_header
-                .then(|| builtin_header(agent))
-                .into_iter()
-                .collect()
+            agent.settings.show_startup_header.then(|| builtin_header(agent)).into_iter().collect()
         })
         .into_iter()
         .map(|line| (false, line))
@@ -3102,9 +2893,7 @@ fn show_document(agent: &Agent) {
 
 fn prepare_startup_changelog(agent: &mut Agent) {
     let resumed = agent.session.as_ref().is_some_and(|session| {
-        session
-            .branch_entries()
-            .any(|entry| entry["type"] == "message")
+        session.branch_entries().any(|entry| entry["type"] == "message")
     });
     match changelog::startup_outcome(
         agent.settings.last_changelog_version.as_deref(),
@@ -3215,9 +3004,7 @@ pub fn run(
     }
     let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
     agent.binary_fingerprint = binary_fp.clone();
-    crate::auto_update::start(crate::auto_update::Mode::resolve(
-        agent.settings.auto_update.as_deref(),
-    ));
+    crate::auto_update::start(crate::auto_update::Mode::resolve(agent.settings.auto_update.as_deref()));
     let mut binary_update_notified = false;
     let handoff_state = args
         .reload_handoff
@@ -3241,10 +3028,7 @@ pub fn run(
                 .connection
                 .as_ref()
                 .map(|c| format!("{}/{}", c.provider, c.model));
-            agent
-                .subagents
-                .reattach_session(sa_path, model)
-                .unwrap_or(0)
+            agent.subagents.reattach_session(sa_path, model).unwrap_or(0)
         } else {
             0
         };
@@ -3399,7 +3183,8 @@ pub fn run(
     #[cfg(unix)]
     let signal_cancel = std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone()));
     #[cfg(unix)]
-    let _signal_handle = crate::terminal::install_signal_handler(signal_cancel.clone(), false)?;
+    let _signal_handle =
+        crate::terminal::install_signal_handler(signal_cancel.clone(), false)?;
     agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
@@ -3471,11 +3256,7 @@ pub fn run(
                 .entry(agent.settings.shell.cwd.clone())
                 .or_insert(agent.prompt_resources.trusted);
         }
-        let initial_prompt = if pending_commands.is_empty() {
-            initial.next()
-        } else {
-            None
-        };
+        let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
         let line = match initial_prompt {
             Some(prompt) => prompt,
             None => {
@@ -3484,8 +3265,7 @@ pub fn run(
                     let mut draft = String::new();
                     for change in sink.take_editor_changes() {
                         match change {
-                            crate::events::EditorChange::Set(text)
-                            | crate::events::EditorChange::Restore { text, .. } => draft = text,
+                            crate::events::EditorChange::Set(text) | crate::events::EditorChange::Restore { text, .. } => draft = text,
                             crate::events::EditorChange::Paste(text) => draft.push_str(&text),
                         }
                     }
@@ -3517,11 +3297,7 @@ pub fn run(
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());
                     editor.set_subagents(agent.subagents.clone());
-                    editor.set_tasks_and_crons(
-                        agent.todos.clone(),
-                        agent.goal.clone(),
-                        agent.crons.clone(),
-                    );
+    editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
                 #[cfg(any(unix, windows))]
@@ -3852,12 +3628,9 @@ pub fn run(
                                 }
                                 let _ = markdown::Markdown::for_agent(&agent);
                                 sink.set_fullscreen(fullscreen);
-                                let capabilities =
-                                    crate::terminal_image::effective_capabilities(fullscreen);
-                                if let Err(error) =
-                                    agent.extension_commands().set_terminal_capabilities(
-                                        crate::terminal_image::capabilities_json(capabilities),
-                                    )
+                                let capabilities = crate::terminal_image::effective_capabilities(fullscreen);
+                                if let Err(error) = agent.extension_commands()
+                                    .set_terminal_capabilities(crate::terminal_image::capabilities_json(capabilities))
                                 {
                                     eprintln!("{}", printable(&error.to_string()));
                                 }
@@ -3873,16 +3646,10 @@ pub fn run(
                                     crate::terminal::Mode::InlineEditor
                                 })?;
                                 editor.set_subagents(agent.subagents.clone());
-                                editor.set_tasks_and_crons(
-                                    agent.todos.clone(),
-                                    agent.goal.clone(),
-                                    agent.crons.clone(),
-                                );
+                                editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
                                 populate_history(&mut editor, &agent);
                                 if fullscreen {
-                                    editor.show_initial_transcript(viewport_messages(
-                                        &agent, fullscreen,
-                                    ))?;
+                                    editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;
                                 } else {
                                     show_history(&agent, fullscreen);
                                 }
@@ -3967,8 +3734,10 @@ pub fn run(
                             populate_history(&mut editor, &agent);
                         }
                         if let Some(req) = agent.take_pending_hot_reload() {
-                            let target_bin =
-                                req.binary_path.clone().unwrap_or(std::env::current_exe()?);
+                            let target_bin = req
+                                .binary_path
+                                .clone()
+                                .unwrap_or(std::env::current_exe()?);
                             let session_path = agent.session.as_ref().map(|s| s.path.clone());
                             let subagent_state_path = agent.subagents.detach_for_reload()?;
                             let handoff = crate::hot_reload::HandoffState {
@@ -4033,21 +3802,14 @@ pub fn run(
                             let message = printable(&e.to_string());
                             if fullscreen {
                                 if had_overlay {
-                                    let _ = editor
-                                        .redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
                                 }
                                 flush_notices(&mut editor);
                                 // A bare eprintln lands inside the editor frame in fullscreen.
                                 editor.show_status(&crate::canvas::error(&message));
                             } else {
                                 // Margin only: the terminal wraps, and errors must stay copyable whole.
-                                eprintln!(
-                                    "{}",
-                                    crate::canvas::error(&format!(
-                                        " {}",
-                                        message.replace('\n', "\n ")
-                                    ))
-                                );
+                                eprintln!("{}", crate::canvas::error(&format!(" {}", message.replace('\n', "\n "))));
                             }
                         }
                         #[cfg(not(any(unix, windows)))]
@@ -4263,7 +4025,10 @@ pub fn run(
             }
         }
         if let Some(req) = agent.take_pending_hot_reload() {
-            let target_bin = req.binary_path.clone().unwrap_or(std::env::current_exe()?);
+            let target_bin = req
+                .binary_path
+                .clone()
+                .unwrap_or(std::env::current_exe()?);
             match crate::hot_reload::verify_binary(&target_bin) {
                 Ok(_) => {
                     let session_path = agent.session.as_ref().map(|s| s.path.clone());
@@ -4399,15 +4164,9 @@ mod help_layout_tests {
         assert_eq!(lines[0], " Session Info");
         assert_eq!(lines[1], "");
         assert!(lines[2].starts_with(" File: /segment/"), "{lines:?}");
-        assert!(
-            lines[3].starts_with("   /segment") && !lines[3].starts_with("    "),
-            "{lines:?}"
-        );
+        assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
         assert_eq!(*lines.last().unwrap(), "  Cached: 1");
-        assert!(
-            lines.iter().all(|l| crate::width::visible_width(l) < width),
-            "{lines:?}"
-        );
+        assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
     }
 
     /// Every `/help` row starts its description in the same column.
@@ -4424,10 +4183,6 @@ mod help_layout_tests {
                 Some(2 + gap + body[gap..].len() - body[gap..].trim_start().len())
             })
             .collect();
-        assert_eq!(
-            starts.len(),
-            1,
-            "description columns differ: {starts:?}\n{text}"
-        );
+        assert_eq!(starts.len(), 1, "description columns differ: {starts:?}\n{text}");
     }
 }

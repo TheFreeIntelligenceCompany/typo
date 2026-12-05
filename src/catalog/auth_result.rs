@@ -130,9 +130,9 @@ pub(crate) fn provider_auth_result(
         {
             return Err("Invalid stored API key".into());
         }
-        let stored_key = record["key"]
-            .as_str()
-            .filter(|key| !key.is_empty() && kind == crate::connection::StoredKind::ApiKey);
+        let stored_key = record["key"].as_str().filter(|key| {
+            !key.is_empty() && kind == crate::connection::StoredKind::ApiKey
+        });
         let configured = cfg["apiKey"]
             .as_str()
             .filter(|_| kind == crate::connection::StoredKind::Absent && runtime.is_none());
@@ -144,20 +144,14 @@ pub(crate) fn provider_auth_result(
             (_, Some(key), _) => Some(key),
             (_, _, Some(spec)) => Some(if host_env.is_object() && !spec.starts_with('!') {
                 let lookup = |name: &str| {
-                    host_env[name]
-                        .as_str()
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_owned)
+                    host_env[name].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
                 };
                 if registered {
                     let missing: Vec<_> = crate::connection::config_env_names(spec)
-                        .into_iter()
-                        .filter(|name| lookup(name).is_none())
-                        .collect();
+                        .into_iter().filter(|name| lookup(name).is_none()).collect();
                     if !missing.is_empty() {
                         return Err(crate::connection::missing_environment(
-                            &format!("API key for provider \"{id}\""),
-                            &missing,
+                            &format!("API key for provider \"{id}\""), &missing,
                         ));
                     }
                 }

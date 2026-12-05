@@ -147,8 +147,7 @@ impl Hooks {
             return;
         }
         if !section.is_object() {
-            self.warnings
-                .push(format!("{scope} settings: `hooks` must be an object"));
+            self.warnings.push(format!("{scope} settings: `hooks` must be an object"));
             return;
         }
         for (name, groups) in section.entries() {
@@ -163,26 +162,19 @@ impl Hooks {
                 let matcher = match anchored(group["matcher"].as_str().unwrap_or("")) {
                     Ok(matcher) => matcher,
                     Err(error) => {
-                        self.warnings
-                            .push(format!("{scope} settings: {name}: {error}"));
+                        self.warnings.push(format!("{scope} settings: {name}: {error}"));
                         continue;
                     }
                 };
                 for hook in group["hooks"].members() {
-                    let command = hook["command"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|c| !c.is_empty());
+                    let command = hook["command"].as_str().map(str::trim).filter(|c| !c.is_empty());
                     let kind = hook["type"].as_str().unwrap_or("command");
                     let (Some(command), "command") = (command, kind) else {
                         self.warnings
                             .push(format!("{scope} settings: {name}: only `command` hooks with a command are supported"));
                         continue;
                     };
-                    let timeout = hook["timeout"]
-                        .as_f64()
-                        .and_then(crate::proc::timeout_from_seconds)
-                        .unwrap_or(DEFAULT_TIMEOUT);
+                    let timeout = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds).unwrap_or(DEFAULT_TIMEOUT);
                     let entry = Entry {
                         matcher: matcher.clone(),
                         pattern: group["matcher"].as_str().unwrap_or("").trim().to_owned(),
@@ -197,9 +189,7 @@ impl Hooks {
     }
 
     pub(crate) fn has(&self, event: Event) -> bool {
-        self.entries
-            .get(&event)
-            .is_some_and(|entries| !entries.is_empty())
+        self.entries.get(&event).is_some_and(|entries| !entries.is_empty())
     }
 
     /// One line per hook, for `/hooks`.
@@ -207,11 +197,7 @@ impl Hooks {
         let mut lines = Vec::new();
         for event in Event::ALL {
             for entry in self.entries.get(&event).into_iter().flatten() {
-                let matcher = if entry.pattern.is_empty() {
-                    String::new()
-                } else {
-                    format!(" [{}]", entry.pattern)
-                };
+                let matcher = if entry.pattern.is_empty() { String::new() } else { format!(" [{}]", entry.pattern) };
                 lines.push(format!(
                     "{}{matcher}  {}  ({}, {}s)",
                     event.name(),
@@ -263,11 +249,7 @@ impl Hooks {
                 .collect();
             handles
                 .into_iter()
-                .map(|handle| {
-                    handle
-                        .join()
-                        .unwrap_or_else(|_| Err("hook thread panicked".to_owned()))
-                })
+                .map(|handle| handle.join().unwrap_or_else(|_| Err("hook thread panicked".to_owned())))
                 .collect()
         });
         let mut outcome = Outcome::default();
@@ -278,12 +260,7 @@ impl Hooks {
     }
 }
 
-fn execute(
-    command: &str,
-    input: &Input,
-    stdin: &str,
-    timeout: Duration,
-) -> Result<crate::proc::Captured, String> {
+fn execute(command: &str, input: &Input, stdin: &str, timeout: Duration) -> Result<crate::proc::Captured, String> {
     let mut cmd = crate::proc::shell(command);
     cmd.current_dir(input.cwd)
         .env("TYPO_PROJECT_DIR", input.project_dir)
@@ -293,17 +270,10 @@ fn execute(
 }
 
 fn first_line(text: &str) -> &str {
-    text.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
+    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
 }
 
-fn interpret(
-    event: Event,
-    command: &str,
-    result: Result<crate::proc::Captured, String>,
-) -> Outcome {
+fn interpret(event: Event, command: &str, result: Result<crate::proc::Captured, String>) -> Outcome {
     let mut outcome = Outcome::default();
     let finished = match result {
         Ok(finished) => finished,
@@ -316,16 +286,11 @@ fn interpret(
         Some(0) => {}
         Some(2) => {
             let reason = finished.stderr.trim();
-            outcome.block = Some(if reason.is_empty() {
-                format!("blocked by hook `{command}`")
-            } else {
-                reason.to_owned()
-            });
+            outcome.block = Some(if reason.is_empty() { format!("blocked by hook `{command}`") } else { reason.to_owned() });
             return outcome;
         }
         other => {
-            let status =
-                other.map_or_else(|| "was killed".to_owned(), |c| format!("exited with {c}"));
+            let status = other.map_or_else(|| "was killed".to_owned(), |c| format!("exited with {c}"));
             let detail = first_line(&finished.stderr);
             outcome.notices.push(if detail.is_empty() {
                 format!("hook `{command}` {status}")
@@ -336,11 +301,7 @@ fn interpret(
         }
     }
     let text = finished.stdout.trim();
-    let parsed = if text.starts_with('{') {
-        json::parse(text).ok().filter(Value::is_object)
-    } else {
-        None
-    };
+    let parsed = if text.starts_with('{') { json::parse(text).ok().filter(Value::is_object) } else { None };
     let Some(reply) = parsed else {
         if event.text_is_context() && !text.is_empty() {
             outcome.context.push(text.to_owned());
@@ -349,9 +310,7 @@ fn interpret(
     };
     let reason = reply["reason"].as_str().map(str::to_owned);
     match reply["decision"].as_str() {
-        Some("block") => {
-            outcome.block = Some(reason.unwrap_or_else(|| format!("blocked by hook `{command}`")))
-        }
+        Some("block") => outcome.block = Some(reason.unwrap_or_else(|| format!("blocked by hook `{command}`"))),
         Some("approve") => outcome.permission = Some(Permission::Allow),
         _ => {}
     }
@@ -360,9 +319,7 @@ fn interpret(
     }
     let specific = &reply["hookSpecificOutput"];
     if let Some(decision) = specific["permissionDecision"].as_str() {
-        let why = specific["permissionDecisionReason"]
-            .as_str()
-            .map(str::to_owned);
+        let why = specific["permissionDecisionReason"].as_str().map(str::to_owned);
         match decision {
             "allow" => outcome.permission = Some(Permission::Allow),
             "ask" => outcome.permission = Some(Permission::Ask),
@@ -373,10 +330,7 @@ fn interpret(
             _ => {}
         }
     }
-    if let Some(context) = specific["additionalContext"]
-        .as_str()
-        .filter(|c| !c.is_empty())
-    {
+    if let Some(context) = specific["additionalContext"].as_str().filter(|c| !c.is_empty()) {
         outcome.context.push(context.to_owned());
     }
     if specific["updatedInput"].is_object() {
@@ -428,15 +382,7 @@ mod tests {
     }
 
     fn input<'a>(event: Event, target: Option<&'a str>, cwd: &'a Path) -> Input<'a> {
-        Input {
-            event,
-            session_id: "s1",
-            transcript_path: None,
-            cwd,
-            project_dir: cwd,
-            target,
-            fields: object! { tool_name: "bash" },
-        }
+        Input { event, session_id: "s1", transcript_path: None, cwd, project_dir: cwd, target, fields: object! { tool_name: "bash" } }
     }
 
     #[test]
@@ -458,108 +404,52 @@ mod tests {
         let m = anchored("Edit|Write").unwrap().unwrap();
         assert!(m.is_match("edit") && m.is_match("WRITE"));
         assert!(!m.is_match("notebookedit") && !m.is_match("editor"));
-        assert!(
-            anchored("mcp__.*")
-                .unwrap()
-                .unwrap()
-                .is_match("mcp__echo__upper")
-        );
+        assert!(anchored("mcp__.*").unwrap().unwrap().is_match("mcp__echo__upper"));
     }
 
     #[test]
     fn user_and_project_hooks_are_joined_and_described() {
         let user = json::parse(r#"{"hooks":{"Stop":[{"hooks":[{"command":"a"}]}]}}"#).unwrap();
-        let project =
-            json::parse(r#"{"hooks":{"Stop":[{"hooks":[{"command":"b","timeout":5}]}]}}"#).unwrap();
+        let project = json::parse(r#"{"hooks":{"Stop":[{"hooks":[{"command":"b","timeout":5}]}]}}"#).unwrap();
         let hooks = Hooks::load(&user, Some(&project));
         let lines = hooks.describe();
         assert_eq!(lines.len(), 2);
-        assert!(
-            lines[0].contains("(user, 60s)") && lines[1].contains("(project, 5s)"),
-            "{lines:?}"
-        );
+        assert!(lines[0].contains("(user, 60s)") && lines[1].contains("(project, 5s)"), "{lines:?}");
         assert_eq!(Hooks::load(&user, None).describe().len(), 1);
     }
 
     #[test]
     fn exit_codes_and_json_replies_become_decisions() {
-        let done = |code: i32, stdout: &str, stderr: &str| {
-            Ok(crate::proc::Captured {
-                code: Some(code),
-                stdout: stdout.into(),
-                stderr: stderr.into(),
-            })
-        };
+        let done = |code: i32, stdout: &str, stderr: &str| Ok(crate::proc::Captured { code: Some(code), stdout: stdout.into(), stderr: stderr.into() });
         let blocked = interpret(Event::PreToolUse, "c", done(2, "", "not here\n"));
         assert_eq!(blocked.block.as_deref(), Some("not here"));
         let warned = interpret(Event::PreToolUse, "c", done(1, "", "oops\nmore"));
-        assert!(
-            warned.block.is_none() && warned.notices[0].contains("exited with 1: oops"),
-            "{warned:?}"
-        );
+        assert!(warned.block.is_none() && warned.notices[0].contains("exited with 1: oops"), "{warned:?}");
         let denied = interpret(
             Event::PreToolUse,
             "c",
-            done(
-                0,
-                r#"{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"rm is off"}}"#,
-                "",
-            ),
+            done(0, r#"{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"rm is off"}}"#, ""),
         );
-        assert_eq!(
-            (denied.permission, denied.block.as_deref()),
-            (Some(Permission::Deny), Some("rm is off"))
-        );
+        assert_eq!((denied.permission, denied.block.as_deref()), (Some(Permission::Deny), Some("rm is off")));
         let rewritten = interpret(
             Event::PreToolUse,
             "c",
-            done(
-                0,
-                r#"{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"ls"},"additionalContext":"hi"}}"#,
-                "",
-            ),
+            done(0, r#"{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"ls"},"additionalContext":"hi"}}"#, ""),
         );
         assert_eq!(rewritten.permission, Some(Permission::Allow));
         assert_eq!(rewritten.updated_input.unwrap()["command"], "ls");
         assert_eq!(rewritten.context, vec!["hi"]);
         // Plain text is context for prompts and session start only.
-        assert_eq!(
-            interpret(Event::UserPromptSubmit, "c", done(0, "branch: main\n", "")).context,
-            vec!["branch: main"]
-        );
-        assert!(
-            interpret(Event::PostToolUse, "c", done(0, "chatter", ""))
-                .context
-                .is_empty()
-        );
+        assert_eq!(interpret(Event::UserPromptSubmit, "c", done(0, "branch: main\n", "")).context, vec!["branch: main"]);
+        assert!(interpret(Event::PostToolUse, "c", done(0, "chatter", "")).context.is_empty());
     }
 
     #[test]
     fn the_strictest_permission_and_every_block_reason_win_when_hooks_disagree() {
         let mut merged = Outcome::default();
-        merge(
-            &mut merged,
-            Outcome {
-                permission: Some(Permission::Allow),
-                ..Default::default()
-            },
-        );
-        merge(
-            &mut merged,
-            Outcome {
-                permission: Some(Permission::Deny),
-                block: Some("a".into()),
-                ..Default::default()
-            },
-        );
-        merge(
-            &mut merged,
-            Outcome {
-                permission: Some(Permission::Ask),
-                block: Some("b".into()),
-                ..Default::default()
-            },
-        );
+        merge(&mut merged, Outcome { permission: Some(Permission::Allow), ..Default::default() });
+        merge(&mut merged, Outcome { permission: Some(Permission::Deny), block: Some("a".into()), ..Default::default() });
+        merge(&mut merged, Outcome { permission: Some(Permission::Ask), block: Some("b".into()), ..Default::default() });
         assert_eq!(merged.permission, Some(Permission::Deny));
         assert_eq!(merged.block.as_deref(), Some("a\nb"));
     }
@@ -579,29 +469,17 @@ mod tests {
         ));
         let started = std::time::Instant::now();
         let outcome = hooks.run(&input(Event::PreToolUse, Some("bash"), &dir));
-        assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "the timeout must kill the sleeping hook"
-        );
+        assert!(started.elapsed() < Duration::from_secs(3), "the timeout must kill the sleeping hook");
         assert!(outcome.block.is_none(), "{outcome:?}");
-        assert!(
-            outcome.notices.iter().any(|n| n.contains("timed out")),
-            "{outcome:?}"
-        );
+        assert!(outcome.notices.iter().any(|n| n.contains("timed out")), "{outcome:?}");
         let seen = json::parse(&std::fs::read_to_string(dir.join("stdin.json")).unwrap()).unwrap();
         assert_eq!(seen["hook_event_name"], "PreToolUse");
         assert_eq!(seen["tool_name"], "bash");
         assert_eq!(seen["session_id"], "s1");
         let blocked = hooks.run(&input(Event::PreToolUse, Some("write"), &dir));
         assert!(blocked.block.is_some());
-        assert_eq!(
-            hooks.run(&input(Event::PreToolUse, Some("read"), &dir)),
-            Outcome::default()
-        );
-        assert_eq!(
-            hooks.run(&input(Event::Stop, None, &dir)),
-            Outcome::default()
-        );
+        assert_eq!(hooks.run(&input(Event::PreToolUse, Some("read"), &dir)), Outcome::default());
+        assert_eq!(hooks.run(&input(Event::Stop, None, &dir)), Outcome::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

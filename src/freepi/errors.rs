@@ -238,8 +238,7 @@ mod tests {
 
     #[test]
     fn rewrites_daily_cap_with_minutes() {
-        let raw =
-            r#"429: {"code":"daily_cap","retry_after_seconds":2700,"remaining_credits_today":0}"#;
+        let raw = r#"429: {"code":"daily_cap","retry_after_seconds":2700,"remaining_credits_today":0}"#;
         let friendly = rewrite_provider_error(raw).unwrap();
         assert!(friendly.contains("45 min"));
         assert!(friendly.contains("/buy-credits"));

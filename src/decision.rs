@@ -8,7 +8,12 @@
 //!    emitting structured JSONL decisions to stdout so scripts in any language
 //!    can iterate over large datasets at System-1 speed.
 
-use crate::{Error, catalog::ProviderRegistrations, model_call::Request, provider::Cancellation};
+use crate::{
+    Error,
+    catalog::ProviderRegistrations,
+    model_call::Request,
+    provider::Cancellation,
+};
 use json::{JsonValue as Value, array, object};
 use std::{
     io::{BufRead, Write},
@@ -65,10 +70,7 @@ pub(crate) fn tool_definition() -> Value {
 /// classifier schema (`bool` / `choice` / `score` with required `criteria`).
 pub fn normalize_questions(raw: &Value) -> Result<Value, Error> {
     if !raw.is_object() || raw.is_empty() {
-        return Err(
-            "`questions` must be a non-empty JSON object mapping question IDs to definitions"
-                .into(),
-        );
+        return Err("`questions` must be a non-empty JSON object mapping question IDs to definitions".into());
     }
     let mut normalized = Value::new_object();
     for (id, q) in raw.entries() {
@@ -80,11 +82,7 @@ pub fn normalize_questions(raw: &Value) -> Result<Value, Error> {
             .or_else(|| q["question"].as_str())
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| format!("questions.{id}.instructions must be a non-empty string"))?;
-        let raw_type = q["type"]
-            .as_str()
-            .unwrap_or("bool")
-            .trim()
-            .to_ascii_lowercase();
+        let raw_type = q["type"].as_str().unwrap_or("bool").trim().to_ascii_lowercase();
         let kind = match raw_type.as_str() {
             "bool" | "boolean" | "noul" => "bool",
             "choice" | "enum" | "category" => "choice",
@@ -290,32 +288,30 @@ pub(crate) fn classify_batch(
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    if cancel.aborted() {
-                        break;
-                    }
-                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                    if idx >= items.len() {
-                        break;
-                    }
-                    let res = match classify_one(
-                        model,
-                        &items[idx],
-                        questions,
-                        timeout_ms,
-                        providers,
-                        cancel,
-                    ) {
-                        Ok(v) => v,
-                        Err(e) => object! {
-                            stopReason: "error",
-                            errorMessage: e.to_string(),
-                            answers: {}
-                        },
-                    };
-                    *results[idx].lock().unwrap() = Some(res);
+            scope.spawn(|| loop {
+                if cancel.aborted() {
+                    break;
                 }
+                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                if idx >= items.len() {
+                    break;
+                }
+                let res = match classify_one(
+                    model,
+                    &items[idx],
+                    questions,
+                    timeout_ms,
+                    providers,
+                    cancel,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => object! {
+                        stopReason: "error",
+                        errorMessage: e.to_string(),
+                        answers: {}
+                    },
+                };
+                *results[idx].lock().unwrap() = Some(res);
             });
         }
     });
@@ -342,8 +338,7 @@ pub(crate) fn execute_tool(
     cancel: &Cancellation,
 ) -> Result<Value, Error> {
     let questions = normalize_questions(&arguments["questions"])?;
-    let model =
-        resolve_classifier_model(arguments["model"].as_str(), default_classifier, providers)?;
+    let model = resolve_classifier_model(arguments["model"].as_str(), default_classifier, providers)?;
     let timeout_ms = arguments["timeout_ms"].as_u64();
     let concurrency = arguments["concurrency"].as_usize().unwrap_or(4);
     let model_label = format!("{}/{}", model["provider"], model["id"]);
@@ -561,7 +556,8 @@ pub fn run_cli(args: &[String]) -> Result<ExitCode, Error> {
                 .into(),
         );
     };
-    let parsed_q = json::parse(&q_str).map_err(|e| format!("Invalid JSON in questions: {e}"))?;
+    let parsed_q =
+        json::parse(&q_str).map_err(|e| format!("Invalid JSON in questions: {e}"))?;
     let questions = normalize_questions(&parsed_q)?;
     let model = resolve_classifier_model(
         model_arg.as_deref(),

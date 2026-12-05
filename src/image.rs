@@ -121,10 +121,7 @@ pub(crate) fn exif_orientation(bytes: &[u8]) -> Option<u16> {
         .map(|entry| short(&entry[8..]))
 }
 
-pub(crate) fn orient(
-    mut image: image_codec::RgbaImage,
-    orientation: u16,
-) -> image_codec::RgbaImage {
+pub(crate) fn orient(mut image: image_codec::RgbaImage, orientation: u16) -> image_codec::RgbaImage {
     use image_codec::imageops;
     image = match orientation {
         3 => imageops::rotate180(&image),

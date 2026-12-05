@@ -38,13 +38,7 @@ impl Table {
         }
     }
 
-    pub fn render(
-        &self,
-        width: usize,
-        styled: bool,
-        header_style: &str,
-        border_style: &str,
-    ) -> String {
+    pub fn render(&self, width: usize, styled: bool, header_style: &str, border_style: &str) -> String {
         let columns = self.rows.first().map_or(0, Vec::len);
         let budget = width.saturating_sub(3 * columns + 1);
         if columns == 0 || budget < columns {
@@ -105,10 +99,7 @@ impl Table {
                     });
                 }
                 let bar = paint("│");
-                lines.push(format!(
-                    "{bar} {} {bar}",
-                    rendered.join(&format!(" {bar} "))
-                ));
+                lines.push(format!("{bar} {} {bar}", rendered.join(&format!(" {bar} "))));
             }
         }
         lines.push(border('└', "┴", '┘'));

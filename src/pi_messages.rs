@@ -248,10 +248,7 @@ mod tests {
             .expect("terminal event completes the message");
         assert_eq!(stop, "stop");
         assert_eq!(message["content"].as_str(), Some("lumen-68453"));
-        assert_eq!(
-            message["_sourceBlocks"]["blocks"][0]["text"].as_str(),
-            Some("lumen-68453")
-        );
+        assert_eq!(message["_sourceBlocks"]["blocks"][0]["text"].as_str(), Some("lumen-68453"));
     }
 
     #[test]
@@ -279,14 +276,8 @@ mod tests {
             .unwrap()
             .expect("terminal event completes the message");
         assert_eq!(stop, "tool_calls");
-        assert_eq!(
-            message["tool_calls"][0]["function"]["name"].as_str(),
-            Some("read")
-        );
-        assert_eq!(
-            message["_sourceBlocks"]["blocks"][0]["name"].as_str(),
-            Some("read")
-        );
+        assert_eq!(message["tool_calls"][0]["function"]["name"].as_str(), Some("read"));
+        assert_eq!(message["_sourceBlocks"]["blocks"][0]["name"].as_str(), Some("read"));
     }
 
     #[test]
@@ -310,9 +301,6 @@ mod tests {
         );
         assert!(error.to_string().contains("503"));
         assert!(error.to_string().contains("busy"));
-        assert_eq!(
-            failed.metadata["diagnostics"][0]["type"].as_str(),
-            Some("pi_messages_response_failure")
-        );
+        assert_eq!(failed.metadata["diagnostics"][0]["type"].as_str(), Some("pi_messages_response_failure"));
     }
 }

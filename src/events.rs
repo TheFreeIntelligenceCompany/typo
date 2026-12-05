@@ -27,10 +27,7 @@ pub enum EditorChange {
     Paste(String),
     /// Replace the draft and place the cursor, keeping the text a live turn
     /// has already shown in its frame.
-    Restore {
-        text: String,
-        cursor: usize,
-    },
+    Restore { text: String, cursor: usize },
 }
 #[derive(Default)]
 pub(crate) struct Draft {
@@ -573,7 +570,9 @@ impl Events {
             #[cfg(any(unix, windows))]
             match v["type"].as_str() {
                 Some("turn_start") => crate::working_indicator::active(true)?,
-                Some("agent_end" | "compaction_start") => crate::working_indicator::active(false)?,
+                Some("agent_end" | "compaction_start") => {
+                    crate::working_indicator::active(false)?
+                }
                 Some("auto_retry_start") => crate::working_indicator::retry_start(
                     v["attempt"].as_u64().unwrap_or(0),
                     v["maxAttempts"].as_u64().unwrap_or(0),
@@ -1085,7 +1084,10 @@ mod print_run_tests {
         let run = Arc::new(PrintRun::default());
         run.start();
         run.finish();
-        assert_eq!(run.complete(0, outcome("unarmed")), PrintCompletion::Stale);
+        assert_eq!(
+            run.complete(0, outcome("unarmed")),
+            PrintCompletion::Stale
+        );
         assert!(!run.rejected());
         assert!(run.take_late().is_none());
     }

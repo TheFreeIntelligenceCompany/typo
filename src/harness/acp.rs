@@ -49,11 +49,9 @@ pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
     // If the harness specifies an explicit auth-check command (e.g. `opencode auth list`),
     // run it; otherwise `--version` exit 0 marks it installed & ready via ACP.
     if !spec.auth_check_args.is_empty() {
-        if let Ok(out) = run_bounded_probe(
-            &spec.command,
-            &spec.auth_check_args,
-            Duration::from_millis(2500),
-        ) {
+        if let Ok(out) =
+            run_bounded_probe(&spec.command, &spec.auth_check_args, Duration::from_millis(2500))
+        {
             if out.success() {
                 let detail = first_line(&out.stdout);
                 return HarnessProbeResult {
@@ -200,8 +198,14 @@ pub(crate) fn run(
         .ok();
 
     let mut reader = BufReader::new(stdout);
-    let run_result =
-        drive_acp_protocol(spec, ctx, &stdin, &mut reader, &session_id_holder, on_event);
+    let run_result = drive_acp_protocol(
+        spec,
+        ctx,
+        &stdin,
+        &mut reader,
+        &session_id_holder,
+        on_event,
+    );
 
     done_flag.store(true, Ordering::Relaxed);
     *stdin.lock().unwrap() = None;
@@ -217,22 +221,14 @@ pub(crate) fn run(
         return Err("Operation aborted".into());
     }
     if timed_out.load(Ordering::Relaxed) {
-        return Err(format!(
-            "ACP harness `{}` timed out after {}s",
-            spec.id, ctx.spec.timeout_secs
-        )
-        .into());
+        return Err(format!("ACP harness `{}` timed out after {}s", spec.id, ctx.spec.timeout_secs).into());
     }
     match run_result {
         Ok(text) => {
             if text.is_empty() {
                 let stderr = stderr_buf.lock().unwrap().trim().to_owned();
                 if !stderr.is_empty() {
-                    return Err(format!(
-                        "ACP harness `{}` exited without output: {stderr}",
-                        spec.id
-                    )
-                    .into());
+                    return Err(format!("ACP harness `{}` exited without output: {stderr}", spec.id).into());
                 }
             }
             Ok(text)
@@ -248,10 +244,7 @@ pub(crate) fn run(
     }
 }
 
-fn send_acp(
-    stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    msg: &Value,
-) -> Result<(), Error> {
+fn send_acp(stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>, msg: &Value) -> Result<(), Error> {
     let mut g = stdin.lock().unwrap();
     let Some(w) = g.as_mut() else {
         return Err("ACP stdin closed".into());
@@ -348,15 +341,7 @@ fn drive_acp_protocol(
                 params: { sessionId: session_id.as_str(), modelId: m }
             },
         );
-        let _ = read_until_id(
-            req_id,
-            spec,
-            ctx,
-            stdin,
-            reader,
-            &mut String::new(),
-            on_event,
-        );
+        let _ = read_until_id(req_id, spec, ctx, stdin, reader, &mut String::new(), on_event);
     }
 
     // 3) session/prompt
@@ -379,7 +364,15 @@ fn drive_acp_protocol(
     )?;
 
     let mut streamed = String::new();
-    let prompt_res = read_until_id(prompt_id, spec, ctx, stdin, reader, &mut streamed, on_event)?;
+    let prompt_res = read_until_id(
+        prompt_id,
+        spec,
+        ctx,
+        stdin,
+        reader,
+        &mut streamed,
+        on_event,
+    )?;
     if streamed.is_empty()
         && let Some(txt) = prompt_res["output"]
             .as_str()

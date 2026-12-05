@@ -287,19 +287,17 @@ impl Listener {
                     Ok(true) => failure = None,
                     Err(e)
                         if (!opening_post || cursor.id.is_some())
-                            && (e.downcast_ref::<HttpError>().is_some_and(|http| {
-                                http.transient() || http.status == Some(501)
-                            }) || e.downcast_ref::<io::Error>().is_some_and(|e| {
-                                matches!(
-                                    e.kind(),
-                                    io::ErrorKind::UnexpectedEof
-                                        | io::ErrorKind::ConnectionReset
-                                        | io::ErrorKind::Interrupted
-                                )
-                            })) =>
-                    {
-                        failure = Some(e.to_string())
-                    }
+                            && (e
+                                .downcast_ref::<HttpError>()
+                                .is_some_and(|http| http.transient() || http.status == Some(501))
+                                || e.downcast_ref::<io::Error>().is_some_and(|e| {
+                                    matches!(
+                                        e.kind(),
+                                        io::ErrorKind::UnexpectedEof
+                                            | io::ErrorKind::ConnectionReset
+                                            | io::ErrorKind::Interrupted
+                                    )
+                                })) => failure = Some(e.to_string()),
                     Err(e) => {
                         if response_stream {
                             send_response_stream_failure(&send, Some(&e.to_string()));

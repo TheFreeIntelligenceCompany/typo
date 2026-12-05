@@ -1396,11 +1396,7 @@ impl Image {
             Some(self.dimensions),
             self.options.filename.as_deref(),
         );
-        vec![crate::footer::truncate(
-            &(self.theme.fallback_color)(&fallback),
-            width,
-            "...",
-        )]
+        vec![crate::footer::truncate(&(self.theme.fallback_color)(&fallback), width, "...")]
     }
 }
 

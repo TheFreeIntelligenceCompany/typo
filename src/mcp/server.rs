@@ -18,7 +18,8 @@
 use crate::{
     Args, Error,
     agent::Agent,
-    catalog, decision,
+    catalog,
+    decision,
     events::Events,
     permissions::{ClassifierVerdict, PermissionMode, PermissionPolicy, PolicyVerdict},
     provider::Cancellation,
@@ -35,7 +36,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const SUPPORTED_VERSIONS: &[&str] = &[
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
 
 const SERVE_HELP: &str = r#"Usage:
   typo mcp serve [options]
@@ -92,8 +98,7 @@ impl ServeConfig {
                 }
                 "--provider" => {
                     i += 1;
-                    base_args.provider =
-                        Some(args.get(i).ok_or("--provider requires a value")?.clone());
+                    base_args.provider = Some(args.get(i).ok_or("--provider requires a value")?.clone());
                 }
                 "--model" => {
                     i += 1;
@@ -101,14 +106,11 @@ impl ServeConfig {
                 }
                 "--thinking" => {
                     i += 1;
-                    base_args.thinking =
-                        Some(args.get(i).ok_or("--thinking requires a value")?.clone());
+                    base_args.thinking = Some(args.get(i).ok_or("--thinking requires a value")?.clone());
                 }
                 "--permission-mode" => {
                     i += 1;
-                    let raw = args.get(i).ok_or(
-                        "--permission-mode requires unrestricted, ask, auto, or read-only",
-                    )?;
+                    let raw = args.get(i).ok_or("--permission-mode requires unrestricted, ask, auto, or read-only")?;
                     permission_override = Some(
                         PermissionMode::parse(raw)
                             .ok_or_else(|| format!("Invalid --permission-mode `{raw}`"))?,
@@ -123,9 +125,7 @@ impl ServeConfig {
                 }
                 "--tools" => {
                     i += 1;
-                    let raw = args
-                        .get(i)
-                        .ok_or("--tools requires a comma-separated list")?;
+                    let raw = args.get(i).ok_or("--tools requires a comma-separated list")?;
                     let set: HashSet<String> = raw
                         .split(',')
                         .map(|s| s.trim().to_owned())
@@ -254,7 +254,8 @@ impl McpServerState {
     }
 
     fn is_tool_exposed(&self, name: &str) -> bool {
-        if self.policy.mode == PermissionMode::ReadOnly && matches!(name, "write" | "edit" | "bash")
+        if self.policy.mode == PermissionMode::ReadOnly
+            && matches!(name, "write" | "edit" | "bash")
         {
             return false;
         }
@@ -313,14 +314,7 @@ impl McpServerState {
                 let level = req["params"]["level"].as_str().unwrap_or("");
                 if matches!(
                     level,
-                    "debug"
-                        | "info"
-                        | "notice"
-                        | "warning"
-                        | "error"
-                        | "critical"
-                        | "alert"
-                        | "emergency"
+                    "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency"
                 ) {
                     jsonrpc_result(id, object! {})
                 } else {
@@ -390,7 +384,8 @@ impl McpServerState {
                     }
                     if let Ok(saved) = crate::session_list::scan(&self.cfg.base_args, false) {
                         for item in saved {
-                            if item.id.starts_with(prefix) && !self.sessions.contains_key(&item.id)
+                            if item.id.starts_with(prefix)
+                                && !self.sessions.contains_key(&item.id)
                             {
                                 let _ = values.push(item.id.as_str());
                             }
@@ -500,9 +495,7 @@ impl McpServerState {
         ];
 
         // Append Typo's native workspace coding tools directly as MCP tools
-        for def in
-            tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members()
-        {
+        for def in tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members() {
             let func = &def["function"];
             if let Some(name) = func["name"].as_str() {
                 all.push(object! {
@@ -533,7 +526,10 @@ impl McpServerState {
                 "Tool `{tool_name}` blocked in headless MCP mode: {reason}"
             )),
             PolicyVerdict::NeedsClassifier => {
-                let default_cls = self.resources.setting("defaultClassifierModel").as_str();
+                let default_cls = self
+                    .resources
+                    .setting("defaultClassifierModel")
+                    .as_str();
                 match crate::permissions::classify_tool_call(
                     &self.policy,
                     default_cls,
@@ -603,11 +599,7 @@ impl McpServerState {
         progress_token: &Value,
         out: &Arc<Mutex<Box<dyn Write + Send>>>,
     ) -> Value {
-        let Some(prompt) = args["prompt"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
+        let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             return tool_err("typo_prompt requires a non-empty `prompt` string");
         };
         let requested_sid = args["session_id"]
@@ -643,16 +635,10 @@ impl McpServerState {
         if args["read_only"] == true {
             agent.permissions.mode = PermissionMode::ReadOnly;
         }
-        if let Some(model_spec) = args["model"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(model_spec) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
             if let Ok(avail) = catalog::available(&agent.prompt_resources.providers) {
                 let found = if let Some((prov, id)) = model_spec.split_once('/') {
-                    avail
-                        .iter()
-                        .find(|m| m["provider"] == prov && m["id"] == id)
+                    avail.iter().find(|m| m["provider"] == prov && m["id"] == id)
                 } else {
                     avail.iter().find(|m| m["id"] == model_spec)
                 };
@@ -661,23 +647,18 @@ impl McpServerState {
                 }
             }
         }
-        if let Some(thinking) = args["thinking"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(thinking) = args["thinking"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
             let _ = agent.set_thinking(thinking);
         }
 
-        let effective_prompt =
-            if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {
-                let goal = GoalState::new(prompt.to_owned(), max_c.min(20));
-                let initial = goal.initial_prompt();
-                *agent.goal.lock().unwrap() = Some(goal);
-                initial
-            } else {
-                prompt.to_owned()
-            };
+        let effective_prompt = if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {
+            let goal = GoalState::new(prompt.to_owned(), max_c.min(20));
+            let initial = goal.initial_prompt();
+            *agent.goal.lock().unwrap() = Some(goal);
+            initial
+        } else {
+            prompt.to_owned()
+        };
 
         let token_clone = progress_token.clone();
         let out_cb = out.clone();
@@ -696,10 +677,7 @@ impl McpServerState {
                         format!("Running tool {}", ev["toolName"].as_str().unwrap_or("tool"))
                     }
                     Some("tool_execution_end") => {
-                        format!(
-                            "Completed tool {}",
-                            ev["toolName"].as_str().unwrap_or("tool")
-                        )
+                        format!("Completed tool {}", ev["toolName"].as_str().unwrap_or("tool"))
                     }
                     _ => "Turn completed".to_owned(),
                 };
@@ -825,8 +803,10 @@ impl McpServerState {
             return match outcome {
                 Ok((summary, mutated, snapshot)) => {
                     if mutated && let Some(session) = agent.session.as_mut() {
-                        let _ = session
-                            .append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot.clone());
+                        let _ = session.append_custom(
+                            crate::tasks_loop::TODO_CUSTOM_TYPE,
+                            snapshot.clone(),
+                        );
                     }
                     tool_ok(&summary, snapshot)
                 }
@@ -843,10 +823,7 @@ impl McpServerState {
         let action = args["action"].as_str().unwrap_or("list");
         match action {
             "read" => {
-                let Some(sid) = args["session_id"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty())
                 else {
                     return tool_err("typo_sessions(action=\"read\") requires `session_id`");
                 };
@@ -911,7 +888,11 @@ impl McpServerState {
         let mut seen = HashSet::new();
         for (sid, agent) in &self.sessions {
             seen.insert(sid.clone());
-            let name = agent.session.as_ref().and_then(|s| s.name()).unwrap_or("");
+            let name = agent
+                .session
+                .as_ref()
+                .and_then(|s| s.name())
+                .unwrap_or("");
             let _ = items.push(object! {
                 id: sid.as_str(),
                 cwd: self.cfg.cwd.to_string_lossy().as_ref(),
@@ -1003,8 +984,7 @@ impl McpServerState {
                 }])
             }
             "typo://models" => {
-                let text =
-                    self.tool_typo_models(&object! { kind: "all" })["structuredContent"].dump();
+                let text = self.tool_typo_models(&object! { kind: "all" })["structuredContent"].dump();
                 Ok(array![object! {
                     uri: uri,
                     mimeType: "application/json",
@@ -1176,12 +1156,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"prompts/get\",\"params\":{\"name\":\"typo_goal\",\"arguments\":{\"objective\":\"Ship MCP\"}}}\n"
         );
         let buf = Arc::new(Mutex::new(Vec::new()));
-        serve_stdio(
-            cfg,
-            BufReader::new(input.as_bytes()),
-            Box::new(SharedBuf(buf.clone())),
-        )
-        .unwrap();
+        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone()))).unwrap();
 
         let raw = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         let frames: Vec<Value> = raw.lines().map(|l| json::parse(l).unwrap()).collect();
@@ -1202,12 +1177,7 @@ mod tests {
 
         // `read` succeeds
         assert_eq!(frames[2]["result"]["isError"], false);
-        assert!(
-            frames[2]["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("hello from mcp serve")
-        );
+        assert!(frames[2]["result"]["content"][0]["text"].as_str().unwrap().contains("hello from mcp serve"));
 
         // `write` is rejected
         assert_eq!(frames[3]["result"]["isError"], true);
@@ -1215,34 +1185,15 @@ mod tests {
 
         // `typo_todo` works
         assert_eq!(frames[4]["result"]["isError"], false);
-        assert!(
-            frames[4]["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("Check MCP")
-        );
+        assert!(frames[4]["result"]["content"][0]["text"].as_str().unwrap().contains("Check MCP"));
 
         // `resources/list` + `resources/read`
         assert!(frames[5]["result"]["resources"].len() >= 3);
-        assert!(
-            frames[6]["result"]["contents"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("read-only")
-        );
+        assert!(frames[6]["result"]["contents"][0]["text"].as_str().unwrap().contains("read-only"));
 
         // `prompts/list` + `prompts/get`
-        assert!(
-            frames[7]["result"]["prompts"]
-                .members()
-                .any(|p| p["name"] == "typo_goal")
-        );
-        assert!(
-            frames[8]["result"]["messages"][0]["content"]["text"]
-                .as_str()
-                .unwrap()
-                .contains("Ship MCP")
-        );
+        assert!(frames[7]["result"]["prompts"].members().any(|p| p["name"] == "typo_goal"));
+        assert!(frames[8]["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("Ship MCP"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

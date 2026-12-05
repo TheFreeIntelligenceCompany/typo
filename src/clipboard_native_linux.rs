@@ -887,12 +887,7 @@ mod tests {
             items: (MAX_CLIPBOARD_BYTES - 1) as u32,
             data: vec![0; MAX_CLIPBOARD_BYTES - 1],
         };
-        let byte = Property {
-            kind: ATOM_STRING,
-            format: 8,
-            items: 1,
-            data: vec![42],
-        };
+        let byte = Property { kind: ATOM_STRING, format: 8, items: 1, data: vec![42] };
         assert!(append_property(&mut selection, &byte).is_ok());
         assert_eq!(selection.data.len(), MAX_CLIPBOARD_BYTES);
         assert!(append_property(&mut selection, &byte).is_err());

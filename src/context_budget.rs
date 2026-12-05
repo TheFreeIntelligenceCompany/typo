@@ -275,9 +275,7 @@ fn parse_f64_range(
     }
     let value = &object[field];
     let Some(n) = value.as_f64().filter(|n| n.is_finite()) else {
-        return Err(
-            format!("Invalid {path}.{field} setting: {value}. Expected a finite number.").into(),
-        );
+        return Err(format!("Invalid {path}.{field} setting: {value}. Expected a finite number.").into());
     };
     let ok = if min_inclusive {
         n >= min && n <= max
@@ -390,10 +388,7 @@ pub fn resolve(
     descriptor: &Value,
 ) -> Result<ResolvedPolicy, Error> {
     let window = descriptor["contextWindow"].as_u64().unwrap_or(0);
-    let max_tokens = descriptor["maxTokens"]
-        .as_u64()
-        .unwrap_or(DEFAULT_RESERVE_TOKENS)
-        .max(1);
+    let max_tokens = descriptor["maxTokens"].as_u64().unwrap_or(DEFAULT_RESERVE_TOKENS).max(1);
     let endpoint_class = EndpointClass::from_window(window);
 
     let (default_reserve, default_keep) = default_compaction_tokens(window);
@@ -498,9 +493,7 @@ pub fn resolve(
         bytes_per_tool_token: merged
             .bytes_per_tool_token
             .unwrap_or(DEFAULT_BYTES_PER_TOOL_TOKEN),
-        task_retention: merged
-            .task_retention
-            .unwrap_or(RetentionMode::Deterministic),
+        task_retention: merged.task_retention.unwrap_or(RetentionMode::Deterministic),
         classifier_model: merged.classifier_model,
         telemetry: merged.telemetry.unwrap_or(false),
     })
@@ -537,9 +530,9 @@ pub fn detect_task_strategy(messages: &Value) -> TaskStrategy {
         })
         .unwrap_or_default();
     let lower = latest_user.to_ascii_lowercase();
-    let has_tool_error = messages
-        .members()
-        .any(|m| m["role"] == "tool" && is_error_tool_message(m));
+    let has_tool_error = messages.members().any(|m| {
+        m["role"] == "tool" && is_error_tool_message(m)
+    });
     if has_tool_error
         || lower.contains("debug")
         || lower.contains("traceback")
@@ -644,18 +637,20 @@ pub(crate) fn resolve_task_strategy(
             criteria: ["debugging", "log_aggregation", "exact_transform", "general", "abstain"]
         }
     };
-    let Ok(model) = crate::decision::resolve_classifier_model(
-        policy.classifier_model.as_deref(),
-        None,
-        providers,
-    ) else {
+    let Ok(model) =
+        crate::decision::resolve_classifier_model(policy.classifier_model.as_deref(), None, providers)
+    else {
         return fallback;
     };
-    let cancel =
-        crate::provider::Cancellation::with_timeout(std::time::Duration::from_millis(2_000));
-    let Ok(out) =
-        crate::decision::classify_one(&model, &state, &questions, Some(2_000), providers, &cancel)
-    else {
+    let cancel = crate::provider::Cancellation::with_timeout(std::time::Duration::from_millis(2_000));
+    let Ok(out) = crate::decision::classify_one(
+        &model,
+        &state,
+        &questions,
+        Some(2_000),
+        providers,
+        &cancel,
+    ) else {
         return fallback;
     };
     match out["result"]["answers"]["strategy"]
@@ -767,7 +762,9 @@ pub(crate) fn fit_outbound_request(
     let safety_margin = ((window as f64) * policy.safety_margin_fraction)
         .round()
         .min(1024.0) as u64;
-    let available = window.saturating_sub(fixed).saturating_sub(safety_margin);
+    let available = window
+        .saturating_sub(fixed)
+        .saturating_sub(safety_margin);
 
     if available < 2 {
         // Non-tool input + schemas alone exhaust the model context window.
@@ -800,8 +797,8 @@ pub(crate) fn fit_outbound_request(
     let tool_token_budget = ((available.saturating_sub(output_limit) as f64)
         * policy.tool_preview_fraction)
         .floor() as u64;
-    let byte_budget =
-        usize::try_from(((tool_token_budget as f64) * bpt).floor() as u64).unwrap_or(usize::MAX);
+    let byte_budget = usize::try_from(((tool_token_budget as f64) * bpt).floor() as u64)
+        .unwrap_or(usize::MAX);
 
     if tool_bytes_before == 0 || tool_bytes_before <= byte_budget {
         let report = FitReport {
@@ -850,10 +847,7 @@ pub(crate) fn fit_outbound_request(
             1
         }
     };
-    let mut remaining_weight: usize = spans
-        .iter()
-        .map(|(_, is_err, _, _)| weight_of(*is_err))
-        .sum();
+    let mut remaining_weight: usize = spans.iter().map(|(_, is_err, _, _)| weight_of(*is_err)).sum();
 
     for (size, is_err, i, j) in spans {
         let w = weight_of(is_err);
@@ -909,10 +903,8 @@ fn build_tool_preview(text: &str, share: usize, strategy: TaskStrategy) -> Strin
         TaskStrategy::Debugging => format!(
             "\n[Tool output shortened for context (~{omitted_est} bytes omitted; preserved head/tail error context). Request a smaller range for omitted lines.]\n"
         ),
-        _ => {
-            "\n[Tool output shortened for context. Request a smaller range for omitted content.]\n"
-                .to_owned()
-        }
+        _ => "\n[Tool output shortened for context. Request a smaller range for omitted content.]\n"
+            .to_owned(),
     };
     let effective_notice: &str = if share >= notice.len() {
         &notice
@@ -926,10 +918,7 @@ fn build_tool_preview(text: &str, share: usize, strategy: TaskStrategy) -> Strin
     // Under LogAggregation, bias slightly toward the head (schema/header rows + sample).
     let (head_budget, tail_budget) = match strategy {
         TaskStrategy::Debugging => (avail / 3, avail.saturating_sub(avail / 3)),
-        TaskStrategy::LogAggregation => (
-            avail.saturating_mul(2) / 3,
-            avail.saturating_sub(avail.saturating_mul(2) / 3),
-        ),
+        TaskStrategy::LogAggregation => (avail.saturating_mul(2) / 3, avail.saturating_sub(avail.saturating_mul(2) / 3)),
         _ => (avail / 2, avail.saturating_sub(avail / 2)),
     };
     let head = slice_utf8_prefix(text, head_budget);
@@ -961,10 +950,7 @@ pub fn fit_summarization_prompt(
         return prompt;
     }
     // Preserve instructions & <previous-summary> after </conversation> when present!
-    if let (Some(start_tag), Some(end_tag)) = (
-        prompt.find("<conversation>\n"),
-        prompt.find("\n</conversation>"),
-    ) {
+    if let (Some(start_tag), Some(end_tag)) = (prompt.find("<conversation>\n"), prompt.find("\n</conversation>")) {
         let conv_start = start_tag + "<conversation>\n".len();
         if end_tag > conv_start {
             let prefix = &prompt[..conv_start];
@@ -1013,24 +999,13 @@ mod tests {
 
         // 3. Same model served on 32K endpoint -> scaled proportionally
         let mid_small = object! { contextWindow: 32_768, maxTokens: 4_096 };
-        let p_32k = resolve(
-            &Value::Null,
-            &Value::Null,
-            "local/qwen3-coder-30b",
-            &mid_small,
-        )
-        .unwrap();
+        let p_32k = resolve(&Value::Null, &Value::Null, "local/qwen3-coder-30b", &mid_small).unwrap();
         assert_eq!(p_32k.reserve_tokens, 8_192);
         assert_eq!(p_32k.keep_recent_tokens, 16_384);
 
         // 4. Shipped model profile honored, still bounded by endpoint window
-        let shipped_small = resolve(
-            &Value::Null,
-            &Value::Null,
-            "anthropic/claude-sonnet-4-6",
-            &small,
-        )
-        .unwrap();
+        let shipped_small =
+            resolve(&Value::Null, &Value::Null, "anthropic/claude-sonnet-4-6", &small).unwrap();
         assert_eq!(shipped_small.profile_source, "shipped:anthropic-4");
         assert_eq!(shipped_small.bytes_per_tool_token, 1.25);
         assert_eq!(shipped_small.reserve_tokens, 4_096);
@@ -1053,10 +1028,7 @@ mod tests {
         assert_eq!(p_ov.safety_margin_fraction, 0.1); // inherited from contextBudget global
         assert_eq!(p_ov.bytes_per_tool_token, 1.5); // model override
         assert!(p_ov.telemetry);
-        assert_eq!(
-            p_ov.profile_source,
-            "override:contextBudget[local/qwen3-coder-30b]"
-        );
+        assert_eq!(p_ov.profile_source, "override:contextBudget[local/qwen3-coder-30b]");
     }
 
     #[test]
@@ -1096,10 +1068,7 @@ mod tests {
             }
         }];
         let huge_log = "2026-11-30 INFO entry 1234567890\n".repeat(1200);
-        let err_trace = format!(
-            "{}Traceback (most recent call last):\nAssertionError: boom!",
-            "x".repeat(5000)
-        );
+        let err_trace = format!("{}Traceback (most recent call last):\nAssertionError: boom!", "x".repeat(5000));
         let messages = array![
             object! { role: "system", content: "You are helpful." },
             object! { role: "user", content: "Debug the failing test and check logs" },
@@ -1121,12 +1090,7 @@ mod tests {
         assert_eq!(proj[4]["tool_call_id"], "c_err");
         assert_eq!(proj[5]["content"][1]["type"], "image_url");
         // Error trace tail survives
-        assert!(
-            proj[4]["content"]
-                .as_str()
-                .unwrap()
-                .contains("AssertionError: boom!")
-        );
+        assert!(proj[4]["content"].as_str().unwrap().contains("AssertionError: boom!"));
         assert!(report.tool_bytes_after < report.tool_bytes_before);
         // Telemetry has no raw text
         let ev = report.to_event();
@@ -1134,9 +1098,10 @@ mod tests {
         assert!(!ev.dump().contains("AssertionError"));
 
         // Oversized mandatory user input -> mandatory_overflow = true
-        let huge_user = array![object! { role: "user", content: "u".repeat(100_000) }];
-        let (proj2, _, report2) =
-            fit_outbound_request(&huge_user, &Value::new_array(), &policy, None);
+        let huge_user = array![
+            object! { role: "user", content: "u".repeat(100_000) }
+        ];
+        let (proj2, _, report2) = fit_outbound_request(&huge_user, &Value::new_array(), &policy, None);
         assert!(proj2.is_none());
         assert!(report2.mandatory_overflow);
     }

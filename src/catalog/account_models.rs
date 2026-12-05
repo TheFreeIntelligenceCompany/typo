@@ -29,11 +29,7 @@ pub(crate) fn supports(provider: &str) -> bool {
 
 /// Extract the authenticated account-model allowlist from `models-store.json`
 /// for `provider`, if a live account refresh has populated it.
-pub(crate) fn allowed_models(
-    provider: &str,
-    cache: &Value,
-    cfg: &Value,
-) -> Option<HashSet<String>> {
+pub(crate) fn allowed_models(provider: &str, cache: &Value, cfg: &Value) -> Option<HashSet<String>> {
     let list = &cache[provider]["accountModels"];
     if !list.is_array() || list.is_empty() {
         return None;
@@ -126,8 +122,8 @@ pub(crate) fn parse_provider_models(
     body: &str,
     known_chat: &HashSet<&str>,
 ) -> Result<Vec<DiscoveredModel>, Error> {
-    let parsed =
-        json::parse(body).map_err(|e| format!("Invalid models JSON from {provider}: {e}"))?;
+    let parsed = json::parse(body)
+        .map_err(|e| format!("Invalid models JSON from {provider}: {e}"))?;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     match provider {
@@ -193,8 +189,7 @@ pub(crate) fn parse_provider_models(
                 let Some(raw_name) = item["name"].as_str() else {
                     continue;
                 };
-                let Some(id) =
-                    sanitize_model_id(raw_name.strip_prefix("models/").unwrap_or(raw_name))
+                let Some(id) = sanitize_model_id(raw_name.strip_prefix("models/").unwrap_or(raw_name))
                 else {
                     continue;
                 };
@@ -230,12 +225,7 @@ fn infer_reasoning(provider: &str, id: &str) -> bool {
                 || lower.starts_with("gpt-6")
                 || lower.contains("codex")
         }
-        "anthropic" => {
-            lower.contains("claude-3-7")
-                || lower.contains("claude-4")
-                || lower.contains("claude-sonnet-4")
-                || lower.contains("claude-opus-4")
-        }
+        "anthropic" => lower.contains("claude-3-7") || lower.contains("claude-4") || lower.contains("claude-sonnet-4") || lower.contains("claude-opus-4"),
         "google" => lower.contains("2.5") || lower.contains("3-") || lower.contains("thinking"),
         _ => false,
     }
@@ -356,15 +346,7 @@ fn fetch_endpoint(
         return Err("Request was aborted".into());
     }
     let mut child = std::process::Command::new("curl")
-        .args([
-            "-sS",
-            "--connect-timeout",
-            "8",
-            "--max-time",
-            "15",
-            "--config",
-            "-",
-        ])
+        .args(["-sS", "--connect-timeout", "8", "--max-time", "15", "--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -568,8 +550,7 @@ mod tests {
 
     #[test]
     fn anthropic_and_google_parsers_handle_native_shapes() {
-        let anthropic_body =
-            r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6"}]}"#;
+        let anthropic_body = r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6"}]}"#;
         let a = parse_provider_models("anthropic", anthropic_body, &HashSet::new()).unwrap();
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].id, "claude-sonnet-4-6");
@@ -588,22 +569,8 @@ mod tests {
     #[test]
     fn fuzz_account_model_parsers_reject_control_chars_and_corrupt_payloads() {
         let known = HashSet::new();
-        for provider in [
-            "openai",
-            "openai-codex",
-            "chatgpt",
-            "anthropic",
-            "openrouter",
-            "google",
-        ] {
-            for bad in [
-                "",
-                "{",
-                "[]",
-                "null",
-                r#"{"data":"oops"}"#,
-                r#"{"models":123}"#,
-            ] {
+        for provider in ["openai", "openai-codex", "chatgpt", "anthropic", "openrouter", "google"] {
+            for bad in ["", "{", "[]", "null", r#"{"data":"oops"}"#, r#"{"models":123}"#] {
                 assert!(parse_provider_models(provider, bad, &known).is_err());
             }
         }
@@ -621,12 +588,6 @@ mod tests {
 
         let merged = merge_discovered_models("openai-codex", &parsed, &Value::Null, &Value::Null);
         assert_eq!(merged[0]["provider"], "openai-codex");
-        assert!(
-            merged[0]["api"].as_str().unwrap_or("").contains("codex")
-                || merged[0]["api"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("responses")
-        );
+        assert!(merged[0]["api"].as_str().unwrap_or("").contains("codex") || merged[0]["api"].as_str().unwrap_or("").contains("responses"));
     }
 }

@@ -276,11 +276,7 @@ pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), E
     reject_symlinks(&payload)?;
     let binary = payload.join(&artifact.binary);
     if !binary.is_file() {
-        return Err(format!(
-            "typo release {latest} does not contain {}.",
-            artifact.binary.display()
-        )
-        .into());
+        return Err(format!("typo release {latest} does not contain {}.", artifact.binary.display()).into());
     }
     verify_binary(&binary, latest)?;
     let staged = directory.join("typo");
@@ -782,7 +778,9 @@ fn activate(root: &Path, version: &str) -> Result<(), Error> {
     fs::write(&temporary, format!("{version}\n"))?;
     if let Err(error) = fs::rename(&temporary, &current) {
         let _ = fs::remove_file(&temporary);
-        return Err(format!("Could not activate managed typo release {version}: {error}").into());
+        return Err(
+            format!("Could not activate managed typo release {version}: {error}").into(),
+        );
     }
     Ok(())
 }

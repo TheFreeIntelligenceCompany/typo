@@ -44,9 +44,7 @@ fn path() -> Result<PathBuf, Error> {
 
 pub(crate) fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && name.len() <= 64
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -75,10 +73,7 @@ pub(crate) fn lookup(name: &str) -> Option<String> {
         return None;
     }
     let document = load().ok()?;
-    document[name]["value"]
-        .as_str()
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned)
+    document[name]["value"].as_str().filter(|v| !v.is_empty()).map(str::to_owned)
 }
 
 /// Replace every vault value found in `text` with a placeholder naming it, so a secret that a
@@ -88,15 +83,9 @@ pub(crate) fn redact(text: &str) -> Option<String> {
     let document = load().ok()?;
     let mut out: Option<String> = None;
     for (name, entry) in document.entries() {
-        let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) else {
-            continue;
-        };
+        let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) else { continue };
         if out.as_deref().unwrap_or(text).contains(value) {
-            out = Some(
-                out.as_deref()
-                    .unwrap_or(text)
-                    .replace(value, &format!("[secret {name}]")),
-            );
+            out = Some(out.as_deref().unwrap_or(text).replace(value, &format!("[secret {name}]")));
         }
     }
     out
@@ -105,10 +94,7 @@ pub(crate) fn redact(text: &str) -> Option<String> {
 /// Run `change` on the vault under an exclusive lock, then write it back atomically.
 fn update<T>(change: impl FnOnce(&mut Value) -> Result<T, Error>) -> Result<T, Error> {
     let file = path()?;
-    let directory = file
-        .parent()
-        .ok_or("The vault has no directory")?
-        .to_path_buf();
+    let directory = file.parent().ok_or("The vault has no directory")?.to_path_buf();
     fs::create_dir_all(&directory)?;
     let _lock = crate::fsutil::lock(&directory.join(".secrets.lock"), true)?;
     let mut document = load()?;
@@ -146,15 +132,10 @@ fn read_hidden(prompt: &str) -> Result<String, Error> {
             let _ = tcsetattr(self.0, OptionalActions::Now, &self.1);
         }
     }
-    let tty = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")?;
+    let tty = fs::OpenOptions::new().read(true).write(true).open("/dev/tty")?;
     let saved = tcgetattr(&tty)?;
     let mut quiet = saved.clone();
-    quiet
-        .local_modes
-        .remove(LocalModes::ECHO | LocalModes::ISIG);
+    quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
     tcsetattr(&tty, OptionalActions::Flush, &quiet)?;
     let _restore = Restore(&tty, saved);
     let mut tty_out = &tty;
@@ -179,10 +160,7 @@ fn clipboard_readers() -> Vec<(&'static str, Vec<&'static str>)> {
     if cfg!(target_os = "macos") {
         vec![("pbpaste", vec![])]
     } else if cfg!(windows) {
-        vec![(
-            "powershell",
-            vec!["-NoProfile", "-Command", "Get-Clipboard -Raw"],
-        )]
+        vec![("powershell", vec!["-NoProfile", "-Command", "Get-Clipboard -Raw"])]
     } else {
         vec![
             ("wl-paste", vec!["--no-newline"]),
@@ -197,11 +175,7 @@ fn clipboard_clearers() -> Vec<(&'static str, Vec<&'static str>, bool)> {
     if cfg!(target_os = "macos") {
         vec![("pbcopy", vec![], true)]
     } else if cfg!(windows) {
-        vec![(
-            "powershell",
-            vec!["-NoProfile", "-Command", "Set-Clipboard -Value $null"],
-            false,
-        )]
+        vec![("powershell", vec!["-NoProfile", "-Command", "Set-Clipboard -Value $null"], false)]
     } else {
         vec![
             ("wl-copy", vec!["--clear"], false),
@@ -233,11 +207,7 @@ fn clear_clipboard() -> bool {
     for (program, arguments, empty_input) in clipboard_clearers() {
         let status = Command::new(program)
             .args(&arguments)
-            .stdin(if empty_input {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdin(if empty_input { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -260,9 +230,7 @@ fn set(args: &[String]) -> Result<ExitCode, Error> {
             "--clipboard" => clipboard = true,
             "--stdin" => stdin = true,
             "--keep-clipboard" => keep = true,
-            flag if flag.starts_with('-') => {
-                return Err(format!("Unknown option {flag}\n\n{HELP}").into());
-            }
+            flag if flag.starts_with('-') => return Err(format!("Unknown option {flag}\n\n{HELP}").into()),
             value if name.is_none() => name = Some(value.to_owned()),
             _ => return Err(format!("Expected one name\n\n{HELP}").into()),
         }
@@ -281,9 +249,7 @@ fn set(args: &[String]) -> Result<ExitCode, Error> {
     } else if io::stdin().is_terminal() {
         read_hidden(&format!("Paste the value for {name} (input is hidden): "))?
     } else {
-        return Err(
-            "Nothing to read from. Pass --stdin or --clipboard, or run this in a terminal.".into(),
-        );
+        return Err("Nothing to read from. Pass --stdin or --clipboard, or run this in a terminal.".into());
     };
     // One trailing newline comes from `echo`, `pbpaste` or the Enter key; others are content.
     if value.ends_with('\n') {
@@ -300,13 +266,9 @@ fn set(args: &[String]) -> Result<ExitCode, Error> {
     drop(value);
     if clipboard && !keep {
         if clear_clipboard() {
-            println!(
-                "Stored {name} ({length} characters) from the clipboard. The clipboard was cleared."
-            );
+            println!("Stored {name} ({length} characters) from the clipboard. The clipboard was cleared.");
         } else {
-            println!(
-                "Stored {name} ({length} characters) from the clipboard. Clear the clipboard yourself."
-            );
+            println!("Stored {name} ({length} characters) from the clipboard. Clear the clipboard yourself.");
         }
     } else {
         println!("Stored {name} ({length} characters).");
@@ -338,10 +300,7 @@ fn list(args: &[String]) -> Result<ExitCode, Error> {
         println!("No secrets stored. Add one with: typo secret set NAME");
     } else {
         for (name, length, at) in rows {
-            println!(
-                "{name}  {length} characters  updated {}",
-                crate::clock::short(at)
-            );
+            println!("{name}  {length} characters  updated {}", crate::clock::short(at));
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -385,10 +344,7 @@ fn get(args: &[String]) -> Result<ExitCode, Error> {
 }
 
 fn run_with(args: &[String]) -> Result<ExitCode, Error> {
-    let split = args
-        .iter()
-        .position(|a| a == "--")
-        .ok_or("Put -- before the command")?;
+    let split = args.iter().position(|a| a == "--").ok_or("Put -- before the command")?;
     let (names, command) = (&args[..split], &args[split + 1..]);
     let (program, rest) = command.split_first().ok_or("Missing the command to run")?;
     if names.is_empty() {
@@ -396,22 +352,14 @@ fn run_with(args: &[String]) -> Result<ExitCode, Error> {
     }
     let mut environment = Vec::new();
     for spec in names {
-        let (variable, name) = spec
-            .split_once('=')
-            .unwrap_or((spec.as_str(), spec.as_str()));
+        let (variable, name) = spec.split_once('=').unwrap_or((spec.as_str(), spec.as_str()));
         if !valid_name(variable) || !valid_name(name) {
             return Err(format!("`{spec}` is not NAME or ENV=NAME").into());
         }
-        let value = lookup(name).ok_or_else(|| {
-            format!("No secret named {name}. Add it with: typo secret set {name}")
-        })?;
+        let value = lookup(name).ok_or_else(|| format!("No secret named {name}. Add it with: typo secret set {name}"))?;
         environment.push((variable.to_owned(), value));
     }
-    let status = Command::new(program)
-        .args(rest)
-        .envs(environment)
-        .status()
-        .map_err(|error| format!("Could not run {program}: {error}"))?;
+    let status = Command::new(program).args(rest).envs(environment).status().map_err(|error| format!("Could not run {program}: {error}"))?;
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
         return Ok(ExitCode::from(128u8.wrapping_add(signal as u8)));
@@ -461,14 +409,9 @@ mod tests {
     fn vault_values_are_replaced_by_their_names_and_short_ones_are_left_alone() {
         let dir = std::env::temp_dir().join(format!("typo-redact-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("secrets.json"),
-            r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#,
-        )
-        .unwrap();
+        std::fs::write(dir.join("secrets.json"), r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
         // The agent directory is process-wide, so exercise the replacement on the parsed document.
-        let document =
-            json::parse(&std::fs::read_to_string(dir.join("secrets.json")).unwrap()).unwrap();
+        let document = json::parse(&std::fs::read_to_string(dir.join("secrets.json")).unwrap()).unwrap();
         let mut text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123".to_owned();
         for (name, entry) in document.entries() {
             if let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) {

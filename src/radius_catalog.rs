@@ -172,13 +172,7 @@ pub(crate) fn refresh_scoped(
         }
         let attempt = || -> Result<(), Error> {
             let started = crate::session::millis();
-            let Some(key) = crate::connection::stored_token(
-                &id,
-                registry,
-                Some(crate::extensions::oauth::Validity::new(0)),
-                cancel,
-            )?
-            else {
+            let Some(key) = crate::connection::stored_token(&id, registry, Some(crate::extensions::oauth::Validity::new(0)), cancel)? else {
                 return Ok(());
             };
             if cancel.aborted() {

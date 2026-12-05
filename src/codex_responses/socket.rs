@@ -357,9 +357,7 @@ impl Socket {
         for _ in 0..32 {
             match self.ws.read() {
                 Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
-                Err(tungstenite::Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {
-                    break;
-                }
+                Err(tungstenite::Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => break,
                 _ => {
                     reusable = false;
                     break;

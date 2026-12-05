@@ -32,16 +32,9 @@ impl Mode {
     /// or a boolean). The default is `install`.
     pub fn resolve(setting: Option<&str>) -> Self {
         let env = std::env::var("TYPO_AUTO_UPDATE").ok();
-        match env
-            .as_deref()
-            .or(setting)
-            .map(|v| v.trim().to_ascii_lowercase())
-            .as_deref()
-        {
+        match env.as_deref().or(setting).map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             None | Some("" | "install" | "on" | "true" | "1" | "yes" | "auto") => Self::Install,
-            Some("off" | "false" | "0" | "no" | "never" | "disabled" | "disable" | "none") => {
-                Self::Off
-            }
+            Some("off" | "false" | "0" | "no" | "never" | "disabled" | "disable" | "none") => Self::Off,
             // Anything else, a typo included, never installs: replacing the program is the one
             // thing a misspelled "off" must not do.
             Some(_) => Self::Notify,
@@ -153,13 +146,11 @@ pub fn start(mode: Mode) {
         return;
     }
     ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _ = thread::Builder::new()
-        .name("typo-update".into())
-        .spawn(move || {
-            // Let the screen and the first prompt come up before using the network.
-            thread::sleep(Duration::from_secs(3));
-            let _ = check_once(mode);
-        });
+    let _ = thread::Builder::new().name("typo-update".into()).spawn(move || {
+        // Let the screen and the first prompt come up before using the network.
+        thread::sleep(Duration::from_secs(3));
+        let _ = check_once(mode);
+    });
 }
 
 fn check_once(mode: Mode) -> Result<(), Error> {
@@ -204,9 +195,7 @@ fn check_once(mode: Mode) -> Result<(), Error> {
         (Mode::Install, Kind::Managed | Kind::Standalone) => {}
         _ => {
             if let Some(command) = upgrade_command(kind) {
-                notify(format!(
-                    "↻ typo {latest} is available (you have {current}) · {command}"
-                ));
+                notify(format!("↻ typo {latest} is available (you have {current}) · {command}"));
             }
         }
     }
@@ -220,28 +209,13 @@ mod tests {
     #[test]
     fn installs_are_told_apart_by_where_they_live() {
         let kind = |path: &str, managed| classify(Path::new(path), managed);
-        assert_eq!(
-            kind("/home/me/.local/share/typo/releases/0.1.2/bin/typo", true),
-            Kind::Managed
-        );
+        assert_eq!(kind("/home/me/.local/share/typo/releases/0.1.2/bin/typo", true), Kind::Managed);
         assert_eq!(kind("/home/me/.local/bin/typo", false), Kind::Standalone);
-        assert_eq!(
-            kind("/opt/homebrew/Cellar/typo-code/0.1.2/bin/typo", false),
-            Kind::Homebrew
-        );
-        assert_eq!(
-            kind("/usr/lib/node_modules/typo-code/native/bin/typo", false),
-            Kind::Npm
-        );
+        assert_eq!(kind("/opt/homebrew/Cellar/typo-code/0.1.2/bin/typo", false), Kind::Homebrew);
+        assert_eq!(kind("/usr/lib/node_modules/typo-code/native/bin/typo", false), Kind::Npm);
         assert_eq!(kind("/home/me/.cargo/bin/typo", false), Kind::Cargo);
-        assert_eq!(
-            kind("/work/typo/target/debug/typo", false),
-            Kind::Development
-        );
-        assert_eq!(
-            kind("/work/typo/target/release/typo", false),
-            Kind::Development
-        );
+        assert_eq!(kind("/work/typo/target/debug/typo", false), Kind::Development);
+        assert_eq!(kind("/work/typo/target/release/typo", false), Kind::Development);
     }
 
     #[test]
@@ -257,14 +231,8 @@ mod tests {
 
     #[test]
     fn package_managers_are_never_updated_behind_their_back() {
-        assert_eq!(
-            upgrade_command(Kind::Homebrew),
-            Some("brew upgrade free-typo-code")
-        );
-        assert_eq!(
-            upgrade_command(Kind::Npm),
-            Some("npm i -g free-typo-code@latest")
-        );
+        assert_eq!(upgrade_command(Kind::Homebrew), Some("brew upgrade free-typo-code"));
+        assert_eq!(upgrade_command(Kind::Npm), Some("npm i -g free-typo-code@latest"));
         assert_eq!(upgrade_command(Kind::Development), None);
     }
 
@@ -279,11 +247,7 @@ mod tests {
         assert_eq!(Mode::resolve(Some("false")), Mode::Off);
         assert_eq!(Mode::resolve(Some("notify")), Mode::Notify);
         assert_eq!(Mode::resolve(Some("disabled")), Mode::Off);
-        assert_eq!(
-            Mode::resolve(Some("of")),
-            Mode::Notify,
-            "a misspelling must not install"
-        );
+        assert_eq!(Mode::resolve(Some("of")), Mode::Notify, "a misspelling must not install");
         assert_eq!(Mode::resolve(Some("install")), Mode::Install);
     }
 

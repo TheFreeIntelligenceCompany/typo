@@ -27,6 +27,8 @@
 - **Changed:** `/new` and `/clear` both report "New session started", as Pi does.
 - **Changed:** bare `/permissions` lists the four modes with what each does, and how to keep one; `/help` describes `/usage` as credits and session cost.
 - **Fixed:** error, abort and truncation notes in the transcript use the theme's error colour after a blank row, as Pi does (they printed as plain text).
+- **Fixed:** a request that cannot reach the provider (connection refused, DNS, proxy, TLS) reports curl's own error and is retried, instead of "Stream ended without finish_reason".
+- **Changed:** the approval prompt in `ask` mode asks a plain question ("Allow write to notes.txt?"), shows the reason on its own line and previews the command or the first lines a write creates; dialog titles and the selected option use the accent colour, as in Pi.
 
 ## 0.1.4
 

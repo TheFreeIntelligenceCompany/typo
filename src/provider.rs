@@ -1618,10 +1618,12 @@ fn post_with_headers<T>(
         command.args(["--dump-header", "-", "--suppress-connect-headers"]);
     }
     // The provider adapter reports HTTP failures from the status and response body.
-    // Keep curl's duplicate diagnostic off the CLI and RPC stderr.
+    // curl's stderr is piped, never inherited: it is only shown when the transport fails
+    // before any response byte arrives (see below), so it stays off the CLI and RPC stderr.
     let mut child = command
         .args([
             "--silent",
+            "--show-error",
             "--no-buffer",
             "--fail-with-body",
             "--config",
@@ -1630,7 +1632,9 @@ fn post_with_headers<T>(
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()?;
+    let mut stderr = child.stderr.take();
     let mut stdin = child.stdin.take().ok_or("Missing transport pipe")?;
     let stdout = child.stdout.take().ok_or("Missing response pipe")?;
     let child = Arc::new(Mutex::new(child));
@@ -1648,12 +1652,14 @@ fn post_with_headers<T>(
             return Err(e);
         }
     };
+    let mut received_bytes = false;
     let response = (|| {
         stdin.write_all(config.as_bytes())?;
         drop(stdin);
         let mut reader = watch.reader(stdout);
         use std::io::BufRead;
         let start = reader.fill_buf()?;
+        received_bytes = !start.is_empty();
         let has_headers =
             !start.is_empty() && (start.starts_with(b"HTTP/") || b"HTTP/".starts_with(start));
         let head = if include_headers || has_headers {
@@ -1694,6 +1700,24 @@ fn post_with_headers<T>(
         }
         return Err(failure.into());
     }
+    // curl failed before the server sent anything (connection refused, DNS, proxy, TLS):
+    // report curl's own message instead of the parser's "Stream ended" error. Exit 22 is an
+    // HTTP error status, which the adapter reports from the response body.
+    if response.is_err() && !received_bytes && matches!(status.code(), Some(c) if c != 0 && c != 22)
+    {
+        let mut text = String::new();
+        if let Some(mut pipe) = stderr.take() {
+            use std::io::Read;
+            let _ = pipe.take(4096).read_to_string(&mut text);
+        }
+        let text = text.trim();
+        return Err(if text.is_empty() {
+            format!("Provider request failed ({status})")
+        } else {
+            text.to_owned()
+        }
+        .into());
+    }
     if !status.success() && response.is_ok() && !terminal_event_received {
         return Err(format!("Provider request failed ({status})").into());
     }
@@ -1725,6 +1749,32 @@ mod transcript_tests {
                 {type:"text",text:"describe this"}
             ]}]
         );
+    }
+
+    #[test]
+    fn refused_connection_reports_curl_error_not_stream_end() {
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let connection = crate::connection::Connection::for_upstream_test(
+            object! {provider:"test",id:"m",api:"openai-completions",baseUrl:format!("http://127.0.0.1:{port}")},
+            "off",
+            None,
+        );
+        let error = post_with_headers(
+            &connection,
+            &format!("http://127.0.0.1:{port}/chat/completions"),
+            &object! {},
+            vec![],
+            false,
+            &Cancellation::default(),
+            |_, _| -> Result<(), Error> { Err("Stream ended without finish_reason".into()) },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("curl: (7)"), "{error}");
+        assert!(!error.contains("finish_reason"), "{error}");
     }
 
     #[cfg(unix)]

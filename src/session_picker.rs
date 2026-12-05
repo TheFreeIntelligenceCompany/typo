@@ -377,10 +377,20 @@ impl ExtensionSelector {
                     };
                     rows += wrapped.len();
                     for row in wrapped {
+                        // Pi: an accent bold title; typo's message line is secondary.
+                        let row = if field == "title" {
+                            crate::canvas::bold_accent(&row)
+                        } else {
+                            crate::canvas::muted(&row)
+                        };
                         writeln!(term.output, "{row}\r")?;
                     }
                 }
             }
+        }
+        if self.request["message"].is_string() {
+            writeln!(term.output, "\r")?;
+            rows += 1;
         }
         if let Some(description) = self.request["description"].as_str() {
             term.description(description)?;
@@ -389,12 +399,13 @@ impl ExtensionSelector {
         let visible = term.height.saturating_sub(rows.max(2) + 3).max(1);
         let start = (self.index + 1).saturating_sub(visible);
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
-            let marker = if self.index == i { "→ " } else { "  " };
-            writeln!(
-                term.output,
-                "{marker}{}\r",
-                clipped_ellipsis(option, term.width.saturating_sub(2))
-            )?;
+            let label = clipped_ellipsis(option, term.width.saturating_sub(2));
+            let row = if self.index == i {
+                crate::canvas::accent(&format!("→ {label}"))
+            } else {
+                format!("  {label}")
+            };
+            writeln!(term.output, "{row}\r")?;
         }
         let hint = term.selection_hint("select", true);
         write!(term.output, "{hint}")?;
@@ -438,11 +449,24 @@ impl ExtensionSelector {
 }
 
 pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Error> {
-    let mut selector = ExtensionSelector::open(json::object! {
+    select_dialog_with_message(title, None, options)
+}
+
+/// A select dialog with a secondary message (a reason or preview) under the title.
+pub fn select_dialog_with_message(
+    title: &str,
+    message: Option<&str>,
+    options: &[&str],
+) -> Result<Option<String>, Error> {
+    let mut request = json::object! {
         method: "select",
         title: title,
         options: options.to_vec(),
-    })?;
+    };
+    if let Some(message) = message {
+        request["message"] = message.into();
+    }
+    let mut selector = ExtensionSelector::open(request)?;
     loop {
         let key = selector.term.key()?;
         if let Some(reply) = selector.handle_key(key)? {

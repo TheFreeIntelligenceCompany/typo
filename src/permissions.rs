@@ -1525,6 +1525,36 @@ pub fn describe_tool_call(tool_name: &str, arguments: &Value) -> String {
     )
 }
 
+/// The approval prompt's question, e.g. "Allow write to notes.txt?".
+fn approval_question(tool_name: &str, arguments: &Value) -> String {
+    if arguments["command"].is_string() {
+        return format!("Allow {tool_name} to run this command?");
+    }
+    match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
+        Some(path) => format!("Allow {tool_name} to {path}?"),
+        None => format!("Allow {tool_name}?"),
+    }
+}
+
+/// What the call will do, so the user approves the content and not only the
+/// file name: the command, or the first lines a write will create.
+fn approval_preview(arguments: &Value) -> Option<String> {
+    const LINES: usize = 8;
+    let text = arguments["command"]
+        .as_str()
+        .or_else(|| arguments["content"].as_str())?;
+    let total = text.lines().count();
+    let mut preview: Vec<String> = text
+        .lines()
+        .take(LINES)
+        .map(|line| format!("  {}", crate::session_picker::clipped_ellipsis(line, 100)))
+        .collect();
+    if total > LINES {
+        preview.push(format!("  … {} more lines", total - LINES));
+    }
+    Some(preview.join("\n"))
+}
+
 /// Interactive confirmation choice returned when escalating to a human prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptChoice {
@@ -1539,13 +1569,17 @@ pub(crate) fn prompt_user_approval(
     arguments: &Value,
     reason: &str,
 ) -> Result<PromptChoice, Error> {
-    let summary = describe_tool_call(tool_name, arguments);
-    let title = format!("Permission required · {summary}");
-    let opt_once = format!("Allow once ({reason})");
-    let opt_session = format!("Allow `{tool_name}` for this session");
-    let opt_deny = "Deny tool call".to_owned();
+    let title = approval_question(tool_name, arguments);
+    let mut message = reason.replace('`', "");
+    if let Some(preview) = approval_preview(arguments) {
+        message.push_str("\n\n");
+        message.push_str(&preview);
+    }
+    let opt_once = "Allow once".to_owned();
+    let opt_session = format!("Allow {tool_name} for this session");
+    let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
-    match crate::session_picker::select_dialog(&title, &refs)? {
+    match crate::session_picker::select_dialog_with_message(&title, Some(&message), &refs)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),

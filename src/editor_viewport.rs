@@ -498,6 +498,13 @@ impl Viewport {
         self.push(false, text);
     }
 
+    /// Record a notice already shown as part of a turn's output, so a resize reload
+    /// puts it back after that turn.
+    pub fn remember_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        self.notes.push((prompts, text.replace('\r', "")));
+    }
+
     /// Append a command notice that a resize must not lose.
     pub fn append_note(&mut self, text: &str) {
         let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();

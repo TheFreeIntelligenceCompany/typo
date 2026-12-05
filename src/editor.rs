@@ -1110,6 +1110,9 @@ impl Editor {
         }
         self.write_turn_output(&output)?;
         if let Some(viewport) = &mut self.viewport {
+            for note in turn.take_notes() {
+                viewport.remember_note(&note);
+            }
             if finish {
                 if viewport.clear_live_tail() {
                     self.viewport_pending = true;

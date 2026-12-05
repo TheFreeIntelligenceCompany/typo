@@ -24,7 +24,7 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 | Finding | Disposition |
 |---------|-------------|
 | High: after `/new`, ask mode blocked tools as "non-interactive" | Fixed (6811268); checked live |
-| Medium: in fullscreen, a notice issued mid-turn is lost on resize | Open: mid-turn notices arrive in the turn's output stream, not through `show_status`, so they are not kept as notes |
+| Medium: in fullscreen, a notice issued mid-turn is lost on resize | Fixed: notices written during a turn are recorded and re-inserted after that turn on a resize reload; checked live with `/name qq` and two resizes |
 | Low: Ctrl+C during a retry countdown does nothing; Esc cancels | Not changed: the countdown says "escape to cancel", and Esc works |
 | Low: double blank row after `/session` | Fixed (6811268) |
 | Low: `/session` labels and values split at 40 columns | Not reproduced after the spacing fix: the path wraps with a 3-column hang; `ID:` puts its value on the next row only because the 36-character ID does not fit after the label |

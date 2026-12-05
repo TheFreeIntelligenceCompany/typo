@@ -303,7 +303,7 @@ fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
     block(md.render("```python\ndef total(items, discount=0.0):\n    return round(subtotal * (1 - discount), 2)\n```", width, "assistant", false));
     block(format!(
         " {} {}",
-        crate::canvas::accent("● Ran"),
+        crate::canvas::accent("● Bash"),
         crate::canvas::muted("python3 -m pytest -q")
     ));
     block(format!("   {}", crate::canvas::error("- subtotal += item[\"price\"]")));

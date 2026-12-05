@@ -29,6 +29,6 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 | Low: double blank row after `/session` | Fixed (6811268) |
 | Low: `/session` labels and values split at 40 columns | Open |
 | Low: "1 earlier lines", "+1 more lines" | Fixed (6811268) |
-| Low: a denied bash call still shows "● Ran <cmd>" | Open |
+| Low: a denied bash call still shows "● Ran <cmd>" | Fixed: the card is headed "● Bash" |
 | Low: approval hint bar cut without an ellipsis at 30x10 | Open |
 | Hypothesis: lines streamed before a resize keep the old wrap width | Not confirmed |

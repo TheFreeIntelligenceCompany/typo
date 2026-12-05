@@ -38,6 +38,7 @@
 - **Fixed:** command notices (for example "Permission mode set to ask") no longer disappear when the terminal is resized; they return to the turn they followed. `/new`, `/resume` and other session changes still clear them.
 - **Fixed:** after `/new`, `/clear`, `/resume`, `/fork` or `/clone`, `ask` mode blocked every tool as "non-interactive" instead of showing the approval prompt. The new session now keeps the terminal's approval prompt, fullscreen setting and update fingerprint.
 - **Fixed:** "1 earlier line" / "+1 more line" grammar in tool cards, and a double blank row after `/session`.
+- **Changed:** the bash tool card is headed "● Bash" (or "● PowerShell") like the other cards; "● Ran" showed before the command ran and stayed when it was denied.
 
 ## 0.1.4
 

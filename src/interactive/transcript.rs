@@ -745,10 +745,16 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             } else {
                 first
             };
-            let clip = crate::session_picker::clipped_ellipsis(&detail, max_w.saturating_sub(9));
+            // Named like the other cards ("● Write"): the header shows before the command
+            // runs and stays when it is denied, so a past-tense "Ran" would be wrong.
+            let title = if name == "powershell" { "● PowerShell" } else { "● Bash" };
+            let clip = crate::session_picker::clipped_ellipsis(
+                &detail,
+                max_w.saturating_sub(title.chars().count() + 3),
+            );
             Some(format!(
                 " {} {}",
-                crate::canvas::accent("● Ran"),
+                crate::canvas::accent(title),
                 crate::canvas::muted(&clip)
             ))
         }

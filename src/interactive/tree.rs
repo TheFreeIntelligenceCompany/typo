@@ -30,8 +30,9 @@ fn tool_call_label(call: &Value) -> String {
             .or_else(|| args["file_path"].as_str().filter(|_| key == "path"))
             .unwrap_or(default);
         // Only at a path boundary: HOME=/home/al must not shorten /home/alice.
-        match p.strip_prefix(home.as_str()) {
-            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+        let home = home.trim_end_matches(['/', '\\']);
+        match p.strip_prefix(home) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
                 format!("~{rest}")
             }
             _ => p.to_owned(),

@@ -193,12 +193,34 @@ thread_local! {
 /// `editor.show_status(...)` *after* redrawing the fullscreen transcript,
 /// preventing repaints from wiping confirmation banners.
 pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
-    let text = text.into();
+    let text = notice_block(&text.into());
     if fullscreen {
         PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
     } else {
         println!("{text}");
     }
+}
+
+/// Give command output the transcript's one-column margin and wrap long plain lines
+/// (paths, ids) instead of letting the terminal edge cut them off. Lines that are
+/// already indented keep their indent; continuation rows hang two columns deeper.
+pub(crate) fn notice_block(text: &str) -> String {
+    let width = terminal_width().saturating_sub(1).max(20);
+    text.split('\n')
+        .flat_map(|line| {
+            if line.is_empty() {
+                return vec![String::new()];
+            }
+            let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
+            let first = if lead.is_empty() { " " } else { lead };
+            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width {
+                return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
+            }
+            let hang = format!("{first}  ");
+            crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), first, &hang, width)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(any(unix, windows))]
@@ -1944,8 +1966,8 @@ fn command(
                 .connection
                 .as_ref()
                 .map(|c| format!("{}/{}", c.provider, c.model));
-            print!(
-                "{}",
+            emit_notice(
+                fullscreen,
                 session_info_text(&SessionInfo {
                     stats: &stats,
                     name: session.name(),
@@ -4075,6 +4097,22 @@ mod codemode_tests {
 #[cfg(test)]
 mod help_layout_tests {
     use super::*;
+
+    /// Command output gets a one-column margin and long paths wrap under their label
+    /// instead of running past the terminal edge.
+    #[test]
+    fn notice_block_indents_and_wraps_long_paths() {
+        let width = terminal_width();
+        let path = format!("/{}", "segment/".repeat(width / 4));
+        let block = notice_block(&format!("Session Info\n\nFile: {path}\n  Cached: 1"));
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines[0], " Session Info");
+        assert_eq!(lines[1], "");
+        assert!(lines[2].starts_with(" File: /segment/"), "{lines:?}");
+        assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
+        assert_eq!(*lines.last().unwrap(), "  Cached: 1");
+        assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
+    }
 
     /// Every `/help` row starts its description in the same column.
     #[test]

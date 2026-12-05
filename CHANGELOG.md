@@ -15,6 +15,8 @@
 - **Fixed:** `/mcp` with no servers now shows "No MCP servers configured…" in fullscreen instead of nothing.
 - **Fixed:** in `--tui-mode regular`, a message typed while the model is answering (steering) now appears in the transcript when it is delivered.
 - **Fixed:** Ctrl+O lists typo's own `/dream` prompt and `typo` skill under "built-in" instead of "path".
+- **Fixed:** command output (`/session`, `/permissions`, notices) has the transcript's one-column margin in both modes, and long paths wrap under their label instead of running off the edge. In regular mode slash commands echo as a `❯` line instead of leaving the editor frame and cursor behind.
+- **Fixed:** print mode no longer starts the next positional prompt after Ctrl+C/SIGTERM, an interrupted `session_start` hook still runs shutdown and exits 130, and two Ctrl+C presses force an exit even after SIGTERM.
 
 ## 0.1.4
 

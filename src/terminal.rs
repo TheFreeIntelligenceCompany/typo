@@ -74,10 +74,12 @@ pub(crate) fn install_signal_handler(
     let mut signals = Signals::new(registered)?;
     let handle = signals.handle();
     std::thread::spawn(move || {
+        let mut interrupts = 0usize;
         for signal in signals.forever() {
+            interrupts += usize::from(signal == SIGINT);
             if set_process_signal(signal) {
                 cancel.lock().unwrap().abort();
-            } else if signal == SIGINT && process_signal() == SIGINT {
+            } else if signal == SIGINT && interrupts >= 2 {
                 // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
                 // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
                 std::process::exit(130);

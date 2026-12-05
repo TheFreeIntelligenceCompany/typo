@@ -75,13 +75,18 @@ pub(crate) fn wrap_with_hang(
     for word in text.split_whitespace() {
         let word_w = word.width();
         let budget = if is_first { first_w } else { hang_w };
-        if current_w > 0 && current_w + 1 + word_w > budget {
+        if current_w > 0 && current_w + 1 + word_w > budget && word_w <= budget {
             flush(&mut out, &mut current, &mut current_w, &mut is_first);
         }
         let budget = if is_first { first_w } else { hang_w };
         if word_w > budget {
-            if current_w > 0 {
+            // Start an over-long word (a path, a URL) on the current line and break it
+            // by grapheme, rather than leaving a short label like `File:` alone on a row.
+            if current_w > 0 && current_w + 2 > budget {
                 flush(&mut out, &mut current, &mut current_w, &mut is_first);
+            } else if current_w > 0 {
+                current.push(' ');
+                current_w += 1;
             }
             for g in word.graphemes(true) {
                 let gw = g.width();
@@ -933,7 +938,7 @@ pub fn select_model(
                         format!("{prefix}{id}")
                     } else {
                         let id = clipped_ellipsis(&id, id_w);
-                        let gap = id_w - crate::width::visible_width(&id) + 2;
+                        let gap = id_w.saturating_sub(crate::width::visible_width(&id)) + 2;
                         format!("{prefix}{id}{}{desc}", " ".repeat(gap))
                     };
                     let line = clipped_ellipsis(&line, inner_w);

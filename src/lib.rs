@@ -580,10 +580,14 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             None => session::memory_header(args.session_id.as_deref())?,
         })?
     }
-    agent.session_event(
+    let started = agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
-    )?;
+    );
+    // A signal that aborts a slow session_start hook still runs shutdown and exits 130.
+    if terminal::process_signal() == 0 {
+        started?;
+    }
     let result = (|| {
         let mut last_assistant_failure: Option<String> = None;
         let mut prompt_result = |result: Result<(), Error>| match result {
@@ -599,6 +603,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
         for prompt in prompts {
+            // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
+            if terminal::process_signal() != 0 {
+                break;
+            }
             agent.finish_print_followups(&mut sink, false)?;
             prompt_result(
                 agent

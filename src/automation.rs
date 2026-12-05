@@ -62,8 +62,10 @@ fn create_private_dir(path: &Path) -> Result<(), Error> {
     use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::fs::PermissionsExt;
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-    // Directories made by older versions were 0755; tighten our own folder on upgrade.
-    if fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
+    // Directories made by older versions were 0755; tighten our own folder on upgrade
+    // (never through a symlink, which may point at something that isn't ours).
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() && meta.permissions().mode() & 0o077 != 0 {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
@@ -83,11 +85,13 @@ pub(crate) fn private_log(path: &Path) -> Result<fs::File, Error> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(path)?;
-    // Logs written by older versions were 0644; tighten them before appending more output.
+    // Logs written by older versions were 0644; tighten them before appending more output
+    // (a symlinked log, e.g. to /dev/null, is left alone).
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if file.metadata()?.permissions().mode() & 0o077 != 0 {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_file() && meta.permissions().mode() & 0o077 != 0 {
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
     }
@@ -1227,6 +1231,14 @@ mod tests {
             fs::set_permissions(&runs, fs::Permissions::from_mode(0o755)).unwrap();
             create_private_dir(&runs).unwrap();
             assert_eq!(mode(&runs), 0o700);
+            // A log that is a symlink is written through but its target's mode is left alone.
+            let shared = runs.join("shared.log");
+            fs::write(&shared, "").unwrap();
+            fs::set_permissions(&shared, fs::Permissions::from_mode(0o644)).unwrap();
+            let linked = runs.join("linked.log");
+            std::os::unix::fs::symlink(&shared, &linked).unwrap();
+            private_log(&linked).unwrap();
+            assert_eq!(mode(&shared), 0o644);
             return;
         }
         let dir = std::env::temp_dir().join(format!("typo-automation-modes-{}", std::process::id()));

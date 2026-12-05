@@ -24,6 +24,7 @@
 - **Fixed:** `/name` output has the transcript margin and no longer leaves a second editor frame in fullscreen.
 - **Fixed:** `/export` errors name the path that failed; `/import` checks the file exists before asking to replace the session, and errors name the user's file instead of an internal temp file.
 - **Fixed:** dialog questions wrap instead of being cut off on narrow terminals; long `/setup` and dialog rows end with `…`.
+- **Changed:** `/new` and `/clear` both report "New session started", as Pi does.
 
 ## 0.1.4
 

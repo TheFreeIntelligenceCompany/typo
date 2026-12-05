@@ -1911,7 +1911,7 @@ fn command(
             if had_running {
                 emit_notice(fullscreen, "New session (stopped running subagents)");
             } else {
-                emit_notice(fullscreen, "New session");
+                emit_notice(fullscreen, "New session started");
             }
         }
         "/clear" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
@@ -1949,7 +1949,7 @@ fn command(
             if had_running {
                 emit_notice(fullscreen, "Started new session (stopped running subagents)");
             } else {
-                emit_notice(fullscreen, "Started new session");
+                emit_notice(fullscreen, "New session started");
             }
         }
         "/name" | "/rename" if arg.trim().is_empty() => {

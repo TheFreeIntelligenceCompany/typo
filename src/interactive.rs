@@ -1958,10 +1958,22 @@ fn command(
             println!("Session name set: {}", printable(&name));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
-            if name == "/usage"
-                && let Ok(Some(freepi_usage)) = crate::freepi::commands::live_usage_report()
-            {
-                emit_notice(fullscreen, freepi_usage);
+            if name == "/usage" {
+                // Say why credits are missing instead of silently showing only /session.
+                match crate::freepi::commands::live_usage_report() {
+                    Ok(Some(freepi_usage)) => emit_notice(fullscreen, freepi_usage),
+                    Ok(None) => emit_notice(
+                        fullscreen,
+                        "FreePi credits: not signed in to FreePi (run /login to see credits). Session usage:",
+                    ),
+                    Err(e) => emit_notice(
+                        fullscreen,
+                        crate::canvas::warning(&format!(
+                            "FreePi credits unavailable: {}. Session usage:",
+                            printable(&e.to_string())
+                        )),
+                    ),
+                }
             }
             let session = agent.session.as_ref().ok_or("Missing session")?;
             let file = session.path.to_string_lossy();
@@ -2625,10 +2637,16 @@ fn slash_help_text() -> String {
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
     row(&mut out, "/mcp, /reload, /hooks", "Manage MCP servers, reload settings, or list configured hooks");
     row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
+    row(&mut out, "/goal, /loop, /todo", "Verified completion loop, scheduled prompts, task checklist");
+    row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
+    row(&mut out, "/agent, /mode", "Switch the agent persona");
+    row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
+    row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
     row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
     row(&mut out, "/usage, /buy-credits", "Credits, top-up packs, /dashboard, /redeem, /invite, /referrals");
+    row(&mut out, "/whats-new, /gift", "FreePi release notes, gift codes, /close-other-session");
     row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
     out.trim_end().to_owned()
 }

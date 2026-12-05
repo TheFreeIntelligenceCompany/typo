@@ -2099,7 +2099,7 @@ impl Live {
                             "user",
                             false,
                         );
-                        writeln!(out, "\n{}", crate::width::normalize_terminal_text(&rendered))?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&rendered))?;
                     }
                 }
             }

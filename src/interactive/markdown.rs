@@ -351,7 +351,9 @@ impl Markdown {
         let side_margin = " ".repeat(margin_w);
         let band_w = full_width.saturating_sub(margin_w * 2).max(1);
 
-        rendered
+        // A blank row separates each prompt from what came before, like Pi's
+        // vertically padded user message.
+        let block = rendered
             .split('\n')
             .enumerate()
             .map(|(idx, line)| {
@@ -391,7 +393,8 @@ impl Markdown {
                 }
             })
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n");
+        format!("\n{block}")
     }
     pub(crate) fn add_margin(&self, text: &str) -> String {
         if self.output_pad == 0 || text.is_empty() {

@@ -515,7 +515,7 @@ impl LiveTurn {
         });
         drop(session);
         drop(active);
-        self.write(&text);
+        self.write(&crate::interactive::notice_block(&text));
     }
     fn rename(&self, name: &str) -> Result<(), Error> {
         self.active.lock().unwrap().rename(name)?;

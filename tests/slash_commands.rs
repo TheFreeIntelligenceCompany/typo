@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory() as tmp:
         # /help
         buf.clear()
         os.write(m, b"/help\r")
-        wait_for(b"Quick Start & Appearance")
+        # /help is taller than the 34-row viewport; its last row stays on screen.
+        wait_for(b"/update, /feedback")
         wait_for(b"/exit, /quit, /q")
 
         # Unknown slash command without a model gives helpful error (not "No API key found")
@@ -115,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Provider & Model Setup")
         buf.clear()
         os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[1;1:1B\x1b[1;1:3B")
-        wait_for(b"> Add custom provider")
+        wait_for("→ Add custom provider".encode())
         os.write(m, b"\r")
         wait_for(b"Step 1/5: Provider ID")
         os.write(m, b"ollama\r")

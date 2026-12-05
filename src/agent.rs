@@ -7239,7 +7239,12 @@ impl Agent {
             && let Some((_, status)) = self.mcp_command(args, sink)?
         {
             if !status.is_empty() {
-                eprintln!("{status}");
+                if sink.mode() == "tui" {
+                    // A bare eprintln is painted over by the fullscreen redraw that follows.
+                    crate::interactive::emit_notice(sink.fullscreen(), status);
+                } else {
+                    eprintln!("{status}");
+                }
             }
             return Ok(true);
         }

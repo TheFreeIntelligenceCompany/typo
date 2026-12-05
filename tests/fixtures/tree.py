@@ -99,7 +99,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         wait(b"Search: no-such-entry")
         send(b"\x1b")
         wait(b"Search: \r")
-        send(b"\x01thinking_level_change\r")
+        send(b"\x01thinking: medium\r")
         wait(b"Already at this point")
         assert path.read_text()==original
         # Search the other branch. Escape at the summary prompt returns to its selection.

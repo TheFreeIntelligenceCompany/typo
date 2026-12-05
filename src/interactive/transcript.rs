@@ -719,7 +719,8 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         "read" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let range = match (args["offset"].as_u64(), args["limit"].as_u64()) {
-                (Some(o), Some(l)) => format!(":{o}..{}", o + l),
+                // Inclusive, like Pi's tree label: offset 1 + limit 10 reads lines 1-10.
+                (Some(o), Some(l)) => format!(":{o}-{}", o.saturating_add(l.max(1) - 1)),
                 (Some(o), None) => format!(":{o}+"),
                 (None, Some(l)) => format!(" (first {l} lines)"),
                 _ => String::new(),
@@ -2084,7 +2085,8 @@ impl Live {
             "message_start" if event["message"]["role"] == "user" => {
                 if !self.seen_user_prompt {
                     self.seen_user_prompt = true;
-                } else if fullscreen {
+                } else {
+                    // Steered messages arrive mid-run; the editor never echoed them.
                     let text = crate::session_message::user_text(&event["message"]);
                     if !text.trim().is_empty() {
                         let rendered = self.markdown.render(

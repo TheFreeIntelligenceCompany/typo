@@ -55,21 +55,34 @@ impl Drop for SignalHandler {
 }
 /// Mirror upstream `InteractiveMode.registerSignalHandlers` (and print mode):
 /// SIGTERM/SIGHUP abort in-flight work and unwind through normal shutdown so
-/// the session_shutdown hook runs and the terminal is restored.
+/// the session_shutdown hook runs and the terminal is restored. Print mode
+/// passes `include_sigint` so SIGINT does the same; interactive handles
+/// Ctrl+C itself through raw-mode input and leaves SIGINT unregistered.
 #[cfg(unix)]
 pub(crate) fn install_signal_handler(
     cancel: std::sync::Arc<std::sync::Mutex<crate::provider::Cancellation>>,
+    include_sigint: bool,
 ) -> Result<SignalHandler, Error> {
     use signal_hook::{
-        consts::{SIGHUP, SIGTERM},
+        consts::{SIGHUP, SIGINT, SIGTERM},
         iterator::Signals,
     };
-    let mut signals = Signals::new([SIGTERM, SIGHUP])?;
+    let mut registered = vec![SIGTERM, SIGHUP];
+    if include_sigint {
+        registered.push(SIGINT);
+    }
+    let mut signals = Signals::new(registered)?;
     let handle = signals.handle();
     std::thread::spawn(move || {
+        let mut interrupts = 0usize;
         for signal in signals.forever() {
+            interrupts += usize::from(signal == SIGINT);
             if set_process_signal(signal) {
                 cancel.lock().unwrap().abort();
+            } else if signal == SIGINT && interrupts >= 2 {
+                // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
+                // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
+                std::process::exit(130);
             }
         }
     });

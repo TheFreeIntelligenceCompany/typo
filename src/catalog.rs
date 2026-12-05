@@ -1570,7 +1570,19 @@ pub(crate) fn refresh_background(registry: &ProviderRegistrations, offline: bool
         });
 }
 
+/// Write output in one shot so a reader that closes the pipe early (e.g.
+/// `typo --list-models | head -1`) reports a clean broken pipe instead of
+/// panicking in `println!`.
+fn write_stdout(text: &str) -> Result<(), Error> {
+    use std::io::Write as _;
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(), Error> {
+    use std::fmt::Write as _;
     let cancel = crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(15));
     let mut all = enumerate_models(true, extensions, Some(&cancel))?.0;
     let collator = icu_collator::Collator::try_new(Default::default(), Default::default())?;
@@ -1586,9 +1598,10 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
     if let Some(error) = extensions.config_error.lock().unwrap().as_ref() {
         eprintln!("Warning: errors loading models.json:\n{error}");
     }
+    let mut out = String::new();
     if all.is_empty() {
-        println!("No models available. {}", login_help());
-        return Ok(());
+        writeln!(out, "No models available. {}", login_help())?;
+        return write_stdout(&out);
     }
     let mut rows = vec![
         [
@@ -1621,8 +1634,8 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         ]);
     }
     if rows.len() == 1 {
-        println!("No models matching \"{}\"", query.unwrap_or(""));
-        return Ok(());
+        writeln!(out, "No models matching \"{}\"", query.unwrap_or(""))?;
+        return write_stdout(&out);
     }
     let widths: [usize; 6] = std::array::from_fn(|i| {
         rows.iter()
@@ -1631,16 +1644,17 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
             .unwrap()
     });
     for row in rows {
-        println!(
+        writeln!(
+            out,
             "{}",
             row.iter()
                 .zip(widths)
                 .map(|(v, w)| format!("{v}{}", " ".repeat(w - v.encode_utf16().count())))
                 .collect::<Vec<_>>()
                 .join("  ")
-        )
+        )?
     }
-    Ok(())
+    write_stdout(&out)
 }
 
 pub fn exact_reference<'a>(

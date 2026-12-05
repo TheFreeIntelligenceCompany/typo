@@ -1,0 +1,54 @@
+[
+ {
+  "id": "F2-020-001",
+  "story_id": "STORY-020",
+  "severity": "medium",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": "F-STORY-020-001",
+  "description": "Corrupt models.json silently ignored on /reload",
+  "expected": "Warning naming file and parse error",
+  "actual": "Success message only",
+  "evidence": "screens-run2/reload-corrupt.txt",
+  "suggested_fix": "Report models.json load errors"
+ },
+ {
+  "id": "F2-020-002",
+  "story_id": "STORY-020",
+  "severity": "medium",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": "F-STORY-020-002",
+  "description": "Legacy keybinding names not migrated",
+  "expected": "File rewritten to namespaced key or a warning shown",
+  "actual": "File unchanged, no notice",
+  "evidence": "agent/keybindings.json after /reload",
+  "suggested_fix": "Migrate or warn"
+ },
+ {
+  "id": "F2-020-003",
+  "story_id": "STORY-020",
+  "severity": "low",
+  "category": "consistency",
+  "status": "fixed",
+  "prev_id": "F-STORY-020-003",
+  "description": "/help omits /copy",
+  "expected": "Listed",
+  "actual": "\"/thinking, /copy  Reasoning level or copy reply\" present",
+  "evidence": "/help capture",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-020-004",
+  "story_id": "STORY-020",
+  "severity": "low",
+  "category": "layout",
+  "status": "unverified",
+  "prev_id": "F-STORY-020-004",
+  "description": "Transient output padding",
+  "expected": "No padding",
+  "actual": "/foo layout fine; same padding as 014-004 seen on /copy",
+  "evidence": "screens-run2/unknown.txt",
+  "suggested_fix": ""
+ }
+]

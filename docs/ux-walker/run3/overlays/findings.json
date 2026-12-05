@@ -1,0 +1,211 @@
+[
+ {
+  "id": "R3-overlays-001",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/model picker",
+  "terminal": "80x24 tmux obsidian/system",
+  "description": "Picker is 22 rows tall and is drawn over the welcome card with a 1-col offset.",
+  "expected": "Picker either replaces the screen or is clipped cleanly over the card.",
+  "actual": "Top rows show doubled borders (`\u256d\u256d ... \u256e\u256e`, `\u2502\u2502`), card fragments (`/`, `[`) left of the box at col 1, and rules `\u2500\u2500\u2502 ... \u2502\u2500\u2500` interleaved at the right edge.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_model_80.png",
+   "docs/ux-walker/run3/overlays/a_model_80.ans"
+  ],
+  "repro": "start 80x24; type /model Enter"
+ },
+ {
+  "id": "R3-overlays-002",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/model picker rows",
+  "terminal": "120x36 all",
+  "description": "Description column is not aligned: id and description are separated by two spaces only.",
+  "expected": "Descriptions start at one fixed column.",
+  "actual": "`gpt-4` description starts col 39, `gpt-4.1` col 41, `gpt-4o-mini-2024-07-18` col 56.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_model_120.png",
+   "docs/ux-walker/run3/overlays/a_model_120.txt"
+  ],
+  "repro": "/model"
+ },
+ {
+  "id": "R3-overlays-003",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/model picker rows",
+  "terminal": "80x24 and 40x16",
+  "description": "Long rows are cut at the box edge with no ellipsis.",
+  "expected": "Ellipsis on truncation.",
+  "actual": "80x24: `gpt-4o-mini-2024-07` cut at col 75; 40x16: `OpenAI:` and `2024-05-1` cut mid-token.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_model_80.png",
+   "docs/ux-walker/run3/overlays/a_model_40.txt"
+  ],
+  "repro": "resize to 40x16, /model"
+ },
+ {
+  "id": "R3-overlays-004",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "selection markers",
+  "terminal": "all",
+  "description": "Three different selected-row markers.",
+  "expected": "One marker.",
+  "actual": "`>` in /model,/settings,/resume,/provider; `\u2192` in slash menu,@file,/theme,/trust,/scoped-models; `\u203a` in /tree.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_slash_menu_120.txt",
+   "docs/ux-walker/run3/overlays/a_settings_120.txt",
+   "docs/ux-walker/run3/overlays/c_tree_120.txt"
+  ],
+  "repro": "open each"
+ },
+ {
+  "id": "R3-overlays-005",
+  "severity": "medium",
+  "category": "consistency",
+  "command_or_area": "overlay style",
+  "terminal": "120x36",
+  "description": "/model is a framed floating box over the transcript, but /settings,/scoped-models,/theme,/provider,/setup,/login,/trust,/resume,/tree,/hotkeys,/tasks replace the whole screen with unframed text (/tasks has its own frames).",
+  "expected": "One overlay style.",
+  "actual": "Unframed full-screen lists lose context and look unlike /model.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_settings_120.png",
+   "docs/ux-walker/run3/overlays/a_theme_120.txt",
+   "docs/ux-walker/run3/overlays/b_trust_120.txt"
+  ],
+  "repro": "/settings vs /model"
+ },
+ {
+  "id": "R3-overlays-006",
+  "severity": "medium",
+  "category": "happy-path",
+  "command_or_area": "read tool card",
+  "terminal": "120x36",
+  "description": "Read card label shows range `a.txt:1..101` for a 3-line file (same family as the fixed `1..2001` label).",
+  "expected": "`a.txt` or `a.txt:1..3`.",
+  "actual": "`\u25cf Read a.txt:1..101` then `3 lines`.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/c_toolcards_120.txt",
+   "docs/ux-walker/run3/overlays/c_toolcards_expanded_120.png"
+  ],
+  "repro": "ask model to read a 3-line file"
+ },
+ {
+  "id": "R3-overlays-007",
+  "severity": "medium",
+  "category": "visual",
+  "command_or_area": "[Prompts] list",
+  "terminal": "120x36",
+  "description": "After Ctrl+O a stray entry `path` appears above `/dream` in [Prompts], with different indent.",
+  "expected": "Prompt list unchanged.",
+  "actual": "`[Prompts]` / `  path` / `    /dream`.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/c_toolcards_expanded_120.png",
+   "docs/ux-walker/run3/overlays/c_toolcards_expanded_120.ans"
+  ],
+  "repro": "run a tool turn, press Ctrl+O"
+ },
+ {
+  "id": "R3-overlays-008",
+  "severity": "medium",
+  "category": "flow",
+  "command_or_area": "/mcp",
+  "terminal": "120x36",
+  "description": "/mcp prints nothing visible with no servers.",
+  "expected": "A `No MCP servers configured` notice.",
+  "actual": "Blank output, no feedback.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/b_mcp_120.txt"
+  ],
+  "repro": "/mcp"
+ },
+ {
+  "id": "R3-overlays-009",
+  "severity": "low",
+  "category": "flow",
+  "command_or_area": "queued steering",
+  "terminal": "120x36",
+  "description": "Message typed while the agent is working renders like a normal sent user message; no queued indicator.",
+  "expected": "`Queued` marker.",
+  "actual": "Plain `\u276f actually make it shorter` plus `\u2839 Working`.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/c_queued_120.png",
+   "docs/ux-walker/run3/overlays/c_queued_120.txt"
+  ],
+  "repro": "send a long prompt, type another message during streaming"
+ },
+ {
+  "id": "R3-overlays-010",
+  "severity": "medium",
+  "category": "flow",
+  "command_or_area": "/resume search",
+  "terminal": "120x36",
+  "description": "Typing `session-3` reorders but does not filter; non-matches remain listed.",
+  "expected": "Only matches shown.",
+  "actual": "All 7 sessions remain, match first.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/c_resume_search_120.txt"
+  ],
+  "repro": "/resume, type session-3"
+ },
+ {
+  "id": "R3-overlays-011",
+  "severity": "medium",
+  "category": "visual",
+  "command_or_area": "paper/light themes",
+  "terminal": "120x36",
+  "description": "Paper paints backgrounds only behind text spans; right edge is ragged against the page. `light` leaves default fg, so on a light terminal it should work but I could only judge on black.",
+  "expected": "Full-width background fill for paper.",
+  "actual": "White patches per line, no fill beyond text (f_paper_toolcards.png). On a black page paper is patchy; whether typo paints full-screen bg on a real light terminal is unverified.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/f_paper_toolcards.png",
+   "docs/ux-walker/run3/overlays/f_paper_toolcards.ans"
+  ],
+  "repro": "/theme paper, /resume"
+ },
+ {
+  "id": "R3-overlays-012",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "footer path truncation",
+  "terminal": "40x16",
+  "description": "Footer path truncates with `...` while the card at 80 cols uses `\u2026`.",
+  "expected": "One truncation glyph.",
+  "actual": "`/private/tmp/claude-501/s/838772252...` vs `\u2026`.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_welcome_40.txt",
+   "docs/ux-walker/run3/overlays/a_welcome_80.txt"
+  ],
+  "repro": "start 40x16"
+ },
+ {
+  "id": "R3-overlays-013",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "welcome Theme row",
+  "terminal": "120x36",
+  "description": "Card says `Theme: system` while /theme picker marks `obsidian` as current (\u2713).",
+  "expected": "Same current theme.",
+  "actual": "Mismatch.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_welcome_120.txt",
+   "docs/ux-walker/run3/overlays/a_theme_120.txt"
+  ],
+  "repro": "fresh start, /theme"
+ },
+ {
+  "id": "R3-overlays-014",
+  "severity": "low",
+  "category": "flow",
+  "command_or_area": "/settings",
+  "terminal": "120x36",
+  "description": "Enter on a row toggles/cycles the value in place; there are no submenus. 'Search:' box is shown for lists as short as 2-5 items.",
+  "expected": "-",
+  "actual": "Observed; verify intent.",
+  "evidence": [
+   "docs/ux-walker/run3/overlays/a_settings_sub1_120.txt"
+  ],
+  "repro": "/settings Enter"
+ }
+]

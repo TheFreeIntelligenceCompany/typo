@@ -268,6 +268,13 @@ pub fn find(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
 }
 
 pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+    let agent_dir = crate::resources::agent_dir().ok();
+    grep_with(cwd, args, cancel, agent_dir.as_deref())
+}
+
+/// `grep` that drops every result from the credential files in `agent_dir`, so a search rooted
+/// above the agent folder (or with no `path`) cannot return their contents, in any mode.
+fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<&Path>) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -314,6 +321,7 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
     });
     let mut matches = Vec::new();
     let mut match_count = 0;
+    let mut credential_cache: HashMap<String, bool> = HashMap::new();
     let read = (|| -> Result<(), Error> {
         for line in BufReader::new(stdout).lines() {
             let line = line?;
@@ -324,6 +332,14 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
                 continue;
             }
             let data = &event["data"];
+            if let Some(file) = data["path"]["text"].as_str() {
+                let hidden = *credential_cache.entry(file.to_owned()).or_insert_with(|| {
+                    crate::permissions::is_credential_file(&path.join(file), agent_dir)
+                });
+                if hidden {
+                    continue;
+                }
+            }
             match_count += 1;
             if let (Some(file), Some(n)) = (
                 data["path"]["text"].as_str(),
@@ -393,14 +409,22 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
             continue;
         }
         let content = cache.entry(file.clone()).or_insert_with(|| {
-            fs::read(&file).ok().map(|bytes| {
+            // Re-check the opened file's identity: the path may have been swapped for a link to
+            // a credential file since ripgrep read it.
+            let mut handle = fs::File::open(&file).ok()?;
+            if crate::permissions::is_credential_handle(&handle, agent_dir) {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            handle.read_to_end(&mut bytes).ok()?;
+            Some(
                 String::from_utf8_lossy(&bytes)
                     .replace("\r\n", "\n")
                     .replace('\r', "\n")
                     .split('\n')
                     .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
+                    .collect::<Vec<_>>(),
+            )
         });
         if let Some(content) = content {
             let mut i = (n as f64 - context).max(1.0);
@@ -518,5 +542,24 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
         assert_eq!(long["details"]["truncation"]["outputLines"], 0);
         let full = output(&[exact], Value::new_object(), Vec::new());
         assert!(!full.has_key("details"));
+    }
+
+    #[test]
+    fn grep_never_returns_credential_file_contents() {
+        let root = std::env::temp_dir().join(format!("typo-grep-cred-{}-{}", std::process::id(), crate::session::millis()));
+        let agent = root.join(".typo/agent");
+        fs::create_dir_all(&agent).unwrap();
+        fs::write(agent.join("auth.json"), "TOKEN_ABC123\n").unwrap();
+        fs::write(agent.join("secrets.json"), "TOKEN_ABC123\n").unwrap();
+        fs::write(agent.join("notes.md"), "TOKEN_ABC123\n").unwrap();
+        fs::write(root.join("plain.txt"), "TOKEN_ABC123\n").unwrap();
+        let cancel = Cancellation::default();
+        for args in [object! { pattern: "TOKEN_ABC123" }, object! { pattern: "TOKEN_ABC123", path: ".typo", context: 1 }] {
+            let result = grep_with(&root, &args, &cancel, Some(&agent)).unwrap();
+            let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+            assert!(!text.contains("auth.json") && !text.contains("secrets.json"), "{text}");
+            assert!(text.contains("notes.md"), "{text}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

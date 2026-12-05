@@ -33,7 +33,14 @@ fn prompt_field(
     secret: bool,
     allow_blank: bool,
 ) -> Result<Option<String>, Error> {
-    prompt_field_validated(title, subtitle, placeholder, secret, allow_blank, |_| Ok(()))
+    prompt_field_validated(
+        title,
+        subtitle,
+        placeholder,
+        secret,
+        allow_blank,
+        |_| Ok(()),
+    )
 }
 
 fn prompt_field_validated(
@@ -53,9 +60,15 @@ fn prompt_field_validated(
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
-        push_row(&mut screen, &crate::canvas::bold_accent(&clipped(title, term.width)));
+        push_row(
+            &mut screen,
+            &crate::canvas::bold_accent(&clipped(title, term.width)),
+        );
         if !subtitle.is_empty() {
-            push_row(&mut screen, &crate::canvas::muted(&clipped(subtitle, term.width)));
+            push_row(
+                &mut screen,
+                &crate::canvas::muted(&clipped(subtitle, term.width)),
+            );
         }
         push_row(&mut screen, "");
         let input_display = if value.is_empty() && !placeholder.is_empty() {
@@ -71,7 +84,10 @@ fn prompt_field_validated(
         );
         if let Some(note) = &error_note {
             push_row(&mut screen, "");
-            push_row(&mut screen, &crate::canvas::error(&clipped(note, term.width)));
+            push_row(
+                &mut screen,
+                &crate::canvas::error(&clipped(note, term.width)),
+            );
         }
         push_row(&mut screen, "");
         let hint = if allow_blank {
@@ -80,8 +96,7 @@ fn prompt_field_validated(
             "Enter save   Esc cancel"
         };
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped(
-            hint,
-            term.width,
+            hint, term.width,
         ))));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -263,7 +278,10 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
     let sanitize_id = |raw: &str| {
         raw.trim()
             .to_lowercase()
-            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-")
+            .replace(
+                |c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_',
+                "-",
+            )
             .trim_matches('-')
             .to_owned()
     };
@@ -300,10 +318,7 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
         false,
         true,
         |input| {
-            if input.is_empty()
-                || input.starts_with("http://")
-                || input.starts_with("https://")
-            {
+            if input.is_empty() || input.starts_with("http://") || input.starts_with("https://") {
                 Ok(())
             } else {
                 Err("Base URL must start with http:// or https://".into())
@@ -319,7 +334,8 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
         entered_url
     };
     let api_choices = [
-        "openai-completions  — OpenAI Chat Completions (Ollama, vLLM, LM Studio, DeepSeek, Groq)".to_owned(),
+        "openai-completions  — OpenAI Chat Completions (Ollama, vLLM, LM Studio, DeepSeek, Groq)"
+            .to_owned(),
         "openai-responses    — OpenAI Responses API".to_owned(),
         "anthropic-messages  — Anthropic Messages API".to_owned(),
     ];
@@ -499,7 +515,10 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
     let context_window: u64 = if ctx_str.is_empty() {
         200_000
     } else {
-        ctx_str.replace([',', '_'], "").parse::<u64>().unwrap_or(200_000)
+        ctx_str
+            .replace([',', '_'], "")
+            .parse::<u64>()
+            .unwrap_or(200_000)
     };
 
     resources::update_json(&dir, "models.json", |doc| {
@@ -752,7 +771,12 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
     else {
         return Ok(());
     };
-    let proto_choices = ["acp", "claude-stream-json", "codex-exec-json", "opencode-jsonl"];
+    let proto_choices = [
+        "acp",
+        "claude-stream-json",
+        "codex-exec-json",
+        "opencode-jsonl",
+    ];
     let Some(protocol) = crate::session_picker::select_dialog(
         &format!("Add Custom Harness ({id}) — Protocol"),
         &proto_choices,
@@ -787,12 +811,7 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
 }
 
 /// Interactive `/provider` and `/setup` hub.
-pub(super) fn run(
-    agent: &mut Agent,
-    args: &Args,
-    arg: &str,
-    sink: &Events,
-) -> Result<bool, Error> {
+pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> Result<bool, Error> {
     let sub = arg.trim().to_ascii_lowercase();
     match sub.as_str() {
         "key" | "api" | "apikey" | "api-key" => return add_api_key(agent, args, sink),

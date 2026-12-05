@@ -1,12 +1,12 @@
 //! Read and sort session summaries for the terminal session selectors.
 use crate::{Error, session::Session};
-use typo::Args;
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
+use typo::Args;
 
 pub(crate) struct Item {
     pub(crate) path: PathBuf,

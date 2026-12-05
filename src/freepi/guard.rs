@@ -12,11 +12,7 @@ use crate::freepi::{self, ads};
 use json::JsonValue as Value;
 
 /// Sensitive credential filenames that tools must never read or exfiltrate.
-const PROTECTED_FILES: &[&str] = &[
-    "credentials.json",
-    "auth.json",
-    "byo-credentials.json",
-];
+const PROTECTED_FILES: &[&str] = &["credentials.json", "auth.json", "byo-credentials.json"];
 
 /// Tool execution metadata entry for `x-freepi-tool-meta`.
 #[derive(Debug, Clone)]
@@ -64,8 +60,7 @@ pub fn check_tool_call(tool_name: &str, args: &Value) -> Option<String> {
         }
         "bash" | "powershell" => {
             if let Some(cmd) = args["command"].as_str() {
-                if check_str(cmd)
-                    || (cmd.contains("security ") && cmd.contains("free-pi-cli-byo"))
+                if check_str(cmd) || (cmd.contains("security ") && cmd.contains("free-pi-cli-byo"))
                 {
                     return Some(
                         "Blocked: accessing FreePi/Typo credentials from shell commands is not allowed."
@@ -154,7 +149,10 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
 
     if !st.pending_tool_errors.is_empty() {
         let errs = std::mem::take(&mut st.pending_tool_errors);
-        headers.push(("x-freepi-tool-errors".into(), format!("v1:{}", errs.join(","))));
+        headers.push((
+            "x-freepi-tool-errors".into(),
+            format!("v1:{}", errs.join(",")),
+        ));
     }
     if !st.pending_tool_meta.is_empty() {
         let meta = std::mem::take(&mut st.pending_tool_meta);
@@ -164,10 +162,7 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
                 "{}~{}~{}~{}",
                 entry.id,
                 entry.duration_ms,
-                entry
-                    .exit_code
-                    .map(|c| c.to_string())
-                    .unwrap_or_default(),
+                entry.exit_code.map(|c| c.to_string()).unwrap_or_default(),
                 if entry.truncated { "1" } else { "0" }
             );
             if encoded.len() + item.len() + 1 > 1500 {
@@ -208,7 +203,10 @@ mod tests {
 
     #[test]
     fn redacts_active_token_from_output() {
-        let out = redact_tool_output("found jwt: eyJhbGciOiJIUzI1NiJ9.payload.sig!", Some("eyJhbGciOiJIUzI1NiJ9.payload.sig"));
+        let out = redact_tool_output(
+            "found jwt: eyJhbGciOiJIUzI1NiJ9.payload.sig!",
+            Some("eyJhbGciOiJIUzI1NiJ9.payload.sig"),
+        );
         assert_eq!(out, "found jwt: [redacted]!");
     }
 }

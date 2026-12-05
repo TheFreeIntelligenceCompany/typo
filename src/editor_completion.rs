@@ -10,9 +10,15 @@ use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
-    ("provider", "Add provider, API key, subscription harness, or custom model"),
+    (
+        "provider",
+        "Add provider, API key, subscription harness, or custom model",
+    ),
     ("setup", "Guided setup for provider, API key, and model"),
-    ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
+    (
+        "theme",
+        "<name> — Choose color mode (obsidian, ember, nord, paper, system)",
+    ),
     ("help", "Show available slash commands and shortcuts"),
     (
         "model",
@@ -32,32 +38,83 @@ const BUILTINS: &[(&str, &str)] = &[
     ("name", "Set session display name"),
     ("session", "Show session info and stats"),
     ("status", "Alias for /session (info, tokens, and cost)"),
-    ("free", "[on|off|<model>] — Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)"),
+    (
+        "free",
+        "[on|off|<model>] — Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)",
+    ),
     ("usage", "Show FreePi credits and session usage"),
-    ("buy-credits", "Open FreePi credit top-up page and pack pricing"),
+    (
+        "buy-credits",
+        "Open FreePi credit top-up page and pack pricing",
+    ),
     ("dashboard", "Open FreePi account dashboard"),
     ("tos", "Show FreePi Terms of Service URL"),
     ("privacy-policy", "Show FreePi Privacy Policy URL"),
-    ("close-other-session", "Release another active FreePi session lease"),
+    (
+        "close-other-session",
+        "Release another active FreePi session lease",
+    ),
     ("invite", "Show your FreePi referral code and share link"),
-    ("referrals", "Show FreePi referral counts and active bonuses"),
+    (
+        "referrals",
+        "Show FreePi referral counts and active bonuses",
+    ),
     ("redeem", "<code> — Redeem a FreePi credit or promo code"),
     ("feedback", "<message> — Send FreePi feedback"),
-    ("gift", "<credits|list> — Mint or list owner FreePi gift codes"),
-    ("whats-new", "Show FreePi harness version and release notices"),
-    ("update", "Check FreePi version status and update instructions"),
-    ("copy-code", "[N] — Copy the Nth-most-recent code block to clipboard"),
-    ("rename", "<name> — Rename the current session (alias for /name)"),
-    ("tools", "[compact|full|hidden] — Set tool output display mode"),
+    (
+        "gift",
+        "<credits|list> — Mint or list owner FreePi gift codes",
+    ),
+    (
+        "whats-new",
+        "Show FreePi harness version and release notices",
+    ),
+    (
+        "update",
+        "Check FreePi version status and update instructions",
+    ),
+    (
+        "copy-code",
+        "[N] — Copy the Nth-most-recent code block to clipboard",
+    ),
+    (
+        "rename",
+        "<name> — Rename the current session (alias for /name)",
+    ),
+    (
+        "tools",
+        "[compact|full|hidden] — Set tool output display mode",
+    ),
     ("todos", "[add <title>|clear] — Alias for /todo"),
     ("tasks", "Open 3-pane subagent & peer task browser"),
-    ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
-    ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
-    ("todo", "[add <title>|clear] — View or manage the session task checklist"),
-    ("goal", "[--max N] <objective>|status|stop — Run a verified completion loop"),
-    ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
-    ("permissions", "[status|reload|unrestricted|ask|auto|read-only] — View or switch tool permission mode"),
-    ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
+    (
+        "subagents",
+        "Alias for /tasks (inspect live/completed subagents)",
+    ),
+    (
+        "shells",
+        "[start <cmd>|stop <id>] — Inspect or stop background shells",
+    ),
+    (
+        "todo",
+        "[add <title>|clear] — View or manage the session task checklist",
+    ),
+    (
+        "goal",
+        "[--max N] <objective>|status|stop — Run a verified completion loop",
+    ),
+    (
+        "loop",
+        "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts",
+    ),
+    (
+        "permissions",
+        "[status|reload|unrestricted|ask|auto|read-only] — View or switch tool permission mode",
+    ),
+    (
+        "peers",
+        "[on|off|ui] — Manage same-folder peer session messaging",
+    ),
     (
         "fast",
         "[off|fast|ultrafast|priority|flex|spark] — Toggle Codex/Anthropic fast mode",
@@ -85,7 +142,10 @@ const BUILTINS: &[(&str, &str)] = &[
         "reload",
         "Reload keybindings, extensions, skills, prompts, themes, agents, and context files",
     ),
-    ("hooks", "List the configured hooks (see `typo guide hooks`)"),
+    (
+        "hooks",
+        "List the configured hooks (see `typo guide hooks`)",
+    ),
     (
         "reload-app",
         "Hot-reload the Typo binary in-place while keeping running subagents alive",
@@ -103,7 +163,12 @@ pub trait AutocompleteProvider: Send + Sync {
     fn trigger_characters(&self) -> Vec<String> {
         Vec::new()
     }
-    fn should_trigger_file_completion(&self, _lines: &[String], _line: usize, _column: usize) -> bool {
+    fn should_trigger_file_completion(
+        &self,
+        _lines: &[String],
+        _line: usize,
+        _column: usize,
+    ) -> bool {
         true
     }
     fn get_suggestions(
@@ -183,7 +248,11 @@ impl Catalog {
                         String::new()
                     };
                     let tag = format!("[{scope}{origin}]");
-                    description = if description.is_empty() { tag } else { format!("{tag} {description}") };
+                    description = if description.is_empty() {
+                        tag
+                    } else {
+                        format!("{tag} {description}")
+                    };
                 }
                 if source == "prompt"
                     && let Some(hint) = agent.prompt_resources.templates.argument_hints.get(name)
@@ -226,7 +295,10 @@ fn ranked<T>(
     search: impl Fn(&T) -> String,
     item: impl Fn(T) -> Value,
 ) -> Vec<Value> {
-    crate::fuzzy::fuzzy_filter(entries, prefix, search).into_iter().map(item).collect()
+    crate::fuzzy::fuzzy_filter(entries, prefix, search)
+        .into_iter()
+        .map(item)
+        .collect()
 }
 impl Catalog {
     /// Upstream handles built-in and extension commands before it looks at
@@ -274,8 +346,11 @@ impl Catalog {
                     |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
                 "agent" | "mode" if !prefix.is_empty() => ranked(
-                    std::iter::once(("off".to_owned(), "Reset to default assistant mode".to_owned()))
-                        .chain(self.agents.iter().cloned()),
+                    std::iter::once((
+                        "off".to_owned(),
+                        "Reset to default assistant mode".to_owned(),
+                    ))
+                    .chain(self.agents.iter().cloned()),
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id.clone(), label: id, description: desc},
@@ -295,7 +370,10 @@ impl Catalog {
                     crate::canvas::CURATED_THEMES
                         .iter()
                         .map(|&(id, _, desc)| (id, desc))
-                        .chain([("dark", "Classic dark palette"), ("light", "Classic light palette")]),
+                        .chain([
+                            ("dark", "Classic dark palette"),
+                            ("light", "Classic light palette"),
+                        ]),
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
@@ -520,15 +598,15 @@ impl Menu {
 
     pub fn set_provider(&mut self, provider: Arc<dyn AutocompleteProvider>) {
         self.cancel();
-        self.provider_triggers = ["@", "#"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        self.provider_triggers = ["@", "#"].into_iter().map(str::to_owned).collect();
         for character in provider.trigger_characters() {
             if character.chars().count() != 1
                 || character == "/"
                 || character.chars().next().is_some_and(char::is_whitespace)
-                || self.provider_triggers.iter().any(|known| known == &character)
+                || self
+                    .provider_triggers
+                    .iter()
+                    .any(|known| known == &character)
             {
                 continue;
             }
@@ -577,9 +655,9 @@ impl Menu {
             request.force,
         )?;
         self.provider_active = result.is_none() && provider.awaiting_abort();
-        let Some(result) = result.filter(|result| {
-            result["items"].is_array() && !result["items"].is_empty()
-        }) else {
+        let Some(result) =
+            result.filter(|result| result["items"].is_array() && !result["items"].is_empty())
+        else {
             self.result = Value::Null;
             self.forced = false;
             self.auto_apply = false;
@@ -590,9 +668,11 @@ impl Menu {
             .members()
             .position(|item| item["value"].as_str() == Some(prefix))
             .or_else(|| {
-                result["items"]
-                    .members()
-                    .position(|item| item["value"].as_str().is_some_and(|value| value.starts_with(prefix)))
+                result["items"].members().position(|item| {
+                    item["value"]
+                        .as_str()
+                        .is_some_and(|value| value.starts_with(prefix))
+                })
             })
             .unwrap_or(0);
         self.result = result;
@@ -600,13 +680,7 @@ impl Menu {
         Ok(())
     }
 
-    fn provider_request(
-        &mut self,
-        before: &str,
-        after: &str,
-        force: bool,
-        debounce: u64,
-    ) {
+    fn provider_request(&mut self, before: &str, after: &str, force: bool, debounce: u64) {
         let text = format!("{before}{after}");
         let line = before.bytes().filter(|byte| *byte == b'\n').count();
         let column = before
@@ -762,8 +836,10 @@ impl Menu {
                 return Ok(());
             }
             if force {
-                let lines: Vec<String> =
-                    format!("{before}{after}").split('\n').map(str::to_owned).collect();
+                let lines: Vec<String> = format!("{before}{after}")
+                    .split('\n')
+                    .map(str::to_owned)
+                    .collect();
                 let row = before.bytes().filter(|byte| *byte == b'\n').count();
                 let column = line.encode_utf16().count();
                 if let Some(provider) = self.provider.clone()

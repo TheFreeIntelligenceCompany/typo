@@ -220,7 +220,10 @@ fn draw_theme_list(
         push_row(&mut screen, "");
         push_row(
             &mut screen,
-            &md.paint("muted", &crate::footer::truncate(description, term.width, "…")),
+            &md.paint(
+                "muted",
+                &crate::footer::truncate(description, term.width, "…"),
+            ),
         );
     }
     push_row(&mut screen, "");
@@ -299,15 +302,26 @@ fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
     let mut sample: Vec<String> = Vec::new();
     let mut block = |text: String| sample.extend(text.lines().map(str::to_owned));
     block(md.render("Fix the failing test in cart.py", width, "user", false));
-    block(md.render("The discount is applied before the quantity. A one-line change:", width, "assistant", false));
+    block(md.render(
+        "The discount is applied before the quantity. A one-line change:",
+        width,
+        "assistant",
+        false,
+    ));
     block(md.render("```python\ndef total(items, discount=0.0):\n    return round(subtotal * (1 - discount), 2)\n```", width, "assistant", false));
     block(format!(
         " {} {}",
         crate::canvas::accent("● Ran"),
         crate::canvas::muted("python3 -m pytest -q")
     ));
-    block(format!("   {}", crate::canvas::error("- subtotal += item[\"price\"]")));
-    block(format!("   {}", crate::canvas::success("+ subtotal += item[\"price\"] * item[\"qty\"]")));
+    block(format!(
+        "   {}",
+        crate::canvas::error("- subtotal += item[\"price\"]")
+    ));
+    block(format!(
+        "   {}",
+        crate::canvas::success("+ subtotal += item[\"price\"] * item[\"qty\"]")
+    ));
     block(format!(
         " {}   {}   {}",
         crate::canvas::success("✓ 12 passed"),
@@ -362,7 +376,8 @@ fn draw_automatic(
     }
     for (index, (label, value, _)) in items.iter().enumerate() {
         let marker = if index == selected { "→ " } else { "  " };
-        let line = crate::footer::truncate(&format!("{marker}{label:<11}  {value}"), term.width, "…");
+        let line =
+            crate::footer::truncate(&format!("{marker}{label:<11}  {value}"), term.width, "…");
         let painted = if index == selected {
             crate::canvas::selected_row(&line)
         } else {
@@ -672,7 +687,11 @@ pub(super) fn onboarding_picker(
     loop {
         let hint = format!(
             "  ↑↓ preview · c color-blind: {} · {} save · {} skip",
-            if agent.settings.color_blind { "on" } else { "off" },
+            if agent.settings.color_blind {
+                "on"
+            } else {
+                "off"
+            },
             term.key_label(Key::Enter, "Enter"),
             term.key_label(Key::Cancel, "Esc")
         );

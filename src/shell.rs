@@ -1636,9 +1636,15 @@ mod tests {
             let dir = PathBuf::from(dir);
             let preferred = dir.join("pwsh.exe");
             let fallback = dir.join("bin").join("pwsh.exe");
-            assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), preferred.canonicalize().unwrap());
+            assert_eq!(
+                find_powershell().unwrap().canonicalize().unwrap(),
+                preferred.canonicalize().unwrap()
+            );
             std::fs::remove_file(preferred).unwrap();
-            assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), fallback.canonicalize().unwrap());
+            assert_eq!(
+                find_powershell().unwrap().canonicalize().unwrap(),
+                fallback.canonicalize().unwrap()
+            );
             return;
         }
 
@@ -1650,7 +1656,11 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let bin = dir.join("bin");
         std::fs::create_dir(&bin).unwrap();
-        for path in [dir.join("pwsh.exe"), bin.join("pwsh.exe"), bin.join("powershell.exe")] {
+        for path in [
+            dir.join("pwsh.exe"),
+            bin.join("pwsh.exe"),
+            bin.join("powershell.exe"),
+        ] {
             std::fs::write(path, []).unwrap();
         }
         let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
@@ -1676,7 +1686,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn powershell_command_transport() {
-        let executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/powershell-argv.sh");
+        let executable =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/powershell-argv.sh");
         let script = "Write-Output 'two words'\nWrite-Output $env:PI_MODEL";
         let out = powershell_command(&executable, script).output().unwrap();
         assert!(out.status.success());

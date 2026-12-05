@@ -74,12 +74,7 @@ fn with_session(session: &str, update: impl FnOnce(&mut Session)) {
 
 /// Record one WebSocket request after its frame has been prepared, mirroring
 /// the stats block in upstream `processWebSocketStream`.
-pub(crate) fn record_request(
-    session: &str,
-    reused: bool,
-    cached_context: bool,
-    frame: &Value,
-) {
+pub(crate) fn record_request(session: &str, reused: bool, cached_context: bool, frame: &Value) {
     let previous = frame["previous_response_id"]
         .as_str()
         .filter(|id| !id.is_empty())

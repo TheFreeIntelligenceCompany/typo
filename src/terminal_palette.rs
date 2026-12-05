@@ -127,7 +127,10 @@ pub(crate) fn query_bytes() -> &'static str {
 
 pub(crate) fn query_deadline() -> Option<Instant> {
     let state = state().lock().unwrap();
-    state.query.as_ref().and_then(|query| query.waiting.then_some(query.deadline))
+    state
+        .query
+        .as_ref()
+        .and_then(|query| query.waiting.then_some(query.deadline))
 }
 
 /// Deliver the partial result when the startup query timed out.
@@ -370,7 +373,9 @@ mod tests {
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn reset() -> std::sync::MutexGuard<'static, ()> {
-        let guard = TEST_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         *state().lock().unwrap() = State::default();
         guard
     }
@@ -531,7 +536,10 @@ mod tests {
     fn parses_color_scheme_reports() {
         assert_eq!(parse_scheme("\x1b[?997;1n"), Some(Appearance::Dark));
         assert_eq!(parse_scheme("\x1b[?997;2n"), Some(Appearance::Light));
-        assert_eq!(parse_scheme("\x1b[?997;1n\x1b[?997;2n"), Some(Appearance::Light));
+        assert_eq!(
+            parse_scheme("\x1b[?997;1n\x1b[?997;2n"),
+            Some(Appearance::Light)
+        );
         assert_eq!(parse_scheme("x"), None);
     }
 

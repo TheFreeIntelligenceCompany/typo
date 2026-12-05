@@ -362,8 +362,14 @@ mod tests {
 
     #[test]
     fn parses_replies_and_prefixes_like_upstream() {
-        assert_eq!(parse_negotiation("\x1b[?7u"), Some(Negotiation::KittyFlags(7)));
-        assert_eq!(parse_negotiation("\x1b[?0u"), Some(Negotiation::KittyFlags(0)));
+        assert_eq!(
+            parse_negotiation("\x1b[?7u"),
+            Some(Negotiation::KittyFlags(7))
+        );
+        assert_eq!(
+            parse_negotiation("\x1b[?0u"),
+            Some(Negotiation::KittyFlags(0))
+        );
         assert_eq!(parse_negotiation("\x1b[?u"), None);
         assert_eq!(
             parse_negotiation("\x1b[?62;4;52c"),

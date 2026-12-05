@@ -556,7 +556,10 @@ fn upstream_codex_streams_sse_events_and_text() {
         Some("responses=experimental")
     );
     assert_eq!(request.header("originator"), Some("pi"));
-    assert_eq!(request.header("user-agent"), Some(crate::connection::user_agent()));
+    assert_eq!(
+        request.header("user-agent"),
+        Some(crate::connection::user_agent())
+    );
     assert_eq!(request.header("accept"), Some("text/event-stream"));
     assert!(request.header("x-api-key").is_none());
     let captured = captured.lock().unwrap().clone();
@@ -722,8 +725,7 @@ fn upstream_codex_maps_response_incomplete_to_length() {
 #[test]
 fn upstream_codex_times_out_while_waiting_for_response_headers() {
     let server = HttpServer::new(vec![
-        Reply::sse(completion_sse("Hello", None, default_usage()))
-            .without_headers(),
+        Reply::sse(completion_sse("Hello", None, default_usage())).without_headers(),
     ]);
     let (result, _) = execute(
         &server,
@@ -1671,7 +1673,11 @@ fn upstream_codex_recovers_from_previous_response_not_found_on_websocket() {
     let ws: Arc<WsHandler> = Arc::new(move |_, socket, body| {
         if body["previous_response_id"].is_null() {
             let attempt = seen.fetch_add(1, Ordering::SeqCst);
-            ws_send_completion(socket, if attempt == 0 { "Hello" } else { "Recovered" }, "resp_1");
+            ws_send_completion(
+                socket,
+                if attempt == 0 { "Hello" } else { "Recovered" },
+                "resp_1",
+            );
         } else {
             ws_text(
                 socket,

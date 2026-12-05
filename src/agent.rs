@@ -4,8 +4,8 @@ use crate::{
     skills, system_prompt, templates, tools,
 };
 use json::{JsonValue as Value, object};
-use typo::Args;
 pub(crate) use selection::ActiveRun;
+use typo::Args;
 
 pub(crate) const PROMPT_IN_PROGRESS: &str = "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.";
 
@@ -134,9 +134,10 @@ impl NestedReply {
             Self::Extension(mut reply) => {
                 reply.finished = true;
                 let outcome = nested_outcome(&reply.tool_call, result);
-                let _ = reply
-                    .extensions
-                    .nested_tool_result(reply.request_id, &reply.call_id, outcome);
+                let _ =
+                    reply
+                        .extensions
+                        .nested_tool_result(reply.request_id, &reply.call_id, outcome);
             }
         }
     }
@@ -273,7 +274,12 @@ pub struct Agent {
 }
 
 pub(crate) type PermissionPrompter = std::sync::Arc<
-    dyn Fn(&str, &Value, &str, &provider::Cancellation) -> Result<crate::permissions::PromptChoice, Error>
+    dyn Fn(
+            &str,
+            &Value,
+            &str,
+            &provider::Cancellation,
+        ) -> Result<crate::permissions::PromptChoice, Error>
         + Send
         + Sync,
 >;
@@ -393,11 +399,12 @@ impl AgentSettings {
         let cache_miss_notices_global = resources.user_settings["showCacheMissNotices"]
             .as_bool()
             .unwrap_or(false);
-        let cache_miss_notices_project = resources.project_settings["showCacheMissNotices"].as_bool();
-        let warn_anthropic_extra_usage_global = resources.user_settings["warnings"]
-            ["anthropicExtraUsage"]
-            .as_bool()
-            .unwrap_or(true);
+        let cache_miss_notices_project =
+            resources.project_settings["showCacheMissNotices"].as_bool();
+        let warn_anthropic_extra_usage_global =
+            resources.user_settings["warnings"]["anthropicExtraUsage"]
+                .as_bool()
+                .unwrap_or(true);
         let warn_anthropic_extra_usage_project =
             resources.project_settings["warnings"]["anthropicExtraUsage"].as_bool();
         Ok(Self {
@@ -504,7 +511,8 @@ impl AgentSettings {
                 .as_bool()
                 .unwrap_or_else(|| env_flag("PI_CLEAR_ON_SHRINK")),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
-            show_cache_miss_notices: cache_miss_notices_project.unwrap_or(cache_miss_notices_global),
+            show_cache_miss_notices: cache_miss_notices_project
+                .unwrap_or(cache_miss_notices_global),
             show_response_stats: resources
                 .setting("showResponseStats")
                 .as_bool()
@@ -522,16 +530,21 @@ impl AgentSettings {
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
             color_blind: resources.setting("colorBlindFriendly") == true,
-            status_line: crate::status_line::StatusLine::from_settings(resources.setting("statusLine")),
+            status_line: crate::status_line::StatusLine::from_settings(
+                resources.setting("statusLine"),
+            ),
             auto_update: {
                 let setting = resources.setting("autoUpdate");
-                setting
-                    .as_str()
-                    .map(str::to_owned)
-                    .or_else(|| setting.as_bool().map(|on| if on { "install" } else { "off" }.to_owned()))
+                setting.as_str().map(str::to_owned).or_else(|| {
+                    setting
+                        .as_bool()
+                        .map(|on| if on { "install" } else { "off" }.to_owned())
+                })
             },
             image_width_cells,
-            image_protocol: crate::terminal_image::ImageProtocol::detect(&resources.setting("terminal")["images"]),
+            image_protocol: crate::terminal_image::ImageProtocol::detect(
+                &resources.setting("terminal")["images"],
+            ),
             transcript_display: resources
                 .bootstrap_host
                 .as_ref()
@@ -600,9 +613,8 @@ impl AgentSettings {
     }
 
     pub(crate) fn set_warn_anthropic_extra_usage_global(&mut self, enabled: bool) {
-        self.warn_anthropic_extra_usage = self
-            .warn_anthropic_extra_usage_project
-            .unwrap_or(enabled);
+        self.warn_anthropic_extra_usage =
+            self.warn_anthropic_extra_usage_project.unwrap_or(enabled);
     }
 }
 
@@ -928,8 +940,7 @@ fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
     }
 }
 
-const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str =
-    "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
+const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str = "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
 
 /// Where a navigation will land and what the extension receives once it does.
 #[cfg(any(unix, windows))]
@@ -997,7 +1008,9 @@ fn commit_navigation(
     let summary = crate::compaction::branch_summary_entry(value, &from, plan.from_hook);
     let summarized = summary.is_some();
     writer.navigate(plan.leaf.as_deref(), summary)?;
-    let summary_entry = summarized.then(|| writer.transcript.last().cloned()).flatten();
+    let summary_entry = summarized
+        .then(|| writer.transcript.last().cloned())
+        .flatten();
     if let Some(label) = plan.label.as_deref().filter(|label| !label.is_empty()) {
         let target = if summarized {
             writer.leaf_id().clone()
@@ -1122,7 +1135,8 @@ impl Agent {
                 args.provider.as_deref(),
                 model,
                 args.thinking.as_deref(),
-            ).map_err(|error| format!("Error: {error}"))?;
+            )
+            .map_err(|error| format!("Error: {error}"))?;
             if selected.fallback_template.is_some() {
                 eprintln!(
                     "Warning: Model \"{}\" not found for provider \"{}\". Using custom model id.",
@@ -1188,7 +1202,8 @@ impl Agent {
                     .as_ref()
                     .map(|(p, id)| format!(". Using {p}/{id}"))
                     .unwrap_or_default();
-                model_fallback_message = Some(format!("Could not restore model {p}/{id}{fallback}"));
+                model_fallback_message =
+                    Some(format!("Could not restore model {p}/{id}{fallback}"));
             }
             chosen
         };
@@ -1229,14 +1244,20 @@ impl Agent {
             .transpose()?;
         let effective_level = connection.as_ref().map_or("off", |c| c.thinking);
         let saved_level_missing = saved.is_none();
-        let cli_thinking = args.thinking.is_some() || cli.as_ref().is_some_and(|model| model.level.is_some());
-        let record_override = cli_thinking && connection.is_some() && saved != Some(effective_level);
+        let cli_thinking =
+            args.thinking.is_some() || cli.as_ref().is_some_and(|model| model.level.is_some());
+        let record_override =
+            cli_thinking && connection.is_some() && saved != Some(effective_level);
         if let Some(s) = session.as_mut() {
             if !existing && let Some(conn) = &connection {
                 s.select_model(&conn.provider, &conn.model)?;
             }
-            if !existing || record_override
-                || (saved_level_missing && !s.branch_entries().any(|e| e["type"] == "thinking_level_change"))
+            if !existing
+                || record_override
+                || (saved_level_missing
+                    && !s
+                        .branch_entries()
+                        .any(|e| e["type"] == "thinking_level_change"))
             {
                 s.record_thinking(effective_level)?;
             }
@@ -1276,7 +1297,10 @@ impl Agent {
                     && !args.tool_allowlist
                     && resources.setting("defaultTools").is_null()
                     && setting_sub != Some(false)
-                    && args.is_interactive(std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
+                    && args.is_interactive(
+                        std::io::stdin().is_terminal(),
+                        std::io::stdout().is_terminal(),
+                    );
                 let enabled = !args.no_subagents
                     && !args.no_tools
                     && (args.subagents
@@ -1433,15 +1457,16 @@ impl Agent {
                 if args.exclude_tools.iter().any(|x| x == tname) {
                     continue;
                 }
-                if args.tool_allowlist
-                    && !args.subagents
-                    && !args.tools.iter().any(|t| t == tname)
+                if args.tool_allowlist && !args.subagents && !args.tools.iter().any(|t| t == tname)
                 {
                     continue;
                 }
                 if args.tool_allowlist
                     && args.subagents
-                    && args.tools.iter().any(|t| crate::subagent::is_subagent_tool(t))
+                    && args
+                        .tools
+                        .iter()
+                        .any(|t| crate::subagent::is_subagent_tool(t))
                     && !args.tools.iter().any(|t| t == tname)
                 {
                     continue;
@@ -1477,7 +1502,8 @@ impl Agent {
                 }
                 // Rarely needed tools wait behind `load_tools`, unless asked for by name.
                 // Asking for a hot-reload policy is asking for self-extension: keep those two declared.
-                let opted_in = args.hot_reload_policy.is_some() && crate::hot_reload::is_harness_tool(tname);
+                let opted_in =
+                    args.hot_reload_policy.is_some() && crate::hot_reload::is_harness_tool(tname);
                 if !args.tool_allowlist && crate::deferred_tools::is_deferred(tname) && !opted_in {
                     deferred_any = true;
                     continue;
@@ -1492,7 +1518,9 @@ impl Agent {
             let loader = crate::deferred_tools::NAME;
             if deferred_any
                 && !args.exclude_tools.iter().any(|x| x == loader)
-                && !definitions.members().any(|existing| existing["function"]["name"] == loader)
+                && !definitions
+                    .members()
+                    .any(|existing| existing["function"]["name"] == loader)
             {
                 definitions.push(crate::deferred_tools::definition())?;
             }
@@ -1555,7 +1583,8 @@ impl Agent {
                         .map(|m| m.name.as_str())
                         .collect();
                     let hint = if available.is_empty() {
-                        "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
+                        "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`."
+                            .to_owned()
                     } else {
                         format!("Available agents: {}", available.join(", "))
                     };
@@ -1699,9 +1728,13 @@ impl Agent {
             .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
             .collect()
     }
-    pub(crate) fn register_native_tool(&mut self, tool: crate::sdk::CustomTool) -> Result<(), Error> {
+    pub(crate) fn register_native_tool(
+        &mut self,
+        tool: crate::sdk::CustomTool,
+    ) -> Result<(), Error> {
         let def = tool.definition();
-        self.native_tools.retain(|existing| existing.name != tool.name);
+        self.native_tools
+            .retain(|existing| existing.name != tool.name);
         self.native_tools.push(tool);
         let mut updated = Value::new_array();
         for existing in self.definitions.members() {
@@ -1839,7 +1872,9 @@ impl Agent {
             } else {
                 "startup"
             };
-            if sink.mode() == "tui" && let Some(notice) = self.mcp_discovery_notice(None)? {
+            if sink.mode() == "tui"
+                && let Some(notice) = self.mcp_discovery_notice(None)?
+            {
                 sink.emit(notice)?;
             }
             self.discover_resources(reason, sink)?;
@@ -2622,13 +2657,22 @@ impl Agent {
                 .as_f64()
                 .unwrap_or(0.);
         }
-        crate::catalog::script_models("chat", Some(provider), Some(model), false, &self.prompt_resources.providers)
-            .ok()
-            .and_then(|mut matches| matches.pop())
-            .and_then(|candidate| candidate["cost"]["cacheRead"].as_f64())
-            .unwrap_or(0.)
+        crate::catalog::script_models(
+            "chat",
+            Some(provider),
+            Some(model),
+            false,
+            &self.prompt_resources.providers,
+        )
+        .ok()
+        .and_then(|mut matches| matches.pop())
+        .and_then(|candidate| candidate["cost"]["cacheRead"].as_f64())
+        .unwrap_or(0.)
     }
-    pub(crate) fn detect_cache_miss(&self, message: &Value) -> Option<crate::cache_stats::CacheMiss> {
+    pub(crate) fn detect_cache_miss(
+        &self,
+        message: &Value,
+    ) -> Option<crate::cache_stats::CacheMiss> {
         let entries = &self.session.as_ref()?.transcript;
         crate::cache_stats::detect(entries, message, |provider, model| {
             self.model_cache_read_price(provider, model)
@@ -2637,11 +2681,13 @@ impl Agent {
     pub(crate) fn collect_cache_misses(
         &self,
     ) -> std::collections::HashMap<*const Value, crate::cache_stats::CacheMiss> {
-        self.session.as_ref().map_or_else(Default::default, |session| {
-            crate::cache_stats::collect(&session.transcript, |provider, model| {
-                self.model_cache_read_price(provider, model)
+        self.session
+            .as_ref()
+            .map_or_else(Default::default, |session| {
+                crate::cache_stats::collect(&session.transcript, |provider, model| {
+                    self.model_cache_read_price(provider, model)
+                })
             })
-        })
     }
     fn context_window(&self) -> Option<u64> {
         crate::context::model_window(
@@ -2838,12 +2884,15 @@ impl Agent {
                     // prompt's hook is in flight, and completion order
                     // decides which one owns inference.
                     let turns = sink.preflight_turns.as_ref().unwrap();
-                    turns.lock().unwrap().as_mut().unwrap().push_back(
-                        crate::rpc::PreflightInput {
+                    turns
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .unwrap()
+                        .push_back(crate::rpc::PreflightInput {
                             input: crate::rpc::StartedInput::ExtensionUser(prompt, expand),
                             request: None,
-                        },
-                    );
+                        });
                 } else {
                     self.schedule_extension_input(
                         crate::rpc::StartedInput::ExtensionUser(prompt, expand),
@@ -3222,9 +3271,7 @@ impl Agent {
             !omitted && crate::compaction::is_recoverable_length(message, desired);
         let will_retry = message["stopReason"] != "stop";
         if same_model
-            && (explicit_overflow && !omitted
-                || recoverable_overflow
-                || recoverable_length)
+            && (explicit_overflow && !omitted || recoverable_overflow || recoverable_length)
         {
             self.omit_last_attempt(sink)?;
             self.auto_compact(sink, "overflow", will_retry, false)?;
@@ -3272,7 +3319,8 @@ impl Agent {
     }
 
     pub(crate) fn show_compaction_cost(&self, result: &Value, sink: &Events) -> Result<(), Error> {
-        if sink.mode() == "tui" && self.settings.show_cache_miss_notices
+        if sink.mode() == "tui"
+            && self.settings.show_cache_miss_notices
             && let Some(cost) = crate::cache_stats::summary_cost("Compaction", &result["usage"])
         {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
@@ -3555,12 +3603,13 @@ impl Agent {
     ) -> Result<Option<Vec<(Value, bool)>>, Error> {
         // A single extension or script may start nested calls. A single MCP call
         // can receive a catalog notification while its own response is still open.
-        let scheduled_single = calls.len() == 1 && calls[0]["function"]["name"]
-            .as_str()
-            .is_some_and(|name| (name == "codemode" && self.mcp.codemode)
-                || crate::subagent::is_subagent_tool(name)
-                || self.extensions.contains(name)
-                || self.mcp.supports_parallel_call(name));
+        let scheduled_single = calls.len() == 1
+            && calls[0]["function"]["name"].as_str().is_some_and(|name| {
+                (name == "codemode" && self.mcp.codemode)
+                    || crate::subagent::is_subagent_tool(name)
+                    || self.extensions.contains(name)
+                    || self.mcp.supports_parallel_call(name)
+            });
         if stop == "length" || (calls.len() < 2 && !scheduled_single) {
             return Ok(None);
         }
@@ -3586,7 +3635,9 @@ impl Agent {
             } else if self.extensions.registered.contains(name) {
                 if !self.extensions.contains(name) {
                     ParallelToolKind::Unavailable
-                } else if calls.len() > 1 && self.extensions.requires_sequential_tool_execution(name) {
+                } else if calls.len() > 1
+                    && self.extensions.requires_sequential_tool_execution(name)
+                {
                     // A single call is sequential on its own and can still use the batch.
                     return Ok(None);
                 } else {
@@ -3725,10 +3776,12 @@ impl Agent {
             .transpose()?;
         // The tools `ctx.executeTool()` and `ctx.tools` see, with the active built-ins and
         // MCP tools first and the extension script functions last.
-        let mut callable_tools = if jobs
-            .iter()
-            .any(|(_, _, _, kind)| matches!(kind, ParallelToolKind::Extension | ParallelToolKind::CodeMode))
-        {
+        let mut callable_tools = if jobs.iter().any(|(_, _, _, kind)| {
+            matches!(
+                kind,
+                ParallelToolKind::Extension | ParallelToolKind::CodeMode
+            )
+        }) {
             self.codemode_bindings().tools
         } else {
             Vec::new()
@@ -3897,8 +3950,10 @@ impl Agent {
                                     &inherited,
                                     &cancel,
                                     move |details| {
-                                        let handle = details["handle"].as_str().unwrap_or("subagent");
-                                        let status = details["status"].as_str().unwrap_or("running");
+                                        let handle =
+                                            details["handle"].as_str().unwrap_or("subagent");
+                                        let status =
+                                            details["status"].as_str().unwrap_or("running");
                                         let tool = details["activeTool"].as_str().unwrap_or("");
                                         let summary = if tool.is_empty() {
                                             format!("{handle} ({status})")
@@ -3909,12 +3964,11 @@ impl Agent {
                                             "content": [{"type": "text", "text": summary.as_str()}],
                                             "details": details,
                                         };
-                                        let _ = update_sender.send(
-                                            ParallelExtensionMessage::Update(
+                                        let _ =
+                                            update_sender.send(ParallelExtensionMessage::Update(
                                                 index,
                                                 object! {partialResult: partial},
-                                            ),
-                                        );
+                                            ));
                                     },
                                 )
                             }
@@ -4101,9 +4155,8 @@ impl Agent {
                         Err("Operation aborted".into())
                     } else if *kind == ParallelToolKind::Extension {
                         let entered_sender = sender.clone();
-                        let release_entry = previous_entry
-                            .as_ref()
-                            .map(|(_, release)| release.clone());
+                        let release_entry =
+                            previous_entry.as_ref().map(|(_, release)| release.clone());
                         let mut entered = move || {
                             // Queue the acknowledgement before admitting the next
                             // worker, so its updates cannot overtake this entry's.
@@ -4174,9 +4227,8 @@ impl Agent {
                                 ));
                             }
                             Some(crate::mcp::BatchEvent::Completed(index, result)) => {
-                                deferred_messages.push_back(ParallelExtensionMessage::Done(
-                                    index, result, true,
-                                ));
+                                deferred_messages
+                                    .push_back(ParallelExtensionMessage::Done(index, result, true));
                             }
                             Some(crate::mcp::BatchEvent::Waiting) => break,
                             None => {
@@ -4203,9 +4255,8 @@ impl Agent {
                             // A call that failed before entering (validation, cancellation)
                             // still releases the dispatcher.
                             pending_entries.retain(|pending| *pending != index);
-                            deferred_messages.push_back(ParallelExtensionMessage::Done(
-                                index, result, ran,
-                            ));
+                            deferred_messages
+                                .push_back(ParallelExtensionMessage::Done(index, result, ran));
                         }
                         ParallelExtensionMessage::Action(index, action, reply)
                             if pending_entries.contains(&index)
@@ -4217,9 +4268,8 @@ impl Agent {
                         {
                             // A nested call made by the entry's synchronous prefix is
                             // dispatched right after the entries, before async siblings.
-                            synchronous_actions.push(ParallelExtensionMessage::Action(
-                                index, action, reply,
-                            ));
+                            synchronous_actions
+                                .push(ParallelExtensionMessage::Action(index, action, reply));
                         }
                         ParallelExtensionMessage::Action(index, action, reply) => match action {
                             crate::extensions::SessionAction::ExecuteTool { .. }
@@ -4323,7 +4373,8 @@ impl Agent {
                     ParallelExtensionMessage::Entered(_) => continue,
                     ParallelExtensionMessage::RunNested(mut request) => {
                         let parent_id = request.parent_id.clone();
-                        let Some(name) = request.function["name"].as_str().map(str::to_owned) else {
+                        let Some(name) = request.function["name"].as_str().map(str::to_owned)
+                        else {
                             self.nested.finish(
                                 request.id.as_str().unwrap_or_default(),
                                 request.record,
@@ -4368,7 +4419,9 @@ impl Agent {
                         // which includes tools only Code Mode may call (deferred MCP tools).
                         let mut known = is_extension
                             || is_builtin
-                            || callable_tools.iter().any(|tool| tool["name"] == name.as_str());
+                            || callable_tools
+                                .iter()
+                                .any(|tool| tool["name"] == name.as_str());
                         if !known && !is_extension && !is_builtin {
                             // The early catalog patch can make a tool visible while its
                             // handshake completion is still queued. Consume that
@@ -4660,10 +4713,9 @@ impl Agent {
                                 {
                                     child.cancel.abort();
                                 }
-                                if let Some(request) = deferred_sequential
-                                    .iter()
-                                    .find(|request| request.reply.call_id() == Some(call_id.as_str()))
-                                {
+                                if let Some(request) = deferred_sequential.iter().find(|request| {
+                                    request.reply.call_id() == Some(call_id.as_str())
+                                }) {
                                     request.cancel.abort();
                                 }
                                 continue;
@@ -4739,42 +4791,42 @@ impl Agent {
                             if !self.extensions.listens("tool_result") {
                                 Ok(payload)
                             } else {
-                            let context = self.tool_context(sink)?;
-                            let extensions = self.extensions.clone();
-                            let cancel = cancel.clone();
-                            let sender = sender.clone();
-                            let (sent, started) = std::sync::mpsc::channel();
-                            scope.spawn(move || {
-                                let result = extensions
-                                    .emit_parallel(
-                                        event,
-                                        context,
-                                        &cancel,
-                                        |update| {
-                                            sender
-                                                .send(ParallelExtensionMessage::Event(update))
-                                                .map_err(|_| "Agent output closed".into())
-                                        },
-                                        &mut |action| {
-                                            let (reply, response) =
-                                                std::sync::mpsc::sync_channel(1);
-                                            sender
-                                                .send(ParallelExtensionMessage::Action(
-                                                    index, action, reply,
-                                                ))
-                                                .map_err(|_| "Agent output closed")?;
-                                            response.recv()?.map_err(Into::into)
-                                        },
-                                        sent,
-                                    )
-                                    .map(|patch| Self::apply_result_hook(payload, &patch))
-                                    .map_err(|error| error.to_string());
-                                let _ = sender
-                                    .send(ParallelExtensionMessage::Done(index, result, false));
-                            });
-                            // Dispatch hooks in the order the scheduler receives results.
-                            let _ = started.recv();
-                            continue;
+                                let context = self.tool_context(sink)?;
+                                let extensions = self.extensions.clone();
+                                let cancel = cancel.clone();
+                                let sender = sender.clone();
+                                let (sent, started) = std::sync::mpsc::channel();
+                                scope.spawn(move || {
+                                    let result = extensions
+                                        .emit_parallel(
+                                            event,
+                                            context,
+                                            &cancel,
+                                            |update| {
+                                                sender
+                                                    .send(ParallelExtensionMessage::Event(update))
+                                                    .map_err(|_| "Agent output closed".into())
+                                            },
+                                            &mut |action| {
+                                                let (reply, response) =
+                                                    std::sync::mpsc::sync_channel(1);
+                                                sender
+                                                    .send(ParallelExtensionMessage::Action(
+                                                        index, action, reply,
+                                                    ))
+                                                    .map_err(|_| "Agent output closed")?;
+                                                response.recv()?.map_err(Into::into)
+                                            },
+                                            sent,
+                                        )
+                                        .map(|patch| Self::apply_result_hook(payload, &patch))
+                                        .map_err(|error| error.to_string());
+                                    let _ = sender
+                                        .send(ParallelExtensionMessage::Done(index, result, false));
+                                });
+                                // Dispatch hooks in the order the scheduler receives results.
+                                let _ = started.recv();
+                                continue;
                             }
                         } else {
                             result
@@ -4884,9 +4936,8 @@ impl Agent {
                 ) {
                     // Fire and forget: the agent answers the extension once the nested
                     // tool finished, so the caller keeps running concurrently.
-                    let _ = sender.send(ParallelExtensionMessage::Action(
-                        index, action, no_reply(),
-                    ));
+                    let _ =
+                        sender.send(ParallelExtensionMessage::Action(index, action, no_reply()));
                     return Ok(Value::Null);
                 }
                 let (reply, response) = std::sync::mpsc::sync_channel(1);
@@ -4985,7 +5036,9 @@ impl Agent {
                 sink,
             );
         }
-        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None)? {
+        if let Some(reason) =
+            self.check_tool_permission(name, &request.args, &request.cancel, None)?
+        {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let input = if is_extension {
@@ -5068,7 +5121,9 @@ impl Agent {
             Ok(payload) => (
                 payload["isError"] == true,
                 crate::nested_calls::result_text(payload),
-                payload["usage"].is_object().then(|| payload["usage"].clone()),
+                payload["usage"]
+                    .is_object()
+                    .then(|| payload["usage"].clone()),
             ),
             Err(error) => (true, error.to_string(), None),
         };
@@ -5195,8 +5250,7 @@ impl Agent {
             return Ok(result);
         }
         if let Some(tool) = self.native_tools.iter().find(|t| t.name == name).cloned() {
-            let validated =
-                crate::tool_arguments::validate(name, arguments, &tool.parameters)?;
+            let validated = crate::tool_arguments::validate(name, arguments, &tool.parameters)?;
             return match (tool.handler)(validated) {
                 Ok(output) => Ok(object! {
                     isError: false,
@@ -5228,8 +5282,7 @@ impl Agent {
             let mut outcomes = self
                 .parallel_tool_batch(&calls, "", sink, true)?
                 .ok_or_else(|| format!("Tool {name} could not be scheduled"))?;
-            let (mut result, is_error) =
-                outcomes.pop().ok_or("Missing extension tool result")?;
+            let (mut result, is_error) = outcomes.pop().ok_or("Missing extension tool result")?;
             if is_error {
                 result["isError"] = true.into();
             }
@@ -5328,18 +5381,28 @@ impl Agent {
                 def["function"]["name"].as_str().is_some_and(|name| {
                     crate::deferred_tools::is_deferred(name)
                         && !self.args.exclude_tools.iter().any(|x| x == name)
-                        && !self.definitions.members().any(|d| d["function"]["name"] == name)
+                        && !self
+                            .definitions
+                            .members()
+                            .any(|d| d["function"]["name"] == name)
                 })
             })
             .collect();
-        let chosen: Vec<Value> = crate::deferred_tools::search(query, &candidates).into_iter().map(|i| candidates[i].clone()).collect();
+        let chosen: Vec<Value> = crate::deferred_tools::search(query, &candidates)
+            .into_iter()
+            .map(|i| candidates[i].clone())
+            .collect();
         let text = if chosen.is_empty() {
             if candidates.is_empty() {
                 "Every optional tool is already loaded.".to_owned()
             } else {
                 format!(
                     "No match for `{query}`. Not loaded yet:\n{}",
-                    candidates.iter().map(crate::deferred_tools::describe).collect::<Vec<_>>().join("\n")
+                    candidates
+                        .iter()
+                        .map(crate::deferred_tools::describe)
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 )
             }
         } else {
@@ -5347,8 +5410,12 @@ impl Agent {
             for def in &chosen {
                 next.push(def.clone())?;
             }
-            let prompt = self.messages[0]["content"].as_str().unwrap_or_default().to_owned();
-            self.estimate.replace_system(&prompt, &self.definitions, &prompt, &next);
+            let prompt = self.messages[0]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            self.estimate
+                .replace_system(&prompt, &self.definitions, &prompt, &next);
             self.definitions = next;
             self.extensions.update_tools(&self.definitions)?;
             format!(
@@ -5356,10 +5423,16 @@ impl Agent {
                 chosen.len(),
                 if chosen.len() == 1 { "" } else { "s" },
                 if chosen.len() == 1 { "it" } else { "them" },
-                chosen.iter().map(crate::deferred_tools::describe).collect::<Vec<_>>().join("\n")
+                chosen
+                    .iter()
+                    .map(crate::deferred_tools::describe)
+                    .collect::<Vec<_>>()
+                    .join("\n")
             )
         };
-        Ok(object! { isError: false, content: [{ "type": "text", text: text.as_str() }], details: {} })
+        Ok(
+            object! { isError: false, content: [{ "type": "text", text: text.as_str() }], details: {} },
+        )
     }
 
     fn execute_tasks_loop_tool(&mut self, name: &str, arguments: Value) -> Result<Value, Error> {
@@ -5499,11 +5572,7 @@ impl Agent {
         })
     }
 
-    fn execute_reload_harness(
-        &mut self,
-        arguments: Value,
-        sink: &Events,
-    ) -> Result<Value, Error> {
+    fn execute_reload_harness(&mut self, arguments: Value, sink: &Events) -> Result<Value, Error> {
         let mode = arguments["mode"]
             .as_str()
             .unwrap_or("resources")
@@ -5772,13 +5841,18 @@ impl Agent {
 
     fn normalize_tool_payload(&self, result: &mut Value) -> Result<(), Error> {
         // Whatever a tool printed, a vault secret in it is replaced before the model sees it.
-        if let Some(text) = result["content"].as_str().and_then(crate::secret_command::redact) {
+        if let Some(text) = result["content"]
+            .as_str()
+            .and_then(crate::secret_command::redact)
+        {
             result["content"] = text.into();
         } else {
             let indexes: Vec<usize> = (0..result["content"].len()).collect();
             for index in indexes {
                 if result["content"][index]["type"] == "text"
-                    && let Some(text) = result["content"][index]["text"].as_str().and_then(crate::secret_command::redact)
+                    && let Some(text) = result["content"][index]["text"]
+                        .as_str()
+                        .and_then(crate::secret_command::redact)
                 {
                     result["content"][index]["text"] = text.into();
                 }
@@ -5845,7 +5919,9 @@ impl Agent {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
             (_, Some(Permission::Allow)) => return Ok(None),
-            (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned() },
+            (_, Some(Permission::Ask)) => PolicyVerdict::Ask {
+                reason: "a hook asked for approval".to_owned(),
+            },
             (other, _) => other,
         };
         let escalation_reason = match verdict {
@@ -5919,7 +5995,11 @@ impl Agent {
     ) -> Result<PreparedToolCall, Error> {
         let mut arguments = arguments;
         let mut hook_permission = None;
-        if self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse) {
+        if self
+            .prompt_resources
+            .hooks
+            .has(crate::hooks::Event::PreToolUse)
+        {
             let outcome = self.run_config_hooks(
                 crate::hooks::Event::PreToolUse,
                 Some(call.name),
@@ -5934,12 +6014,17 @@ impl Agent {
             }
             hook_permission = outcome.permission;
         }
-        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel, hook_permission)? {
+        if let Some(reason) =
+            self.check_tool_permission(call.name, &arguments, cancel, hook_permission)?
+        {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let before = self.extensions.listens("tool_call");
         let after = self.extensions.listens("tool_result")
-            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse);
+            || self
+                .prompt_resources
+                .hooks
+                .has(crate::hooks::Event::PostToolUse);
         if !before && !after {
             return Ok(PreparedToolCall::Ready {
                 input: arguments,
@@ -6017,7 +6102,11 @@ impl Agent {
 
     /// Run the configured PostToolUse hooks. What they say reaches the model as part of the tool result.
     fn apply_post_tool_hooks(&self, event: &Value, mut result: Value, sink: &Events) -> Value {
-        if !self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
+        if !self
+            .prompt_resources
+            .hooks
+            .has(crate::hooks::Event::PostToolUse)
+        {
             return result;
         }
         let name = event["toolName"].as_str().unwrap_or_default().to_owned();
@@ -6047,8 +6136,14 @@ impl Agent {
     fn has_tool_hooks(&self) -> bool {
         self.extensions.listens("tool_call")
             || self.extensions.listens("tool_result")
-            || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
-            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse)
+            || self
+                .prompt_resources
+                .hooks
+                .has(crate::hooks::Event::PreToolUse)
+            || self
+                .prompt_resources
+                .hooks
+                .has(crate::hooks::Event::PostToolUse)
     }
 
     /// Tool arguments as hooks see them: Typo's `path` is also offered as Claude Code's `file_path`.
@@ -6167,7 +6262,10 @@ impl Agent {
         next: Option<&Value>,
     ) -> Result<Option<Value>, Error> {
         let definitions = next.unwrap_or(&self.definitions);
-        let Some(message) = self.mcp.take_discovery_warning(definitions, &self.extensions.registered) else {
+        let Some(message) = self
+            .mcp
+            .take_discovery_warning(definitions, &self.extensions.registered)
+        else {
             return Ok(None);
         };
         Ok(Some(object! {
@@ -6196,7 +6294,9 @@ impl Agent {
         self.apply_mcp_changes(next, sink)
     }
     fn apply_mcp_changes(&mut self, next: Option<Value>, sink: &Events) -> Result<(), Error> {
-        if matches!(sink.mode(), "rpc" | "tui") && let Some(notice) = self.mcp_discovery_notice(next.as_ref())? {
+        if matches!(sink.mode(), "rpc" | "tui")
+            && let Some(notice) = self.mcp_discovery_notice(next.as_ref())?
+        {
             sink.emit(notice)?;
         }
         if self.mcp.take_catalog_change() {
@@ -7035,9 +7135,11 @@ impl Agent {
                 .into();
         }
         if transcript_api {
-            transcript = transcript.members()
+            transcript = transcript
+                .members()
                 .filter_map(|message| session_message::router_message(message).transpose())
-                .collect::<Result<Vec<_>, _>>()?.into();
+                .collect::<Result<Vec<_>, _>>()?
+                .into();
             let definitions = if !loadout.is_null() {
                 let mut projected = object! {toolsAdded:self.definitions.members().map(|definition| loadout_tool(definition,loadout)).collect::<Vec<_>>()};
                 hide_tool_declarations(&mut projected, loadout);
@@ -7215,7 +7317,11 @@ impl Agent {
         }
     }
 
-    pub(crate) fn handle_prompt_command(&mut self, text: &str, sink: &mut Events) -> Result<bool, Error> {
+    pub(crate) fn handle_prompt_command(
+        &mut self,
+        text: &str,
+        sink: &mut Events,
+    ) -> Result<bool, Error> {
         if let Some((name, args)) = self.extensions.commands.resolve(text) {
             let context = self.extension_context(sink)?;
             let commands = self.extensions.commands.clone();
@@ -7229,9 +7335,7 @@ impl Agent {
             )?;
             return Ok(true);
         }
-        if self.prompt_resources.providers.llama
-            && crate::llama::handles_command(text)
-        {
+        if self.prompt_resources.providers.llama && crate::llama::handles_command(text) {
             eprintln!("/llama is available in interactive mode");
             return Ok(true);
         }
@@ -7381,17 +7485,30 @@ impl Agent {
                     && !self.extensions.commands.intercepts_input
                 {
                     let mut candidates = vec![(text, followup_images)];
-                    while matches!(self.triggered_messages.get(queued_before_compaction),
-                        Some(crate::rpc::StartedInput::ExtensionUser(..)))
-                    {
+                    while matches!(
+                        self.triggered_messages.get(queued_before_compaction),
+                        Some(crate::rpc::StartedInput::ExtensionUser(..))
+                    ) {
                         let Some(crate::rpc::StartedInput::ExtensionUser((text, images), expand)) =
                             self.triggered_messages.remove(queued_before_compaction)
-                        else { unreachable!() };
-                        candidates.push((if expand { self.expand_prompt(text, sink)? } else { text }, images));
+                        else {
+                            unreachable!()
+                        };
+                        candidates.push((
+                            if expand {
+                                self.expand_prompt(text, sink)?
+                            } else {
+                                text
+                            },
+                            images,
+                        ));
                     }
                     return self.run_json_followup_race(candidates, (prompt, images), sink);
                 }
-                if self.run_before_agent_start(&text, &followup_images, sink)?.is_some() {
+                if self
+                    .run_before_agent_start(&text, &followup_images, sink)?
+                    .is_some()
+                {
                     // The follow-up starts while the original is still in preflight.
                     // Single-shot mode exits on the conflicting prompt and disposes
                     // the follow-up before it reaches a provider.
@@ -7480,17 +7597,29 @@ impl Agent {
             let (service_tx, service) = mpsc::channel();
             let (sent_tx, sent) = mpsc::channel();
             let outcome = Self::spawn_hook(
-                commands.clone(), event, context, sink.cancel.clone(), service_tx,
-                None, Some(sent_tx), Some(crate::extensions::OrderedHookCompletion {
-                    index, ready: ready_tx.clone(), completion: None, delivered: Default::default(),
+                commands.clone(),
+                event,
+                context,
+                sink.cancel.clone(),
+                service_tx,
+                None,
+                Some(sent_tx),
+                Some(crate::extensions::OrderedHookCompletion {
+                    index,
+                    ready: ready_tx.clone(),
+                    completion: None,
+                    delivered: Default::default(),
                 }),
             );
-            sent.recv().map_err(|_| "Extension hook could not be sent")?;
+            sent.recv()
+                .map_err(|_| "Extension hook could not be sent")?;
             hooks.push(Some(DeferredHook {
                 input: crate::rpc::PreflightInput {
-                    input: crate::rpc::StartedInput::User(prompt, false), request: None,
+                    input: crate::rpc::StartedInput::User(prompt, false),
+                    request: None,
                 },
-                outcome, service,
+                outcome,
+                service,
             }));
         }
         drop(ready_tx);
@@ -7505,7 +7634,9 @@ impl Agent {
             match ready.recv_timeout(std::time::Duration::from_millis(5)) {
                 Ok(index) => break index,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("Extension hook exited".into()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Extension hook exited".into());
+                }
             }
         };
         let winner_hook = hooks[winner].take().unwrap();
@@ -7561,7 +7692,9 @@ impl Agent {
             return Err(PROMPT_IN_PROGRESS.into());
         }
 
-        let crate::rpc::StartedInput::User(prompt, _) = winner_hook.input.input else { unreachable!() };
+        let crate::rpc::StartedInput::User(prompt, _) = winner_hook.input.input else {
+            unreachable!()
+        };
         sink.print_preflight_collisions = collisions;
         let result = self.finish_user_prompt(prompt, &before, sink);
         sink.print_preflight_collisions = 0;
@@ -7588,7 +7721,9 @@ impl Agent {
         if let Some((input, service, watch)) = late_original {
             let before = self.wait_watched_hook(&service, sink)?;
             let _ = watch.join();
-            let crate::rpc::StartedInput::User(prompt, _) = input.input else { unreachable!() };
+            let crate::rpc::StartedInput::User(prompt, _) = input.input else {
+                unreachable!()
+            };
             self.finish_user_prompt(prompt, &before, sink)
         } else {
             result
@@ -7651,8 +7786,7 @@ impl Agent {
                 let mut quiet = Events::new(false);
                 quiet.cancel = sink.cancel.clone();
                 let _ = self.run_disposed_followup(&value, &quiet);
-            } else if let crate::rpc::StartedInput::User((text, _), _) = &hook.input.input
-            {
+            } else if let crate::rpc::StartedInput::User((text, _), _) = &hook.input.input {
                 self.hook_stash = Some((text.clone(), value));
                 self.run_started_input(hook.input.input, sink)?;
             }
@@ -7763,9 +7897,15 @@ impl Agent {
 
     fn before_agent_start_event(&mut self, prompt: &str, images: &[Value]) -> Result<Value, Error> {
         let installed = &self.prompt_resources.system_message["sections"];
-        let docs = installed["docs"].as_str().map(str::to_owned).unwrap_or_else(|| {
-            format!("<docs>\n{}\n</docs>", crate::package_docs::docs_section_body())
-        });
+        let docs = installed["docs"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                format!(
+                    "<docs>\n{}\n</docs>",
+                    crate::package_docs::docs_section_body()
+                )
+            });
         let mut base = object! {preamble:system_prompt::DEFAULT_PREAMBLE, docs:docs};
         self.mcp.append_servers_section(&mut base);
         let mut available: Vec<_> = self
@@ -8052,12 +8192,14 @@ impl Agent {
             let queue = queue.as_mut()?;
             if queue.len() <= 1 {
                 None
-            } else if !self.extensions.commands.intercepts_input && queue.iter().all(|input| {
-                matches!(
-                    &input.input,
-                    crate::rpc::StartedInput::ExtensionUser((_, _), false)
-                ) && input.request.is_none()
-            }) {
+            } else if !self.extensions.commands.intercepts_input
+                && queue.iter().all(|input| {
+                    matches!(
+                        &input.input,
+                        crate::rpc::StartedInput::ExtensionUser((_, _), false)
+                    ) && input.request.is_none()
+                })
+            {
                 Some(queue.drain(..).collect::<Vec<_>>())
             } else {
                 return None;
@@ -8135,7 +8277,8 @@ impl Agent {
             request: sink.preflight_request.clone(),
             discarded: discarded.clone(),
             arbitrated: true,
-            acknowledge_before_start: !sink.preflight_turn && self.extensions.commands.intercepts_input,
+            acknowledge_before_start: !sink.preflight_turn
+                && self.extensions.commands.intercepts_input,
             suppressed: Arc::new(AtomicBool::new(false)),
         };
         let (original_sent_tx, original_sent_rx) = std::sync::mpsc::channel::<()>();
@@ -8452,7 +8595,8 @@ impl Agent {
                 continue;
             };
             if let crate::rpc::StartedInput::ExtensionUser((text, _), _)
-                | crate::rpc::StartedInput::User((text, _), _) = &input.input {
+            | crate::rpc::StartedInput::User((text, _), _) = &input.input
+            {
                 self.hook_stash = Some((text.clone(), value));
             }
             self.run_preflight_turn(input, sink)?;
@@ -8637,7 +8781,12 @@ impl Agent {
                     if let Some(reason) = outcome.block {
                         stop_continues += 1;
                         let mut ignored = Value::new_array();
-                        self.user(format!("[Stop hook] {reason}"), Vec::new(), sink, &mut ignored)?;
+                        self.user(
+                            format!("[Stop hook] {reason}"),
+                            Vec::new(),
+                            sink,
+                            &mut ignored,
+                        )?;
                         result = self.run_turns(None, before_start, sink, false);
                         continue;
                     }
@@ -9175,7 +9324,9 @@ impl Agent {
             // Pi drops streamed blocks whenever the transport fails before a
             // terminal event. A cancellation can surface as either an error or
             // a short-circuit result, so decide from the final stop reason.
-            if discard_partial && matches!(assistant["stopReason"].as_str(), Some("aborted" | "error")) {
+            if discard_partial
+                && matches!(assistant["stopReason"].as_str(), Some("aborted" | "error"))
+            {
                 assistant["content"] = Value::new_array();
             }
             assistant["thinkingLevel"] = conn.thinking.into();
@@ -9195,19 +9346,28 @@ impl Agent {
             {
                 reply = decoded;
             }
-            let stop = assistant["stopReason"].as_str().unwrap_or("stop").to_owned();
+            let stop = assistant["stopReason"]
+                .as_str()
+                .unwrap_or("stop")
+                .to_owned();
             if !transport_failed || !matches!(stop.as_str(), "aborted" | "error") {
                 self.estimate.observe(&assistant, now);
             }
             self.publish_cache_warms(sink)?;
             self.cache_warmer
                 .tokens(crate::cache_warmer::prompt_tokens(&assistant["usage"]));
-            if sink.mode() == "tui" && self.settings.show_cache_miss_notices
+            if sink.mode() == "tui"
+                && self.settings.show_cache_miss_notices
                 && !matches!(assistant["stopReason"].as_str(), Some("aborted" | "error"))
             {
                 let dropped = crate::cache_stats::dropped_thinking_notice(
-                    &assistant, self.session.iter().flat_map(session::Session::branch_entries));
-                let rebilled = self.detect_cache_miss(&assistant)
+                    &assistant,
+                    self.session
+                        .iter()
+                        .flat_map(session::Session::branch_entries),
+                );
+                let rebilled = self
+                    .detect_cache_miss(&assistant)
                     .and_then(|miss| crate::cache_stats::notice(&miss));
                 for text in dropped.into_iter().chain(rebilled) {
                     let markdown = crate::interactive::markdown::Markdown::for_agent(self);
@@ -9215,7 +9375,9 @@ impl Agent {
                 }
             }
             self.record(&assistant, sink)?;
-            let assistant_id = self.session.as_ref()
+            let assistant_id = self
+                .session
+                .as_ref()
                 .and_then(|session| session.transcript.last())
                 .map(|entry| entry["id"].clone());
             // Pi's `prepareArguments` shims mutate the assistant tool call in place, so
@@ -9229,7 +9391,13 @@ impl Agent {
                 if virtual_model {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
-                self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
+                self.finish_turn(
+                    turn_index,
+                    &assistant,
+                    assistant_id.as_ref(),
+                    Value::new_array(),
+                    sink,
+                )?;
                 let error = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
@@ -9306,8 +9474,11 @@ impl Agent {
             let reasoning_only = stop == "length"
                 && !self.definitions.is_empty()
                 && !assistant["content"].is_empty()
-                && assistant["content"].members().all(|block| block["type"] == "thinking");
-            let cut_short = !reasoning_only && reply["tool_calls"].is_empty()
+                && assistant["content"]
+                    .members()
+                    .all(|block| block["type"] == "thinking");
+            let cut_short = !reasoning_only
+                && reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
@@ -9320,7 +9491,8 @@ impl Agent {
                 )?;
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
-                let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
+                let requested =
+                    self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
                 if cut_short || overflow {
                     if self.recover_overflow(
                         sink,
@@ -9358,8 +9530,12 @@ impl Agent {
                 } else {
                     self.drain_subagent_inbox(sink, &mut new_messages)?
                 };
-                if reasoning_only && !retried_reasoning_only && !sink.cancel.aborted()
-                    && pending.is_empty() && !requested && inbox_arrived == 0
+                if reasoning_only
+                    && !retried_reasoning_only
+                    && !sink.cancel.aborted()
+                    && pending.is_empty()
+                    && !requested
+                    && inbox_arrived == 0
                 {
                     // Preserve the truncated turn in the transcript. Give the model one
                     // chance to act without replaying a partial answer or tool call.
@@ -9387,11 +9563,13 @@ impl Agent {
                         }
                     };
                     if let Some(crate::tasks_loop::GoalDecision::Continue(nudge)) = decision {
-                        pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
-                            customType: "goal-continuation",
-                            display: false,
-                            content: nudge.as_str()
-                        })));
+                        pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(
+                            &object! {
+                                customType: "goal-continuation",
+                                display: false,
+                                content: nudge.as_str()
+                            },
+                        )));
                     }
                 }
                 if pending.is_empty() && !requested && inbox_arrived == 0 {
@@ -9460,13 +9638,15 @@ impl Agent {
                 result["isError"] = is_error.into();
                 // Nested calls a tool made are recorded on its result, and their usage
                 // rolls up into the result so totals include the nested work.
-                if let Some((calls, usage)) = self.nested.take(call["id"].as_str().unwrap_or_default())
+                if let Some((calls, usage)) =
+                    self.nested.take(call["id"].as_str().unwrap_or_default())
                 {
                     if let Some(calls) = calls {
                         result["nestedCalls"] = calls;
                     }
                     if let Some(usage) = usage {
-                        result["usage"] = crate::nested_calls::combine_usage(&result["usage"], &usage);
+                        result["usage"] =
+                            crate::nested_calls::combine_usage(&result["usage"], &usage);
                     }
                 }
                 self.start_message(&result, sink)?;
@@ -9479,7 +9659,8 @@ impl Agent {
                 new_messages.push(result)?;
                 self.messages.push(tool)?;
             }
-            let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
+            let requested =
+                self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
             if sink.cancel.aborted() {
                 self.subagents.abort_all();
             } else {

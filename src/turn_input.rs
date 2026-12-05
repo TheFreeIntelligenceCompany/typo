@@ -75,9 +75,12 @@ impl Hooks {
         let streaming = crate::working_indicator::pending_output();
         let now = Instant::now();
         let mut next = self.next_frame.lock().unwrap();
-        let overdue = self.deferred.lock().unwrap().1.is_some_and(|since| {
-            since.elapsed() >= std::time::Duration::from_secs(2)
-        });
+        let overdue = self
+            .deferred
+            .lock()
+            .unwrap()
+            .1
+            .is_some_and(|since| since.elapsed() >= std::time::Duration::from_secs(2));
         if streaming || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
@@ -110,7 +113,8 @@ impl Hooks {
         if let Some(subagents) = &self.subagents {
             let (records, msgs) = subagents.live_panel_records(false);
             if !records.is_empty() {
-                for row in crate::interactive::tasks::render_live_panel(&records, &msgs, width, false)
+                for row in
+                    crate::interactive::tasks::render_live_panel(&records, &msgs, width, false)
                 {
                     rows.push(crate::editor_layout::status_line(&row, width));
                 }
@@ -328,7 +332,8 @@ impl LiveTurn {
             let (width, height) = crate::interactive::terminal_dimensions();
             context["terminalSize"] = json::object! {columns:width,rows:height};
             let draft = self.draft.lock().unwrap();
-            context["editorDraft"] = json::object! {before:draft.before.as_str(),after:draft.after.as_str()};
+            context["editorDraft"] =
+                json::object! {before:draft.before.as_str(),after:draft.after.as_str()};
             context["externalEditor"] = self.external_editor.as_str().into();
         }
         context
@@ -419,10 +424,7 @@ impl LiveTurn {
             id:id.clone(),value:self.context()
         });
     }
-    fn handle_action(
-        &self,
-        request: crate::extensions::SessionAction,
-    ) -> Result<Value, Error> {
+    fn handle_action(&self, request: crate::extensions::SessionAction) -> Result<Value, Error> {
         use crate::extensions::SessionAction;
         match request {
             SessionAction::Model(model) => {
@@ -465,10 +467,7 @@ impl LiveTurn {
                 busy,
                 ..
             } => {
-                if busy
-                    && options["deliverAs"] != "nextTurn"
-                    && options["triggerTurn"] != false
-                {
+                if busy && options["deliverAs"] != "nextTurn" && options["triggerTurn"] != false {
                     let message = crate::agent::Agent::custom_turn_input(&draft)?;
                     let mut queue = self.queue.lock().unwrap();
                     queue.push_custom(message, options["deliverAs"] == "followUp");
@@ -556,7 +555,8 @@ impl LiveTurn {
         Ok(())
     }
     fn write(&self, text: &str) {
-        self.hooks.write_output(&crate::interactive::notice_block(text));
+        self.hooks
+            .write_output(&crate::interactive::notice_block(text));
     }
 }
 
@@ -568,7 +568,10 @@ fn paragraph_end(output: &[u8]) -> Option<usize> {
     for (i, &byte) in output.iter().enumerate() {
         if byte == b'\n' {
             let row = String::from_utf8_lossy(&output[start..i]);
-            if crate::interactive::strip_ansi_and_controls(&row, false).trim().is_empty() {
+            if crate::interactive::strip_ansi_and_controls(&row, false)
+                .trim()
+                .is_empty()
+            {
                 end = Some(i + 1);
             }
             start = i + 1;
@@ -861,8 +864,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     continue;
                 }
                 if !follow_up {
-                    let (cmd_name, cmd_arg) =
-                        text.split_once(' ').unwrap_or((text.as_str(), ""));
+                    let (cmd_name, cmd_arg) = text.split_once(' ').unwrap_or((text.as_str(), ""));
                     if cmd_name.eq_ignore_ascii_case("/tasks")
                         || cmd_name.eq_ignore_ascii_case("/subagents")
                     {
@@ -871,9 +873,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         {
                             if let Some(subagents) = hooks.subagents.as_ref() {
                                 let _ = crate::working_indicator::dialog(true);
-                                let _ = crate::interactive::tasks::run_with_manager(
-                                    subagents, filter,
-                                );
+                                let _ =
+                                    crate::interactive::tasks::run_with_manager(subagents, filter);
                                 let _ = crate::working_indicator::dialog(false);
                                 editor.mark_viewport_dirty();
                             }
@@ -890,10 +891,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         continue;
                     }
                     if cmd_name.eq_ignore_ascii_case("/peers")
-                        && matches!(
-                            cmd_arg.trim().to_ascii_lowercase().as_str(),
-                            "ui" | "open"
-                        )
+                        && matches!(cmd_arg.trim().to_ascii_lowercase().as_str(), "ui" | "open")
                     {
                         if let Some(subagents) = hooks.subagents.as_ref() {
                             let _ = crate::working_indicator::dialog(true);

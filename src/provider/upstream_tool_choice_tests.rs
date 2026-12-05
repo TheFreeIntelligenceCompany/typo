@@ -5,7 +5,7 @@
 //! upstream mock chunks through `crate::stream::read`.
 use super::*;
 use crate::{connection::Connection, events::Events, rpc::Input, stream::Stream};
-use json::{array, JsonValue as Value};
+use json::{JsonValue as Value, array};
 use std::io::Cursor;
 
 fn builtin(provider: &str, id: &str) -> Value {

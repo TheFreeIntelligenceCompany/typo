@@ -313,10 +313,7 @@ impl AgentBuilder {
 
     /// Enable native streaming subagents (`subagent`, `send_message`,
     /// `list_peers`, `wait_subagent`) using the chosen transport.
-    pub fn with_subagents(
-        mut self,
-        transport: crate::subagent::SubagentTransportKind,
-    ) -> Self {
+    pub fn with_subagents(mut self, transport: crate::subagent::SubagentTransportKind) -> Self {
         self.args.subagents = true;
         self.args.no_subagents = false;
         self.subagent_transport = transport;
@@ -385,7 +382,9 @@ impl AgentBuilder {
             let available = catalog::available(&agent.prompt_resources.providers)?;
             if let Some(model) = available
                 .iter()
-                .find(|m| m["provider"] == custom.id.as_str() && m["id"] == custom.model_id.as_str())
+                .find(|m| {
+                    m["provider"] == custom.id.as_str() && m["id"] == custom.model_id.as_str()
+                })
                 .cloned()
             {
                 let sink = Events::new(false);
@@ -393,11 +392,7 @@ impl AgentBuilder {
                     agent.session_event(event, &sink)?;
                 }
             }
-            agent.set_inherited_custom_provider(
-                custom.base_url,
-                custom.api,
-                custom.api_key,
-            );
+            agent.set_inherited_custom_provider(custom.base_url, custom.api, custom.api_key);
         }
         if let Some(mgr) = injected_subagents {
             agent.replace_subagent_manager(mgr)?;

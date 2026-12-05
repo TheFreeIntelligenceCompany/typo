@@ -290,7 +290,10 @@ pub fn start_guest(
     })?;
     let val = resp.json();
     if !(200..300).contains(&resp.status) {
-        let code = val["code"].as_str().unwrap_or("guest_unavailable").to_owned();
+        let code = val["code"]
+            .as_str()
+            .unwrap_or("guest_unavailable")
+            .to_owned();
         let msg = val["message"]
             .as_str()
             .unwrap_or("Guest access unavailable")

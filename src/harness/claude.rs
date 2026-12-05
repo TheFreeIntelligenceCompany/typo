@@ -307,7 +307,11 @@ pub(crate) fn run(
         return Err("Operation aborted".into());
     }
     if timed_out.load(Ordering::Relaxed) {
-        return Err(format!("Claude Code harness timed out after {}s", ctx.spec.timeout_secs).into());
+        return Err(format!(
+            "Claude Code harness timed out after {}s",
+            ctx.spec.timeout_secs
+        )
+        .into());
     }
     if let Some(err) = turn_error {
         return Err(err.into());
@@ -439,7 +443,15 @@ pub(crate) fn parse_claude_event(
 }
 
 fn summarize_input(input: &Value) -> String {
-    for key in ["file_path", "path", "command", "pattern", "to", "topic", "query"] {
+    for key in [
+        "file_path",
+        "path",
+        "command",
+        "pattern",
+        "to",
+        "topic",
+        "query",
+    ] {
         if let Some(s) = input[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
             let first = s.lines().next().unwrap_or("");
             let mut out: String = first.chars().take(60).collect();

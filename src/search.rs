@@ -274,7 +274,12 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
 
 /// `grep` that drops every result from the credential files in `agent_dir`, so a search rooted
 /// above the agent folder (or with no `path`) cannot return their contents, in any mode.
-fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<&Path>) -> Result<Value, Error> {
+fn grep_with(
+    cwd: &Path,
+    args: &Value,
+    cancel: &Cancellation,
+    agent_dir: Option<&Path>,
+) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -546,7 +551,11 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
 
     #[test]
     fn grep_never_returns_credential_file_contents() {
-        let root = std::env::temp_dir().join(format!("typo-grep-cred-{}-{}", std::process::id(), crate::session::millis()));
+        let root = std::env::temp_dir().join(format!(
+            "typo-grep-cred-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
         let agent = root.join(".typo/agent");
         fs::create_dir_all(&agent).unwrap();
         fs::write(agent.join("auth.json"), "TOKEN_ABC123\n").unwrap();
@@ -554,10 +563,16 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
         fs::write(agent.join("notes.md"), "TOKEN_ABC123\n").unwrap();
         fs::write(root.join("plain.txt"), "TOKEN_ABC123\n").unwrap();
         let cancel = Cancellation::default();
-        for args in [object! { pattern: "TOKEN_ABC123" }, object! { pattern: "TOKEN_ABC123", path: ".typo", context: 1 }] {
+        for args in [
+            object! { pattern: "TOKEN_ABC123" },
+            object! { pattern: "TOKEN_ABC123", path: ".typo", context: 1 },
+        ] {
             let result = grep_with(&root, &args, &cancel, Some(&agent)).unwrap();
             let text = result["content"][0]["text"].as_str().unwrap().to_owned();
-            assert!(!text.contains("auth.json") && !text.contains("secrets.json"), "{text}");
+            assert!(
+                !text.contains("auth.json") && !text.contains("secrets.json"),
+                "{text}"
+            );
             assert!(text.contains("notes.md"), "{text}");
         }
         let _ = fs::remove_dir_all(&root);

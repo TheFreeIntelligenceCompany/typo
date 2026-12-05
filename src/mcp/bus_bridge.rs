@@ -28,12 +28,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-const SUPPORTED_VERSIONS: &[&str] = &[
-    "2025-11-25",
-    "2025-06-18",
-    "2025-03-26",
-    "2024-11-05",
-];
+const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 #[cfg(not(unix))]
 pub fn run() -> Result<(), Error> {
@@ -405,12 +400,7 @@ impl BridgeState {
             let model_str = p.model.as_deref().unwrap_or("-");
             lines.push(format!(
                 "- {} (id={}, role={}, status={}, transport={}, model={})",
-                p.address.handle,
-                p.address.agent_id,
-                p.role,
-                p.status,
-                p.transport,
-                model_str
+                p.address.handle, p.address.agent_id, p.role, p.status, p.transport, model_str
             ));
             let _ = arr.push(object! {
                 handle: p.address.handle.as_str(),
@@ -587,12 +577,7 @@ impl BridgeState {
                 return false;
             }
             if let Some(ref t) = topic_filter
-                && env
-                    .topic
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    != *t
+                && env.topic.as_deref().unwrap_or("").to_ascii_lowercase() != *t
             {
                 return false;
             }

@@ -224,7 +224,10 @@ pub(crate) fn serve_stdio<R: BufRead>(
                 }
             }
             "session/load" => {
-                let Some(sid) = params["sessionId"].as_str().map(str::trim).filter(|s| !s.is_empty())
+                let Some(sid) = params["sessionId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
                 else {
                     if !is_notification {
                         let _ = write_frame(
@@ -325,7 +328,9 @@ pub(crate) fn serve_stdio<R: BufRead>(
                             &jsonrpc_error(
                                 id,
                                 -32602,
-                                &format!("Unknown mode `{mode_raw}` (expected unrestricted, ask, auto, or read-only)"),
+                                &format!(
+                                    "Unknown mode `{mode_raw}` (expected unrestricted, ask, auto, or read-only)"
+                                ),
                             ),
                         );
                     }
@@ -425,7 +430,11 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     if !is_notification {
                         let _ = write_frame(
                             &out,
-                            &jsonrpc_error(id, -32602, "session/prompt requires non-empty `prompt`"),
+                            &jsonrpc_error(
+                                id,
+                                -32602,
+                                "session/prompt requires non-empty `prompt`",
+                            ),
                         );
                     }
                     continue;
@@ -552,7 +561,11 @@ fn create_session(
     pending_replies: &Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
     next_req_id: &Arc<AtomicU64>,
 ) -> Result<(String, AcpSession, Value), Error> {
-    let cwd = if let Some(raw) = params["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+    let cwd = if let Some(raw) = params["cwd"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let p = PathBuf::from(raw);
         if !p.is_dir() {
             return Err(format!("ACP session cwd does not exist: {raw}").into());
@@ -896,11 +909,7 @@ fn forward_event_as_acp_update(
     }
 }
 
-fn replay_history(
-    session_id: &str,
-    agent: &Agent,
-    out: &Arc<Mutex<Box<dyn Write + Send>>>,
-) {
+fn replay_history(session_id: &str, agent: &Agent, out: &Arc<Mutex<Box<dyn Write + Send>>>) {
     let Some(session) = &agent.session else {
         return;
     };
@@ -1049,12 +1058,11 @@ fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
     }
 }
 
-fn list_sessions(
-    base_args: &Args,
-    live: &HashMap<String, AcpSession>,
-    params: &Value,
-) -> Value {
-    let filter_cwd = params["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty());
+fn list_sessions(base_args: &Args, live: &HashMap<String, AcpSession>, params: &Value) -> Value {
+    let filter_cwd = params["cwd"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let mut seen = std::collections::HashSet::new();
     let mut sessions = array![];
     for (sid, sess) in live {
@@ -1201,11 +1209,7 @@ fn tool_result_text(result: &Value) -> String {
     chunks.join("\n")
 }
 
-fn emit_session_update(
-    out: &Arc<Mutex<Box<dyn Write + Send>>>,
-    session_id: &str,
-    update: Value,
-) {
+fn emit_session_update(out: &Arc<Mutex<Box<dyn Write + Send>>>, session_id: &str, update: Value) {
     let note = object! {
         jsonrpc: "2.0",
         method: "session/update",
@@ -1343,7 +1347,10 @@ mod tests {
         assert_eq!(frames[0]["id"], 1);
         assert_eq!(frames[0]["result"]["protocolVersion"], 1);
         assert_eq!(frames[0]["result"]["agentInfo"]["name"], "typo");
-        assert_eq!(frames[0]["result"]["agentCapabilities"]["loadSession"], true);
+        assert_eq!(
+            frames[0]["result"]["agentCapabilities"]["loadSession"],
+            true
+        );
         assert_eq!(frames[1]["error"]["code"], -32700);
         assert_eq!(frames[2]["error"]["code"], -32601);
         assert_eq!(frames[3]["error"]["code"], -32602);

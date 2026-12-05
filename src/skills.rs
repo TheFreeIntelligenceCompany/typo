@@ -125,8 +125,15 @@ impl Skills {
         if self.by_name.contains_key("typo") || !self.builtin.is_empty() {
             return;
         }
-        let Ok((fields, _)) = read_frontmatter(path) else { return };
-        let Some(description) = fields["description"].as_str().filter(|d| !d.trim().is_empty()) else { return };
+        let Ok((fields, _)) = read_frontmatter(path) else {
+            return;
+        };
+        let Some(description) = fields["description"]
+            .as_str()
+            .filter(|d| !d.trim().is_empty())
+        else {
+            return;
+        };
         self.builtin.push(Skill {
             name: "typo".into(),
             description: description.to_owned(),
@@ -451,8 +458,12 @@ mod tests {
 
     fn suite_load_options(options: &JsonValue, cwd: &Path) -> Skills {
         let resources = Resources::load(cwd, Some(true)).unwrap();
-        assert_eq!(resources.agent, Path::new(options["agentDir"].as_str().unwrap()));
-        let extra = options["skillPaths"].members()
+        assert_eq!(
+            resources.agent,
+            Path::new(options["agentDir"].as_str().unwrap())
+        );
+        let extra = options["skillPaths"]
+            .members()
             .map(|path| path.as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
         Skills::load(&resources, options["includeDefaults"] == false, &extra)

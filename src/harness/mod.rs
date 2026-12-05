@@ -257,11 +257,7 @@ impl HarnessRegistry {
                 command: "claude".to_owned(),
                 args: Vec::new(),
                 version_args: vec!["--version".to_owned()],
-                auth_check_args: vec![
-                    "auth".to_owned(),
-                    "status".to_owned(),
-                    "--json".to_owned(),
-                ],
+                auth_check_args: vec!["auth".to_owned(), "status".to_owned(), "--json".to_owned()],
                 login_command: vec!["claude".to_owned(), "auth".to_owned(), "login".to_owned()],
                 default_model: None,
                 permission_mode: "acceptEdits".to_owned(),
@@ -443,9 +439,7 @@ impl HarnessRegistry {
                 if let Some(enabled) = val["enabled"].as_bool() {
                     existing.enabled = enabled;
                 }
-                if allow_unsafe_bypass
-                    && let Some(u) = val["unsafeBypassPermissions"].as_bool()
-                {
+                if allow_unsafe_bypass && let Some(u) = val["unsafeBypassPermissions"].as_bool() {
                     existing.unsafe_bypass_permissions = u;
                 }
             } else {
@@ -530,10 +524,7 @@ impl HarnessRegistry {
                 .iter()
                 .map(|s| scope.spawn(move || probe_one(s)))
                 .collect();
-            handles
-                .into_iter()
-                .filter_map(|h| h.join().ok())
-                .collect()
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
         })
     }
 }
@@ -658,7 +649,11 @@ pub fn run_cli(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
         println!("\nManage or sign in interactively with `/provider harnesses`.");
     }
 
-    if subcmd == "check" && !probes.iter().any(|p| p.auth == HarnessAuthState::Ready && p.enabled) {
+    if subcmd == "check"
+        && !probes
+            .iter()
+            .any(|p| p.auth == HarnessAuthState::Ready && p.enabled)
+    {
         return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
@@ -695,10 +690,7 @@ mod tests {
 
     #[test]
     fn project_harnesses_json_respects_trust_and_blocks_unsafe_bypass() {
-        let dir = std::env::temp_dir().join(format!(
-            "typo-harness-reg-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("typo-harness-reg-{}", std::process::id()));
         let agent_dir = dir.join("agent");
         let pi_dir = dir.join("proj/.pi");
         std::fs::create_dir_all(&agent_dir).unwrap();

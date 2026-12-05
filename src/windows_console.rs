@@ -172,11 +172,18 @@ pub(crate) struct Output {
 
 impl Output {
     pub(crate) fn new(stderr: bool) -> Self {
-        Self { stderr, #[cfg(test)] capture: None }
+        Self {
+            stderr,
+            #[cfg(test)]
+            capture: None,
+        }
     }
     #[cfg(test)]
     pub(crate) fn capture(file: std::fs::File) -> Self {
-        Self { stderr: false, capture: Some(std::sync::Arc::new(file)) }
+        Self {
+            stderr: false,
+            capture: Some(std::sync::Arc::new(file)),
+        }
     }
     pub(crate) fn dimensions(&self) -> Option<(usize, usize)> {
         #[cfg(test)]

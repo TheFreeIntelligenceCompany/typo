@@ -561,8 +561,12 @@ fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
                     settings["warnings"]["anthropicExtraUsage"] = enabled.into();
                     Ok(())
                 })?;
-                agent.settings.set_warn_anthropic_extra_usage_global(enabled);
-                agent.extension_commands().settings_changed(saved, &[&["warnings"]])?;
+                agent
+                    .settings
+                    .set_warn_anthropic_extra_usage_global(enabled);
+                agent
+                    .extension_commands()
+                    .settings_changed(saved, &[&["warnings"]])?;
             }
             _ => {}
         }
@@ -620,7 +624,8 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
         "clear-on-shrink" => agent.settings.clear_on_shrink = next == "true",
         "fullscreen-copy-on-select" => agent.settings.fullscreen_copy_on_select = next == "true",
         "fullscreen-wheel-scroll-lines" => {
-            agent.settings.fullscreen_wheel_scroll_lines = crate::wheel_scroll::WheelScrollLines::parse_label(next);
+            agent.settings.fullscreen_wheel_scroll_lines =
+                crate::wheel_scroll::WheelScrollLines::parse_label(next);
         }
         "editor-padding" => {
             agent.settings.editor_padding_x = next.parse().unwrap_or(1);
@@ -673,10 +678,10 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 .reconcile(agent.settings.cache_warming_mode, false);
         }
         "hide-thinking" => agent.settings.hide_thinking = next == "true",
-            "cache-miss-notices" => {
-                agent.settings.set_cache_miss_notices_global(next == "true");
-                sink.set_cache_miss_notices(agent.settings.show_cache_miss_notices);
-            }
+        "cache-miss-notices" => {
+            agent.settings.set_cache_miss_notices_global(next == "true");
+            sink.set_cache_miss_notices(agent.settings.show_cache_miss_notices);
+        }
         "collapse-changelog" => agent.settings.collapse_changelog = next == "true",
         "quiet-startup" => {
             agent.settings.quiet_startup = next.into();
@@ -723,7 +728,9 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 .connection
                 .as_ref()
                 .map(|c| format!("{}/{}", c.provider, c.model));
-            let _ = agent.subagents.set_peer_bus_enabled(next == "true", model)?;
+            let _ = agent
+                .subagents
+                .set_peer_bus_enabled(next == "true", model)?;
         }
         "hot-reload-policy" => {
             if let Some(policy) = crate::hot_reload::HotReloadPolicy::parse(next) {

@@ -17,12 +17,7 @@
 //!   prompt (`Allow once / Allow for this session / Deny`) or denies cleanly in
 //!   non-interactive/headless mode.
 
-use crate::{
-    Error,
-    catalog::ProviderRegistrations,
-    decision,
-    provider::Cancellation,
-};
+use crate::{Error, catalog::ProviderRegistrations, decision, provider::Cancellation};
 use json::{JsonValue as Value, object};
 use std::{
     collections::HashSet,
@@ -153,10 +148,7 @@ impl PermissionRule {
             }
         }
         if let Some(pat) = &self.command {
-            let candidate = arguments["command"]
-                .as_str()
-                .map(str::trim)
-                .unwrap_or("");
+            let candidate = arguments["command"].as_str().map(str::trim).unwrap_or("");
             if candidate.is_empty() || !glob_matches(pat, candidate) {
                 return false;
             }
@@ -182,7 +174,10 @@ fn glob_matches_fs(pattern: &str, text: &str) -> bool {
     if !CASE_INSENSITIVE_FS {
         return glob_matches(pattern, text);
     }
-    let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
+    let options = glob::MatchOptions {
+        case_sensitive: false,
+        ..Default::default()
+    };
     match glob::Pattern::new(pattern) {
         Ok(pat) => pattern == "*" || pat.matches_with(text, options),
         Err(_) => text.eq_ignore_ascii_case(pattern),
@@ -234,7 +229,8 @@ fn real_path(path: &Path) -> PathBuf {
 
 fn same_path(a: &Path, b: &Path) -> bool {
     if CASE_INSENSITIVE_FS {
-        a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
     } else {
         a == b
     }
@@ -260,7 +256,11 @@ fn glob_literal(p: &Path) -> String {
 fn path_pattern_forms(pattern: &str, lexical_cwd: &Path) -> (String, String) {
     use std::path::Component;
     let expanded = crate::path_input::expand_home(pattern).unwrap_or_else(|| pattern.into());
-    let mut base = if expanded.is_absolute() { PathBuf::new() } else { lexical_cwd.to_path_buf() };
+    let mut base = if expanded.is_absolute() {
+        PathBuf::new()
+    } else {
+        lexical_cwd.to_path_buf()
+    };
     let mut rest: Vec<String> = Vec::new();
     for part in expanded.components() {
         match part {
@@ -318,7 +318,8 @@ fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allo
     let Ok(lexical) = crate::tools::resolve_path(cwd, raw) else {
         return !allow && glob_matches_fs(pattern, raw);
     };
-    let lexical_cwd = crate::path_input::resolve(cwd, Path::new(".")).unwrap_or_else(|_| cwd.to_path_buf());
+    let lexical_cwd =
+        crate::path_input::resolve(cwd, Path::new(".")).unwrap_or_else(|_| cwd.to_path_buf());
     let real = real_path(&lexical);
     let real_cwd = real_path(&lexical_cwd);
     let (lexical_pattern, real_pattern) = path_pattern_forms(pattern, &lexical_cwd);
@@ -342,8 +343,12 @@ fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allo
         let relative = [&lexical_cwd, &real_cwd]
             .iter()
             .filter_map(|base| path.strip_prefix(base).ok())
-            .any(|rel| !rel.as_os_str().is_empty() && glob_matches_fs(pattern, &rel.to_string_lossy()));
-        relative || glob_matches_fs(&lexical_pattern, &text) || glob_matches_fs(&real_pattern, &text)
+            .any(|rel| {
+                !rel.as_os_str().is_empty() && glob_matches_fs(pattern, &rel.to_string_lossy())
+            });
+        relative
+            || glob_matches_fs(&lexical_pattern, &text)
+            || glob_matches_fs(&real_pattern, &text)
     })
 }
 
@@ -487,7 +492,14 @@ fn is_dangerous_rm(cmd: &str) -> Option<&'static str> {
                 }
                 if matches!(
                     lower.as_str(),
-                    "~" | "~/" | "~/*" | "$home" | "${home}" | "$home/" | "$home/*" | "${home}/" | "${home}/*"
+                    "~" | "~/"
+                        | "~/*"
+                        | "$home"
+                        | "${home}"
+                        | "$home/"
+                        | "$home/*"
+                        | "${home}/"
+                        | "${home}/*"
                 ) {
                     return Some("recursive delete of home directory");
                 }
@@ -545,7 +557,8 @@ fn is_pipe_to_shell(cmd: &str) -> bool {
 /// Built-in hard safety floor checked before any classifier or allow rule when
 /// permissions are active (`ask`, `auto`, or `read-only`).
 pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<String> {
-    destructive_violation(tool_name, arguments).or_else(|| credential_violation(tool_name, arguments))
+    destructive_violation(tool_name, arguments)
+        .or_else(|| credential_violation(tool_name, arguments))
 }
 
 /// The part of the hard safety floor that is not about credentials.
@@ -557,7 +570,9 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
             return Some(format!("Blocked by hard safety floor: {desc}"));
         }
         if is_pipe_to_shell(cmd) {
-            return Some("Blocked by hard safety floor: piping remote download directly into a shell".into());
+            return Some(
+                "Blocked by hard safety floor: piping remote download directly into a shell".into(),
+            );
         }
         let normalized = cmd
             .split_whitespace()
@@ -571,7 +586,10 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
             ("dd if=/dev/urandom of=/dev/", "raw block device overwrite"),
             ("chmod -r 777 /", "recursive world-writable root chmod"),
             ("chmod -r 0777 /", "recursive world-writable root chmod"),
-            ("chmod --recursive 777 /", "recursive world-writable root chmod"),
+            (
+                "chmod --recursive 777 /",
+                "recursive world-writable root chmod",
+            ),
         ] {
             if normalized.contains(needle) {
                 return Some(format!("Blocked by hard safety floor: {desc}"));
@@ -604,7 +622,9 @@ fn file_id(_meta: &std::fs::Metadata) -> Option<(u64, u64)> {
 
 impl CredentialStore {
     fn new(agent_dir: &Path) -> Self {
-        let dir = agent_dir.canonicalize().unwrap_or_else(|_| agent_dir.to_path_buf());
+        let dir = agent_dir
+            .canonicalize()
+            .unwrap_or_else(|_| agent_dir.to_path_buf());
         let mut files = Vec::new();
         for name in ["auth.json", "secrets.json"] {
             let file = dir.join(name);
@@ -614,39 +634,71 @@ impl CredentialStore {
             }
             files.push(file);
         }
-        let ids = files.iter().filter_map(|f| std::fs::metadata(f).ok().as_ref().and_then(file_id)).collect();
+        let ids = files
+            .iter()
+            .filter_map(|f| std::fs::metadata(f).ok().as_ref().and_then(file_id))
+            .collect();
         Self { dir, files, ids }
     }
 
     /// Is `path` a credential file, by path or (on Unix) by identity?
     fn is_file(&self, path: &Path) -> bool {
         self.files.iter().any(|f| same_path(f, path))
-            || (!self.ids.is_empty() && std::fs::metadata(path).ok().as_ref().and_then(file_id).is_some_and(|id| self.ids.contains(&id)))
+            || (!self.ids.is_empty()
+                && std::fs::metadata(path)
+                    .ok()
+                    .as_ref()
+                    .and_then(file_id)
+                    .is_some_and(|id| self.ids.contains(&id)))
     }
 }
 
 /// Is the open file `file` one of the credential files? Compares identity, so it holds even
 /// if the path was swapped for a link after an earlier check. Always `false` off Unix.
 pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path>) -> bool {
-    let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
+    let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else {
+        return false;
+    };
     let store = CredentialStore::new(agent_dir);
-    file.metadata().ok().as_ref().and_then(file_id).is_some_and(|id| store.ids.contains(&id))
+    file.metadata()
+        .ok()
+        .as_ref()
+        .and_then(file_id)
+        .is_some_and(|id| store.ids.contains(&id))
 }
 
 /// Is `path` (absolute) one of the credential files in `agent_dir`? Used by `grep` to drop
 /// results from them when a search covers the agent folder.
 pub(crate) fn is_credential_file(path: &Path, agent_dir: Option<&Path>) -> bool {
-    let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
-    let Ok(lexical) = crate::path_input::resolve(Path::new("/"), path) else { return false };
+    let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else {
+        return false;
+    };
+    let Ok(lexical) = crate::path_input::resolve(Path::new("/"), path) else {
+        return false;
+    };
     CredentialStore::new(agent_dir).is_file(&real_path(&lexical))
 }
 
 /// Is `path` a credential file, or (for tools that search recursively) the folder holding them?
 /// `read` also opens alternate spellings when the name is missing, so `reading` checks that file.
-fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, agent_dir: Option<&Path>) -> bool {
+fn is_credential_path(
+    path: &str,
+    recursive: bool,
+    reading: bool,
+    cwd: &Path,
+    agent_dir: Option<&Path>,
+) -> bool {
     let lexical = normalize_lexical_path(path).to_ascii_lowercase();
-    let by_name = ["/.typo/agent/auth.json", "/.pi/agent/auth.json", "/.typo/agent/secrets.json", "/.pi/agent/secrets.json"];
-    if by_name.iter().any(|n| lexical.ends_with(n) || lexical == n.trim_start_matches('/')) {
+    let by_name = [
+        "/.typo/agent/auth.json",
+        "/.pi/agent/auth.json",
+        "/.typo/agent/secrets.json",
+        "/.pi/agent/secrets.json",
+    ];
+    if by_name
+        .iter()
+        .any(|n| lexical.ends_with(n) || lexical == n.trim_start_matches('/'))
+    {
         return true;
     }
     if lexical.contains("/.ssh/id_") || lexical.starts_with(".ssh/id_") {
@@ -661,7 +713,8 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
         return true;
     }
     reading
-        && crate::tools::read_path(cwd, path).is_ok_and(|opened| opened != resolved && store.is_file(&real_path(&opened)))
+        && crate::tools::read_path(cwd, path)
+            .is_ok_and(|opened| opened != resolved && store.is_file(&real_path(&opened)))
 }
 
 /// Direct access to credential files. Unlike the rest of the safety floor this holds in every
@@ -674,8 +727,17 @@ pub fn credential_violation(tool_name: &str, arguments: &Value) -> Option<String
     credential_violation_in(tool_name, arguments, &cwd, agent_dir.as_deref())
 }
 
-fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> Option<String> {
-    let blocked = |what: &str| Some(format!("Blocked by hard safety floor: direct access to {what}"));
+fn credential_violation_in(
+    tool_name: &str,
+    arguments: &Value,
+    cwd: &Path,
+    agent_dir: Option<&Path>,
+) -> Option<String> {
+    let blocked = |what: &str| {
+        Some(format!(
+            "Blocked by hard safety floor: direct access to {what}"
+        ))
+    };
     // `unwrap_or_default` callers can hand over an empty path; it names no folder.
     let agent_dir = agent_dir.filter(|d| !d.as_os_str().is_empty());
     match tool_name {
@@ -696,7 +758,11 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
         }
         "bash" | "powershell" => {
             let command = arguments["command"].as_str()?;
-            let text = command.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            let text = command
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
             if text.contains("typo secret get") || text.contains("typo secret path") {
                 return blocked("the secrets vault (`typo secret get`)");
             }
@@ -706,16 +772,28 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
                 dir_names.push(dir.to_string_lossy().to_ascii_lowercase());
                 dir_names.push(store.dir.to_string_lossy().to_ascii_lowercase());
             }
-            let in_agent_dir = text.contains(".typo/agent") || text.contains(".pi/agent") || dir_names.iter().any(|d| text.contains(d.as_str()));
+            let in_agent_dir = text.contains(".typo/agent")
+                || text.contains(".pi/agent")
+                || dir_names.iter().any(|d| text.contains(d.as_str()));
             let names_file = text.contains("secrets.json") || text.contains("auth.json");
-            let guessing = text.contains("secr") || text.contains("auth.") || text.contains('*') || text.contains('?') || text.contains('[');
+            let guessing = text.contains("secr")
+                || text.contains("auth.")
+                || text.contains('*')
+                || text.contains('?')
+                || text.contains('[');
             // `cat ~/.typo/agent/secrets.json`, `cd ~/.typo/agent && cat secrets.json`,
             // `cat ~/.typo/agent/secr*`: naming the folder and then the file or a glob for it.
-            if (names_file && (in_agent_dir || text.contains("typo_agent_dir") || text.contains("pi_coding_agent_dir"))) || (in_agent_dir && guessing) {
+            if (names_file
+                && (in_agent_dir
+                    || text.contains("typo_agent_dir")
+                    || text.contains("pi_coding_agent_dir")))
+                || (in_agent_dir && guessing)
+            {
                 return blocked("the credential store");
             }
             if let Some(store) = &store
-                && let Some(why) = ShellCheck::new(store).run(command, tool_name == "powershell", cwd)
+                && let Some(why) =
+                    ShellCheck::new(store).run(command, tool_name == "powershell", cwd)
             {
                 return blocked(why);
             }
@@ -738,7 +816,10 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
     let mut quote: Option<char> = None;
     let flush = |word: &mut String, segments: &mut Vec<Vec<String>>| {
         if !word.is_empty() {
-            segments.last_mut().expect("one segment").push(std::mem::take(word));
+            segments
+                .last_mut()
+                .expect("one segment")
+                .push(std::mem::take(word));
         }
     };
     let mut chars = command.chars().peekable();
@@ -795,7 +876,9 @@ fn substitute_known_vars(word: &str) -> String {
     }
     let mut out = word.to_owned();
     for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"] {
-        let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) else { continue };
+        let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) else {
+            continue;
+        };
         let value = value.to_string_lossy();
         out = out.replace(&format!("${{{name}}}"), &value);
         // `$HOME` but not `$HOMEDIR`.
@@ -843,7 +926,9 @@ fn expand_braces(word: &str) -> Option<Vec<String>> {
             None => done.push(w),
             Some((open, close)) => {
                 // Check the cap before building the alternatives.
-                if done.len() + todo.len() + w[open + 1..close].matches(',').count() + 1 > MAX_BRACE_WORDS {
+                if done.len() + todo.len() + w[open + 1..close].matches(',').count() + 1
+                    > MAX_BRACE_WORDS
+                {
                     return None;
                 }
                 for alt in w[open + 1..close].split(',') {
@@ -880,11 +965,17 @@ struct ShellCheck<'a> {
 
 /// Why a command was refused, for the error message.
 const REACHES: &str = "the credential store";
-const TOO_COMPLEX: &str = "the credential store (the command is too complex to check and mentions credentials)";
+const TOO_COMPLEX: &str =
+    "the credential store (the command is too complex to check and mentions credentials)";
 
 impl<'a> ShellCheck<'a> {
     fn new(store: &'a CredentialStore) -> Self {
-        Self { store, budget: SHELL_CHECK_BUDGET, real: Default::default(), listings: Default::default() }
+        Self {
+            store,
+            budget: SHELL_CHECK_BUDGET,
+            real: Default::default(),
+            listings: Default::default(),
+        }
     }
 
     /// One budgeted, cached symlink resolution. `None` when the budget is spent.
@@ -936,7 +1027,11 @@ impl<'a> ShellCheck<'a> {
         }
         self.budget = self.budget.checked_sub(1)?;
         let entries: Vec<_> = std::fs::read_dir(dir)
-            .map(|read| read.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect())
+            .map(|read| {
+                read.flatten()
+                    .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+                    .collect()
+            })
             .unwrap_or_default();
         let entries = std::rc::Rc::new(entries);
         self.listings.insert(dir.to_path_buf(), entries.clone());
@@ -944,10 +1039,17 @@ impl<'a> ShellCheck<'a> {
     }
 
     fn run(mut self, command: &str, powershell: bool, cwd: &Path) -> Option<&'static str> {
-        let dir_name = self.store.dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let dir_name = self
+            .store
+            .dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
         let risky = |text: &str| {
             let lower = text.to_ascii_lowercase();
-            ["auth", "secr", "..", "~", ".typo", ".pi/"].iter().any(|n| lower.contains(n))
+            ["auth", "secr", "..", "~", ".typo", ".pi/"]
+                .iter()
+                .any(|n| lower.contains(n))
                 || (!dir_name.is_empty() && lower.contains(dir_name.as_str()))
         };
         match self.scan(command, powershell, cwd) {
@@ -970,16 +1072,24 @@ impl<'a> ShellCheck<'a> {
             if !matches!(segment[0].as_str(), "cd" | "pushd" | "Set-Location" | "sl") {
                 continue;
             }
-            let target = segment[1..].iter().find(|w| !w.starts_with('-')).map_or("~".to_owned(), |w| substitute_known_vars(w));
+            let target = segment[1..]
+                .iter()
+                .find(|w| !w.starts_with('-'))
+                .map_or("~".to_owned(), |w| substitute_known_vars(w));
             if first_dynamic(&target).is_some() {
                 unknown_dir = true;
                 continue;
             }
-            let expanded = crate::path_input::expand_home(&target).unwrap_or_else(|| target.clone().into());
+            let expanded =
+                crate::path_input::expand_home(&target).unwrap_or_else(|| target.clone().into());
             let mut found = Vec::new();
             for dir in &dirs {
-                let Ok(lexical) = crate::path_input::resolve(dir, &expanded) else { continue };
-                let Some(real) = self.real(&lexical) else { return Scan::GaveUp };
+                let Ok(lexical) = crate::path_input::resolve(dir, &expanded) else {
+                    continue;
+                };
+                let Some(real) = self.real(&lexical) else {
+                    return Scan::GaveUp;
+                };
                 found.push(real);
             }
             for dir in found {
@@ -1000,12 +1110,17 @@ impl<'a> ShellCheck<'a> {
             segment.iter().enumerate().any(|(i, word)| {
                 let after = &segment[i + 1..];
                 let flag = |letters: &[char], long: &[&str]| {
-                    after.iter().any(|w| long.contains(&w.as_str()) || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters)))
+                    after.iter().any(|w| {
+                        long.contains(&w.as_str())
+                            || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters))
+                    })
                 };
                 match word.rsplit(SEPARATORS).next().unwrap_or(word) {
                     "tar" | "zip" | "rsync" | "rg" => true,
                     "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
-                    "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
+                    "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => {
+                        flag(&['r', 'R'], &["--recursive"])
+                    }
                     _ => false,
                 }
             })
@@ -1057,7 +1172,10 @@ impl<'a> ShellCheck<'a> {
                     return Scan::Reaches;
                 }
                 for base in dirs.clone() {
-                    let Some(folders) = self.resolve(&base, if has_dir { dir_part } else { "." }) else { return Scan::GaveUp };
+                    let Some(folders) = self.resolve(&base, if has_dir { dir_part } else { "." })
+                    else {
+                        return Scan::GaveUp;
+                    };
                     if folders.iter().any(|d| same_path(d, &self.store.dir)) && (has_dir || hint) {
                         return Scan::Reaches;
                     }
@@ -1065,7 +1183,9 @@ impl<'a> ShellCheck<'a> {
                 variable_hint |= hint || word.contains(['*', '?', '[']);
                 continue;
             }
-            let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
+            let Some(expanded) = expand_braces(word) else {
+                return Scan::GaveUp;
+            };
             for word in expanded {
                 if unknown_dir && credential_name(&word) {
                     return Scan::Reaches;
@@ -1073,7 +1193,9 @@ impl<'a> ShellCheck<'a> {
                 let glob_at = word.find(['*', '?', '[']);
                 for base in dirs.clone() {
                     let Some(at) = glob_at else {
-                        let Some(paths) = self.resolve(&base, &word) else { return Scan::GaveUp };
+                        let Some(paths) = self.resolve(&base, &word) else {
+                            return Scan::GaveUp;
+                        };
                         for path in paths {
                             if self.store.is_file(&path) {
                                 return Scan::Reaches;
@@ -1096,27 +1218,45 @@ impl<'a> ShellCheck<'a> {
                         Some(i) => (&word[..=i], &word[i + 1..]),
                         None => (".", word.as_str()),
                     };
-                    let Some(folders) = self.resolve(&base, folder) else { return Scan::GaveUp };
+                    let Some(folders) = self.resolve(&base, folder) else {
+                        return Scan::GaveUp;
+                    };
                     for folder in folders {
                         if same_path(&folder, &self.store.dir) && cut.is_some() {
                             // `ls agent/*`: naming the agent folder together with a glob.
                             return Scan::Reaches;
                         }
-                        let pattern = format!("{}/{rest}", glob_literal(&folder).trim_end_matches(SEPARATORS));
-                        let Ok(compiled) = glob::Pattern::new(&pattern) else { continue };
-                        if self.store.files.iter().any(|f| compiled.matches_path_with(f, shell_glob)) {
+                        let pattern = format!(
+                            "{}/{rest}",
+                            glob_literal(&folder).trim_end_matches(SEPARATORS)
+                        );
+                        let Ok(compiled) = glob::Pattern::new(&pattern) else {
+                            continue;
+                        };
+                        if self
+                            .store
+                            .files
+                            .iter()
+                            .any(|f| compiled.matches_path_with(f, shell_glob))
+                        {
                             return Scan::Reaches;
                         }
                         if !rest.contains(SEPARATORS) {
-                            let Ok(name_glob) = glob::Pattern::new(rest) else { continue };
-                            let Some(entries) = self.list(&folder) else { return Scan::GaveUp };
+                            let Ok(name_glob) = glob::Pattern::new(rest) else {
+                                continue;
+                            };
+                            let Some(entries) = self.list(&folder) else {
+                                return Scan::GaveUp;
+                            };
                             // Check each matching entry as it is resolved, so a match found
                             // before the budget runs out always wins.
                             for (name, path) in entries.iter() {
                                 if !name_glob.matches_with(name, shell_glob) {
                                     continue;
                                 }
-                                let Some(real) = self.real(path) else { return Scan::GaveUp };
+                                let Some(real) = self.real(path) else {
+                                    return Scan::GaveUp;
+                                };
                                 if self.store.is_file(&real) {
                                     return Scan::Reaches;
                                 }
@@ -1128,7 +1268,11 @@ impl<'a> ShellCheck<'a> {
         }
         // `d=../agent; cat $d/auth.json`: the folder appears in one word and a variable-built
         // credential name in another.
-        if names_store && variable_hint { Scan::Reaches } else { Scan::Clean }
+        if names_store && variable_hint {
+            Scan::Reaches
+        } else {
+            Scan::Clean
+        }
     }
 }
 
@@ -1150,7 +1294,10 @@ fn could_be_credential_name(word: &str) -> bool {
                 pattern.push('*');
             }
             '$' => {
-                while chars.peek().is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_') {
+                while chars
+                    .peek()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+                {
                     chars.next();
                 }
                 pattern.push('*');
@@ -1166,8 +1313,13 @@ fn could_be_credential_name(word: &str) -> bool {
             c => pattern.push(c),
         }
     }
-    let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
-    glob::Pattern::new(&pattern).is_ok_and(|p| p.matches_with("auth.json", options) || p.matches_with("secrets.json", options))
+    let options = glob::MatchOptions {
+        case_sensitive: false,
+        ..Default::default()
+    };
+    glob::Pattern::new(&pattern).is_ok_and(|p| {
+        p.matches_with("auth.json", options) || p.matches_with("secrets.json", options)
+    })
 }
 
 enum Scan {
@@ -1196,10 +1348,7 @@ impl PermissionPolicy {
             policy.mode = m;
             policy.mode_configured = true;
         }
-        if let Some(model) = settings_classifier
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(model) = settings_classifier.map(str::trim).filter(|s| !s.is_empty()) {
             policy.classifier_model = Some(model.to_owned());
         }
         if let Some(t) = settings_threshold.filter(|v| v.is_finite()) {
@@ -1231,13 +1380,22 @@ impl PermissionPolicy {
             {
                 policy.classifier_threshold = t.clamp(0.50, 0.99);
             }
-            for rule in global["deny"].members().filter_map(PermissionRule::from_json) {
+            for rule in global["deny"]
+                .members()
+                .filter_map(PermissionRule::from_json)
+            {
                 policy.deny.push(rule);
             }
-            for rule in global["allow"].members().filter_map(PermissionRule::from_json) {
+            for rule in global["allow"]
+                .members()
+                .filter_map(PermissionRule::from_json)
+            {
                 policy.allow.push(rule);
             }
-            for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
+            for rule in global["ask"]
+                .members()
+                .filter_map(PermissionRule::from_json)
+            {
                 policy.ask.push(rule);
             }
         }
@@ -1252,10 +1410,16 @@ impl PermissionPolicy {
                 if let Some(m) = project["mode"].as_str().and_then(PermissionMode::parse) {
                     policy.mode = policy.mode.stricter(m);
                 }
-                for rule in project["deny"].members().filter_map(PermissionRule::from_json) {
+                for rule in project["deny"]
+                    .members()
+                    .filter_map(PermissionRule::from_json)
+                {
                     policy.deny.push(rule);
                 }
-                for rule in project["ask"].members().filter_map(PermissionRule::from_json) {
+                for rule in project["ask"]
+                    .members()
+                    .filter_map(PermissionRule::from_json)
+                {
                     policy.ask.push(rule);
                 }
             }
@@ -1278,8 +1442,16 @@ impl PermissionPolicy {
         self.evaluate_static_in(tool_name, arguments, agent_dir.as_deref())
     }
 
-    fn evaluate_static_in(&self, tool_name: &str, arguments: &Value, agent_dir: Option<&Path>) -> PolicyVerdict {
-        let cwd = self.cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    fn evaluate_static_in(
+        &self,
+        tool_name: &str,
+        arguments: &Value,
+        agent_dir: Option<&Path>,
+    ) -> PolicyVerdict {
+        let cwd = self
+            .cwd
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         // 1. Explicit deny rules always apply in EVERY mode (even unrestricted).
         for rule in &self.deny {
             if rule.matches_in(tool_name, arguments, &cwd, false) {
@@ -1320,7 +1492,10 @@ impl PermissionPolicy {
         for rule in &self.ask {
             if rule.matches_in(tool_name, arguments, &cwd, false) {
                 let reason = rule.reason.clone().unwrap_or_else(|| {
-                    format!("Confirmation required by permissions rule for `{}`", rule.tool)
+                    format!(
+                        "Confirmation required by permissions rule for `{}`",
+                        rule.tool
+                    )
                 });
                 return PolicyVerdict::Ask { reason };
             }
@@ -1402,13 +1577,8 @@ pub fn safety_classifier_questions() -> Value {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClassifierVerdict {
-    AutoApprove {
-        probability: f64,
-        category: String,
-    },
-    EscalateToAsk {
-        reason: String,
-    },
+    AutoApprove { probability: f64, category: String },
+    EscalateToAsk { reason: String },
 }
 
 /// Pure, deterministic fail-closed evaluator for System-1 classifier responses.
@@ -1530,8 +1700,11 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
     if arguments["command"].is_string() {
         return format!("Allow {tool_name} to run this command?");
     }
-    match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
-        Some(path) => format!("Allow {tool_name} to {path}?"),
+    match arguments["path"]
+        .as_str()
+        .or_else(|| arguments["file_path"].as_str())
+    {
+        Some(path) => format!("Allow {tool_name} to {}?", visible_controls(path)),
         None => format!("Allow {tool_name}?"),
     }
 }
@@ -1547,12 +1720,29 @@ fn approval_preview(arguments: &Value) -> Option<String> {
     let mut preview: Vec<String> = text
         .lines()
         .take(LINES)
-        .map(|line| format!("  {}", crate::session_picker::clipped_ellipsis(line, 100)))
+        .map(|line| {
+            format!(
+                "  {}",
+                crate::session_picker::clipped_ellipsis(&visible_controls(line), 100)
+            )
+        })
         .collect();
     if total > LINES {
         preview.push(format!("  … {} more lines", total - LINES));
     }
     Some(preview.join("\n"))
+}
+
+/// Shows control characters as `\xNN` so a carriage return or escape sequence in a
+/// tool argument cannot hide what the user is approving.
+fn visible_controls(line: &str) -> String {
+    line.chars()
+        .map(|c| match c {
+            '\t' => "    ".to_owned(),
+            c if c.is_control() => format!("\\x{:02x}", u32::from(c)),
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 /// Interactive confirmation choice returned when escalating to a human prompt.
@@ -1597,6 +1787,13 @@ pub(crate) fn prompt_user_approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approval_preview_shows_control_characters() {
+        let preview =
+            approval_preview(&json::object! {command:"rm -rf ~\recho hi\x1b[2K"}).unwrap();
+        assert_eq!(preview, "  rm -rf ~\\x0decho hi\\x1b[2K");
+    }
+
     use super::*;
 
     #[test]
@@ -1642,7 +1839,10 @@ mod tests {
         ));
         // The secrets vault is as protected as auth.json.
         assert!(matches!(
-            policy.evaluate_static("read", &object! { path: "/Users/me/.typo/agent/secrets.json" }),
+            policy.evaluate_static(
+                "read",
+                &object! { path: "/Users/me/.typo/agent/secrets.json" }
+            ),
             PolicyVerdict::Deny { .. }
         ));
         for command in [
@@ -1660,20 +1860,39 @@ mod tests {
         }
         // Running a command with a secret in its environment is the supported way to use one.
         assert!(
-            hard_safety_violation("bash", &object! { command: "typo secret run GITHUB_TOKEN -- gh api user" })
-                .is_none()
+            hard_safety_violation(
+                "bash",
+                &object! { command: "typo secret run GITHUB_TOKEN -- gh api user" }
+            )
+            .is_none()
         );
         // Searching tools, custom folders and tricky shell lines are covered too, in every mode.
         for (tool, args) in [
-            ("grep", object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" }),
+            (
+                "grep",
+                object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" },
+            ),
             ("edit", object! { path: "/Users/me/.pi/agent/auth.json" }),
-            ("write", object! { path: "/Users/me/.typo/agent/secrets.json" }),
-            ("bash", object! { command: "cd ~/.typo/agent && cat secrets.json" }),
+            (
+                "write",
+                object! { path: "/Users/me/.typo/agent/secrets.json" },
+            ),
+            (
+                "bash",
+                object! { command: "cd ~/.typo/agent && cat secrets.json" },
+            ),
             ("bash", object! { command: "cat ~/.typo/agent/secr*" }),
-            ("bash", object! { command: "cat $TYPO_AGENT_DIR/secrets.json" }),
+            (
+                "bash",
+                object! { command: "cat $TYPO_AGENT_DIR/secrets.json" },
+            ),
             ("bash", object! { command: "typo secret get X | cat" }),
         ] {
-            assert!(credential_violation(tool, &args).is_some(), "{tool} {}", args.dump());
+            assert!(
+                credential_violation(tool, &args).is_some(),
+                "{tool} {}",
+                args.dump()
+            );
         }
         for (tool, args) in [
             ("grep", object! { pattern: "x", path: "src" }),
@@ -1683,14 +1902,24 @@ mod tests {
             ("find", object! { path: "/Users/me/.typo/agent" }),
             ("ls", object! { path: "/Users/me/.typo/agent/secrets.json" }),
         ] {
-            assert!(credential_violation(tool, &args).is_none(), "{tool} {}", args.dump());
+            assert!(
+                credential_violation(tool, &args).is_none(),
+                "{tool} {}",
+                args.dump()
+            );
         }
         let mut open = PermissionPolicy::default();
         open.mode = PermissionMode::Unrestricted;
-        assert!(matches!(
-            open.evaluate_static("grep", &object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" }),
-            PolicyVerdict::Deny { .. }
-        ), "unrestricted mode still protects credentials");
+        assert!(
+            matches!(
+                open.evaluate_static(
+                    "grep",
+                    &object! { pattern: ".", path: "/Users/me/.typo/agent/secrets.json" }
+                ),
+                PolicyVerdict::Deny { .. }
+            ),
+            "unrestricted mode still protects credentials"
+        );
         // Safe allowlisted command passes Layer 1
         assert!(matches!(
             policy.evaluate_static("bash", &object! { command: "cargo test --locked" }),
@@ -1723,7 +1952,11 @@ mod tests {
         .unwrap();
 
         let loaded = PermissionPolicy::load(&agent_dir, &project_dir, true, None, None, None);
-        assert_eq!(loaded.mode, PermissionMode::Ask, "project must not weaken mode");
+        assert_eq!(
+            loaded.mode,
+            PermissionMode::Ask,
+            "project must not weaken mode"
+        );
         assert_eq!(loaded.allow.len(), 1, "project must not inject allow rules");
         assert_eq!(loaded.deny.len(), 1, "project deny rules are honored");
         assert!(matches!(
@@ -1844,7 +2077,11 @@ mod tests {
     #[cfg(unix)]
     /// `<S>/agent` holding real credential files and `<S>/work` as the session folder.
     fn credential_sandbox(name: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("typo-perm-{name}-{}-{}", std::process::id(), crate::session::millis()));
+        let root = std::env::temp_dir().join(format!(
+            "typo-perm-{name}-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
         let agent = root.join("agent");
         let work = root.join("work");
         std::fs::create_dir_all(&agent).unwrap();
@@ -1868,7 +2105,9 @@ mod tests {
             std::os::unix::fs::symlink(agent.join("auth.json"), work.join("lnk_auth")).unwrap();
             std::os::unix::fs::symlink(&agent, work.join("lnk_dir")).unwrap();
         }
-        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        let shell = |command: &str| {
+            credential_violation_in("bash", &object! { command: command }, &work, Some(&agent))
+        };
         let mut blocked = vec![
             format!("cd {s} && cat agent/auth.json"),
             "cat ../agent/secrets.json".to_owned(),
@@ -1888,7 +2127,12 @@ mod tests {
             "cat < ../agent/auth.json".to_owned(),
             "cat ./d/../../agent//auth.json".to_owned(),
         ];
-        blocked.extend(["cat lnk_auth".to_owned(), "cat lnk_*".to_owned(), "cat lnk_dir/secrets.json".to_owned(), "cat lnk_dir/*".to_owned()]);
+        blocked.extend([
+            "cat lnk_auth".to_owned(),
+            "cat lnk_*".to_owned(),
+            "cat lnk_dir/secrets.json".to_owned(),
+            "cat lnk_dir/*".to_owned(),
+        ]);
         for command in &blocked {
             assert!(shell(command).is_some(), "should block: {command}");
         }
@@ -1909,19 +2153,49 @@ mod tests {
             assert!(shell(command).is_none(), "should allow: {command}");
         }
         // File tools resolve relative paths against the session folder, not the process.
-        for (tool, path) in [("read", "../agent/auth.json"), ("read", "d/../../agent/secrets.json"), ("grep", "../agent")] {
-            assert!(credential_violation_in(tool, &object! { path: path }, &work, Some(&agent)).is_some(), "{tool} {path}");
+        for (tool, path) in [
+            ("read", "../agent/auth.json"),
+            ("read", "d/../../agent/secrets.json"),
+            ("grep", "../agent"),
+        ] {
+            assert!(
+                credential_violation_in(tool, &object! { path: path }, &work, Some(&agent))
+                    .is_some(),
+                "{tool} {path}"
+            );
         }
-        assert!(credential_violation_in("read", &object! { path: "lnk_auth" }, &work, Some(&agent)).is_some());
-        assert!(credential_violation_in("read", &object! { path: "../agent/settings.json" }, &work, Some(&agent)).is_none());
+        assert!(
+            credential_violation_in("read", &object! { path: "lnk_auth" }, &work, Some(&agent))
+                .is_some()
+        );
+        assert!(
+            credential_violation_in(
+                "read",
+                &object! { path: "../agent/settings.json" },
+                &work,
+                Some(&agent)
+            )
+            .is_none()
+        );
         // The whole policy, in unrestricted mode, with the session folder set.
-        let open = PermissionPolicy { cwd: Some(work.clone()), ..Default::default() };
+        let open = PermissionPolicy {
+            cwd: Some(work.clone()),
+            ..Default::default()
+        };
         assert!(matches!(
-            open.evaluate_static_in("bash", &object! { command: "cat ../agent/secrets.json" }, Some(&agent)),
+            open.evaluate_static_in(
+                "bash",
+                &object! { command: "cat ../agent/secrets.json" },
+                Some(&agent)
+            ),
             PolicyVerdict::Deny { .. }
         ));
         assert!(matches!(
-            open.evaluate_static_in("bash", &object! { command: "cat src/auth.rs" }, Some(&agent)),
+            open.evaluate_static_in(
+                "bash",
+                &object! { command: "cat src/auth.rs" },
+                Some(&agent)
+            ),
             PolicyVerdict::Allow { .. }
         ));
         let _ = std::fs::remove_dir_all(&root);
@@ -1933,7 +2207,12 @@ mod tests {
     fn path_rules_match_normalized_and_real_paths() {
         let (root, _agent, work) = credential_sandbox("rules");
         let w = work.to_string_lossy().into_owned();
-        let rule = |path: &str| PermissionRule { tool: "*".into(), path: Some(path.into()), command: None, reason: None };
+        let rule = |path: &str| PermissionRule {
+            tool: "*".into(),
+            path: Some(path.into()),
+            command: None,
+            reason: None,
+        };
         let policy = PermissionPolicy {
             mode: PermissionMode::Auto,
             cwd: Some(work.clone()),
@@ -1941,7 +2220,8 @@ mod tests {
             allow: vec![rule("src/**")],
             ..Default::default()
         };
-        let verdict = |tool: &str, path: &str| policy.evaluate_static_in(tool, &object! { path: path }, None);
+        let verdict =
+            |tool: &str, path: &str| policy.evaluate_static_in(tool, &object! { path: path }, None);
         let mut denied = vec![
             "secret.txt".to_owned(),
             "./secret.txt".to_owned(),
@@ -1961,22 +2241,50 @@ mod tests {
         }
         for path in &denied {
             for tool in ["read", "write"] {
-                assert!(matches!(verdict(tool, path), PolicyVerdict::Deny { .. }), "{tool} {path} should be denied");
+                assert!(
+                    matches!(verdict(tool, path), PolicyVerdict::Deny { .. }),
+                    "{tool} {path} should be denied"
+                );
             }
         }
         // `allow src/**` covers files in src, but not paths that only look like src.
-        assert!(matches!(verdict("write", "src/auth.rs"), PolicyVerdict::Allow { .. }));
-        assert!(matches!(verdict("write", "./src/new/file.rs"), PolicyVerdict::Allow { .. }));
-        assert!(matches!(verdict("write", &format!("{w}/src/auth.rs")), PolicyVerdict::Allow { .. }));
-        for path in ["src/../../etc/passwd", "src/../README.md", "/etc/passwd", "../work/src/auth.rs"] {
-            assert_eq!(verdict("write", path), PolicyVerdict::NeedsClassifier, "{path} must not be allowed by src/**");
+        assert!(matches!(
+            verdict("write", "src/auth.rs"),
+            PolicyVerdict::Allow { .. }
+        ));
+        assert!(matches!(
+            verdict("write", "./src/new/file.rs"),
+            PolicyVerdict::Allow { .. }
+        ));
+        assert!(matches!(
+            verdict("write", &format!("{w}/src/auth.rs")),
+            PolicyVerdict::Allow { .. }
+        ));
+        for path in [
+            "src/../../etc/passwd",
+            "src/../README.md",
+            "/etc/passwd",
+            "../work/src/auth.rs",
+        ] {
+            assert_eq!(
+                verdict("write", path),
+                PolicyVerdict::NeedsClassifier,
+                "{path} must not be allowed by src/**"
+            );
         }
         {
             std::os::unix::fs::symlink("/etc", work.join("src/etc")).unwrap();
-            assert_eq!(verdict("write", "src/etc/hosts"), PolicyVerdict::NeedsClassifier, "symlink out of src");
+            assert_eq!(
+                verdict("write", "src/etc/hosts"),
+                PolicyVerdict::NeedsClassifier,
+                "symlink out of src"
+            );
         }
         // Unrelated paths are untouched.
-        assert!(matches!(verdict("read", "notes.txt"), PolicyVerdict::Allow { .. }));
+        assert!(matches!(
+            verdict("read", "notes.txt"),
+            PolicyVerdict::Allow { .. }
+        ));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1987,7 +2295,12 @@ mod tests {
         let (root, _agent, work) = credential_sandbox("review");
         let s = root.to_string_lossy().into_owned();
         let w = work.to_string_lossy().into_owned();
-        let rule = |path: &str| PermissionRule { tool: "*".into(), path: Some(path.into()), command: None, reason: None };
+        let rule = |path: &str| PermissionRule {
+            tool: "*".into(),
+            path: Some(path.into()),
+            command: None,
+            reason: None,
+        };
 
         // P1-2: a dangling symlink is followed to where `write` would create the file.
         std::fs::create_dir_all(root.join("outside")).unwrap();
@@ -2000,9 +2313,23 @@ mod tests {
             allow: vec![rule("src/**")],
             ..Default::default()
         };
-        let verdict = |policy: &PermissionPolicy, tool: &str, path: &str| policy.evaluate_static_in(tool, &object! { path: path }, None);
-        assert!(matches!(verdict(&policy, "write", "lnk_new"), PolicyVerdict::Deny { .. }), "dangling link into denied folder");
-        assert!(matches!(verdict(&policy, "write", "src/dangling.rs"), PolicyVerdict::Deny { .. }), "dangling link out of src");
+        let verdict = |policy: &PermissionPolicy, tool: &str, path: &str| {
+            policy.evaluate_static_in(tool, &object! { path: path }, None)
+        };
+        assert!(
+            matches!(
+                verdict(&policy, "write", "lnk_new"),
+                PolicyVerdict::Deny { .. }
+            ),
+            "dangling link into denied folder"
+        );
+        assert!(
+            matches!(
+                verdict(&policy, "write", "src/dangling.rs"),
+                PolicyVerdict::Deny { .. }
+            ),
+            "dangling link out of src"
+        );
 
         // P1-3: `allow src/**` with `src` a symlink must not cover the link target directly.
         std::fs::create_dir_all(root.join("other")).unwrap();
@@ -2010,29 +2337,75 @@ mod tests {
         let linked = root.join("linked");
         std::fs::create_dir_all(&linked).unwrap();
         symlink(root.join("other"), linked.join("src")).unwrap();
-        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(linked.clone()), allow: vec![rule("src/**")], ..Default::default() };
-        assert!(matches!(verdict(&policy, "write", "src/a.rs"), PolicyVerdict::Allow { .. }));
-        assert_eq!(verdict(&policy, "write", &format!("{s}/other/a.rs")), PolicyVerdict::NeedsClassifier);
+        let policy = PermissionPolicy {
+            mode: PermissionMode::Auto,
+            cwd: Some(linked.clone()),
+            allow: vec![rule("src/**")],
+            ..Default::default()
+        };
+        assert!(matches!(
+            verdict(&policy, "write", "src/a.rs"),
+            PolicyVerdict::Allow { .. }
+        ));
+        assert_eq!(
+            verdict(&policy, "write", &format!("{s}/other/a.rs")),
+            PolicyVerdict::NeedsClassifier
+        );
         // A cwd with glob characters must be matched literally.
         let bracket = root.join("[ab]");
         std::fs::create_dir_all(bracket.join("src")).unwrap();
         std::fs::create_dir_all(root.join("a/src")).unwrap();
-        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(bracket.clone()), allow: vec![rule("src/**")], ..Default::default() };
-        assert!(matches!(verdict(&policy, "write", "src/x.rs"), PolicyVerdict::Allow { .. }));
-        assert_eq!(verdict(&policy, "write", &format!("{s}/a/src/notes.rs")), PolicyVerdict::NeedsClassifier);
+        let policy = PermissionPolicy {
+            mode: PermissionMode::Auto,
+            cwd: Some(bracket.clone()),
+            allow: vec![rule("src/**")],
+            ..Default::default()
+        };
+        assert!(matches!(
+            verdict(&policy, "write", "src/x.rs"),
+            PolicyVerdict::Allow { .. }
+        ));
+        assert_eq!(
+            verdict(&policy, "write", &format!("{s}/a/src/notes.rs")),
+            PolicyVerdict::NeedsClassifier
+        );
 
         // P1-4: `read` opens a typographic-apostrophe file when the ASCII name is missing.
         std::fs::write(work.join("team\u{2019}s notes.md"), "x").unwrap();
-        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(work.clone()), deny: vec![rule(&format!("{w}/team\u{2019}s notes.md"))], ..Default::default() };
-        assert!(matches!(verdict(&policy, "read", "team's notes.md"), PolicyVerdict::Deny { .. }));
+        let policy = PermissionPolicy {
+            mode: PermissionMode::Auto,
+            cwd: Some(work.clone()),
+            deny: vec![rule(&format!("{w}/team\u{2019}s notes.md"))],
+            ..Default::default()
+        };
+        assert!(matches!(
+            verdict(&policy, "read", "team's notes.md"),
+            PolicyVerdict::Deny { .. }
+        ));
 
         // P1-5: credential files that are themselves symlinks protect their targets too.
         let linked_agent = root.join("agent2");
         std::fs::create_dir_all(&linked_agent).unwrap();
         std::fs::write(root.join("real_auth.json"), "{}").unwrap();
         symlink(root.join("real_auth.json"), linked_agent.join("auth.json")).unwrap();
-        assert!(credential_violation_in("read", &object! { path: "../real_auth.json" }, &work, Some(&linked_agent)).is_some());
-        assert!(credential_violation_in("bash", &object! { command: "cat ../real_auth.json" }, &work, Some(&linked_agent)).is_some());
+        assert!(
+            credential_violation_in(
+                "read",
+                &object! { path: "../real_auth.json" },
+                &work,
+                Some(&linked_agent)
+            )
+            .is_some()
+        );
+        assert!(
+            credential_violation_in(
+                "bash",
+                &object! { command: "cat ../real_auth.json" },
+                &work,
+                Some(&linked_agent)
+            )
+            .is_some()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2041,11 +2414,20 @@ mod tests {
     fn review_round_shell_check_quoting_physical_paths_and_limits() {
         use std::os::unix::fs::symlink;
         let (root, agent, work) = credential_sandbox("shell2");
-        let shell = |cwd: &Path, agent: &Path, command: &str| credential_violation_in("bash", &object! { command: command }, cwd, Some(agent));
+        let shell = |cwd: &Path, agent: &Path, command: &str| {
+            credential_violation_in("bash", &object! { command: command }, cwd, Some(agent))
+        };
         // P1-6: quoted and escaped names with spaces.
         symlink(&agent, work.join("lnk dir")).unwrap();
-        for command in ["cat \"lnk dir/auth.json\"", "cat 'lnk dir'/secrets.json", "cat lnk\\ dir/auth.json"] {
-            assert!(shell(&work, &agent, command).is_some(), "should block: {command}");
+        for command in [
+            "cat \"lnk dir/auth.json\"",
+            "cat 'lnk dir'/secrets.json",
+            "cat lnk\\ dir/auth.json",
+        ] {
+            assert!(
+                shell(&work, &agent, command).is_some(),
+                "should block: {command}"
+            );
         }
         // P1-7: the kernel resolves `..` after a symlink physically.
         std::fs::create_dir_all(root.join("a1")).unwrap();
@@ -2060,15 +2442,36 @@ mod tests {
         std::fs::write(hidden_agent.join("auth.json"), "{}").unwrap();
         std::fs::write(home_like.join("package.json"), "{}").unwrap();
         for command in ["ls *.json", "cat *.json", "ls -r .", "ls -R ."] {
-            assert!(shell(&home_like, &hidden_agent, command).is_none(), "should allow: {command}");
+            assert!(
+                shell(&home_like, &hidden_agent, command).is_none(),
+                "should allow: {command}"
+            );
         }
         for command in ["ls -r", "ls -R ../agent", "ls -r ../agent"] {
-            assert!(shell(&work, &agent, command).is_none(), "should allow: {command}");
+            assert!(
+                shell(&work, &agent, command).is_none(),
+                "should allow: {command}"
+            );
         }
-        for command in ["grep -r token ../agent", "cp -a ../agent /tmp/x", "cat .typo/agent/*.json"] {
-            let cwd = if command.contains(".typo") { &home_like } else { &work };
-            let dir = if command.contains(".typo") { &hidden_agent } else { &agent };
-            assert!(shell(cwd, dir, command).is_some(), "should block: {command}");
+        for command in [
+            "grep -r token ../agent",
+            "cp -a ../agent /tmp/x",
+            "cat .typo/agent/*.json",
+        ] {
+            let cwd = if command.contains(".typo") {
+                &home_like
+            } else {
+                &work
+            };
+            let dir = if command.contains(".typo") {
+                &hidden_agent
+            } else {
+                &agent
+            };
+            assert!(
+                shell(cwd, dir, command).is_some(),
+                "should block: {command}"
+            );
         }
         // P2-10: long brace chains and very long commands finish quickly and do not overflow.
         let chain = "{a,b}".repeat(40);
@@ -2076,7 +2479,11 @@ mod tests {
         assert!(shell(&work, &agent, &format!("echo {chain}")).is_none());
         let long = "word ".repeat(200_000);
         assert!(shell(&work, &agent, &format!("echo {long}")).is_none());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            started.elapsed()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2087,7 +2494,9 @@ mod tests {
         let (root, agent, work) = credential_sandbox("round2");
         let s = root.to_string_lossy().into_owned();
         let store = CredentialStore::new(&agent);
-        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        let shell = |command: &str| {
+            credential_violation_in("bash", &object! { command: command }, &work, Some(&agent))
+        };
 
         // A glob's matching entry wins even when the folder is large and the budget is small:
         // only entries whose names match are resolved.
@@ -2113,17 +2522,28 @@ mod tests {
         }
 
         // A dynamic `cd` only refuses names that could be a credential file.
-        for command in ["cd \"$build_dir\" && cat \"manifest-${profile}.json\"", "cd $X && make $TARGET"] {
+        for command in [
+            "cd \"$build_dir\" && cat \"manifest-${profile}.json\"",
+            "cd $X && make $TARGET",
+        ] {
             assert!(shell(command).is_none(), "should allow: {command}");
         }
-        for command in ["cd $X && cat ${f}.json", "cd $X && cat ${a}s.json", "cd $X && cat auth.json"] {
+        for command in [
+            "cd $X && cat ${f}.json",
+            "cd $X && cat ${a}s.json",
+            "cd $X && cat auth.json",
+        ] {
             assert!(shell(command).is_some(), "should block: {command}");
         }
 
         // Inside double quotes a backslash stays unless it escapes $ ` " \ or a newline.
         assert_eq!(
             shell_segments("cat \"a\\uth \\$x \\\" \\\\\" b\\ c", false, true),
-            vec![vec!["cat".to_owned(), "a\\uth $x \" \\".to_owned(), "b c".to_owned()]]
+            vec![vec![
+                "cat".to_owned(),
+                "a\\uth $x \" \\".to_owned(),
+                "b c".to_owned()
+            ]]
         );
 
         // Many distinct words finish quickly.
@@ -2131,22 +2551,52 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(shell(&format!("echo {words}")).is_none());
         assert!(shell(&format!("echo {}", "{a,b,c,d,e,f,g,h}".repeat(20))).is_none());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            started.elapsed()
+        );
 
         // A Unix folder name ending in a backslash is literal: `*.txt` there does not reach the
         // sibling without it.
         let odd = root.join("reports\\");
         std::fs::create_dir_all(&odd).unwrap();
         std::fs::create_dir_all(root.join("reports")).unwrap();
-        let rule = |path: &str| PermissionRule { tool: "*".into(), path: Some(path.into()), command: None, reason: None };
-        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(odd.clone()), allow: vec![rule("*.txt")], ..Default::default() };
-        let verdict = |policy: &PermissionPolicy, path: &str| policy.evaluate_static_in("write", &object! { path: path }, None);
-        assert!(matches!(verdict(&policy, "x.txt"), PolicyVerdict::Allow { .. }));
-        assert_eq!(verdict(&policy, &format!("{s}/reports/x.txt")), PolicyVerdict::NeedsClassifier);
+        let rule = |path: &str| PermissionRule {
+            tool: "*".into(),
+            path: Some(path.into()),
+            command: None,
+            reason: None,
+        };
+        let policy = PermissionPolicy {
+            mode: PermissionMode::Auto,
+            cwd: Some(odd.clone()),
+            allow: vec![rule("*.txt")],
+            ..Default::default()
+        };
+        let verdict = |policy: &PermissionPolicy, path: &str| {
+            policy.evaluate_static_in("write", &object! { path: path }, None)
+        };
+        assert!(matches!(
+            verdict(&policy, "x.txt"),
+            PolicyVerdict::Allow { .. }
+        ));
+        assert_eq!(
+            verdict(&policy, &format!("{s}/reports/x.txt")),
+            PolicyVerdict::NeedsClassifier
+        );
 
         // A bare `*` allow never covers a path with `..`.
-        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(work.clone()), allow: vec![rule("*")], ..Default::default() };
-        assert!(matches!(verdict(&policy, "src/x.rs"), PolicyVerdict::Allow { .. }));
+        let policy = PermissionPolicy {
+            mode: PermissionMode::Auto,
+            cwd: Some(work.clone()),
+            allow: vec![rule("*")],
+            ..Default::default()
+        };
+        assert!(matches!(
+            verdict(&policy, "src/x.rs"),
+            PolicyVerdict::Allow { .. }
+        ));
         assert_eq!(verdict(&policy, "../x.rs"), PolicyVerdict::NeedsClassifier);
 
         // A dangling link whose target goes through a symlink and then `..` is resolved the
@@ -2155,15 +2605,31 @@ mod tests {
         std::fs::create_dir_all(root.join("outside")).unwrap();
         symlink(root.join("a1"), work.join("deep")).unwrap();
         symlink("deep/../outside/new.txt", work.join("lnk_phys")).unwrap();
-        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(work.clone()), deny: vec![rule(&format!("{s}/outside/**"))], ..Default::default() };
-        assert!(matches!(verdict(&policy, "lnk_phys"), PolicyVerdict::Deny { .. }));
+        let policy = PermissionPolicy {
+            mode: PermissionMode::Auto,
+            cwd: Some(work.clone()),
+            deny: vec![rule(&format!("{s}/outside/**"))],
+            ..Default::default()
+        };
+        assert!(matches!(
+            verdict(&policy, "lnk_phys"),
+            PolicyVerdict::Deny { .. }
+        ));
 
         // `read` falls back to alternate spellings; the credential floor checks that file too.
         let curly = root.join("bob\u{2019}s agent");
         std::fs::create_dir_all(&curly).unwrap();
         std::fs::write(curly.join("auth.json"), "{}").unwrap();
         let alias = format!("{s}/bob's agent/auth.json");
-        assert!(credential_violation_in("read", &object! { path: alias.as_str() }, &work, Some(&curly)).is_some());
+        assert!(
+            credential_violation_in(
+                "read",
+                &object! { path: alias.as_str() },
+                &work,
+                Some(&curly)
+            )
+            .is_some()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2172,12 +2638,20 @@ mod tests {
     fn hard_links_to_credential_files_are_credential_files() {
         let (root, agent, work) = credential_sandbox("hardlink");
         std::fs::hard_link(agent.join("auth.json"), work.join("hl")).unwrap();
-        assert!(credential_violation_in("read", &object! { path: "hl" }, &work, Some(&agent)).is_some());
-        assert!(credential_violation_in("bash", &object! { command: "cat hl" }, &work, Some(&agent)).is_some());
+        assert!(
+            credential_violation_in("read", &object! { path: "hl" }, &work, Some(&agent)).is_some()
+        );
+        assert!(
+            credential_violation_in("bash", &object! { command: "cat hl" }, &work, Some(&agent))
+                .is_some()
+        );
         assert!(is_credential_file(&work.join("hl"), Some(&agent)));
         let handle = std::fs::File::open(work.join("hl")).unwrap();
         assert!(is_credential_handle(&handle, Some(&agent)));
-        assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
+        assert!(!is_credential_handle(
+            &std::fs::File::open(work.join("secret.txt")).unwrap(),
+            Some(&agent)
+        ));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

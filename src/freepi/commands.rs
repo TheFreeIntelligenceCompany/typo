@@ -52,9 +52,13 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
             let val = api::reset_session(&base, &jwt)?;
             let released = val["released"].as_bool().unwrap_or(true);
             if released {
-                Ok(Some("Released the other active FreePi session lease.".into()))
+                Ok(Some(
+                    "Released the other active FreePi session lease.".into(),
+                ))
             } else {
-                Ok(Some("No other active FreePi session lease was held.".into()))
+                Ok(Some(
+                    "No other active FreePi session lease was held.".into(),
+                ))
             }
         }
         "invite" => {
@@ -89,7 +93,9 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
                 .as_i64()
                 .map(credits::format_number)
                 .unwrap_or_else(|| "credits".into());
-            Ok(Some(format!("Redeemed code {code}: +{added} credits added.")))
+            Ok(Some(format!(
+                "Redeemed code {code}: +{added} credits added."
+            )))
         }
         "feedback" => {
             let text = arg.trim();
@@ -97,16 +103,9 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
                 return Err("Usage: /feedback <message>".into());
             }
             let jwt = active_jwt()?;
-            let sid = freepi::state()
-                .lock()
-                .ok()
-                .map(|s| s.session_id.clone());
-            let val = api::send_bug_report(
-                &base,
-                &jwt,
-                &format!("[feedback] {text}"),
-                sid.as_deref(),
-            )?;
+            let sid = freepi::state().lock().ok().map(|s| s.session_id.clone());
+            let val =
+                api::send_bug_report(&base, &jwt, &format!("[feedback] {text}"), sid.as_deref())?;
             let id = val["id"].as_str().unwrap_or("recorded");
             Ok(Some(format!("Feedback submitted (id: {id}). Thank you!")))
         }
@@ -117,9 +116,7 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
                 let val = api::list_gift_codes(&base, &jwt)?;
                 Ok(Some(val.pretty(2)))
             } else {
-                let amount: u64 = trimmed
-                    .parse()
-                    .map_err(|_| "Usage: /gift <credits|list>")?;
+                let amount: u64 = trimmed.parse().map_err(|_| "Usage: /gift <credits|list>")?;
                 let val = api::mint_gift_code(&base, &jwt, amount)?;
                 let code = val["code"].as_str().unwrap_or("");
                 let share = val["share"].as_str().unwrap_or("");
@@ -134,7 +131,10 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
             let jwt = active_jwt().ok();
             let info = api::check_client_version(&base, jwt.as_deref()).ok();
             let current = freepi::typo_version();
-            let mut lines = vec![format!("Typo v{current} (FreePi protocol v{})", freepi::client_version())];
+            let mut lines = vec![format!(
+                "Typo v{current} (FreePi protocol v{})",
+                freepi::client_version()
+            )];
             if let Some(ref info) = info {
                 if let Some(ref typo_latest) = info.typo_latest {
                     lines.push(format!("Latest Typo release: v{typo_latest}"));
@@ -144,7 +144,10 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
                 }
             }
             if arg.trim().eq_ignore_ascii_case("--check") {
-                lines.push("Run /update (or `typo update --self`) to install the latest Typo binary.".into());
+                lines.push(
+                    "Run /update (or `typo update --self`) to install the latest Typo binary."
+                        .into(),
+                );
                 return Ok(Some(lines.join("\n")));
             }
             // Invoke Typo's built-in SHA-256-verified self-updater (`typo update --self`).

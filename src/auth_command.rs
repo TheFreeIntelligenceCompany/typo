@@ -43,11 +43,9 @@ fn duration(arg: Option<&String>) -> Option<u64> {
     };
     // JavaScript's Number() saturates an overflowing duration to Infinity;
     // u64::MAX behaves the same for expiry comparisons.
-    Some(
-        text[..end]
-            .parse::<u64>()
-            .map_or(u64::MAX, |amount| amount.checked_mul(unit).unwrap_or(u64::MAX)),
-    )
+    Some(text[..end].parse::<u64>().map_or(u64::MAX, |amount| {
+        amount.checked_mul(unit).unwrap_or(u64::MAX)
+    }))
 }
 #[derive(Debug)]
 struct UsageError {
@@ -209,28 +207,26 @@ impl Options {
         if self.credentials || self.refresh {
             // Pi's read-only credential store returns command references as written.
             let command = record["key"].as_str().filter(|key| key.starts_with('!'));
-            let value: Option<Value> = if !self.refresh
-                && record["type"] == "api_key"
-                && command.is_some()
-            {
-                command.map(Value::from)
-            } else if self.refresh
-                && record["type"] == "oauth"
-                && !valid_read_only_oauth(record)
-                && !crate::extensions::oauth::expires_soon(record, self.validity)
-            {
-                crate::extensions::oauth::js_truthy(&record["access"])
-                    .then(|| record["access"].clone())
-            } else {
-                crate::connection::stored_token(
-                    &provider,
-                    registry,
-                    self.refresh
-                        .then(|| crate::extensions::oauth::Validity::new(self.validity)),
-                    &Default::default(),
-                )?
-                .map(Value::from)
-            };
+            let value: Option<Value> =
+                if !self.refresh && record["type"] == "api_key" && command.is_some() {
+                    command.map(Value::from)
+                } else if self.refresh
+                    && record["type"] == "oauth"
+                    && !valid_read_only_oauth(record)
+                    && !crate::extensions::oauth::expires_soon(record, self.validity)
+                {
+                    crate::extensions::oauth::js_truthy(&record["access"])
+                        .then(|| record["access"].clone())
+                } else {
+                    crate::connection::stored_token(
+                        &provider,
+                        registry,
+                        self.refresh
+                            .then(|| crate::extensions::oauth::Validity::new(self.validity)),
+                        &Default::default(),
+                    )?
+                    .map(Value::from)
+                };
             if self.credentials {
                 if let Some(value) = value {
                     output["credentials"] = value;
@@ -371,11 +367,7 @@ fn js_dump(value: &Value) -> String {
         ),
         Value::Array(_) => format!(
             "[{}]",
-            value
-                .members()
-                .map(js_dump)
-                .collect::<Vec<_>>()
-                .join(",")
+            value.members().map(js_dump).collect::<Vec<_>>().join(",")
         ),
         _ => {
             if let Some(text) = value.as_str() {

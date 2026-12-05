@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{Error, provider::Cancellation, resources::Resources};
 use json::{JsonValue as Value, object};
-use typo::Args;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -14,6 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use typo::Args;
 
 pub(crate) type CatalogPublisher = std::sync::Arc<dyn Fn(&str, u64, Value) + Send + Sync>;
 
@@ -170,16 +170,24 @@ fn contains_identifier(source: &str, word: &str) -> bool {
     let boundary = |c: char| !c.is_ascii_alphanumeric() && c != '_';
     source.match_indices(word).any(|(index, _)| {
         source[..index].chars().next_back().is_none_or(boundary)
-            && source[index + word.len()..].chars().next().is_none_or(boundary)
+            && source[index + word.len()..]
+                .chars()
+                .next()
+                .is_none_or(boundary)
     })
 }
 
 /// Mirrors Pi's `scriptNeedsServer`: a script that searches or enumerates
 /// tools reaches every server, while a direct namespace reaches one.
 fn script_needs_server(source: &str, server: &str) -> bool {
-    ["searchTools", "describeNamespace", "describeTool", "ALL_TOOLS"]
-        .iter()
-        .any(|helper| contains_identifier(source, helper))
+    [
+        "searchTools",
+        "describeNamespace",
+        "describeTool",
+        "ALL_TOOLS",
+    ]
+    .iter()
+    .any(|helper| contains_identifier(source, helper))
         || source.contains(&format!("mcp__{}", server.replace('-', "_")))
 }
 
@@ -248,9 +256,7 @@ fn server_entries(
             continue;
         }
         let catalog_only = exposure == "hidden"
-            || exposure == "direct"
-                && selection.allowlist
-                && !selection.explicit.contains(&name);
+            || exposure == "direct" && selection.allowlist && !selection.explicit.contains(&name);
         if catalog_only && !catalog {
             continue;
         }
@@ -763,7 +769,11 @@ impl Registry {
     }
 
     fn set_failure(&mut self, name: &str, failure: Option<ConnectionFailure>) {
-        if let Some(status) = self.status_entries.iter_mut().find(|entry| entry.server.name == name) {
+        if let Some(status) = self
+            .status_entries
+            .iter_mut()
+            .find(|entry| entry.server.name == name)
+        {
             status.failure = failure;
         }
     }
@@ -984,7 +994,11 @@ impl Registry {
         let mut auto = None;
         if builtin_enabled && replacement.is_none() {
             auto = list::load_scopes(
-                &resources.agent, &resources.cwd, resources.trusted, &mut servers, &mut registry.status_errors,
+                &resources.agent,
+                &resources.cwd,
+                resources.trusted,
+                &mut servers,
+                &mut registry.status_errors,
             );
             let configured = servers
                 .iter()
@@ -1386,7 +1400,8 @@ impl Registry {
             if cancel.aborted() || !self.pending.iter().any(wanted) {
                 return;
             }
-            let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+            let remaining =
+                deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
             if remaining.is_some_and(|remaining| remaining.is_zero()) {
                 return;
             }
@@ -1550,7 +1565,11 @@ impl Registry {
         let base_order = self.status_entries.len();
         let mut added = Vec::new();
         for (idx, item) in mcp_servers.members().enumerate() {
-            let Some(name) = item["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            let Some(name) = item["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
                 continue;
             };
             let mut config = Value::new_object();
@@ -1563,8 +1582,7 @@ impl Registry {
                 if item["env"].is_array() {
                     let mut env_obj = Value::new_object();
                     for pair in item["env"].members() {
-                        if let (Some(k), Some(v)) =
-                            (pair["name"].as_str(), pair["value"].as_str())
+                        if let (Some(k), Some(v)) = (pair["name"].as_str(), pair["value"].as_str())
                         {
                             env_obj[k] = v.into();
                         }
@@ -1578,8 +1596,7 @@ impl Registry {
                 if item["headers"].is_array() {
                     let mut hdr_obj = Value::new_object();
                     for pair in item["headers"].members() {
-                        if let (Some(k), Some(v)) =
-                            (pair["name"].as_str(), pair["value"].as_str())
+                        if let (Some(k), Some(v)) = (pair["name"].as_str(), pair["value"].as_str())
                         {
                             hdr_obj[k] = v.into();
                         }
@@ -1658,7 +1675,10 @@ impl Registry {
         for server in removed {
             record_catalog_generation(server, new_catalog_generation());
         }
-        for entry in self.pending.extract_if(.., |entry| removed.contains(&entry.server.name)) {
+        for entry in self
+            .pending
+            .extract_if(.., |entry| removed.contains(&entry.server.name))
+        {
             entry.cancel.abort();
             let _ = entry.worker.join();
         }
@@ -1734,9 +1754,7 @@ impl Registry {
         for kind in ResourceTool::ALL {
             let name = kind.name().to_owned();
             let explicit = self.selection.explicit.contains(&name);
-            if self.selection.excluded.contains(&name)
-                || self.selection.allowlist && !explicit
-            {
+            if self.selection.excluded.contains(&name) || self.selection.allowlist && !explicit {
                 continue;
             }
             let previous = self.tools.get(&name);
@@ -1827,7 +1845,10 @@ impl Registry {
                 cancel,
             );
             self.startup_timed_out = !cancel.aborted()
-                && self.pending.iter().any(|entry| uses(&entry.server.config, "direct"));
+                && self
+                    .pending
+                    .iter()
+                    .any(|entry| uses(&entry.server.config, "direct"));
         }
         self.drain_completed(definitions, &mut next);
         let mut disconnected = Vec::new();
@@ -1916,7 +1937,10 @@ impl Registry {
                     Err(error) => {
                         eprintln!("Warning: MCP: {}: {error}", server.name);
                         if !error.is::<super::http::AuthRequired>() {
-                            self.set_failure(&server.name, Some(ConnectionFailure::Failed(error.to_string())));
+                            self.set_failure(
+                                &server.name,
+                                Some(ConnectionFailure::Failed(error.to_string())),
+                            );
                             continue;
                         }
                     }
@@ -1996,13 +2020,16 @@ impl Registry {
             return None;
         }
         let state = self.extension_servers.as_ref()?;
-        let reason = if script && state.script_disabled_by_config && !replaced.contains("codemode") {
+        let reason = if script && state.script_disabled_by_config && !replaced.contains("codemode")
+        {
             " (autoEnableCodemode is false)"
         } else {
             ""
         };
         self.warned_unreachable = true;
-        Some(format!("MCP tools are only reachable from the codemode or tool_search tool, but neither is active{reason}; they cannot be called."))
+        Some(format!(
+            "MCP tools are only reachable from the codemode or tool_search tool, but neither is active{reason}; they cannot be called."
+        ))
     }
 
     pub fn take_startup_timeout(&mut self) -> bool {
@@ -2581,11 +2608,9 @@ impl Registry {
                     let mut batch = ServerBatch::default();
                     self.enqueue_tool_call(&mut batch, 0, name, arguments.clone(), None)?;
                     let mut outcome = None;
-                    while let Some(event) = self.next_server_batch_event(
-                        &mut batch,
-                        cancel,
-                        Duration::from_millis(5),
-                    ) {
+                    while let Some(event) =
+                        self.next_server_batch_event(&mut batch, cancel, Duration::from_millis(5))
+                    {
                         if let BatchEvent::Completed(_, result) = event {
                             outcome = Some(result.map_err(Error::from));
                             break;
@@ -2711,10 +2736,8 @@ mod tests {
     }
 
     fn lifecycle_state(test: &str) -> std::path::PathBuf {
-        let state = std::env::temp_dir().join(format!(
-            "typo-mcp-lifecycle-{test}-{}",
-            std::process::id()
-        ));
+        let state =
+            std::env::temp_dir().join(format!("typo-mcp-lifecycle-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
         std::fs::create_dir_all(&state).unwrap();
         state
@@ -2768,7 +2791,6 @@ mod tests {
             .unwrap_or(0)
     }
 
-
     fn background_server(
         state: &std::path::Path,
         name: &str,
@@ -2781,7 +2803,7 @@ mod tests {
             "/tests/fixtures/mcp_lifecycle.py"
         );
         let mut env = object! {MCP_STATE:state.to_string_lossy().into_owned(),
-            MCP_GATE:gate.to_string_lossy().into_owned()};
+        MCP_GATE:gate.to_string_lossy().into_owned()};
         for (key, value) in extra_env {
             env[*key] = (*value).into();
         }
@@ -2827,9 +2849,11 @@ mod tests {
         );
         let cancel = Cancellation::default();
         let began = Instant::now();
-        assert!(registry
-            .refresh(&definitions, &cancel, None, |_| false)
-            .is_none());
+        assert!(
+            registry
+                .refresh(&definitions, &cancel, None, |_| false)
+                .is_none()
+        );
         assert!(began.elapsed() < Duration::from_secs(2));
         assert!(registry.pending.iter().any(|p| p.server.name == "other"));
         release(&docs_gate);
@@ -2870,7 +2894,6 @@ mod tests {
         drop(registry);
         let _ = std::fs::remove_dir_all(&state);
     }
-
 
     #[test]
     fn background_connection_failure_is_recorded_without_blocking_others() {
@@ -3044,11 +3067,7 @@ mod tests {
         }
         let mut completed = Vec::new();
         while completed.len() < 2 {
-            match registry.next_server_batch_event(
-                &mut batch,
-                &cancel,
-                Duration::from_millis(5),
-            ) {
+            match registry.next_server_batch_event(&mut batch, &cancel, Duration::from_millis(5)) {
                 Some(BatchEvent::Completed(index, result)) => {
                     completed.push((index, result.map_err(|e| e.to_string())));
                 }
@@ -3077,11 +3096,7 @@ mod tests {
             .unwrap();
         let mut result = None;
         while result.is_none() {
-            match registry.next_server_batch_event(
-                &mut batch,
-                &cancel,
-                Duration::from_millis(5),
-            ) {
+            match registry.next_server_batch_event(&mut batch, &cancel, Duration::from_millis(5)) {
                 Some(BatchEvent::Completed(_, completed)) => result = Some(completed),
                 Some(_) => {}
                 None => break,

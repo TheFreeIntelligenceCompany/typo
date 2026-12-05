@@ -1071,9 +1071,8 @@ fn complete_inner(
             model["api"].as_str(),
             Some("openai-responses" | "openai-codex-responses")
         ) {
-            stream.responses.requested_service_tier = connection
-                .effective_service_tier()
-                .map(str::to_owned);
+            stream.responses.requested_service_tier =
+                connection.effective_service_tier().map(str::to_owned);
         }
         for msg in messages
             .members()

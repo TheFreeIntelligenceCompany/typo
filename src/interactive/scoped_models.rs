@@ -112,14 +112,15 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             screen.push_str(&crate::canvas::paint_line(&styled));
             screen.push_str("\r\n");
         };
-        push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-            "Model Configuration",
-            w,
-        )));
-        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-            &format!("Session-only. {save} to save to settings."),
-            w,
-        )));
+        push_line(crate::canvas::bold_accent(
+            &crate::session_picker::clipped_ellipsis("Model Configuration", w),
+        ));
+        push_line(crate::canvas::muted(
+            &crate::session_picker::clipped_ellipsis(
+                &format!("Session-only. {save} to save to settings."),
+                w,
+            ),
+        ));
         push_line(format!(
             "{} {}",
             crate::canvas::muted("Search:"),
@@ -147,34 +148,35 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             }
         }
         if rows.is_empty() {
-            push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-                "No matching models",
-                w,
-            )));
+            push_line(crate::canvas::muted(
+                &crate::session_picker::clipped_ellipsis("No matching models", w),
+            ));
         }
         if let Some(&(_, i)) = rows.get(cursor) {
             if let Some(m) = models.get(i) {
-                push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-                    &format!("Model Name: {}", super::printable(m["name"].as_str().unwrap_or(""))),
-                    w,
-                )));
+                push_line(crate::canvas::muted(
+                    &crate::session_picker::clipped_ellipsis(
+                        &format!(
+                            "Model Name: {}",
+                            super::printable(m["name"].as_str().unwrap_or(""))
+                        ),
+                        w,
+                    ),
+                ));
             } else {
-                push_line(crate::canvas::warning(&crate::session_picker::clipped_ellipsis(
-                    "Model unavailable",
-                    w,
-                )));
+                push_line(crate::canvas::warning(
+                    &crate::session_picker::clipped_ellipsis("Model unavailable", w),
+                ));
             }
         }
         if dirty {
-            push_line(crate::canvas::warning(&crate::session_picker::clipped_ellipsis(
-                "Unsaved changes",
-                w,
-            )));
+            push_line(crate::canvas::warning(
+                &crate::session_picker::clipped_ellipsis("Unsaved changes", w),
+            ));
         } else if saved {
-            push_line(crate::canvas::success(&crate::session_picker::clipped_ellipsis(
-                "Model selection saved to settings",
-                w,
-            )));
+            push_line(crate::canvas::success(
+                &crate::session_picker::clipped_ellipsis("Model selection saved to settings", w),
+            ));
         }
         let enable_all = t.key_label(Key::ModelsEnable(true), "Ctrl+A");
         let clear_all = t.key_label(Key::ModelsEnable(false), "Ctrl+X");
@@ -182,10 +184,14 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         let up_key = t.key_label(Key::ModelReorder(true), "Alt+↑");
         let down_key = t.key_label(Key::ModelReorder(false), "Alt+↓");
         if w >= 76 {
-            push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
-                &format!("Enter toggle   {enable_all} enable all   {clear_all} clear all   {provider_key} provider"),
-                w,
-            )));
+            push_line(crate::canvas::dim(
+                &crate::session_picker::clipped_ellipsis(
+                    &format!(
+                        "Enter toggle   {enable_all} enable all   {clear_all} clear all   {provider_key} provider"
+                    ),
+                    w,
+                ),
+            ));
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
                 &crate::session_picker::clipped_ellipsis(
                     &format!("{up_key}/{down_key} reorder   Esc close"),
@@ -193,10 +199,14 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 ),
             )));
         } else {
-            push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
-                &format!("Enter toggle  {enable_all} all  {clear_all} clear  {provider_key} prov"),
-                w,
-            )));
+            push_line(crate::canvas::dim(
+                &crate::session_picker::clipped_ellipsis(
+                    &format!(
+                        "Enter toggle  {enable_all} all  {clear_all} clear  {provider_key} prov"
+                    ),
+                    w,
+                ),
+            ));
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
                 &crate::session_picker::clipped_ellipsis(
                     &format!("{up_key}/{down_key} move  {save} save  Esc close"),

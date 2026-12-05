@@ -100,7 +100,13 @@ impl ProviderRegistrations {
         } else {
             matches!(
                 provider,
-                "openai" | "openai-codex" | "anthropic" | "xai" | "github-copilot" | "meta" | "kimi-coding"
+                "openai"
+                    | "openai-codex"
+                    | "anthropic"
+                    | "xai"
+                    | "github-copilot"
+                    | "meta"
+                    | "kimi-coding"
             )
         }
     }
@@ -856,14 +862,12 @@ pub(crate) fn extension_registry_snapshot(
     // instead of making the whole model list unusable.
     let mut composition_errors = Vec::new();
     for (name, cfg) in configs["providers"].entries() {
-        let builtin = chat_group(name).is_some()
-            || ADDITIONAL.iter().any(|group| group.provider == name);
+        let builtin =
+            chat_group(name).is_some() || ADDITIONAL.iter().any(|group| group.provider == name);
         if builtin || !cfg["models"].is_array() {
             continue;
         }
-        if let Err(error) =
-            resolve_provider_models(name, &cfg["models"], cfg, &configs, registry)
-        {
+        if let Err(error) = resolve_provider_models(name, &cfg["models"], cfg, &configs, registry) {
             composition_errors.push(format!("Provider \"{name}\": {error}"));
         }
     }
@@ -924,7 +928,8 @@ pub(crate) fn extension_registry_snapshot(
                 status["label"] = var.into();
             }
         }
-        let builtin = chat_group(id).is_some() || ADDITIONAL.iter().any(|group| group.provider == id);
+        let builtin =
+            chat_group(id).is_some() || ADDITIONAL.iter().any(|group| group.provider == id);
         let name = cfg["name"].as_str().unwrap_or_else(|| {
             if builtin {
                 crate::provider_names::display_name(id)
@@ -932,7 +937,8 @@ pub(crate) fn extension_registry_snapshot(
                 registrations[id]["oauth"]["name"].as_str().unwrap_or(id)
             }
         });
-        providers[id] = object! {name:name, configured:configured, oauth:oauth, builtin:builtin, status:status};
+        providers[id] =
+            object! {name:name, configured:configured, oauth:oauth, builtin:builtin, status:status};
         if let Some(spec) = cfg["apiKey"].as_str().filter(|spec| !spec.starts_with('!')) {
             let names = crate::connection::config_env_names(spec);
             if !names.is_empty() {

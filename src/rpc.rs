@@ -3,7 +3,6 @@ mod output;
 use crate::user_bash;
 use crate::{Error, agent::Agent, events::Events, provider::Cancellation, session::Session};
 use json::{JsonValue as Value, object};
-use typo::Args;
 use std::{
     collections::VecDeque,
     io::{self, BufRead, Write},
@@ -14,6 +13,7 @@ use std::{
     },
     thread,
 };
+use typo::Args;
 
 enum ExtensionRequest {
     Command(String, String),
@@ -587,7 +587,9 @@ impl Server {
     }
 
     fn session_hook(&mut self, event: Value) -> Result<Value, Error> {
-        if event["type"] == "session_start" && let Some(notice) = self.idle()?.mcp_discovery_notice(None)? {
+        if event["type"] == "session_start"
+            && let Some(notice) = self.idle()?.mcp_discovery_notice(None)?
+        {
             write(notice)?;
         }
         if !self.listens(event["type"].as_str().unwrap_or("")) {
@@ -2058,11 +2060,7 @@ impl Server {
         let kind = cmd["type"].as_str().unwrap();
         let entries = if kind == "get_entries" && cmd.has_key("since") {
             let since = &cmd["since"];
-            let Some(index) = self
-                .entries
-                .iter()
-                .position(|e| e["id"] == *since)
-            else {
+            let Some(index) = self.entries.iter().position(|e| e["id"] == *since) else {
                 return write(response(
                     cmd,
                     Err(format!("Entry not found: {}", js_field(cmd, "since")).into()),
@@ -2338,8 +2336,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         });
         handle
     };
-    let detached_subagent =
-        std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1");
+    let detached_subagent = std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1");
     DETACHED_SUBAGENT.store(detached_subagent, Ordering::Relaxed);
     let result_file = std::env::var_os("TYPO_SUBAGENT_RESULT_FILE")
         .filter(|v| !v.is_empty())
@@ -2442,7 +2439,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if is_agent_start
                     && s.preflight_inference
                     && s.armed_discards.iter().any(|candidate| {
-                        candidate.acknowledge_before_start && !candidate.suppressed.load(Ordering::Acquire)
+                        candidate.acknowledge_before_start
+                            && !candidate.suppressed.load(Ordering::Acquire)
                     })
                     && let Some(cmd) = s.pending_prompt.take()
                 {
@@ -2455,7 +2453,8 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     let mut collisions = 0;
                     while let Some(completion) = s.armed_discards.pop_front() {
                         let acknowledged = acknowledged_original && !completion.nested;
-                        collisions += usize::from(s.interrupt_preflight(completion, acknowledged, true)?);
+                        collisions +=
+                            usize::from(s.interrupt_preflight(completion, acknowledged, true)?);
                     }
                     // Rejection handlers run after the ready prompts settle.
                     for _ in 0..collisions {
@@ -2934,7 +2933,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             }
             Input::CommandDispatched(seq) => {
                 s.dispatching_commands.remove(&seq);
-                if s.stdin_closed && let Some(cancel) = s.active_commands.get(&seq) {
+                if s.stdin_closed
+                    && let Some(cancel) = s.active_commands.get(&seq)
+                {
                     cancel.abort();
                 }
             }

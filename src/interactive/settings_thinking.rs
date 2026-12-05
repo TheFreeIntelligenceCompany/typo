@@ -141,14 +141,12 @@ fn draw_models(
         screen.push_str(&crate::canvas::paint_line(&styled));
         screen.push_str("\r\n");
     };
-    push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-        "Per-Model Thinking Level",
-        w,
-    )));
-    push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-        "Step 1/2 · Select a model to configure",
-        w,
-    )));
+    push_line(crate::canvas::bold_accent(
+        &crate::session_picker::clipped_ellipsis("Per-Model Thinking Level", w),
+    ));
+    push_line(crate::canvas::muted(
+        &crate::session_picker::clipped_ellipsis("Step 1/2 · Select a model to configure", w),
+    ));
     push_line(format!(
         "{} {}",
         crate::canvas::muted("Search:"),
@@ -171,19 +169,19 @@ fn draw_models(
         }
     }
     if empty_catalog {
-        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-            "  No models available",
-            w,
-        )));
-        push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
-            "  Log in to a provider or configure an API key first",
-            w,
-        )));
+        push_line(crate::canvas::muted(
+            &crate::session_picker::clipped_ellipsis("  No models available", w),
+        ));
+        push_line(crate::canvas::dim(
+            &crate::session_picker::clipped_ellipsis(
+                "  Log in to a provider or configure an API key first",
+                w,
+            ),
+        ));
     } else if visible.is_empty() {
-        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-            "  No matching models",
-            w,
-        )));
+        push_line(crate::canvas::muted(
+            &crate::session_picker::clipped_ellipsis("  No matching models", w),
+        ));
     }
     let enter = term.key_label(Key::Enter, "Enter").to_owned();
     let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
@@ -213,14 +211,18 @@ fn draw_levels(
         screen.push_str(&crate::canvas::paint_line(&styled));
         screen.push_str("\r\n");
     };
-    push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-        &format!("Thinking Level for {}", choice.label),
-        w,
-    )));
-    push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-        "Step 2/2 · Select default thinking level for this model",
-        w,
-    )));
+    push_line(crate::canvas::bold_accent(
+        &crate::session_picker::clipped_ellipsis(
+            &format!("Thinking Level for {}", choice.label),
+            w,
+        ),
+    ));
+    push_line(crate::canvas::muted(
+        &crate::session_picker::clipped_ellipsis(
+            "Step 2/2 · Select default thinking level for this model",
+            w,
+        ),
+    ));
     for (row, level) in levels.iter().enumerate() {
         let marker = if row == cursor { ">" } else { " " };
         let check = if active == Some(*level) { "✓" } else { " " };

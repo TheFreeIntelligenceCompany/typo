@@ -80,14 +80,13 @@ impl Settings {
         })
     }
 
-    fn model_tokens(
-        &self,
-        field: &str,
-        model: &str,
-        descriptor: &Value,
-    ) -> Result<u64, Error> {
-        let policy =
-            crate::context_budget::resolve(&self.context_budget, &self.compaction, model, descriptor)?;
+    fn model_tokens(&self, field: &str, model: &str, descriptor: &Value) -> Result<u64, Error> {
+        let policy = crate::context_budget::resolve(
+            &self.context_budget,
+            &self.compaction,
+            model,
+            descriptor,
+        )?;
         Ok(if field == "reserveTokens" {
             policy.reserve_tokens
         } else {
@@ -115,12 +114,8 @@ fn summarize(
             .max(1),
     );
     let context_window = connection.descriptor["contextWindow"].as_u64().unwrap_or(0);
-    let fitted_prompt = crate::context_budget::fit_summarization_prompt(
-        system_text,
-        prompt,
-        limit,
-        context_window,
-    );
+    let fitted_prompt =
+        crate::context_budget::fit_summarization_prompt(system_text, prompt, limit, context_window);
     let messages = json::array![
         object! {role:"system",content:system_text},
         object! {role:"user",content:fitted_prompt.as_str()}
@@ -436,9 +431,7 @@ pub fn checkpoint(
     let projection = session_message::project_with_sources(branch.clone());
     let model = connection.map(|c| format!("{}/{}", c.provider, c.model));
     let model = model.as_deref().unwrap_or("unknown/unknown");
-    let descriptor = connection
-        .map(|c| &c.descriptor)
-        .unwrap_or(&Value::Null);
+    let descriptor = connection.map(|c| &c.descriptor).unwrap_or(&Value::Null);
     let keep = settings.model_tokens("keepRecentTokens", model, descriptor)?;
     let reserve = settings.model_tokens("reserveTokens", model, descriptor)?;
     let tokens_before = context::projected_usage(&branch, &projection).tokens;
@@ -1099,16 +1092,32 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(cfg.model_tokens("reserveTokens", "a/b", &Value::Null).unwrap(), 300);
-        assert_eq!(cfg.model_tokens("reserveTokens", "a/c", &Value::Null).unwrap(), 420);
-        assert_eq!(cfg.model_tokens("keepRecentTokens", "a/b", &Value::Null).unwrap(), 20000);
+        assert_eq!(
+            cfg.model_tokens("reserveTokens", "a/b", &Value::Null)
+                .unwrap(),
+            300
+        );
+        assert_eq!(
+            cfg.model_tokens("reserveTokens", "a/c", &Value::Null)
+                .unwrap(),
+            420
+        );
+        assert_eq!(
+            cfg.model_tokens("keepRecentTokens", "a/b", &Value::Null)
+                .unwrap(),
+            20000
+        );
         for cfg in [
             object! {reserveTokens:-1,modelOverrides:{"a/b":{reserveTokens:10}}},
             object! {modelOverrides:{"a/b":null}},
             object! {modelOverrides:{"a/b":{reserveTokens:0.1}}},
             object! {reserveTokens:9007199254740992_u64},
         ] {
-            assert!(Settings::from_compaction(cfg).model_tokens("reserveTokens", "a/b", &Value::Null).is_err());
+            assert!(
+                Settings::from_compaction(cfg)
+                    .model_tokens("reserveTokens", "a/b", &Value::Null)
+                    .is_err()
+            );
         }
     }
 }

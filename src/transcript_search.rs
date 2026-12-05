@@ -102,7 +102,14 @@ fn append_source_span(
     linear_columns: bool,
 ) {
     if text_start < text_end {
-        corpus.spans.push(SourceSpan { text_start, text_end, linear_columns, row, start_col, end_col });
+        corpus.spans.push(SourceSpan {
+            text_start,
+            text_end,
+            linear_columns,
+            row,
+            start_col,
+            end_col,
+        });
     }
 }
 
@@ -172,7 +179,15 @@ fn build_search_corpus(lines: &[String]) -> SearchCorpus {
             let text_start = corpus.text.len();
             corpus.text.push_str(grapheme);
             let text_end = corpus.text.len();
-            append_source_span(&mut corpus, row, text_start, text_end, column, column + width, false);
+            append_source_span(
+                &mut corpus,
+                row,
+                text_start,
+                text_end,
+                column,
+                column + width,
+                false,
+            );
             column += width;
         }
         if !corpus.text.is_empty() {
@@ -227,8 +242,10 @@ fn find_matches_in_corpus(corpus: &SearchCorpus, normalized_query: &str) -> Vec<
             // ASCII runs use one byte per cell. Every other span is a whole
             // grapheme, including when only its combining mark matches.
             let (segment_start, segment_end) = if span.linear_columns {
-                (span.start_col + start.saturating_sub(span.text_start),
-                 span.start_col + end.min(span.text_end) - span.text_start)
+                (
+                    span.start_col + start.saturating_sub(span.text_start),
+                    span.start_col + end.min(span.text_end) - span.text_start,
+                )
             } else {
                 (span.start_col, span.end_col)
             };
@@ -273,7 +290,10 @@ impl AltScreenSearchIndex {
             self.query = normalized;
             self.matches = find_matches_in_corpus(&self.corpus, &self.query);
         }
-        SearchResult { matches: self.matches.clone(), changed }
+        SearchResult {
+            matches: self.matches.clone(),
+            changed,
+        }
     }
 }
 
@@ -291,10 +311,16 @@ impl SearchOverlay {
         if row != self.lines.len().saturating_sub(1) {
             return None;
         }
-        if self.previous_button.is_some_and(|(start, end)| col >= start && col < end) {
+        if self
+            .previous_button
+            .is_some_and(|(start, end)| col >= start && col < end)
+        {
             return Some(false);
         }
-        if self.next_button.is_some_and(|(start, end)| col >= start && col < end) {
+        if self
+            .next_button
+            .is_some_and(|(start, end)| col >= start && col < end)
+        {
             return Some(true);
         }
         None
@@ -355,9 +381,8 @@ fn render_input_line(value: &str, cursor: usize, total_width: usize) -> String {
         let mut graphemes = placeholder.graphemes(true);
         let at_cursor = graphemes.next().unwrap_or(" ");
         let after_cursor = graphemes.as_str();
-        let painted = format!(
-            " \x1b[7m\x1b[2m{at_cursor}\x1b[22m\x1b[27m\x1b[2m{after_cursor}\x1b[22m"
-        );
+        let painted =
+            format!(" \x1b[7m\x1b[2m{at_cursor}\x1b[22m\x1b[27m\x1b[2m{after_cursor}\x1b[22m");
         let used = 1 + crate::width::visible_width(&placeholder);
         return format!("{painted}{}", " ".repeat(width.saturating_sub(used)));
     }
@@ -441,7 +466,8 @@ pub(crate) fn render_search_overlay(
     let result_width = crate::width::visible_width(&result_text);
     let input_width = inner_width.saturating_sub(result_width);
     let input_line = render_input_line(query, cursor, input_width);
-    let input_padding = " ".repeat(input_width.saturating_sub(crate::width::visible_width(&input_line)));
+    let input_padding =
+        " ".repeat(input_width.saturating_sub(crate::width::visible_width(&input_line)));
     let top_line = format!("│{input_line}{input_padding}{result_text}│");
 
     let mut previous_button = format!("↑ {previous_label}");
@@ -490,7 +516,8 @@ pub(crate) fn render_search_overlay(
     let previous_width = crate::width::visible_width(&previous_button);
     let next_start = previous_start + previous_width + crate::width::visible_width(separator);
     let next_width = crate::width::visible_width(&next_button);
-    let previous_button_span = show_buttons.then_some((previous_start, previous_start + previous_width));
+    let previous_button_span =
+        show_buttons.then_some((previous_start, previous_start + previous_width));
     let next_button_span = show_buttons.then_some((next_start, next_start + next_width));
     let bottom_line = format!(
         "└{}{}{}{}{}┘",
@@ -523,8 +550,16 @@ mod tests {
             matches,
             vec![SearchMatch {
                 segments: vec![
-                    SearchSegment { row: 0, start_col: 6, end_col: 11 },
-                    SearchSegment { row: 1, start_col: 0, end_col: 5 },
+                    SearchSegment {
+                        row: 0,
+                        start_col: 6,
+                        end_col: 11
+                    },
+                    SearchSegment {
+                        row: 1,
+                        start_col: 0,
+                        end_col: 5
+                    },
                 ],
             }]
         );
@@ -540,9 +575,21 @@ mod tests {
             matches,
             vec![SearchMatch {
                 segments: vec![
-                    SearchSegment { row: 0, start_col: 1, end_col: 3 },
-                    SearchSegment { row: 0, start_col: 5, end_col: 8 },
-                    SearchSegment { row: 1, start_col: 0, end_col: 6 },
+                    SearchSegment {
+                        row: 0,
+                        start_col: 1,
+                        end_col: 3
+                    },
+                    SearchSegment {
+                        row: 0,
+                        start_col: 5,
+                        end_col: 8
+                    },
+                    SearchSegment {
+                        row: 1,
+                        start_col: 0,
+                        end_col: 6
+                    },
                 ],
             }]
         );
@@ -550,7 +597,10 @@ mod tests {
 
     #[test]
     fn matches_unicode_simple_case_fold_variants() {
-        let matches = find_matches(&["long ſ word", "ς sigma", "µ micro", "İ dotted"], "s sigma mu i");
+        let matches = find_matches(
+            &["long ſ word", "ς sigma", "µ micro", "İ dotted"],
+            "s sigma mu i",
+        );
         assert_eq!(matches, Vec::new());
         assert_eq!(
             find_matches(&["long ſ word"], "S"),
@@ -573,9 +623,15 @@ mod tests {
         assert_eq!(find_matches(&["xᲀ"], "В")[0].key(), Some((0, 1, 0, 2)));
         assert_eq!(find_matches(&["A\u{feff}B"], "a b").len(), 1);
         assert!(find_matches(&["A\u{85}B"], "a b").is_empty());
-        assert_eq!(find_matches(&["xe\u{301}y"], "\u{301}")[0].key(), Some((0, 1, 0, 2)));
+        assert_eq!(
+            find_matches(&["xe\u{301}y"], "\u{301}")[0].key(),
+            Some((0, 1, 0, 2))
+        );
         assert_eq!(find_matches(&["x🙂y"], "🙂")[0].key(), Some((0, 1, 0, 3)));
-        assert_eq!(find_matches(&["a[.*]z"], "[.*]")[0].key(), Some((0, 1, 0, 5)));
+        assert_eq!(
+            find_matches(&["a[.*]z"], "[.*]")[0].key(),
+            Some((0, 1, 0, 5))
+        );
     }
 
     #[test]
@@ -596,7 +652,18 @@ mod tests {
     #[test]
     fn overlay_matches_component_layout() {
         let overlay = render_search_overlay(
-            48, "", 0, None, 0, "Shift+Enter", "Enter", None, "", "", "", "",
+            48,
+            "",
+            0,
+            None,
+            0,
+            "Shift+Enter",
+            "Enter",
+            None,
+            "",
+            "",
+            "",
+            "",
         );
         assert_eq!(overlay.lines[0], format!("┌{}┐", "─".repeat(46)));
         assert_eq!(
@@ -619,8 +686,20 @@ mod tests {
 
     #[test]
     fn overlay_abbreviates_at_narrow_width() {
-        let overlay =
-            render_search_overlay(20, "n", 1, Some(0), 2, "Shift+Enter", "Enter", None, "", "", "", "");
+        let overlay = render_search_overlay(
+            20,
+            "n",
+            1,
+            Some(0),
+            2,
+            "Shift+Enter",
+            "Enter",
+            None,
+            "",
+            "",
+            "",
+            "",
+        );
         assert!(overlay.lines[2].contains("↑ ↓"));
         assert_eq!(
             overlay.lines[1],

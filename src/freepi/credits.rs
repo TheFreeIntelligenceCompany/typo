@@ -81,10 +81,8 @@ pub fn format_limit_notice(fields: &LimitNoticeFields) -> String {
             Some(w) => format!(
                 "free-pi is busy right now. Try again {w}, or keep going with /buy-credits."
             ),
-            None => {
-                "free-pi is busy right now. Try again soon, or keep going with /buy-credits."
-                    .to_owned()
-            }
+            None => "free-pi is busy right now. Try again soon, or keep going with /buy-credits."
+                .to_owned(),
         },
         "global_cap" => match when {
             Some(w) => format!(

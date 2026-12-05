@@ -119,7 +119,11 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
         return None;
     }
     let host = parsed.host_str()?;
-    let mut origin = format!("{}://{}", parsed.scheme().to_ascii_lowercase(), host.to_ascii_lowercase());
+    let mut origin = format!(
+        "{}://{}",
+        parsed.scheme().to_ascii_lowercase(),
+        host.to_ascii_lowercase()
+    );
     if let Some(port) = parsed.port() {
         origin.push(':');
         origin.push_str(&port.to_string());

@@ -14,7 +14,6 @@ use crate::{
     templates::Templates,
 };
 use json::JsonValue as Value;
-use typo::Args;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,6 +22,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use typo::Args;
 
 static LOCK: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -949,8 +949,7 @@ fn third_party_mcp_command_replaces_builtin_mcp() {
         "other mcp"
     );
     let mut definitions = Value::new_array();
-    let registry =
-        crate::mcp::Registry::load(&args, &resources, &[], &mut definitions, &all, true);
+    let registry = crate::mcp::Registry::load(&args, &resources, &[], &mut definitions, &all, true);
     assert!(
         registry.active_names().is_empty(),
         "an extension-owned /mcp must replace the built-in server registry"
@@ -960,10 +959,7 @@ fn third_party_mcp_command_replaces_builtin_mcp() {
 #[test]
 fn builtin_extension_settings_follow_scope_and_explicit_selection() {
     let fixture = Fixture::new();
-    fixture.write(
-        "agent/settings.json",
-        r#"{"extensions":["-builtin:mcp"]}"#,
-    );
+    fixture.write("agent/settings.json", r#"{"extensions":["-builtin:mcp"]}"#);
     fixture.write(
         "project/.pi/settings.json",
         r#"{"extensions":["+builtin:mcp","-builtin:llama.cpp"]}"#,
@@ -1015,14 +1011,9 @@ fn unknown_explicit_builtin_extension_is_reported() {
         extension: vec!["builtin:mcp".into(), "builtin:missing".into()],
         ..Default::default()
     };
-    let resources = Resources::load_in_with_args(
-        &fixture.project,
-        &fixture.agent,
-        &fixture.root,
-        None,
-        &args,
-    )
-    .unwrap();
+    let resources =
+        Resources::load_in_with_args(&fixture.project, &fixture.agent, &fixture.root, None, &args)
+            .unwrap();
     assert!(resources.builtin_extension_enabled("builtin:mcp"));
     let initialization =
         Extensions::initialize(&resources, &args, std::iter::empty(), &[]).unwrap();
@@ -1032,7 +1023,9 @@ fn unknown_explicit_builtin_extension_is_reported() {
         .collect::<Vec<_>>();
     assert_eq!(
         errors,
-        ["Failed to load extension \"builtin:missing\": Unknown built-in extension: builtin:missing"]
+        [
+            "Failed to load extension \"builtin:missing\": Unknown built-in extension: builtin:missing"
+        ]
     );
     let mut definitions = Value::new_array();
     let error = match Extensions::load(&resources, &args, &[], &mut definitions, initialization) {
@@ -1065,7 +1058,8 @@ fn invalid_extension_package_manifest_fails_resource_loading() {
     );
     let resources = fixture.resources(None);
     let args = Args::default();
-    let initialization = Extensions::initialize(&resources, &args, std::iter::empty(), &[]).unwrap();
+    let initialization =
+        Extensions::initialize(&resources, &args, std::iter::empty(), &[]).unwrap();
     assert_eq!(initialization.1["loadedExtensions"].len(), 0);
     assert!(
         initialization.1["errors"]

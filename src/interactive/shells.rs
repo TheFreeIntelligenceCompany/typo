@@ -189,7 +189,10 @@ fn open_drawer() -> Result<(), Error> {
             let start_row = term.height.saturating_sub(drawer_h) + 1;
             let mut frame = String::from("\x1b[?25l");
             for (i, line) in lines.iter().take(drawer_h).enumerate() {
-                frame.push_str(&format!("\x1b[{};1H\x1b[2K\x1b[0m{line}\x1b[0m", start_row + i));
+                frame.push_str(&format!(
+                    "\x1b[{};1H\x1b[2K\x1b[0m{line}\x1b[0m",
+                    start_row + i
+                ));
             }
             term.output.write_all(frame.as_bytes())?;
             term.output.flush()?;
@@ -258,7 +261,11 @@ fn render_detail_drawer(
     let w = width.max(24);
     let inner = w.saturating_sub(2);
     let no_color = std::env::var_os("NO_COLOR").is_some();
-    let lav = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
+    let lav = if no_color {
+        ""
+    } else {
+        "\x1b[38;2;167;152;226m"
+    };
     let bold = if no_color { "" } else { "\x1b[1m" };
     let italic = if no_color { "" } else { "\x1b[3m" };
     let reset = if no_color { "" } else { "\x1b[0m" };
@@ -283,7 +290,10 @@ fn render_detail_drawer(
         ShellStatus::Stopped => crate::canvas::muted("stopped"),
         ShellStatus::Failed(e) => crate::canvas::error(&format!("failed ({e})")),
     };
-    lines.push(format!(" {}  {status_val}", crate::canvas::bold_accent("Status: ")));
+    lines.push(format!(
+        " {}  {status_val}",
+        crate::canvas::bold_accent("Status: ")
+    ));
     lines.push(format!(
         " {}  {}",
         crate::canvas::bold_accent("Runtime:"),
@@ -344,10 +354,7 @@ fn render_detail_drawer(
         1 => "Showing 1 line".to_owned(),
         n => format!("Showing {} of {n} lines", visible_slice.len()),
     };
-    lines.push(format!(
-        " {italic}{}{reset}",
-        crate::canvas::dim(&showing)
-    ));
+    lines.push(format!(" {italic}{}{reset}", crate::canvas::dim(&showing)));
     lines.push(String::new());
 
     let stop_hint = if snap.status.is_running() {
@@ -374,7 +381,11 @@ fn render_list_drawer(
     let w = width.max(24);
     let inner = w.saturating_sub(2);
     let no_color = std::env::var_os("NO_COLOR").is_some();
-    let lav = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
+    let lav = if no_color {
+        ""
+    } else {
+        "\x1b[38;2;167;152;226m"
+    };
     let bold = if no_color { "" } else { "\x1b[1m" };
     let reset = if no_color { "" } else { "\x1b[0m" };
 

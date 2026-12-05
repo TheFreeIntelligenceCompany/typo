@@ -75,15 +75,25 @@ fn hyperlinks() -> bool {
 /// green panel behind a successful tool to the neutral panel. Red keeps meaning errors, and blue
 /// against red stays distinct for red-green color blindness, which green against red does not.
 fn color_blind_palette(css: &str) -> String {
-    let value_of = |name: &str| css.lines().find_map(|l| l.strip_prefix(&format!("--{name}:")).map(|v| v.trim().trim_end_matches(';').trim().to_owned()));
+    let value_of = |name: &str| {
+        css.lines().find_map(|l| {
+            l.strip_prefix(&format!("--{name}:"))
+                .map(|v| v.trim().trim_end_matches(';').trim().to_owned())
+        })
+    };
     let (Some(blue), Some(neutral)) = (value_of("mdLink"), value_of("toolPendingBg")) else {
         return css.to_owned();
     };
     css.lines()
         .map(|line| {
-            let key = line.strip_prefix("--").and_then(|l| l.split_once(':')).map(|(k, _)| k);
+            let key = line
+                .strip_prefix("--")
+                .and_then(|l| l.split_once(':'))
+                .map(|(k, _)| k);
             match key {
-                Some("success" | "toolDiffAdded" | "mdCodeBlock" | "bashMode" | "syntaxNumber") => format!("--{}: {blue};", key.unwrap()),
+                Some("success" | "toolDiffAdded" | "mdCodeBlock" | "bashMode" | "syntaxNumber") => {
+                    format!("--{}: {blue};", key.unwrap())
+                }
                 Some("toolSuccessBg") => format!("--toolSuccessBg: {neutral};"),
                 _ => line.to_owned(),
             }
@@ -95,7 +105,10 @@ fn color_blind_palette(css: &str) -> String {
 impl Markdown {
     #[cfg(test)]
     pub(crate) fn with_styles(styled: bool) -> Self {
-        Self { styled, ..Self::default() }
+        Self {
+            styled,
+            ..Self::default()
+        }
     }
 
     fn palette(css: &str) -> Self {
@@ -172,7 +185,8 @@ impl Markdown {
     pub(crate) fn startup(theme: Option<&str>) -> Self {
         let colorfgbg = env::var("COLORFGBG").ok();
         let setting = crate::canvas::effective_theme_name(theme, true);
-        let palette = crate::export::terminal_theme_vars(setting, colorfgbg.as_deref(), &Default::default());
+        let palette =
+            crate::export::terminal_theme_vars(setting, colorfgbg.as_deref(), &Default::default());
         let mut markdown = palette.map(|css| Self::palette(&css)).unwrap_or_default();
         if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
             markdown.styled = env::var("TERM").as_deref() != Ok("dumb");
@@ -183,7 +197,11 @@ impl Markdown {
     }
 
     pub(crate) fn for_agent(agent: &Agent) -> Self {
-        let selected = agent.settings.theme_preview.clone().or_else(|| agent.extension_commands().active_theme());
+        let selected = agent
+            .settings
+            .theme_preview
+            .clone()
+            .or_else(|| agent.extension_commands().active_theme());
         let explicit = selected.as_deref().or(agent.settings.theme.as_deref());
         let setting = crate::canvas::effective_theme_name(
             explicit,
@@ -195,7 +213,13 @@ impl Markdown {
             colorfgbg.as_deref(),
             &agent.settings.theme_files,
         );
-        let palette = palette.map(|css| if agent.settings.color_blind { std::borrow::Cow::Owned(color_blind_palette(&css)) } else { css });
+        let palette = palette.map(|css| {
+            if agent.settings.color_blind {
+                std::borrow::Cow::Owned(color_blind_palette(&css))
+            } else {
+                css
+            }
+        });
         let mut theme = palette.map(|css| Self::palette(&css)).unwrap_or_default();
         // Pi's interactive theme selects a terminal palette independently of
         // the NO_COLOR setting inherited by a child shell.
@@ -308,7 +332,11 @@ impl Markdown {
                 let user = kind == "user";
                 role_theme.preserve_ordered_list_markers = user;
                 role_theme.preserve_backslash_escapes = user;
-                let color = if user { "userMessageText" } else { "thinkingText" };
+                let color = if user {
+                    "userMessageText"
+                } else {
+                    "thinkingText"
+                };
                 role_theme.default_style = Some(DefaultStyle {
                     color: self.colors.get(color).cloned(),
                     italic: !user,
@@ -555,9 +583,7 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
             Some(("\\(", "\\)"))
         } else if rest.starts_with("\\[") {
             Some(("\\[", "\\]"))
-        } else if rest.starts_with('$')
-            && !rest[1..].starts_with(char::is_whitespace)
-        {
+        } else if rest.starts_with('$') && !rest[1..].starts_with(char::is_whitespace) {
             Some(("$", "$"))
         } else {
             None
@@ -586,9 +612,7 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
                     i = close_start + close.len();
                     continue;
                 }
-            } else if open.starts_with('\\')
-                || looks_like_pending_math(&line[content_start..])
-            {
+            } else if open.starts_with('\\') || looks_like_pending_math(&line[content_start..]) {
                 let index = spans.len();
                 spans.push(MathSpan {
                     placeholder: placeholder(index),
@@ -616,11 +640,7 @@ fn protect_backslash_escapes(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\'
-            && chars
-                .peek()
-                .is_some_and(|next| next.is_ascii_punctuation())
-        {
+        if c == '\\' && chars.peek().is_some_and(|next| next.is_ascii_punctuation()) {
             out.push(ESCAPE_SENTINEL);
         }
         out.push(c);
@@ -660,9 +680,7 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
     let mut i = 0;
     let mut fence: Option<(char, usize)> = None;
     while i < source.len() {
-        let line_end = source[i..]
-            .find('\n')
-            .map_or(source.len(), |j| i + j);
+        let line_end = source[i..].find('\n').map_or(source.len(), |j| i + j);
         let line = &source[i..line_end];
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
@@ -684,7 +702,11 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
             && (trimmed.starts_with("$$") || trimmed.starts_with("\\["))
             && !is_escaped(source, i + indent)
         {
-            let close = if trimmed.starts_with("$$") { "$$" } else { "\\]" };
+            let close = if trimmed.starts_with("$$") {
+                "$$"
+            } else {
+                "\\]"
+            };
             let content_start = i + indent + 2;
             if let Some(close_start) = find_unescaped(source, close, content_start) {
                 let content = &source[content_start..close_start];
@@ -784,7 +806,10 @@ fn autolink_bare_urls(src: &str) -> String {
             out.push('\n');
         }
         let trimmed = line.trim_start();
-        let run = trimmed.chars().take_while(|c| *c == '`' || *c == '~').count();
+        let run = trimmed
+            .chars()
+            .take_while(|c| *c == '`' || *c == '~')
+            .count();
         if run >= 3 {
             let ch = trimmed.chars().next().unwrap();
             match fence {
@@ -854,13 +879,17 @@ fn autolink_text(text: &str) -> String {
         }
         let email_char = |c: char| c.is_ascii_alphanumeric() || ".%+_-@".contains(c);
         let first = tail.chars().next().unwrap();
-        if email_char(first) && first != '@' && !text[..i].ends_with("mailto:")
+        if email_char(first)
+            && first != '@'
+            && !text[..i].ends_with("mailto:")
             && !text[..i].chars().next_back().is_some_and(email_char)
         {
-            let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
+            let end = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
                 .unwrap_or(tail.len());
             let word = &tail[..end];
-            if word.contains('@') && word.chars().all(email_char)
+            if word.contains('@')
+                && word.chars().all(email_char)
                 && word.rsplit_once('.').is_some_and(|(_, tld)| {
                     (2..=12).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic())
                 })
@@ -1018,7 +1047,11 @@ impl<'a> Document<'a> {
                 line.replace("\x1b[0m", &format!("\x1b[0m{quote_style}"))
             );
         }
-        let reset = if line.contains("\x1b[") { "\x1b[0m" } else { "" };
+        let reset = if line.contains("\x1b[") {
+            "\x1b[0m"
+        } else {
+            ""
+        };
         let marker_before_quote = self
             .item_quotes
             .last()
@@ -1163,9 +1196,7 @@ impl<'a> Document<'a> {
                         .then(|| list_marker(source))
                         .flatten();
                     let marker = preserved.unwrap_or_else(|| match self.lists.last_mut() {
-                        Some(ListState {
-                            start: Some(n), ..
-                        }) => {
+                        Some(ListState { start: Some(n), .. }) => {
                             let s = format!("{n}. ");
                             *n = n.saturating_add(1);
                             s
@@ -1246,7 +1277,9 @@ impl<'a> Document<'a> {
                                 let kept = line
                                     .replace("\x1b[0m", &format!("\x1b[0m{band}"))
                                     .replace("\x1b[49m", &band);
-                                let fill = " ".repeat(self.width.saturating_sub(crate::width::visible_width(line)));
+                                let fill = " ".repeat(
+                                    self.width.saturating_sub(crate::width::visible_width(line)),
+                                );
                                 *line = format!("{band}{kept}{fill}\x1b[49m");
                             }
                         }
@@ -1346,7 +1379,11 @@ mod tests {
 
     #[test]
     fn user_and_thinking_messages_apply_their_component_options() {
-        let plain = Markdown { styled: false, output_pad: 0, ..Default::default() };
+        let plain = Markdown {
+            styled: false,
+            output_pad: 0,
+            ..Default::default()
+        };
         let source = "4. alpha\n3. beta\n\n\\*quoted\\*";
         let user = plain.render(source, 60, "user", false);
         assert!(user.contains("3. beta"), "{user:?}");
@@ -1355,7 +1392,10 @@ mod tests {
         assert!(assistant.contains("5. beta"), "{assistant:?}");
         assert!(assistant.contains("*quoted*"), "{assistant:?}");
 
-        let theme = Markdown { styled: true, ..plain };
+        let theme = Markdown {
+            styled: true,
+            ..plain
+        };
         let thinking = theme.render("thought", 60, "assistant-thinking", true);
         assert!(thinking.contains("\x1b[3mthought"), "{thinking:?}");
     }
@@ -1378,7 +1418,9 @@ mod tests {
         assert!(!narrow.contains('┌'));
         assert_eq!(
             narrow.lines().collect::<Vec<_>>(),
-            ["| Word", "| N |", "| --- |", "--- |", "| a", "long", "row |", "界 |"]
+            [
+                "| Word", "| N |", "| --- |", "--- |", "| a", "long", "row |", "界 |"
+            ]
         );
     }
 
@@ -1423,8 +1465,14 @@ mod tests {
     #[test]
     fn empty_palette_slots_use_the_matching_terminal_default() {
         let theme = Markdown::palette("--selectedBg: ;\n--text: ;");
-        assert_eq!(theme.colors.get("selectedBg").map(String::as_str), Some("\x1b[49m"));
-        assert_eq!(theme.colors.get("text").map(String::as_str), Some("\x1b[39m"));
+        assert_eq!(
+            theme.colors.get("selectedBg").map(String::as_str),
+            Some("\x1b[49m")
+        );
+        assert_eq!(
+            theme.colors.get("text").map(String::as_str),
+            Some("\x1b[39m")
+        );
     }
 
     #[test]
@@ -1446,7 +1494,10 @@ mod tests {
         assert_eq!(system.paint("dim", "x"), "\x1b[39m\x1b[2mx\x1b[22;39m");
         assert_eq!(system.paint("warning", "x"), "\x1b[38;5;3mx\x1b[39m");
         assert_eq!(system.paint("error", "x"), "\x1b[38;5;1mx\x1b[39m");
-        assert_eq!(system.paint("accent", "x"), format!("{}x\x1b[39m", system.style("accent", "")));
+        assert_eq!(
+            system.paint("accent", "x"),
+            format!("{}x\x1b[39m", system.style("accent", ""))
+        );
     }
 
     #[test]
@@ -1470,18 +1521,35 @@ mod tests {
             .lines()
             .find(|l| l.contains("Second paragraph"))
             .expect("second paragraph");
-        assert!(first_p.contains("\x1b[3m"), "first paragraph row 0 lost italic: {first_p:?}");
-        assert!(second_p.contains("\x1b[3m"), "second paragraph row 0 lost italic: {second_p:?}");
+        assert!(
+            first_p.contains("\x1b[3m"),
+            "first paragraph row 0 lost italic: {first_p:?}"
+        );
+        assert!(
+            second_p.contains("\x1b[3m"),
+            "second paragraph row 0 lost italic: {second_p:?}"
+        );
     }
 
     #[test]
     fn the_color_blind_palette_moves_green_to_blue_and_leaves_red_and_amber_alone() {
         let css = "--mdLink: #60a5fa;\n--toolPendingBg: #111111;\n--success: #5eead4;\n--toolDiffAdded: #5eead4;\n--toolDiffRemoved: #f87171;\n--error: #f87171;\n--warning: #f5b971;\n--toolSuccessBg: #0a3d2e;\n";
         let out = color_blind_palette(css);
-        assert!(out.contains("--success: #60a5fa;") && out.contains("--toolDiffAdded: #60a5fa;"), "{out}");
+        assert!(
+            out.contains("--success: #60a5fa;") && out.contains("--toolDiffAdded: #60a5fa;"),
+            "{out}"
+        );
         assert!(out.contains("--toolSuccessBg: #111111;"), "{out}");
-        assert!(out.contains("--error: #f87171;") && out.contains("--toolDiffRemoved: #f87171;") && out.contains("--warning: #f5b971;"), "{out}");
+        assert!(
+            out.contains("--error: #f87171;")
+                && out.contains("--toolDiffRemoved: #f87171;")
+                && out.contains("--warning: #f5b971;"),
+            "{out}"
+        );
         // Without a blue to move to, nothing changes.
-        assert_eq!(color_blind_palette("--success: #5eead4;"), "--success: #5eead4;");
+        assert_eq!(
+            color_blind_palette("--success: #5eead4;"),
+            "--success: #5eead4;"
+        );
     }
 }

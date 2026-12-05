@@ -103,7 +103,9 @@ fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<Str
             value.clone()
         };
         let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(title)));
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
+            title,
+        )));
         screen.push_str("\r\n\r\n");
         screen.push_str(&crate::canvas::paint_line(&format!(
             "{} {visible}",

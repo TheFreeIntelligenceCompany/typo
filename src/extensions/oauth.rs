@@ -151,7 +151,6 @@ pub(crate) fn js_string(value: &Value) -> String {
     }
 }
 
-
 pub(crate) fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

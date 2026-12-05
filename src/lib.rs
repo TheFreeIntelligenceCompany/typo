@@ -7,6 +7,7 @@
 
 extern crate self as typo;
 
+pub mod acp_server;
 mod agent;
 mod agents_mode;
 mod anthropic;
@@ -14,22 +15,12 @@ mod anthropic_oauth;
 mod auth_command;
 mod auto_update;
 mod automation;
-mod clock;
-mod secret_command;
-mod builtin_files;
-mod dream;
-mod guide;
-mod deferred_tools;
-mod fsutil;
-mod hooks;
-mod proc;
-mod status_line;
-mod trigger;
 mod azure;
 pub mod background_shells;
 mod bedrock;
 #[cfg(any(unix, windows))]
 mod bug_report;
+mod builtin_files;
 pub mod bus;
 mod cache_stats;
 mod cache_warmer;
@@ -43,6 +34,7 @@ mod clipboard_command;
 mod clipboard_image;
 #[cfg(target_os = "linux")]
 mod clipboard_native_linux;
+mod clock;
 mod cloudflare;
 mod codemode;
 mod codex_oauth;
@@ -52,7 +44,10 @@ mod connection;
 mod context;
 pub mod context_budget;
 mod copilot_oauth;
+pub mod decision;
+mod deferred_tools;
 mod display_rows;
+mod dream;
 mod edit;
 #[cfg(any(unix, windows))]
 mod editor;
@@ -69,13 +64,13 @@ mod faux;
 mod file_mutation;
 mod footer;
 pub mod freepi;
+mod fsutil;
 mod fuzzy;
 mod google;
-pub mod decision;
+mod guide;
 pub mod harness;
+mod hooks;
 pub mod hot_reload;
-pub mod permissions;
-pub mod tasks_loop;
 mod ignore;
 mod image;
 mod image_generation;
@@ -108,7 +103,9 @@ mod package_resources;
 mod package_startup;
 mod packages;
 mod path_input;
+pub mod permissions;
 mod pi_messages;
+mod proc;
 mod process_env;
 mod provider;
 mod provider_names;
@@ -121,10 +118,10 @@ mod resource_paths;
 mod resources;
 mod responses;
 mod retry;
-pub mod acp_server;
 mod rpc;
 pub mod sdk;
 mod search;
+mod secret_command;
 mod session;
 mod session_list;
 mod session_message;
@@ -134,6 +131,7 @@ mod session_tree;
 mod shell;
 mod skills;
 mod startup_session;
+mod status_line;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;
 #[cfg(all(test, any(unix, windows)))]
@@ -143,6 +141,7 @@ mod stream_json;
 pub mod subagent;
 mod system_prompt;
 mod system_theme;
+pub mod tasks_loop;
 mod templates;
 #[cfg(any(unix, windows))]
 mod terminal;
@@ -155,6 +154,7 @@ mod tools;
 mod tools_manager;
 #[cfg(any(unix, windows))]
 mod transcript_search;
+mod trigger;
 mod turn_input;
 mod unicode;
 mod upload;
@@ -222,7 +222,9 @@ mod session_picker {
             );
         }
         if current.is_none() {
-            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.\nThis folder contains:");
+            eprintln!(
+                "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.\nThis folder contains:"
+            );
             for line in crate::session_picker::trust_summary_lines(&cwd) {
                 eprintln!("  {line}");
             }
@@ -484,7 +486,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             args.signup_src.as_deref(),
         );
         if let Some(ref code) = args.redeem {
-            if let Some(cred) = freepi::credentials::load_credential(&agent_dir, &freepi::base_url()) {
+            if let Some(cred) =
+                freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
+            {
                 match freepi::api::redeem_code(&freepi::base_url(), &cred.token, code) {
                     Ok(val) => {
                         let added = val["credits_added"]
@@ -512,8 +516,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         .is_some_and(|c| freepi::is_freepi_provider(&c.provider))
         && !resources::offline(args.offline)
         && let Ok(agent_dir) = resources::agent_dir()
-        && let Some(cred) =
-            freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
+        && let Some(cred) = freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
     {
         let token = cred.token.clone();
         let base = freepi::base_url();
@@ -992,7 +995,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                 }
             }
             "--service-tier" => {
-                out.error("--service-tier requires off, fast, ultrafast, priority, or flex".to_owned());
+                out.error(
+                    "--service-tier requires off, fast, ultrafast, priority, or flex".to_owned(),
+                );
             }
             "--max-subagent-depth" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
@@ -1030,7 +1035,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                 }
             }
             "--permission-mode" => {
-                out.error("--permission-mode requires unrestricted, ask, auto, or read-only".to_owned());
+                out.error(
+                    "--permission-mode requires unrestricted, ask, auto, or read-only".to_owned(),
+                );
             }
             "--reload-handoff" if next.is_some_and(|s| !s.starts_with('-')) => {
                 out.reload_handoff = it.next();
@@ -1219,61 +1226,385 @@ pub fn describe_cli() -> JsonValue {
     };
 
     let options = json::array![
-        opt(Some("-h"), "--help", None, false, "Show human-readable CLI help"),
+        opt(
+            Some("-h"),
+            "--help",
+            None,
+            false,
+            "Show human-readable CLI help"
+        ),
         opt(Some("-v"), "--version", None, false, "Print typo version"),
-        opt(None, "--describe", None, false, "Print machine-readable JSON CLI/tool/RPC schema and exit"),
-        opt(Some("-p"), "--print", Some("[message]"), false, "Run non-interactively, print final assistant reply, and exit"),
-        opt(None, "--mode", Some("text|json|rpc"), false, "Output mode: text, json (JSONL event stream), or rpc (duplex JSONL)"),
-        opt(None, "--tui-mode", Some("fullscreen|regular"), false, "Interactive terminal mode (default: fullscreen)"),
-        opt(None, "--verbose", None, false, "Show expanded startup details"),
-        opt(None, "--offline", None, false, "Skip startup network checks"),
-        opt(None, "--provider", Some("NAME"), false, "Select model provider"),
-        opt(None, "--model", Some("ID"), false, "Select model by ID or provider/model"),
-        opt(None, "--models", Some("PATTERNS"), false, "Comma-separated model patterns for selection and cycling"),
-        opt(None, "--list-models", Some("[QUERY]"), false, "List available models, optionally filtered by query"),
-        opt(None, "--thinking", Some("off|minimal|low|medium|high|xhigh|max"), false, "Set reasoning/thinking level"),
-        opt(None, "--fast", None, false, "Shorthand for --service-tier fast"),
-        opt(None, "--service-tier", Some("off|fast|ultrafast|priority|flex"), false, "Set provider speed/service tier"),
-        opt(None, "--api-key", Some("KEY"), false, "Override provider API key for this run (prefer env vars)"),
-        opt(None, "--device-login", None, false, "Sign in to FreePi using GitHub device-code flow"),
-        opt(None, "--redeem", Some("CODE"), false, "Redeem a FreePi credit or promo code on startup"),
-        opt(None, "--ref", Some("CODE"), false, "Record a FreePi referral code for first-touch attribution"),
-        opt(None, "--src", Some("CHANNEL"), false, "Record a FreePi signup source for attribution"),
-        opt(Some("-c"), "--continue", None, false, "Continue latest session for current directory"),
-        opt(Some("-r"), "--resume", None, false, "Open interactive session picker"),
-        opt(None, "--session", Some("PATH|ID"), false, "Open session by path or ID prefix"),
-        opt(None, "--session-id", Some("ID"), false, "Create or reopen session with this ID"),
-        opt(None, "--session-dir", Some("DIR"), false, "Override session storage directory"),
-        opt(None, "--fork", Some("PATH|ID"), false, "Fork a new session from an existing transcript"),
-        opt(Some("-n"), "--name", Some("NAME"), false, "Set session name"),
-        opt(None, "--no-session", None, false, "Keep conversation in memory without writing a session file"),
-        opt(None, "--export", Some("FILE"), false, "Export a saved session JSONL to self-contained HTML"),
-        opt(None, "--use-theme", Some("NAME"), false, "Select initial terminal or HTML export theme"),
-        opt(None, "--subagents", None, false, "Enable native streaming subagent & bus tools (required in -p/json/rpc unless --max-subagent-depth is set)"),
-        opt(None, "--no-subagents", None, false, "Disable native subagent & bus tools"),
-        opt(None, "--max-subagent-depth", Some("N"), false, "Maximum subagent recursion depth (default: 3; also enables subagents)"),
-        opt(None, "--peer-bus", None, false, "Enable authenticated HMAC-SHA256 same-folder peer session bus"),
-        opt(Some("-t"), "--tools", Some("NAMES"), false, "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"),
-        opt(Some("-xt"), "--exclude-tools", Some("NAMES"), false, "Exclude comma-separated tools"),
-        opt(Some("-nt"), "--no-tools", None, false, "Disable default tool set"),
-        opt(Some("-nbt"), "--no-builtin-tools", None, false, "Disable every built-in tool"),
-        opt(None, "--system-prompt", Some("VALUE"), false, "Replace system prompt with text or file path"),
-        opt(None, "--append-system-prompt", Some("VALUE"), true, "Append text or file path to system prompt"),
-        opt(Some("-nc"), "--no-context-files", None, false, "Skip project instruction files (AGENTS.md / CLAUDE.md)"),
-        opt(Some("-e"), "--extension", Some("PATH"), true, "Load a local JS/TS extension"),
-        opt(Some("-ne"), "--no-extensions", None, false, "Disable automatic extension discovery"),
-        opt(None, "--skill", Some("PATH"), true, "Load a skill file or directory"),
-        opt(Some("-ns"), "--no-skills", None, false, "Disable automatic skill discovery"),
-        opt(None, "--prompt-template", Some("PATH"), true, "Load prompt templates from a path"),
-        opt(Some("-np"), "--no-prompt-templates", None, false, "Disable automatic prompt template discovery"),
-        opt(None, "--theme", Some("PATH"), true, "Load a theme file or directory"),
-        opt(None, "--no-themes", None, false, "Disable automatic theme discovery"),
-        opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
-        opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
-        opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
-        opt(None, "--permission-mode", Some("unrestricted|ask|auto|read-only"), false, "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"),
-        opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
-        opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")
+        opt(
+            None,
+            "--describe",
+            None,
+            false,
+            "Print machine-readable JSON CLI/tool/RPC schema and exit"
+        ),
+        opt(
+            Some("-p"),
+            "--print",
+            Some("[message]"),
+            false,
+            "Run non-interactively, print final assistant reply, and exit"
+        ),
+        opt(
+            None,
+            "--mode",
+            Some("text|json|rpc"),
+            false,
+            "Output mode: text, json (JSONL event stream), or rpc (duplex JSONL)"
+        ),
+        opt(
+            None,
+            "--tui-mode",
+            Some("fullscreen|regular"),
+            false,
+            "Interactive terminal mode (default: fullscreen)"
+        ),
+        opt(
+            None,
+            "--verbose",
+            None,
+            false,
+            "Show expanded startup details"
+        ),
+        opt(
+            None,
+            "--offline",
+            None,
+            false,
+            "Skip startup network checks"
+        ),
+        opt(
+            None,
+            "--provider",
+            Some("NAME"),
+            false,
+            "Select model provider"
+        ),
+        opt(
+            None,
+            "--model",
+            Some("ID"),
+            false,
+            "Select model by ID or provider/model"
+        ),
+        opt(
+            None,
+            "--models",
+            Some("PATTERNS"),
+            false,
+            "Comma-separated model patterns for selection and cycling"
+        ),
+        opt(
+            None,
+            "--list-models",
+            Some("[QUERY]"),
+            false,
+            "List available models, optionally filtered by query"
+        ),
+        opt(
+            None,
+            "--thinking",
+            Some("off|minimal|low|medium|high|xhigh|max"),
+            false,
+            "Set reasoning/thinking level"
+        ),
+        opt(
+            None,
+            "--fast",
+            None,
+            false,
+            "Shorthand for --service-tier fast"
+        ),
+        opt(
+            None,
+            "--service-tier",
+            Some("off|fast|ultrafast|priority|flex"),
+            false,
+            "Set provider speed/service tier"
+        ),
+        opt(
+            None,
+            "--api-key",
+            Some("KEY"),
+            false,
+            "Override provider API key for this run (prefer env vars)"
+        ),
+        opt(
+            None,
+            "--device-login",
+            None,
+            false,
+            "Sign in to FreePi using GitHub device-code flow"
+        ),
+        opt(
+            None,
+            "--redeem",
+            Some("CODE"),
+            false,
+            "Redeem a FreePi credit or promo code on startup"
+        ),
+        opt(
+            None,
+            "--ref",
+            Some("CODE"),
+            false,
+            "Record a FreePi referral code for first-touch attribution"
+        ),
+        opt(
+            None,
+            "--src",
+            Some("CHANNEL"),
+            false,
+            "Record a FreePi signup source for attribution"
+        ),
+        opt(
+            Some("-c"),
+            "--continue",
+            None,
+            false,
+            "Continue latest session for current directory"
+        ),
+        opt(
+            Some("-r"),
+            "--resume",
+            None,
+            false,
+            "Open interactive session picker"
+        ),
+        opt(
+            None,
+            "--session",
+            Some("PATH|ID"),
+            false,
+            "Open session by path or ID prefix"
+        ),
+        opt(
+            None,
+            "--session-id",
+            Some("ID"),
+            false,
+            "Create or reopen session with this ID"
+        ),
+        opt(
+            None,
+            "--session-dir",
+            Some("DIR"),
+            false,
+            "Override session storage directory"
+        ),
+        opt(
+            None,
+            "--fork",
+            Some("PATH|ID"),
+            false,
+            "Fork a new session from an existing transcript"
+        ),
+        opt(
+            Some("-n"),
+            "--name",
+            Some("NAME"),
+            false,
+            "Set session name"
+        ),
+        opt(
+            None,
+            "--no-session",
+            None,
+            false,
+            "Keep conversation in memory without writing a session file"
+        ),
+        opt(
+            None,
+            "--export",
+            Some("FILE"),
+            false,
+            "Export a saved session JSONL to self-contained HTML"
+        ),
+        opt(
+            None,
+            "--use-theme",
+            Some("NAME"),
+            false,
+            "Select initial terminal or HTML export theme"
+        ),
+        opt(
+            None,
+            "--subagents",
+            None,
+            false,
+            "Enable native streaming subagent & bus tools (required in -p/json/rpc unless --max-subagent-depth is set)"
+        ),
+        opt(
+            None,
+            "--no-subagents",
+            None,
+            false,
+            "Disable native subagent & bus tools"
+        ),
+        opt(
+            None,
+            "--max-subagent-depth",
+            Some("N"),
+            false,
+            "Maximum subagent recursion depth (default: 3; also enables subagents)"
+        ),
+        opt(
+            None,
+            "--peer-bus",
+            None,
+            false,
+            "Enable authenticated HMAC-SHA256 same-folder peer session bus"
+        ),
+        opt(
+            Some("-t"),
+            "--tools",
+            Some("NAMES"),
+            false,
+            "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"
+        ),
+        opt(
+            Some("-xt"),
+            "--exclude-tools",
+            Some("NAMES"),
+            false,
+            "Exclude comma-separated tools"
+        ),
+        opt(
+            Some("-nt"),
+            "--no-tools",
+            None,
+            false,
+            "Disable default tool set"
+        ),
+        opt(
+            Some("-nbt"),
+            "--no-builtin-tools",
+            None,
+            false,
+            "Disable every built-in tool"
+        ),
+        opt(
+            None,
+            "--system-prompt",
+            Some("VALUE"),
+            false,
+            "Replace system prompt with text or file path"
+        ),
+        opt(
+            None,
+            "--append-system-prompt",
+            Some("VALUE"),
+            true,
+            "Append text or file path to system prompt"
+        ),
+        opt(
+            Some("-nc"),
+            "--no-context-files",
+            None,
+            false,
+            "Skip project instruction files (AGENTS.md / CLAUDE.md)"
+        ),
+        opt(
+            Some("-e"),
+            "--extension",
+            Some("PATH"),
+            true,
+            "Load a local JS/TS extension"
+        ),
+        opt(
+            Some("-ne"),
+            "--no-extensions",
+            None,
+            false,
+            "Disable automatic extension discovery"
+        ),
+        opt(
+            None,
+            "--skill",
+            Some("PATH"),
+            true,
+            "Load a skill file or directory"
+        ),
+        opt(
+            Some("-ns"),
+            "--no-skills",
+            None,
+            false,
+            "Disable automatic skill discovery"
+        ),
+        opt(
+            None,
+            "--prompt-template",
+            Some("PATH"),
+            true,
+            "Load prompt templates from a path"
+        ),
+        opt(
+            Some("-np"),
+            "--no-prompt-templates",
+            None,
+            false,
+            "Disable automatic prompt template discovery"
+        ),
+        opt(
+            None,
+            "--theme",
+            Some("PATH"),
+            true,
+            "Load a theme file or directory"
+        ),
+        opt(
+            None,
+            "--no-themes",
+            None,
+            false,
+            "Disable automatic theme discovery"
+        ),
+        opt(
+            Some("-a"),
+            "--approve",
+            None,
+            false,
+            "Trust project resources for this run"
+        ),
+        opt(
+            Some("-na"),
+            "--no-approve",
+            None,
+            false,
+            "Skip resources requiring project trust"
+        ),
+        opt(
+            None,
+            "--hot-reload-policy",
+            Some("ask|auto|deny"),
+            false,
+            "Approval policy for reload_harness and save_capability (default: ask)"
+        ),
+        opt(
+            None,
+            "--permission-mode",
+            Some("unrestricted|ask|auto|read-only"),
+            false,
+            "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"
+        ),
+        opt(
+            None,
+            "--auto-hot-reload",
+            None,
+            false,
+            "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"
+        ),
+        opt(
+            None,
+            "--allow-self-exec",
+            None,
+            false,
+            "Allow reload_harness(mode=\"exec\") binary replacement under auto policy"
+        )
     ];
 
     let mut harness_tools = json::JsonValue::new_array();

@@ -7,8 +7,8 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     io::{self, IsTerminal, Read, Write},
-    time::{Duration, Instant},
     sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 #[cfg(unix)]
 use std::{
@@ -427,7 +427,8 @@ impl BashInput {
         Ok(false)
     }
     pub fn replay(&mut self) {
-        self.terminal.replay_component_input(std::mem::take(&mut self.pending));
+        self.terminal
+            .replay_component_input(std::mem::take(&mut self.pending));
     }
 }
 #[cfg(any(unix, windows))]
@@ -473,7 +474,10 @@ impl Terminal {
     fn restore_input(file: &File, mode: &InputMode) -> Result<(), Error> {
         rustix::termios::tcsetattr(file, rustix::termios::OptionalActions::Now, mode)?;
         #[cfg(target_vendor = "apple")]
-        if mode.local_modes.contains(rustix::termios::LocalModes::ICANON) {
+        if mode
+            .local_modes
+            .contains(rustix::termios::LocalModes::ICANON)
+        {
             // Darwin sets PENDIN on return to canonical mode. Let the line
             // discipline reprocess queued input without reading or flushing it.
             rustix::io::ioctl_fionread(file)?;
@@ -616,7 +620,10 @@ impl Terminal {
     }
     #[cfg(all(test, windows))]
     pub(crate) fn for_suite(
-        _input: std::fs::File, output: std::fs::File, width: usize, height: usize,
+        _input: std::fs::File,
+        output: std::fs::File,
+        width: usize,
+        height: usize,
     ) -> Self {
         let mode = Mode::InlineEditor;
         let mut terminal = Self::console_reader(false, mode);
@@ -809,7 +816,8 @@ impl Terminal {
     /// The reply is consumed by the input reader, never by the editor.
     pub(crate) fn query_terminal_colors(&mut self) -> Result<(), Error> {
         crate::terminal_palette::start_query();
-        self.output.write_all(crate::terminal_palette::query_bytes().as_bytes())?;
+        self.output
+            .write_all(crate::terminal_palette::query_bytes().as_bytes())?;
         self.output.flush()?;
         Ok(())
     }
@@ -1068,9 +1076,7 @@ impl Terminal {
         if !extras.is_empty() {
             let mut input = self.input.lock().unwrap();
             for sequence in extras.into_iter().rev() {
-                input
-                    .negotiation
-                    .push_front(InputEvent::Data(sequence));
+                input.negotiation.push_front(InputEvent::Data(sequence));
             }
         }
         if first == data {
@@ -1265,9 +1271,8 @@ fn decode_meta_key(byte: u8, mode: Mode) -> Key {
         b'f' | b'F' => Key::Edit(EditKey::WordRight),
         b'd' => Key::Edit(EditKey::KillWordForward),
         b'y' => Key::Edit(EditKey::YankPop),
-        b'v'
-            if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
-                && crate::keybindings::use_windows_keybindings() =>
+        b'v' if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
+            && crate::keybindings::use_windows_keybindings() =>
         {
             Key::Edit(EditKey::App(EditorEvent::PasteImage))
         }
@@ -2241,7 +2246,10 @@ mod tests {
     #[test]
     fn typeahead_and_extension_bytes_use_the_same_reassembler() {
         let (mut term, master) = pty_terminal();
-        term.input.lock().unwrap().feed_input(b"\x1b",Terminal::now_micros());
+        term.input
+            .lock()
+            .unwrap()
+            .feed_input(b"\x1b", Terminal::now_micros());
         let (key, _) = next_key(&mut term, Duration::from_millis(80));
         assert!(key == Some(Key::Cancel));
 
@@ -2270,8 +2278,14 @@ mod tests {
         assert!(term.wait_input(Duration::from_secs(1)).unwrap());
         assert!(term.events.iter().any(|event| event.is_hangup()));
         let error = term.file.read(&mut [0]).unwrap_err();
-        assert_eq!(error.raw_os_error(), Some(rustix::io::Errno::IO.raw_os_error()));
-        assert!(matches!(term.wait_key(Duration::from_secs(1)).unwrap(), Some(Key::Eof)));
+        assert_eq!(
+            error.raw_os_error(),
+            Some(rustix::io::Errno::IO.raw_os_error())
+        );
+        assert!(matches!(
+            term.wait_key(Duration::from_secs(1)).unwrap(),
+            Some(Key::Eof)
+        ));
     }
 
     #[test]
@@ -2301,7 +2315,10 @@ mod tests {
     fn printable_kitty_and_modify_other_keys_sequences_match_upstream() {
         use super::decode_printable_key;
         assert_eq!(decode_printable_key(b"\x1b[27;2;69~").as_deref(), Some("E"));
-        assert_eq!(decode_printable_key(b"\x1b[27;2;196~").as_deref(), Some("\u{c4}"));
+        assert_eq!(
+            decode_printable_key(b"\x1b[27;2;196~").as_deref(),
+            Some("\u{c4}")
+        );
         assert_eq!(decode_printable_key(b"\x1b[27;2;32~").as_deref(), Some(" "));
         // Shift+Return and Ctrl+Shift+E are not printable in the pinned helper.
         assert_eq!(decode_printable_key(b"\x1b[27;2;13~"), None);

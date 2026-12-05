@@ -378,13 +378,15 @@ mod tests {
         ];
         for (input, expected) in cases {
             let url = url::Url::parse(input).unwrap();
-            assert_eq!(windows_file_url(&url).unwrap().as_os_str(), expected, "{input}");
+            assert_eq!(
+                windows_file_url(&url).unwrap().as_os_str(),
+                expected,
+                "{input}"
+            );
             #[cfg(windows)]
             assert_eq!(normalize(input).unwrap().as_os_str(), expected, "{input}");
         }
-        assert!(
-            windows_file_url(&url::Url::parse("file:///C%7C/docs/name.txt").unwrap()).is_err()
-        );
+        assert!(windows_file_url(&url::Url::parse("file:///C%7C/docs/name.txt").unwrap()).is_err());
         assert!(windows_file_url(&url::Url::parse("file:///docs/name.txt").unwrap()).is_err());
         #[cfg(windows)]
         {

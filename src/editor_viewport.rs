@@ -1,11 +1,11 @@
 //! Scrollable transcript rows for the fullscreen editor.
 use crate::display_rows::{DisplayRow, display_rows};
-use crate::transcript_search::{
-    AltScreenSearchIndex, SearchMatch, SearchOverlay, render_search_overlay,
-};
 use crate::terminal_image::{
     delete_all_kitty_images, delete_all_kitty_placements, delete_kitty_image,
     get_kitty_image_metadata, get_kitty_image_placement, is_image_line,
+};
+use crate::transcript_search::{
+    AltScreenSearchIndex, SearchMatch, SearchOverlay, render_search_overlay,
 };
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -683,7 +683,13 @@ impl Viewport {
         let text: String = text
             .chars()
             .filter(|character| !character.is_control() || *character == '\n' || *character == '\t')
-            .map(|character| if matches!(character, '\n' | '\t') { ' ' } else { character })
+            .map(|character| {
+                if matches!(character, '\n' | '\t') {
+                    ' '
+                } else {
+                    character
+                }
+            })
             .collect();
         if text.is_empty() {
             return;
@@ -940,16 +946,17 @@ impl Viewport {
         self.selection_press_active = true;
         let content_row = self.content_row(screen_row);
         let now = Instant::now();
-        let count = match self.last_click {
-            Some((at, prev_row, prev_col, prev_count))
-                if now.duration_since(at) <= Duration::from_millis(400)
-                    && prev_row == content_row
-                    && (prev_count >= 2 || prev_col.abs_diff(column) <= 1) =>
-            {
-                if prev_count >= 3 { 1 } else { prev_count + 1 }
-            }
-            _ => 1,
-        };
+        let count =
+            match self.last_click {
+                Some((at, prev_row, prev_col, prev_count))
+                    if now.duration_since(at) <= Duration::from_millis(400)
+                        && prev_row == content_row
+                        && (prev_count >= 2 || prev_col.abs_diff(column) <= 1) =>
+                {
+                    if prev_count >= 3 { 1 } else { prev_count + 1 }
+                }
+                _ => 1,
+            };
         self.last_click = Some((now, content_row, column, count));
         self.click_selection_count = count;
 
@@ -1166,7 +1173,10 @@ impl Viewport {
             }
             let exact = if result.changed {
                 search.selected_key.and_then(|key| {
-                    search.matches.iter().position(|search_match| search_match.key() == Some(key))
+                    search
+                        .matches
+                        .iter()
+                        .position(|search_match| search_match.key() == Some(key))
                 })
             } else {
                 search.selected
@@ -1205,9 +1215,8 @@ impl Viewport {
                         });
                         (base + count - 1) % count
                     }
-                    SearchSelectionMode::Retain => exact.unwrap_or_else(|| {
-                        search.selected.map_or(0, |index| index.min(count - 1))
-                    }),
+                    SearchSelectionMode::Retain => exact
+                        .unwrap_or_else(|| search.selected.map_or(0, |index| index.min(count - 1))),
                 })
             };
             search.selected_key = search
@@ -1269,7 +1278,11 @@ impl Viewport {
         self.search.bounds = Some((row, column, visible_height, overlay_width));
     }
 
-    fn search_ranges(&self, height: usize, layout_width: usize) -> HashMap<usize, Vec<(usize, usize, bool)>> {
+    fn search_ranges(
+        &self,
+        height: usize,
+        layout_width: usize,
+    ) -> HashMap<usize, Vec<(usize, usize, bool)>> {
         let mut ranges: HashMap<usize, Vec<(usize, usize, bool)>> = HashMap::new();
         if !self.search.open || self.search.selected.is_none() {
             return ranges;
@@ -1284,7 +1297,10 @@ impl Viewport {
                 let start = segment.start_col.min(layout_width);
                 let end = segment.end_col.min(layout_width);
                 if end > start {
-                    ranges.entry(segment.row).or_default().push((start, end, current));
+                    ranges
+                        .entry(segment.row)
+                        .or_default()
+                        .push((start, end, current));
                 }
             }
         }
@@ -1343,7 +1359,10 @@ impl Viewport {
         let input_width = inner_width.saturating_sub(result_width);
         let before = &self.search.query[..self.search.cursor.min(self.search.query.len())];
         let cursor = 1 + crate::width::visible_width(before);
-        Some((row + 1, column + 1 + cursor.min(input_width.saturating_sub(1))))
+        Some((
+            row + 1,
+            column + 1 + cursor.min(input_width.saturating_sub(1)),
+        ))
     }
 
     pub fn show_initial(
@@ -1459,11 +1478,7 @@ impl Viewport {
 
         let show_jump_pill = !self.follow && self.rows.len() > height;
         let reserve_jump_row = show_jump_pill && height >= 10;
-        let visible_height = if reserve_jump_row {
-            height - 1
-        } else {
-            height
-        };
+        let visible_height = if reserve_jump_row { height - 1 } else { height };
         let selection = self.selection.and_then(Selection::bounds);
         let search = self.search_ranges(visible_height, layout_width);
         let mut screen = self.visible_screen(visible_height, selection, layout_width, &search);
@@ -1573,11 +1588,7 @@ impl Viewport {
             };
             let visible_rows = (height - index).min(metadata.rows as usize);
             if visible_rows < metadata.rows as usize {
-                *line = crate::terminal_image::crop_kitty_image_line(
-                    line,
-                    0,
-                    visible_rows as i64,
-                );
+                *line = crate::terminal_image::crop_kitty_image_line(line, 0, visible_rows as i64);
             }
         }
 
@@ -1593,8 +1604,7 @@ impl Viewport {
                     if let Some(metadata) = get_kitty_image_metadata(line)
                         && hidden_rows < metadata.rows as usize
                     {
-                        let visible_rows =
-                            height.min(metadata.rows as usize - hidden_rows);
+                        let visible_rows = height.min(metadata.rows as usize - hidden_rows);
                         screen[0] = crate::terminal_image::crop_kitty_image_line(
                             line,
                             hidden_rows as i64,
@@ -2155,16 +2165,25 @@ mod tests {
         assert!(viewport.draw(60, 20, None, &mut output).unwrap());
         let final_frame = String::from_utf8(output).unwrap();
         assert!(final_frame.contains("\x1b[2;1H"), "{final_frame:?}");
-        assert!(final_frame.contains("Hi! What can I help you with?"), "{final_frame:?}");
-        assert!(!final_frame.contains("\x1b[3;1H Hi!"), "must not duplicate on row 3: {final_frame:?}");
+        assert!(
+            final_frame.contains("Hi! What can I help you with?"),
+            "{final_frame:?}"
+        );
+        assert!(
+            !final_frame.contains("\x1b[3;1H Hi!"),
+            "must not duplicate on row 3: {final_frame:?}"
+        );
     }
 
     #[test]
     fn double_and_triple_click_select_word_and_line() {
         let mut output = Vec::new();
-        let mut viewport = viewport(vec![(false, "hello snake.html world".into())], Scrollbar::Auto)
-            .show_initial(40, 5, &mut output)
-            .unwrap();
+        let mut viewport = viewport(
+            vec![(false, "hello snake.html world".into())],
+            Scrollbar::Auto,
+        )
+        .show_initial(40, 5, &mut output)
+        .unwrap();
         // Single click without drag clears selection.
         viewport.start_selection(0, 8);
         viewport.release_selection(0, 8);
@@ -2338,7 +2357,8 @@ mod tests {
     }
 
     fn tall_kitty_lines(identity: &str) -> Vec<String> {
-        let pixels = image_codec::RgbaImage::from_pixel(20, 200, image_codec::Rgba([20, 40, 60, 255]));
+        let pixels =
+            image_codec::RgbaImage::from_pixel(20, 200, image_codec::Rgba([20, 40, 60, 255]));
         let png = crate::image::encode_png(&pixels).expect("encode PNG");
         use base64::Engine;
         let data = base64::engine::general_purpose::STANDARD.encode(png);
@@ -2361,10 +2381,14 @@ mod tests {
         let metadata = get_kitty_image_metadata(&line).expect("image metadata");
         assert!(metadata.rows > 2.0, "fixture spans several rows");
         let mut output = Vec::new();
-        let mut viewport =
-            Viewport::new(vec![(false, lines.join("\n"))], Scrollbar::Hidden, styles(), true)
-                .show_initial(20, 5, &mut output)
-                .unwrap();
+        let mut viewport = Viewport::new(
+            vec![(false, lines.join("\n"))],
+            Scrollbar::Hidden,
+            styles(),
+            true,
+        )
+        .show_initial(20, 5, &mut output)
+        .unwrap();
 
         viewport.top = 0;
         let bottom = viewport.visible_screen(2, None, 20, &HashMap::new());
@@ -2398,8 +2422,15 @@ mod tests {
         let mut cache = KittyCache::default();
         let (first, deletion) = cache.prepare(vec![line.clone()]);
         assert!(deletion.is_empty());
-        assert!(first[0].contains("a=T"), "first paint transmits: {:?}", first[0]);
-        assert!(!first[0].contains("a=p"), "first paint has no placement-only line");
+        assert!(
+            first[0].contains("a=T"),
+            "first paint transmits: {:?}",
+            first[0]
+        );
+        assert!(
+            !first[0].contains("a=p"),
+            "first paint has no placement-only line"
+        );
 
         let (repaint, deletion) = cache.prepare(vec![line.clone()]);
         assert!(deletion.is_empty());
@@ -2519,8 +2550,10 @@ mod tests {
         assert!(viewport.search_pointer(previous, bottom, 0, false));
         viewport.draw(70, 10, None, &mut output).unwrap();
         assert_eq!(viewport.search_result().0, Some(1));
-        assert_eq!(next, column + viewport.search.overlay.next_button.unwrap().0);
+        assert_eq!(
+            next,
+            column + viewport.search.overlay.next_button.unwrap().0
+        );
         assert!(previous < next);
     }
-
 }

@@ -201,10 +201,8 @@ pub fn refresh_scoped(
     cancel: &crate::provider::Cancellation,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut errors = BTreeMap::new();
-    let explicitly_requested = providers.is_some_and(|ids| {
-        ids.iter()
-            .any(|id| freepi::is_freepi_provider(id.as_str()))
-    });
+    let explicitly_requested =
+        providers.is_some_and(|ids| ids.iter().any(|id| freepi::is_freepi_provider(id.as_str())));
     let jwt = freepi::credentials::load_credential(dir, &freepi::base_url()).map(|c| c.token);
     let has_env_key = std::env::var("FREEPI_API_KEY")
         .ok()

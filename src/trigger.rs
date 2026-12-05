@@ -93,7 +93,12 @@ impl Trigger {
             prompt: self.prompt.as_str(), cwd: self.cwd.to_string_lossy().as_ref(),
             permissionMode: self.permission_mode.as_str(), timeoutSecs: self.timeout_secs,
         };
-        for (key, value) in [("tokenSecret", &self.token_secret), ("hmacSecret", &self.hmac_secret), ("model", &self.model), ("tools", &self.tools)] {
+        for (key, value) in [
+            ("tokenSecret", &self.token_secret),
+            ("hmacSecret", &self.hmac_secret),
+            ("model", &self.model),
+            ("tools", &self.tools),
+        ] {
             if let Some(value) = value {
                 v[key] = value.as_str().into();
             }
@@ -109,9 +114,14 @@ impl Trigger {
             hmac_secret: v["hmacSecret"].as_str().map(str::to_owned),
             cwd: PathBuf::from(v["cwd"].as_str()?),
             model: v["model"].as_str().map(str::to_owned),
-            permission_mode: v["permissionMode"].as_str().unwrap_or("read-only").to_owned(),
+            permission_mode: v["permissionMode"]
+                .as_str()
+                .unwrap_or("read-only")
+                .to_owned(),
             tools: v["tools"].as_str().map(str::to_owned),
-            timeout_secs: v["timeoutSecs"].as_u64().unwrap_or(crate::automation::DEFAULT_TIMEOUT_SECS),
+            timeout_secs: v["timeoutSecs"]
+                .as_u64()
+                .unwrap_or(crate::automation::DEFAULT_TIMEOUT_SECS),
         })
     }
 }
@@ -126,8 +136,12 @@ fn load() -> Result<Vec<Trigger>, Error> {
         Ok(text) if !text.trim().is_empty() => text,
         _ => return Ok(Vec::new()),
     };
-    let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
-    Ok(document["triggers"].entries().filter_map(|(name, v)| Trigger::from_json(name, v)).collect())
+    let document =
+        json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
+    Ok(document["triggers"]
+        .entries()
+        .filter_map(|(name, v)| Trigger::from_json(name, v))
+        .collect())
 }
 
 fn save(triggers: &[Trigger]) -> Result<(), Error> {
@@ -139,12 +153,19 @@ fn save(triggers: &[Trigger]) -> Result<(), Error> {
 }
 
 fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Environment first, then the vault: the same order `${NAME}` uses in configuration.
 fn secret_value(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty()).or_else(|| crate::secret_command::lookup(name))
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| crate::secret_command::lookup(name))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -159,9 +180,20 @@ struct Request {
     body: Vec<u8>,
 }
 
-fn authorized(trigger: &Trigger, request: &Request, secret: &dyn Fn(&str) -> Option<String>) -> bool {
+fn authorized(
+    trigger: &Trigger,
+    request: &Request,
+    secret: &dyn Fn(&str) -> Option<String>,
+) -> bool {
     if let Some(name) = &trigger.token_secret {
-        let given = request.headers.get("authorization").and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer "))).unwrap_or("");
+        let given = request
+            .headers
+            .get("authorization")
+            .and_then(|h| {
+                h.strip_prefix("Bearer ")
+                    .or_else(|| h.strip_prefix("bearer "))
+            })
+            .unwrap_or("");
         if let Some(expected) = secret(name).filter(|e| !e.is_empty())
             && crate::bus::constant_time_eq(given.trim().as_bytes(), expected.as_bytes())
         {
@@ -169,9 +201,15 @@ fn authorized(trigger: &Trigger, request: &Request, secret: &dyn Fn(&str) -> Opt
         }
     }
     if let Some(name) = &trigger.hmac_secret {
-        let header = request.headers.get("x-hub-signature-256").or_else(|| request.headers.get("x-typo-signature"));
+        let header = request
+            .headers
+            .get("x-hub-signature-256")
+            .or_else(|| request.headers.get("x-typo-signature"));
         if let (Some(header), Some(key)) = (header, secret(name).filter(|k| !k.is_empty())) {
-            let expected = format!("sha256={}", crate::bus::hex_encode(&crate::bus::hmac_sha256(key.as_bytes(), &request.body)));
+            let expected = format!(
+                "sha256={}",
+                crate::bus::hex_encode(&crate::bus::hmac_sha256(key.as_bytes(), &request.body))
+            );
             if crate::bus::constant_time_eq(header.trim().as_bytes(), expected.as_bytes()) {
                 return true;
             }
@@ -182,10 +220,12 @@ fn authorized(trigger: &Trigger, request: &Request, secret: &dyn Fn(&str) -> Opt
 }
 
 fn lookup_path<'a>(value: &'a Value, path: &str) -> &'a Value {
-    path.split('.').filter(|p| !p.is_empty()).fold(value, |current, part| match part.parse::<usize>() {
-        Ok(index) if current.is_array() => &current[index],
-        _ => &current[part],
-    })
+    path.split('.')
+        .filter(|p| !p.is_empty())
+        .fold(value, |current, part| match part.parse::<usize>() {
+            Ok(index) if current.is_array() => &current[index],
+            _ => &current[part],
+        })
 }
 
 fn scalar(value: &Value) -> String {
@@ -213,9 +253,15 @@ fn render(template: &str, request: &Request) -> String {
         let value = if key == "body" {
             body.as_ref().map_or_else(|| text.clone(), |b| b.pretty(2))
         } else if let Some(path) = key.strip_prefix("body.") {
-            body.as_ref().map(|b| scalar(lookup_path(b, path))).unwrap_or_default()
+            body.as_ref()
+                .map(|b| scalar(lookup_path(b, path)))
+                .unwrap_or_default()
         } else if let Some(name) = key.strip_prefix("header.") {
-            request.headers.get(&name.to_ascii_lowercase()).cloned().unwrap_or_default()
+            request
+                .headers
+                .get(&name.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_default()
         } else if let Some(name) = key.strip_prefix("query.") {
             request.query.get(name).cloned().unwrap_or_default()
         } else {
@@ -244,7 +290,9 @@ fn spec(trigger: &Trigger, prompt: String) -> RunSpec {
 fn tail(path: &std::path::Path, max: usize) -> String {
     let text = fs::read_to_string(path).unwrap_or_default();
     let start = text.len().saturating_sub(max);
-    let start = (start..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
+    let start = (start..=text.len())
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(text.len());
     text[start..].to_owned()
 }
 
@@ -264,7 +312,11 @@ fn respond(stream: &mut TcpStream, code: u16, body: &Value) {
         _ => "Error",
     };
     let payload = body.dump();
-    let _ = write!(stream, "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
     let _ = stream.flush();
     // Closing with request bytes still unread makes the operating system reset the connection,
     // and the client then never sees this answer. Say we are done, then let the client finish.
@@ -282,7 +334,11 @@ fn respond(stream: &mut TcpStream, code: u16, body: &Value) {
 
 /// One read, but never past the request's overall deadline: a client sending a byte every few
 /// seconds must not be able to hold a connection for hours.
-fn read_within(stream: &mut TcpStream, chunk: &mut [u8], deadline: Instant) -> Result<usize, (u16, &'static str)> {
+fn read_within(
+    stream: &mut TcpStream,
+    chunk: &mut [u8],
+    deadline: Instant,
+) -> Result<usize, (u16, &'static str)> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err((408, "request took too long"));
@@ -291,7 +347,14 @@ fn read_within(stream: &mut TcpStream, chunk: &mut [u8], deadline: Instant) -> R
     match stream.read(chunk) {
         Ok(0) => Err((400, "incomplete request")),
         Ok(n) => Ok(n),
-        Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err((408, "request took too long")),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            Err((408, "request took too long"))
+        }
         Err(_) => Err((400, "incomplete request")),
     }
 }
@@ -324,7 +387,9 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
         return Err((411, "send a Content-Length instead of chunked encoding"));
     }
     let length = match headers.get("content-length") {
-        Some(raw) => raw.parse::<usize>().map_err(|_| (400, "bad Content-Length"))?,
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| (400, "bad Content-Length"))?,
         None => 0,
     };
     if length > MAX_BODY {
@@ -340,7 +405,9 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
     Ok(Request {
         method: method.to_owned(),
         path: path.to_owned(),
-        query: url::form_urlencoded::parse(query.as_bytes()).into_owned().collect(),
+        query: url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect(),
         headers,
         body,
     })
@@ -355,22 +422,35 @@ fn handle(mut stream: TcpStream) {
     if request.path == "/health" {
         return respond(&mut stream, 200, &object! { status: "ok" });
     }
-    let Some(name) = request.path.strip_prefix("/trigger/").filter(|n| valid_name(n)) else {
+    let Some(name) = request
+        .path
+        .strip_prefix("/trigger/")
+        .filter(|n| valid_name(n))
+    else {
         return respond(&mut stream, 404, &object! { error: "not found" });
     };
     if request.method != "POST" {
         return respond(&mut stream, 405, &object! { error: "use POST" });
     }
-    let found = load().ok().and_then(|all| all.into_iter().find(|t| t.name == name));
+    let found = load()
+        .ok()
+        .and_then(|all| all.into_iter().find(|t| t.name == name));
     // An unknown trigger and a failed login get the same answer.
     let Some(trigger) = found.filter(|t| authorized(t, &request, &secret_value)) else {
         return respond(&mut stream, 401, &object! { error: "unauthorized" });
     };
     let prompt = render(&trigger.prompt, &request);
-    let wait = request.query.get("wait").is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
+    let wait = request
+        .query
+        .get("wait")
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
     if wait {
         return match automation::execute(&spec(&trigger, prompt)) {
-            Ok(record) if record.status.starts_with("skipped") => respond(&mut stream, 409, &object! { error: "the previous run is still going" }),
+            Ok(record) if record.status.starts_with("skipped") => respond(
+                &mut stream,
+                409,
+                &object! { error: "the previous run is still going" },
+            ),
             Ok(record) => respond(
                 &mut stream,
                 200,
@@ -391,9 +471,21 @@ fn handle(mut stream: TcpStream) {
         }
     });
     match receiver.recv_timeout(Duration::from_secs(10)) {
-        Ok(Some(log)) => respond(&mut stream, 202, &object! { status: "started", trigger: name, log: log.to_string_lossy().as_ref() }),
-        Ok(None) => respond(&mut stream, 409, &object! { error: "the previous run is still going" }),
-        Err(_) => respond(&mut stream, 503, &object! { error: "could not start the run" }),
+        Ok(Some(log)) => respond(
+            &mut stream,
+            202,
+            &object! { status: "started", trigger: name, log: log.to_string_lossy().as_ref() },
+        ),
+        Ok(None) => respond(
+            &mut stream,
+            409,
+            &object! { error: "the previous run is still going" },
+        ),
+        Err(_) => respond(
+            &mut stream,
+            503,
+            &object! { error: "could not start the run" },
+        ),
     }
 }
 
@@ -403,21 +495,37 @@ fn serve(args: &[String]) -> Result<ExitCode, Error> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--port" => port = iter.next().and_then(|v| v.parse().ok()).ok_or("--port needs a number")?,
+            "--port" => {
+                port = iter
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("--port needs a number")?
+            }
             "--bind" => bind = iter.next().cloned().ok_or("--bind needs an address")?,
             other => return Err(format!("Unknown option {other}\n\n{HELP}").into()),
         }
     }
     let triggers = load()?;
-    let open: Vec<&str> = triggers.iter().filter(|t| t.token_secret.is_none() && t.hmac_secret.is_none()).map(|t| t.name.as_str()).collect();
+    let open: Vec<&str> = triggers
+        .iter()
+        .filter(|t| t.token_secret.is_none() && t.hmac_secret.is_none())
+        .map(|t| t.name.as_str())
+        .collect();
     if !open.is_empty() {
         return Err(format!("These triggers have no credentials and would be open: {}. Recreate them with --token-secret or --hmac-secret.", open.join(", ")).into());
     }
-    let listener = TcpListener::bind((bind.as_str(), port)).map_err(|e| format!("Cannot listen on {bind}:{port}: {e}"))?;
+    let listener = TcpListener::bind((bind.as_str(), port))
+        .map_err(|e| format!("Cannot listen on {bind}:{port}: {e}"))?;
     let address = listener.local_addr()?;
-    println!("listening on {address} ({} trigger{})", triggers.len(), if triggers.len() == 1 { "" } else { "s" });
+    println!(
+        "listening on {address} ({} trigger{})",
+        triggers.len(),
+        if triggers.len() == 1 { "" } else { "s" }
+    );
     if !address.ip().is_loopback() {
-        eprintln!("warning: {address} is reachable from other machines. Put TLS in front of it (a reverse proxy or tunnel); tokens travel in cleartext.");
+        eprintln!(
+            "warning: {address} is reachable from other machines. Put TLS in front of it (a reverse proxy or tunnel); tokens travel in cleartext."
+        );
     }
     let _ = std::io::stdout().flush();
     for stream in listener.incoming().flatten() {
@@ -425,7 +533,10 @@ fn serve(args: &[String]) -> Result<ExitCode, Error> {
             // Too many open connections: say so and drop this one, without waiting on it.
             let mut stream = stream;
             let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-            let _ = write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = write!(
+                stream,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
             continue;
         };
         thread::spawn(move || {
@@ -450,10 +561,16 @@ mod service {
         while let Some(arg) = iter.next() {
             match arg.as_str() {
                 "--port" => {
-                    let port = iter.next().filter(|p| p.parse::<u16>().is_ok_and(|n| n > 0)).ok_or("--port needs a number from 1 to 65535")?;
+                    let port = iter
+                        .next()
+                        .filter(|p| p.parse::<u16>().is_ok_and(|n| n > 0))
+                        .ok_or("--port needs a number from 1 to 65535")?;
                     out.extend(["--port".to_owned(), port.clone()]);
                 }
-                "--bind" => out.extend(["--bind".to_owned(), iter.next().cloned().ok_or("--bind needs an address")?]),
+                "--bind" => out.extend([
+                    "--bind".to_owned(),
+                    iter.next().cloned().ok_or("--bind needs an address")?,
+                ]),
                 other => return Err(format!("Unknown option {other}\n\n{HELP}").into()),
             }
         }
@@ -461,7 +578,10 @@ mod service {
     }
 
     fn environment() -> Vec<(String, String)> {
-        ["PATH", "TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"].iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect()
+        ["PATH", "TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"]
+            .iter()
+            .filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v)))
+            .collect()
     }
 
     fn log() -> Result<PathBuf, Error> {
@@ -475,12 +595,17 @@ mod service {
     #[cfg(target_os = "macos")]
     fn plist_path() -> Result<PathBuf, Error> {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-        Ok(PathBuf::from(home).join("Library/LaunchAgents").join(format!("{LABEL}.plist")))
+        Ok(PathBuf::from(home)
+            .join("Library/LaunchAgents")
+            .join(format!("{LABEL}.plist")))
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     fn unit_path() -> Result<PathBuf, Error> {
-        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).ok_or("HOME is not set")?;
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .ok_or("HOME is not set")?;
         Ok(config.join("systemd/user/typo-trigger.service"))
     }
 
@@ -488,7 +613,11 @@ mod service {
     /// which systemd would otherwise expand as specifiers and variables, are doubled.
     #[cfg(any(test, all(unix, not(target_os = "macos"))))]
     fn systemd_quote(text: &str) -> String {
-        let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$");
+        let escaped = text
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%")
+            .replace('$', "$$");
         format!("\"{escaped}\"")
     }
 
@@ -507,13 +636,24 @@ mod service {
     pub(super) fn install(args: &[String]) -> Result<ExitCode, Error> {
         let extra = serve_arguments(args)?;
         let program = automation::scheduled_program()?;
-        if load()?.iter().any(|t| t.token_secret.is_none() && t.hmac_secret.is_none()) {
+        if load()?
+            .iter()
+            .any(|t| t.token_secret.is_none() && t.hmac_secret.is_none())
+        {
             return Err("Some triggers have no credentials, so the listener would refuse to start. Fix them first (see `typo trigger list`).".into());
         }
         #[cfg(target_os = "macos")]
         {
-            let arguments: String = ["trigger", "serve"].iter().map(|s| s.to_string()).chain(extra).map(|a| format!("<string>{}</string>", automation::xml(&a))).collect();
-            let environment: String = environment().iter().map(|(k, v)| format!("<key>{k}</key><string>{}</string>", automation::xml(v))).collect();
+            let arguments: String = ["trigger", "serve"]
+                .iter()
+                .map(|s| s.to_string())
+                .chain(extra)
+                .map(|a| format!("<string>{}</string>", automation::xml(&a)))
+                .collect();
+            let environment: String = environment()
+                .iter()
+                .map(|(k, v)| format!("<key>{k}</key><string>{}</string>", automation::xml(v)))
+                .collect();
             let log = automation::xml(&log()?.to_string_lossy());
             let text = format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array><string>{}</string>{arguments}</array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>{log}</string>\n<key>StandardErrorPath</key><string>{log}</string>\n<key>EnvironmentVariables</key><dict>{environment}</dict>\n</dict></plist>\n",
@@ -523,23 +663,64 @@ mod service {
             fs::create_dir_all(path.parent().ok_or("No LaunchAgents folder")?)?;
             fs::write(&path, text)?;
             let target = format!("gui/{}", rustix::process::getuid().as_raw());
-            let _ = Command::new("launchctl").args(["bootout", &format!("{target}/{LABEL}")]).stderr(Stdio::null()).status();
-            if !Command::new("launchctl").args(["bootstrap", &target]).arg(&path).status().map_err(|e| format!("launchctl failed: {e}"))?.success() {
-                return Err(format!("launchctl could not load the service. The file is at {}", path.display()).into());
+            let _ = Command::new("launchctl")
+                .args(["bootout", &format!("{target}/{LABEL}")])
+                .stderr(Stdio::null())
+                .status();
+            if !Command::new("launchctl")
+                .args(["bootstrap", &target])
+                .arg(&path)
+                .status()
+                .map_err(|e| format!("launchctl failed: {e}"))?
+                .success()
+            {
+                return Err(format!(
+                    "launchctl could not load the service. The file is at {}",
+                    path.display()
+                )
+                .into());
             }
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             let quote = systemd_quote;
-            let command = [program.to_string_lossy().into_owned(), "trigger".into(), "serve".into()].into_iter().chain(extra).map(|a| quote(&a)).collect::<Vec<_>>().join(" ");
-            let environment: String = environment().iter().map(|(k, v)| format!("Environment={}\n", quote(&format!("{k}={v}")))).collect();
-            let text = format!("[Unit]\nDescription=Typo trigger listener\n\n[Service]\nExecStart={command}\n{environment}Restart=always\nRestartSec=3\nStandardOutput=append:{0}\nStandardError=append:{0}\n\n[Install]\nWantedBy=default.target\n", log()?.display());
+            let command = [
+                program.to_string_lossy().into_owned(),
+                "trigger".into(),
+                "serve".into(),
+            ]
+            .into_iter()
+            .chain(extra)
+            .map(|a| quote(&a))
+            .collect::<Vec<_>>()
+            .join(" ");
+            let environment: String = environment()
+                .iter()
+                .map(|(k, v)| format!("Environment={}\n", quote(&format!("{k}={v}"))))
+                .collect();
+            let text = format!(
+                "[Unit]\nDescription=Typo trigger listener\n\n[Service]\nExecStart={command}\n{environment}Restart=always\nRestartSec=3\nStandardOutput=append:{0}\nStandardError=append:{0}\n\n[Install]\nWantedBy=default.target\n",
+                log()?.display()
+            );
             let path = unit_path()?;
             fs::create_dir_all(path.parent().ok_or("No systemd user folder")?)?;
             fs::write(&path, text)?;
-            for args in [&["--user", "daemon-reload"][..], &["--user", "enable", "--now", "typo-trigger.service"]] {
-                if !Command::new("systemctl").args(args).status().map_err(|e| format!("systemctl failed: {e}"))?.success() {
-                    return Err(format!("systemctl {} failed. The unit is at {}", args.join(" "), path.display()).into());
+            for args in [
+                &["--user", "daemon-reload"][..],
+                &["--user", "enable", "--now", "typo-trigger.service"],
+            ] {
+                if !Command::new("systemctl")
+                    .args(args)
+                    .status()
+                    .map_err(|e| format!("systemctl failed: {e}"))?
+                    .success()
+                {
+                    return Err(format!(
+                        "systemctl {} failed. The unit is at {}",
+                        args.join(" "),
+                        path.display()
+                    )
+                    .into());
                 }
             }
         }
@@ -550,8 +731,13 @@ mod service {
         }
         #[cfg(unix)]
         {
-            println!("Installed. The listener starts at login and restarts if it stops; its output goes to {}.\nRemove it with: typo trigger uninstall", log()?.display());
-            println!("Scheduled and triggered runs do not see your shell's environment: keep API keys in /login or the vault.");
+            println!(
+                "Installed. The listener starts at login and restarts if it stops; its output goes to {}.\nRemove it with: typo trigger uninstall",
+                log()?.display()
+            );
+            println!(
+                "Scheduled and triggered runs do not see your shell's environment: keep API keys in /login or the vault."
+            );
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -559,16 +745,42 @@ mod service {
     pub(super) fn uninstall() -> Result<ExitCode, Error> {
         #[cfg(target_os = "macos")]
         {
-            let _ = Command::new("launchctl").args(["bootout", &format!("gui/{}/{LABEL}", rustix::process::getuid().as_raw())]).stderr(Stdio::null()).status();
-            println!("{}", if fs::remove_file(plist_path()?).is_ok() { "Uninstalled." } else { "It was not installed." });
+            let _ = Command::new("launchctl")
+                .args([
+                    "bootout",
+                    &format!("gui/{}/{LABEL}", rustix::process::getuid().as_raw()),
+                ])
+                .stderr(Stdio::null())
+                .status();
+            println!(
+                "{}",
+                if fs::remove_file(plist_path()?).is_ok() {
+                    "Uninstalled."
+                } else {
+                    "It was not installed."
+                }
+            );
             return Ok(ExitCode::SUCCESS);
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let _ = Command::new("systemctl").args(["--user", "disable", "--now", "typo-trigger.service"]).stderr(Stdio::null()).status();
+            let _ = Command::new("systemctl")
+                .args(["--user", "disable", "--now", "typo-trigger.service"])
+                .stderr(Stdio::null())
+                .status();
             let existed = fs::remove_file(unit_path()?).is_ok();
-            let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).stderr(Stdio::null()).status();
-            println!("{}", if existed { "Uninstalled." } else { "It was not installed." });
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .stderr(Stdio::null())
+                .status();
+            println!(
+                "{}",
+                if existed {
+                    "Uninstalled."
+                } else {
+                    "It was not installed."
+                }
+            );
             return Ok(ExitCode::SUCCESS);
         }
         #[allow(unreachable_code)]
@@ -582,7 +794,14 @@ mod service {
         let installed = unit_path().is_ok_and(|p| p.is_file());
         #[cfg(not(unix))]
         let installed = false;
-        println!("service     {}", if installed { "installed (starts at login, restarted if it stops)" } else { "not installed: run `typo trigger install`" });
+        println!(
+            "service     {}",
+            if installed {
+                "installed (starts at login, restarted if it stops)"
+            } else {
+                "not installed: run `typo trigger install`"
+            }
+        );
         println!("log         {}", log()?.display());
         Ok(ExitCode::SUCCESS)
     }
@@ -600,12 +819,17 @@ fn random_token() -> String {
 
 fn add(args: &[String]) -> Result<ExitCode, Error> {
     let mut positional = Vec::new();
-    let (mut token_secret, mut hmac_secret, mut cwd, mut model, mut tools) = (None, None, None, None, None);
+    let (mut token_secret, mut hmac_secret, mut cwd, mut model, mut tools) =
+        (None, None, None, None, None);
     let mut mode = "read-only".to_owned();
     let mut timeout = crate::automation::DEFAULT_TIMEOUT_SECS;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
-        let mut value = |flag: &str| iter.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        let mut value = |flag: &str| {
+            iter.next()
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
         match arg.as_str() {
             "--token-secret" => token_secret = Some(value("--token-secret")?),
             "--hmac-secret" => hmac_secret = Some(value("--hmac-secret")?),
@@ -615,10 +839,13 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
             "--permission-mode" => mode = value("--permission-mode")?,
             "--timeout" => {
                 let raw = value("--timeout")?;
-                timeout = crate::automation::parse_duration(&raw).ok_or_else(|| format!("Invalid --timeout `{raw}` (try 90s, 30m, 2h)"))?;
+                timeout = crate::automation::parse_duration(&raw)
+                    .ok_or_else(|| format!("Invalid --timeout `{raw}` (try 90s, 30m, 2h)"))?;
             }
             "-" => positional.push("-".to_owned()),
-            flag if flag.starts_with("--") => return Err(format!("Unknown option {flag}\n\n{HELP}").into()),
+            flag if flag.starts_with("--") => {
+                return Err(format!("Unknown option {flag}\n\n{HELP}").into());
+            }
             other => positional.push(other.to_owned()),
         }
     }
@@ -637,15 +864,24 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
         return Err("The prompt is empty.".into());
     }
     if crate::permissions::PermissionMode::parse(&mode).is_none() {
-        return Err(format!("Invalid --permission-mode `{mode}` (unrestricted, ask, auto or read-only)").into());
+        return Err(format!(
+            "Invalid --permission-mode `{mode}` (unrestricted, ask, auto or read-only)"
+        )
+        .into());
     }
     for secret in [&token_secret, &hmac_secret].into_iter().flatten() {
         if !crate::secret_command::valid_name(secret) {
-            return Err(format!("`{secret}` is not a secret name (letters, digits and underscores)").into());
+            return Err(format!(
+                "`{secret}` is not a secret name (letters, digits and underscores)"
+            )
+            .into());
         }
     }
     let mut all = load()?;
-    let prior = all.iter().find(|t| t.name == *name).map(|t| (t.token_secret.clone(), t.hmac_secret.clone()));
+    let prior = all
+        .iter()
+        .find(|t| t.name == *name)
+        .map(|t| (t.token_secret.clone(), t.hmac_secret.clone()));
     let mut generated = None;
     let mut kept = false;
     if token_secret.is_none() && hmac_secret.is_none() {
@@ -658,7 +894,10 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
                 kept = true;
             }
             _ => {
-                let secret = format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"));
+                let secret = format!(
+                    "TYPO_TRIGGER_{}_TOKEN",
+                    name.to_ascii_uppercase().replace('-', "_")
+                );
                 let token = random_token();
                 crate::secret_command::store(&secret, &token)?;
                 token_secret = Some(secret.clone());
@@ -670,13 +909,25 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     if !cwd.is_dir() {
         return Err(format!("{} is not a directory", cwd.display()).into());
     }
-    let trigger = Trigger { name: name.clone(), prompt, token_secret, hmac_secret, cwd, model, permission_mode: mode, tools, timeout_secs: timeout };
+    let trigger = Trigger {
+        name: name.clone(),
+        prompt,
+        token_secret,
+        hmac_secret,
+        cwd,
+        model,
+        permission_mode: mode,
+        tools,
+        timeout_secs: timeout,
+    };
     all.retain(|t| t.name != trigger.name);
     all.push(trigger);
     all.sort_by(|a, b| a.name.cmp(&b.name));
     save(&all)?;
     match (prior.is_some(), kept) {
-        (true, true) => println!("Updated trigger `{name}`: POST /trigger/{name} (kept its existing credentials)"),
+        (true, true) => println!(
+            "Updated trigger `{name}`: POST /trigger/{name} (kept its existing credentials)"
+        ),
         (true, false) => println!("Updated trigger `{name}`: POST /trigger/{name}"),
         (false, _) => println!("Added trigger `{name}`: POST /trigger/{name}"),
     }
@@ -685,7 +936,9 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
         if std::io::stdout().is_terminal() {
             println!("Bearer token (shown once, kept in the vault as {secret}):\n  {token}");
         } else {
-            println!("A bearer token was generated and stored in the vault as {secret}. Show it yourself with: typo secret get {secret} --show");
+            println!(
+                "A bearer token was generated and stored in the vault as {secret}. Show it yourself with: typo secret get {secret} --show"
+            );
         }
     }
     println!("Start the listener with: typo trigger serve");
@@ -695,7 +948,9 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
 fn list() -> Result<ExitCode, Error> {
     let all = load()?;
     if all.is_empty() {
-        println!("No triggers. Add one with: typo trigger add deploy 'A deploy finished: {{{{body}}}}'");
+        println!(
+            "No triggers. Add one with: typo trigger add deploy 'A deploy finished: {{{{body}}}}'"
+        );
     }
     for t in all {
         let auth = match (&t.token_secret, &t.hmac_secret) {
@@ -704,24 +959,55 @@ fn list() -> Result<ExitCode, Error> {
             (None, Some(b)) => format!("signature {b}"),
             (None, None) => "NO CREDENTIALS (will not be served)".to_owned(),
         };
-        println!("{}  POST /trigger/{}  ·  {auth}  ·  {}  ·  {}", t.name, t.name, t.permission_mode, t.cwd.display());
+        println!(
+            "{}  POST /trigger/{}  ·  {auth}  ·  {}  ·  {}",
+            t.name,
+            t.name,
+            t.permission_mode,
+            t.cwd.display()
+        );
     }
     Ok(ExitCode::SUCCESS)
 }
 
 fn fire(args: &[String]) -> Result<ExitCode, Error> {
-    let name = args.iter().find(|a| !a.starts_with("--") && *a != "-").ok_or("Give a trigger name")?;
-    let data = match args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)) {
+    let name = args
+        .iter()
+        .find(|a| !a.starts_with("--") && *a != "-")
+        .ok_or("Give a trigger name")?;
+    let data = match args
+        .iter()
+        .position(|a| a == "--data")
+        .and_then(|i| args.get(i + 1))
+    {
         Some(d) if d == "-" => std::io::read_to_string(std::io::stdin())?,
         Some(d) => d.clone(),
         None => String::new(),
     };
-    let trigger = load()?.into_iter().find(|t| &t.name == name).ok_or_else(|| format!("No trigger `{name}`"))?;
-    let request = Request { method: "POST".into(), path: format!("/trigger/{name}"), query: HashMap::new(), headers: HashMap::new(), body: data.into_bytes() };
+    let trigger = load()?
+        .into_iter()
+        .find(|t| &t.name == name)
+        .ok_or_else(|| format!("No trigger `{name}`"))?;
+    let request = Request {
+        method: "POST".into(),
+        path: format!("/trigger/{name}"),
+        query: HashMap::new(),
+        headers: HashMap::new(),
+        body: data.into_bytes(),
+    };
     let record = automation::execute(&spec(&trigger, render(&trigger.prompt, &request)))?;
     print!("{}", fs::read_to_string(&record.log).unwrap_or_default());
-    println!("\n{} · {:.1}s · {}", record.status, record.duration_ms as f64 / 1000.0, record.log.display());
-    Ok(if record.status == "ok" { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    println!(
+        "\n{} · {:.1}s · {}",
+        record.status,
+        record.duration_ms as f64 / 1000.0,
+        record.log.display()
+    );
+    Ok(if record.status == "ok" {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
@@ -774,11 +1060,23 @@ mod tests {
     #[test]
     fn hmac_matches_the_published_test_vectors() {
         // RFC 4231, test cases 1 and 2.
-        assert_eq!(crate::bus::hex_encode(&crate::bus::hmac_sha256(&[0x0b; 20], b"Hi There")), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
-        assert_eq!(crate::bus::hex_encode(&crate::bus::hmac_sha256(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(
+            crate::bus::hex_encode(&crate::bus::hmac_sha256(&[0x0b; 20], b"Hi There")),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert_eq!(
+            crate::bus::hex_encode(&crate::bus::hmac_sha256(
+                b"Jefe",
+                b"what do ya want for nothing?"
+            )),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
         // A key longer than the block size is hashed first (RFC 4231, test case 6).
         assert_eq!(
-            crate::bus::hex_encode(&crate::bus::hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First")),
+            crate::bus::hex_encode(&crate::bus::hmac_sha256(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
     }
@@ -786,10 +1084,16 @@ mod tests {
     #[test]
     fn templates_fill_from_the_body_headers_and_query() {
         let r = request(r#"{"service":"api","result":{"ok":false,"items":[{"id":7}]},"n":3}"#);
-        let out = render("{{body.service}} ok={{ body.result.ok }} id={{body.result.items.0.id}} n={{body.n}} ev={{header.X-GitHub-Event}} env={{query.env}} gone=[{{body.nope}}]", &r);
+        let out = render(
+            "{{body.service}} ok={{ body.result.ok }} id={{body.result.items.0.id}} n={{body.n}} ev={{header.X-GitHub-Event}} env={{query.env}} gone=[{{body.nope}}]",
+            &r,
+        );
         assert_eq!(out, "api ok=false id=7 n=3 ev=push env=prod gone=[]");
         assert!(render("all: {{body}}", &r).contains("\"service\": \"api\""));
-        assert_eq!(render("raw: {{body}}", &request("plain text")), "raw: plain text");
+        assert_eq!(
+            render("raw: {{body}}", &request("plain text")),
+            "raw: plain text"
+        );
         assert_eq!(render("open {{ never closed", &r), "open {{ never closed");
     }
 
@@ -800,29 +1104,61 @@ mod tests {
         const CHILD: &str = "TYPO_TEST_TRIGGER_READD_CHILD";
         if std::env::var_os(CHILD).is_some() {
             add(&["t1".to_owned(), "hi".to_owned()]).unwrap();
-            let first = load().unwrap().into_iter().find(|t| t.name == "t1").unwrap();
+            let first = load()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.name == "t1")
+                .unwrap();
             let secret = first.token_secret.clone().unwrap();
             let token = secret_value(&secret).unwrap();
             add(&["t1".to_owned(), "other".to_owned()]).unwrap();
             let all = load().unwrap();
-            assert_eq!(all.len(), 1, "re-adding replaces the trigger, not adds a second");
+            assert_eq!(
+                all.len(),
+                1,
+                "re-adding replaces the trigger, not adds a second"
+            );
             let updated = &all[0];
             assert_eq!(updated.prompt, "other");
-            assert_eq!(updated.token_secret.as_deref(), Some(secret.as_str()), "the secret name is kept");
-            assert_eq!(secret_value(&secret).as_deref(), Some(token.as_str()), "the stored token is not rotated");
+            assert_eq!(
+                updated.token_secret.as_deref(),
+                Some(secret.as_str()),
+                "the secret name is kept"
+            );
+            assert_eq!(
+                secret_value(&secret).as_deref(),
+                Some(token.as_str()),
+                "the stored token is not rotated"
+            );
             // Explicit secret flags still take effect on a re-add.
-            add(&["t1".to_owned(), "third".to_owned(), "--token-secret".to_owned(), "MY_OWN_TOKEN".to_owned()]).unwrap();
-            assert_eq!(load().unwrap()[0].token_secret.as_deref(), Some("MY_OWN_TOKEN"));
+            add(&[
+                "t1".to_owned(),
+                "third".to_owned(),
+                "--token-secret".to_owned(),
+                "MY_OWN_TOKEN".to_owned(),
+            ])
+            .unwrap();
+            assert_eq!(
+                load().unwrap()[0].token_secret.as_deref(),
+                Some("MY_OWN_TOKEN")
+            );
             return;
         }
         let dir = std::env::temp_dir().join(format!("typo-trigger-readd-{}", std::process::id()));
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "trigger::tests::re_adding_a_trigger_keeps_its_credentials"])
+            .args([
+                "--exact",
+                "trigger::tests::re_adding_a_trigger_keeps_its_credentials",
+            ])
             .env(CHILD, "1")
             .env("TYPO_AGENT_DIR", &dir)
             .output()
             .unwrap();
-        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -830,27 +1166,63 @@ mod tests {
     fn credentials_are_checked_and_a_trigger_without_any_is_never_open() {
         let vault = |name: &str| (name == "SECRET").then(|| "s3cret".to_owned());
         let trigger = |token: Option<&str>, hmac: Option<&str>| Trigger {
-            name: "x".into(), prompt: "p".into(), token_secret: token.map(str::to_owned), hmac_secret: hmac.map(str::to_owned),
-            cwd: "/".into(), model: None, permission_mode: "read-only".into(), tools: None, timeout_secs: 1,
+            name: "x".into(),
+            prompt: "p".into(),
+            token_secret: token.map(str::to_owned),
+            hmac_secret: hmac.map(str::to_owned),
+            cwd: "/".into(),
+            model: None,
+            permission_mode: "read-only".into(),
+            tools: None,
+            timeout_secs: 1,
         };
         let mut r = request("{}");
-        assert!(!authorized(&trigger(Some("SECRET"), None), &r, &vault), "no header");
-        r.headers.insert("authorization".into(), "Bearer wrong".into());
+        assert!(
+            !authorized(&trigger(Some("SECRET"), None), &r, &vault),
+            "no header"
+        );
+        r.headers
+            .insert("authorization".into(), "Bearer wrong".into());
         assert!(!authorized(&trigger(Some("SECRET"), None), &r, &vault));
-        r.headers.insert("authorization".into(), "Bearer s3cret".into());
+        r.headers
+            .insert("authorization".into(), "Bearer s3cret".into());
         assert!(authorized(&trigger(Some("SECRET"), None), &r, &vault));
-        assert!(!authorized(&trigger(Some("MISSING"), None), &r, &vault), "an unset secret never matches");
-        assert!(!authorized(&trigger(None, None), &r, &vault), "no credentials configured");
+        assert!(
+            !authorized(&trigger(Some("MISSING"), None), &r, &vault),
+            "an unset secret never matches"
+        );
+        assert!(
+            !authorized(&trigger(None, None), &r, &vault),
+            "no credentials configured"
+        );
         let mut signed = request("{\"a\":1}");
-        signed.headers.insert("x-hub-signature-256".into(), format!("sha256={}", crate::bus::hex_encode(&crate::bus::hmac_sha256(b"s3cret", b"{\"a\":1}"))));
+        signed.headers.insert(
+            "x-hub-signature-256".into(),
+            format!(
+                "sha256={}",
+                crate::bus::hex_encode(&crate::bus::hmac_sha256(b"s3cret", b"{\"a\":1}"))
+            ),
+        );
         assert!(authorized(&trigger(None, Some("SECRET")), &signed, &vault));
         signed.body = b"{\"a\":2}".to_vec();
-        assert!(!authorized(&trigger(None, Some("SECRET")), &signed, &vault), "body changed after signing");
+        assert!(
+            !authorized(&trigger(None, Some("SECRET")), &signed, &vault),
+            "body changed after signing"
+        );
     }
 
     #[test]
     fn names_and_constant_time_comparison() {
-        assert!(valid_name("deploy-1_x") && !valid_name("a/b") && !valid_name("") && !valid_name(&"a".repeat(65)));
-        assert!(crate::bus::constant_time_eq(b"abc", b"abc") && !crate::bus::constant_time_eq(b"abc", b"abd") && !crate::bus::constant_time_eq(b"abc", b"abcd"));
+        assert!(
+            valid_name("deploy-1_x")
+                && !valid_name("a/b")
+                && !valid_name("")
+                && !valid_name(&"a".repeat(65))
+        );
+        assert!(
+            crate::bus::constant_time_eq(b"abc", b"abc")
+                && !crate::bus::constant_time_eq(b"abc", b"abd")
+                && !crate::bus::constant_time_eq(b"abc", b"abcd")
+        );
     }
 }

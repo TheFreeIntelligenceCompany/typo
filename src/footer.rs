@@ -385,7 +385,9 @@ impl Footer {
     /// Tell the status line command what changed; it runs in the background and its output
     /// appears on the next refresh.
     fn update_status_line(&mut self, agent: &crate::agent::Agent) {
-        let Some(status) = self.status_line.clone() else { return };
+        let Some(status) = self.status_line.clone() else {
+            return;
+        };
         let session = agent.session.as_ref();
         let id = session.and_then(|s| s.header["id"].as_str()).unwrap_or("");
         let info = crate::status_line::Info {
@@ -527,7 +529,11 @@ impl Footer {
         }
         let running_shells = crate::background_shells::manager().running_count();
         if running_shells > 0 {
-            let noun = if running_shells == 1 { "shell" } else { "shells" };
+            let noun = if running_shells == 1 {
+                "shell"
+            } else {
+                "shells"
+            };
             left.push_str(&theme.paint(
                 "dim",
                 &format!(" · {running_shells} {noun} running (/shells)"),
@@ -1129,6 +1135,10 @@ mod tests {
         let lines = footer.render(60, &theme, None);
         assert_eq!(lines.len(), base + 2);
         assert!(lines[base].contains("build ok"));
-        assert!(crate::width::visible_width(&lines[base + 1]) <= 60, "{}", lines[base + 1]);
+        assert!(
+            crate::width::visible_width(&lines[base + 1]) <= 60,
+            "{}",
+            lines[base + 1]
+        );
     }
 }

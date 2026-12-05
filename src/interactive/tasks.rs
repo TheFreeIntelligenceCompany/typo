@@ -375,43 +375,40 @@ pub(crate) fn run_with_manager(
                 }
             }
             Key::Text('r') | Key::Text('R') => {}
-            Key::Text('x') | Key::Text('X') => {
-                match entries.get(state.selected) {
-                    Some(BrowserEntry::Subagent(rec)) => {
-                        if rec.status.is_terminal() {
-                            state.confirm_abort_id = None;
-                            state.status_banner = Some(format!(
-                                "Subagent {} is not running ({})",
-                                rec.handle,
-                                rec.status.as_str()
-                            ));
-                        } else if state.confirm_abort_id.as_deref() == Some(rec.id.as_str()) {
-                            state.confirm_abort_id = None;
-                            if subagents.abort_one(&rec.id) {
-                                state.status_banner =
-                                    Some(format!("Aborted subagent {}", rec.handle));
-                            } else {
-                                state.status_banner =
-                                    Some(format!("Subagent {} is not running", rec.handle));
-                            }
-                        } else {
-                            state.confirm_abort_id = Some(rec.id.clone());
-                            state.status_banner = Some(format!(
-                                "Press X again to abort {} (any other key cancels)",
-                                rec.handle
-                            ));
-                        }
-                    }
-                    Some(BrowserEntry::Peer(peer)) => {
+            Key::Text('x') | Key::Text('X') => match entries.get(state.selected) {
+                Some(BrowserEntry::Subagent(rec)) => {
+                    if rec.status.is_terminal() {
                         state.confirm_abort_id = None;
                         state.status_banner = Some(format!(
-                            "Cannot abort external peer {} (only tree subagents)",
-                            peer.address.handle
+                            "Subagent {} is not running ({})",
+                            rec.handle,
+                            rec.status.as_str()
+                        ));
+                    } else if state.confirm_abort_id.as_deref() == Some(rec.id.as_str()) {
+                        state.confirm_abort_id = None;
+                        if subagents.abort_one(&rec.id) {
+                            state.status_banner = Some(format!("Aborted subagent {}", rec.handle));
+                        } else {
+                            state.status_banner =
+                                Some(format!("Subagent {} is not running", rec.handle));
+                        }
+                    } else {
+                        state.confirm_abort_id = Some(rec.id.clone());
+                        state.status_banner = Some(format!(
+                            "Press X again to abort {} (any other key cancels)",
+                            rec.handle
                         ));
                     }
-                    None => {}
                 }
-            }
+                Some(BrowserEntry::Peer(peer)) => {
+                    state.confirm_abort_id = None;
+                    state.status_banner = Some(format!(
+                        "Cannot abort external peer {} (only tree subagents)",
+                        peer.address.handle
+                    ));
+                }
+                None => {}
+            },
             Key::Text('m') | Key::Text('M') => {
                 if let Some(entry) = entries.get(state.selected) {
                     if let BrowserEntry::Subagent(rec) = entry
@@ -438,10 +435,8 @@ pub(crate) fn run_with_manager(
                                 body,
                             ) {
                                 Ok(id) => {
-                                    state.status_banner = Some(format!(
-                                        "Sent message {id} to {}",
-                                        entry.handle()
-                                    ));
+                                    state.status_banner =
+                                        Some(format!("Sent message {id} to {}", entry.handle()));
                                 }
                                 Err(e) => {
                                     state.status_banner = Some(format!("Send failed: {e}"));
@@ -510,7 +505,10 @@ pub(crate) fn peers_command(agent: &Agent, arg: &str, fullscreen: bool) -> Resul
     lines.push(format!(
         "{}  {}",
         crate::canvas::bold_accent("Peers & Messaging Bus"),
-        crate::canvas::muted(&format!("depth {}/{}", snap.self_address.depth, snap.max_depth))
+        crate::canvas::muted(&format!(
+            "depth {}/{}",
+            snap.self_address.depth, snap.max_depth
+        ))
     ));
     lines.push(format!("  Workspace peer bus: {ws_status}"));
     let ws_peers: Vec<_> = snap
@@ -579,7 +577,11 @@ fn render_browser_screen_ex(
         .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
         .count();
 
-    let msg_noun = if snap.messages.len() == 1 { "msg" } else { "msgs" };
+    let msg_noun = if snap.messages.len() == 1 {
+        "msg"
+    } else {
+        "msgs"
+    };
     let all_total = visible_entries(snap, TaskFilter::All).len();
     let count_label = if state.filter == TaskFilter::All {
         format!("{all_total} total")
@@ -600,7 +602,10 @@ fn render_browser_screen_ex(
     let header = crate::canvas::bold_accent(&pad_or_clip(&header_plain, width));
 
     let footer_plain = if let Some(banner) = &state.status_banner {
-        format!(" {}", crate::interactive::strip_ansi_and_controls(banner, false))
+        format!(
+            " {}",
+            crate::interactive::strip_ansi_and_controls(banner, false)
+        )
     } else if width >= 88 {
         " ↑↓ select  Enter/O output  Tab filter  M message  X abort  R refresh  Q/Esc close"
             .to_owned()
@@ -640,8 +645,13 @@ fn render_browser_screen_ex(
         );
         let (detail_box, _) = render_text_box("Detail", &detail_lines, right_w, detail_h, 0);
         // Auto-tail-follow Preview Output so live streaming output & recent tool calls stay visible.
-        let (preview_box, _) =
-            render_text_box("Preview Output", &preview_lines, right_w, preview_h, usize::MAX);
+        let (preview_box, _) = render_text_box(
+            "Preview Output",
+            &preview_lines,
+            right_w,
+            preview_h,
+            usize::MAX,
+        );
 
         let mut right_box = detail_box;
         right_box.extend(preview_box);
@@ -655,7 +665,9 @@ fn render_browser_screen_ex(
         // Narrow stacked layout (< 80 cols): guarantee tasks_h + detail_h + preview_h <= body_h
         // so Preview Output keeps its bottom border even at 40x12!
         let min_box = if body_h >= 12 { 4 } else { 3 };
-        let tasks_h = (body_h / 3).max(min_box).min(body_h.saturating_sub(6).max(3));
+        let tasks_h = (body_h / 3)
+            .max(min_box)
+            .min(body_h.saturating_sub(6).max(3));
         let detail_h = (body_h / 3)
             .max(min_box)
             .min(body_h.saturating_sub(tasks_h + 3).max(3));
@@ -671,8 +683,13 @@ fn render_browser_screen_ex(
         ));
         let (detail_box, _) = render_text_box("Detail", &detail_lines, width, detail_h, 0);
         rows.extend(detail_box);
-        let (preview_box, _) =
-            render_text_box("Preview Output", &preview_lines, width, preview_h, usize::MAX);
+        let (preview_box, _) = render_text_box(
+            "Preview Output",
+            &preview_lines,
+            width,
+            preview_h,
+            usize::MAX,
+        );
         rows.extend(preview_box);
     }
 
@@ -738,8 +755,13 @@ fn render_full_output_screen_ex(
     lines.extend(build_preview_lines(entry, &snap.messages));
 
     let body_h = height.saturating_sub(2);
-    let (boxed, max_scroll) =
-        render_text_box("Full Transcript & Messages", &lines, width, body_h, state.scroll);
+    let (boxed, max_scroll) = render_text_box(
+        "Full Transcript & Messages",
+        &lines,
+        width,
+        body_h,
+        state.scroll,
+    );
     let clamped_scroll = state.scroll.min(max_scroll);
     let header = crate::canvas::bold_accent(&pad_or_clip(&title, width));
     let footer_text = if max_scroll > 0 {
@@ -845,7 +867,10 @@ fn format_task_row(entry: &BrowserEntry, is_sel: bool, inner_w: usize, tick: usi
     match entry {
         BrowserEntry::Subagent(rec) => {
             let indent = if rec.depth > 1 {
-                format!("{}├ ", "  ".repeat((rec.depth as usize).saturating_sub(2).min(4)))
+                format!(
+                    "{}├ ",
+                    "  ".repeat((rec.depth as usize).saturating_sub(2).min(4))
+                )
             } else {
                 String::new()
             };
@@ -862,7 +887,12 @@ fn format_task_row(entry: &BrowserEntry, is_sel: bool, inner_w: usize, tick: usi
                 String::new()
             };
             let meta = if rec.usage.total_tokens > 0 {
-                format!("{h_tag} d{} {:.1}s {}t", rec.depth, secs, format_tokens(rec.usage.total_tokens))
+                format!(
+                    "{h_tag} d{} {:.1}s {}t",
+                    rec.depth,
+                    secs,
+                    format_tokens(rec.usage.total_tokens)
+                )
             } else {
                 format!("{h_tag} d{} {:.1}s", rec.depth, secs)
             };
@@ -873,7 +903,10 @@ fn format_task_row(entry: &BrowserEntry, is_sel: bool, inner_w: usize, tick: usi
             let name = crate::session_picker::clipped(&rec.handle, name_budget);
             let name_w = UnicodeWidthStr::width(name.as_str());
             let gap = inner_w.saturating_sub(prefix_w + name_w + meta_w);
-            pad_or_clip(&format!("{left_prefix}{name}{}{meta}", " ".repeat(gap)), inner_w)
+            pad_or_clip(
+                &format!("{left_prefix}{name}{}{meta}", " ".repeat(gap)),
+                inner_w,
+            )
         }
         BrowserEntry::Peer(peer) => {
             let meta = peer
@@ -886,7 +919,10 @@ fn format_task_row(entry: &BrowserEntry, is_sel: bool, inner_w: usize, tick: usi
             let name = crate::session_picker::clipped(&peer.address.handle, name_budget);
             let name_w = UnicodeWidthStr::width(name.as_str());
             let gap = inner_w.saturating_sub(prefix_w + name_w + meta_w);
-            pad_or_clip(&format!("{left_prefix}{name}{}{meta}", " ".repeat(gap)), inner_w)
+            pad_or_clip(
+                &format!("{left_prefix}{name}{}{meta}", " ".repeat(gap)),
+                inner_w,
+            )
         }
     }
 }
@@ -1055,7 +1091,12 @@ fn build_preview_lines(
                 let topic = m
                     .topic
                     .as_deref()
-                    .map(|t| format!(" [{}]", crate::interactive::strip_ansi_and_controls(t, false)))
+                    .map(|t| {
+                        format!(
+                            " [{}]",
+                            crate::interactive::strip_ansi_and_controls(t, false)
+                        )
+                    })
                     .unwrap_or_default();
                 lines.push(format!(
                     "⇄ {} → {}{topic}: {}",
@@ -1238,7 +1279,11 @@ pub(crate) fn render_live_panel(
             right_meta.push_str(&format!(" · {}t", format_tokens(rec.usage.total_tokens)));
         }
         if rec.messages_count > 0 {
-            let noun = if rec.messages_count == 1 { "msg" } else { "msgs" };
+            let noun = if rec.messages_count == 1 {
+                "msg"
+            } else {
+                "msgs"
+            };
             right_meta.push_str(&format!(" · {} {noun}", rec.messages_count));
         }
         let right_padded = format!(" {right_meta} ");
@@ -1265,22 +1310,18 @@ pub(crate) fn render_live_panel(
                     .and_then(|s| s.lines().find(|l| !l.trim().is_empty()))
                     .map(|l| l.trim().to_owned())
                     .unwrap_or_else(|| "completed".to_owned()),
-                SubagentStatus::Failed => rec
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "failed".to_owned()),
+                SubagentStatus::Failed => rec.error.clone().unwrap_or_else(|| "failed".to_owned()),
                 SubagentStatus::Aborted => "aborted".to_owned(),
                 _ => "done".to_owned(),
             }
         };
-        let role_tag = if !rec.role.is_empty()
-            && !rec.role.eq_ignore_ascii_case(&rec.handle)
-            && inner_w >= 66
-        {
-            format!(" ({})", rec.role)
-        } else {
-            String::new()
-        };
+        let role_tag =
+            if !rec.role.is_empty() && !rec.role.eq_ignore_ascii_case(&rec.handle) && inner_w >= 66
+            {
+                format!(" ({})", rec.role)
+            } else {
+                String::new()
+            };
         let left_plain = format!(
             " {glyph} {}{} · d{} · {}",
             crate::interactive::strip_ansi_and_controls(&rec.handle, false),
@@ -1493,11 +1534,23 @@ mod tests {
         for (w, h) in [(120, 40), (120, 36), (80, 24), (72, 24), (50, 22)] {
             let screen = render_browser_screen(&snap, &state, w, h, 0);
             assert!(screen.contains("TASK BROWSER"), "missing header at {w}x{h}");
-            assert!(screen.contains("Tasks [all]"), "missing tasks pane at {w}x{h}");
+            assert!(
+                screen.contains("Tasks [all]"),
+                "missing tasks pane at {w}x{h}"
+            );
             assert!(screen.contains("Detail"), "missing detail pane at {w}x{h}");
-            assert!(screen.contains("Preview Output"), "missing preview pane at {w}x{h}");
-            assert!(screen.contains("researcher-1"), "missing subagent at {w}x{h}");
-            assert!(screen.contains("leaf-grep"), "missing depth-2 child at {w}x{h}");
+            assert!(
+                screen.contains("Preview Output"),
+                "missing preview pane at {w}x{h}"
+            );
+            assert!(
+                screen.contains("researcher-1"),
+                "missing subagent at {w}x{h}"
+            );
+            assert!(
+                screen.contains("leaf-grep"),
+                "missing depth-2 child at {w}x{h}"
+            );
         }
     }
 
@@ -1509,9 +1562,15 @@ mod tests {
                 let rows = render_live_panel(&snap.records, &snap.messages, w, idle);
                 assert!(rows.len() >= 3, "expected bordered panel at w={w}");
                 assert!(rows[0].contains("Subagents"), "missing title at w={w}");
-                assert!(rows[0].contains('╭') && rows[0].contains('╮'), "missing top border at w={w}");
+                assert!(
+                    rows[0].contains('╭') && rows[0].contains('╮'),
+                    "missing top border at w={w}"
+                );
                 let last = rows.last().unwrap();
-                assert!(last.contains('╰') && last.contains('╯'), "missing bottom border at w={w}");
+                assert!(
+                    last.contains('╰') && last.contains('╯'),
+                    "missing bottom border at w={w}"
+                );
                 for (i, row) in rows.iter().enumerate() {
                     let vis = crate::width::visible_width(row);
                     assert_eq!(vis, w, "row {i} width mismatch at w={w}: got {vis}");
@@ -1532,26 +1591,44 @@ mod tests {
         // Empty Running filter shows helpful Tab hint when done tasks exist.
         let running_state = BrowserState::new(TaskFilter::Running);
         let screen_40 = render_browser_screen(&snap, &running_state, 40, 12, 0);
-        assert!(screen_40.contains("No running (Tab · 2 total)"), "missing empty-filter hint");
-        assert!(screen_40.contains("Esc close"), "40-col footer must keep Esc close");
-        assert!(screen_40.matches('╰').count() >= 3, "40x12 must keep bottom borders on all 3 stacked boxes");
+        assert!(
+            screen_40.contains("No running (Tab · 2 total)"),
+            "missing empty-filter hint"
+        );
+        assert!(
+            screen_40.contains("Esc close"),
+            "40-col footer must keep Esc close"
+        );
+        assert!(
+            screen_40.matches('╰').count() >= 3,
+            "40x12 must keep bottom borders on all 3 stacked boxes"
+        );
 
         // Tick frame wraps in synchronized output without full-screen ESC[2J clear.
         let tick_frame = render_browser_screen_ex(&snap, &running_state, 80, 24, 1, false);
         assert!(tick_frame.starts_with("\x1b[?2026h"));
         assert!(tick_frame.ends_with("\x1b[?2026l"));
-        assert!(!tick_frame.contains("\x1b[2J"), "live tick must not emit ESC[2J flicker");
+        assert!(
+            !tick_frame.contains("\x1b[2J"),
+            "live tick must not emit ESC[2J flicker"
+        );
 
         // Preview preserves earlier transcript AND strips 7-bit CSI, 8-bit C1 CSI, OSC, and BiDi RLO.
         let all_state = BrowserState::new(TaskFilter::All);
         let entries = visible_entries(&snap, TaskFilter::All);
         let (full_screen, max_scroll) =
             render_full_output_screen(&snap, &entries, &all_state, 80, 24);
-        assert!(full_screen.contains("Earlier turn sentence."), "dropped earlier turn");
+        assert!(
+            full_screen.contains("Earlier turn sentence."),
+            "dropped earlier turn"
+        );
         assert!(full_screen.contains("RED_ALERT"), "dropped text inside CSI");
         assert!(full_screen.contains("C1_RED"), "dropped text inside C1 CSI");
         assert!(full_screen.contains("OSC_UNI_OK"), "dropped text after OSC");
-        assert!(full_screen.contains("C1_OSC_OK"), "dropped text after C1 OSC");
+        assert!(
+            full_screen.contains("C1_OSC_OK"),
+            "dropped text after C1 OSC"
+        );
         assert!(full_screen.contains("DCS_OK"), "dropped text after DCS");
         assert!(!full_screen.contains("[31m"), "left CSI debris");
         assert!(!full_screen.contains("31m"), "left C1 CSI debris");
@@ -1572,9 +1649,19 @@ mod tests {
         // Foreground finished panel says "Subagents finished" (plural for 2), background says "Background subagents finished".
         let fg_rows = render_live_panel(&snap.records, &snap.messages, 80, true);
         assert!(fg_rows.last().unwrap().contains("Subagents finished"));
-        assert!(!fg_rows.last().unwrap().contains("Background subagents finished"));
+        assert!(
+            !fg_rows
+                .last()
+                .unwrap()
+                .contains("Background subagents finished")
+        );
         snap.records[0].background = true;
         let bg_rows = render_live_panel(&snap.records, &snap.messages, 80, true);
-        assert!(bg_rows.last().unwrap().contains("Background subagents finished"));
+        assert!(
+            bg_rows
+                .last()
+                .unwrap()
+                .contains("Background subagents finished")
+        );
     }
 }

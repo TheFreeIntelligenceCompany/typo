@@ -9,8 +9,17 @@ use std::{fs, io::Write, path::Path};
 pub(crate) fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
     use rustix::fs::{FlockOperation, flock};
     use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
-    let operation = if wait { FlockOperation::LockExclusive } else { FlockOperation::NonBlockingLockExclusive };
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    let operation = if wait {
+        FlockOperation::LockExclusive
+    } else {
+        FlockOperation::NonBlockingLockExclusive
+    };
     match flock(&file, operation) {
         Ok(()) => Ok(Some(file)),
         Err(error) if !wait && error == rustix::io::Errno::WOULDBLOCK => Ok(None),
@@ -20,7 +29,13 @@ pub(crate) fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
 
 #[cfg(not(unix))]
 pub(crate) fn lock(path: &Path, _wait: bool) -> Result<Option<fs::File>, Error> {
-    Ok(Some(fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?))
+    Ok(Some(
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?,
+    ))
 }
 
 /// Write `bytes` to `path` through a temporary file in the same folder, so a reader never sees a
@@ -53,9 +68,16 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left behind");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no temporary file is left behind"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -66,7 +88,10 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".lock");
         let held = lock(&path, false).unwrap().expect("first lock");
-        assert!(lock(&path, false).unwrap().is_none(), "second lock must be refused");
+        assert!(
+            lock(&path, false).unwrap().is_none(),
+            "second lock must be refused"
+        );
         drop(held);
         assert!(lock(&path, false).unwrap().is_some());
         let _ = fs::remove_dir_all(&dir);

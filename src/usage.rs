@@ -81,7 +81,6 @@ impl Report {
                 .saturating_add(prompt)
                 .saturating_add(token(usage, "output"));
             row.cost += cost(usage, "total");
-
         }
         report.models.retain(|r| r.tokens > 0 || r.cost > 0.);
         report.models.sort_by(|a, b| b.cost.total_cmp(&a.cost));

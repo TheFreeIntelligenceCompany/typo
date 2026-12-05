@@ -98,7 +98,9 @@ pub fn fetch_ad_next(
 ) -> Result<Option<AdCreative>, Error> {
     let url = format!("{}/ads/next?slot={slot}", base_url.trim_end_matches('/'));
     let (session_id, turn_id, ad_ctx) = {
-        let st = freepi::state().lock().map_err(|_| "FreePi state poisoned")?;
+        let st = freepi::state()
+            .lock()
+            .map_err(|_| "FreePi state poisoned")?;
         let ctx = build_ad_context_header(
             st.last_user_text.as_deref(),
             st.last_assistant_text.as_deref(),
@@ -346,9 +348,7 @@ pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<Str
     let inner_width = columns.saturating_sub(6).max(20);
     // " AD ███ " is 8 visible cells wide.
     let dashes = "─".repeat((inner_width + 2).saturating_sub(8));
-    let top_styled = format!(
-        "{fg}┌ AD {b1}█{b2}█{b3}█{fg} {dashes}┐{reset}"
-    );
+    let top_styled = format!("{fg}┌ AD {b1}█{b2}█{b3}█{fg} {dashes}┐{reset}");
     let bottom_styled = format!("{fg}└{}┘{reset}", "─".repeat(inner_width + 2));
 
     let make_row = |text: &str, bold: bool, right: bool| -> String {
@@ -386,8 +386,16 @@ pub fn render_above_editor_widget(
         return (Vec::new(), None);
     };
     let no_color = std::env::var_os("NO_COLOR").is_some();
-    let lavender = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
-    let warn_fg = if no_color { "" } else { "\x1b[38;2;217;164;65m" };
+    let lavender = if no_color {
+        ""
+    } else {
+        "\x1b[38;2;167;152;226m"
+    };
+    let warn_fg = if no_color {
+        ""
+    } else {
+        "\x1b[38;2;217;164;65m"
+    };
     let reset = if no_color { "" } else { "\x1b[39m" };
 
     let mut lines = Vec::new();

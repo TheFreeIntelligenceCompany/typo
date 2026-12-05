@@ -338,9 +338,7 @@ fn external_edit(command: &str, content: &str) -> Result<String, Error> {
     let result = (|| {
         let path = directory.join("prompt.md");
         fs::write(&path, content)?;
-        println!(
-            "Launching external editor: {command}\ntypo will resume when the editor exits."
-        );
+        println!("Launching external editor: {command}\ntypo will resume when the editor exits.");
         let status = run_external_editor(command, &path)?;
         if !status.success() {
             return Err(status.to_string().into());
@@ -851,8 +849,12 @@ impl Editor {
             && source.starts_with('/')
             && !self.term.is_fullscreen()
         {
-            let rendered =
-                markdown.render(source.trim(), crate::interactive::terminal_width(), "user", false);
+            let rendered = markdown.render(
+                source.trim(),
+                crate::interactive::terminal_width(),
+                "user",
+                false,
+            );
             frame.clear(&mut self.term.output)?;
             return writeln!(self.term.output, "{rendered}");
         }
@@ -1305,7 +1307,9 @@ impl Editor {
             self.padding_x,
             frame,
             &mut self.scroll,
-            frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
+            frame_border
+                .as_ref()
+                .map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.term.output,
         )?;
         if let Some((row, column)) = self
@@ -1922,13 +1926,11 @@ impl Editor {
                     idle_subagent_active = fp.0 > 0 || fp.1 > 0;
                     if changed {
                         editor.last_subagent_fp = fp;
-                        editor.next_subagent_frame =
-                            Instant::now() + Duration::from_millis(120);
+                        editor.next_subagent_frame = Instant::now() + Duration::from_millis(120);
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                     if fp.0 > 0 && Instant::now() >= editor.next_subagent_frame {
-                        editor.next_subagent_frame =
-                            Instant::now() + Duration::from_millis(120);
+                        editor.next_subagent_frame = Instant::now() + Duration::from_millis(120);
                         if let Some(key) = editor.term.poll_key()? {
                             return Ok(key);
                         }
@@ -1977,7 +1979,8 @@ impl Editor {
                 {
                     next_update_check = Instant::now() + Duration::from_secs(1);
                     if crate::auto_update::notice_pending()
-                        || crate::hot_reload::newer_binary(editor.exe_fingerprint.as_ref(), false).is_some()
+                        || crate::hot_reload::newer_binary(editor.exe_fingerprint.as_ref(), false)
+                            .is_some()
                     {
                         editor.update_notified = true;
                         return Ok(Key::Edit(EditKey::App(EditorEvent::UpdateReady)));
@@ -1998,10 +2001,7 @@ impl Editor {
                     .crons
                     .as_ref()
                     .is_some_and(|c| !c.lock().unwrap().is_empty());
-                if editor.turn.is_none()
-                    && has_crons
-                    && Instant::now() >= next_cron_check
-                {
+                if editor.turn.is_none() && has_crons && Instant::now() >= next_cron_check {
                     next_cron_check = Instant::now() + Duration::from_millis(500);
                     if let Some(key) = editor.term.poll_key()? {
                         return Ok(key);

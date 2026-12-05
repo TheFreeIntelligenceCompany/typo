@@ -37,8 +37,16 @@ pub(crate) struct Captured {
 
 fn scratch() -> std::io::Result<fs::File> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(".typo-proc-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-    let file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+    let path = std::env::temp_dir().join(format!(
+        ".typo-proc-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
     // Unlinked at once where the platform allows it; the open handle keeps working.
     let _ = fs::remove_file(&path);
     Ok(file)
@@ -65,8 +73,16 @@ pub(crate) fn kill_group(child: &mut std::process::Child) {
 
 /// Run `cmd` with `stdin`, at most `timeout`, keeping the first `limit` bytes of each output.
 /// A command that runs out of time is killed and reported as an error.
-pub(crate) fn capture(mut cmd: Command, stdin: &str, timeout: Duration, limit: usize) -> Result<Captured, String> {
-    let (out, err) = (scratch().map_err(|e| format!("no scratch file: {e}"))?, scratch().map_err(|e| format!("no scratch file: {e}"))?);
+pub(crate) fn capture(
+    mut cmd: Command,
+    stdin: &str,
+    timeout: Duration,
+    limit: usize,
+) -> Result<Captured, String> {
+    let (out, err) = (
+        scratch().map_err(|e| format!("no scratch file: {e}"))?,
+        scratch().map_err(|e| format!("no scratch file: {e}"))?,
+    );
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::from(out.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(err.try_clone().map_err(|e| e.to_string())?));
@@ -91,7 +107,11 @@ pub(crate) fn capture(mut cmd: Command, stdin: &str, timeout: Duration, limit: u
             Err(error) => return Err(format!("could not wait: {error}")),
         }
     };
-    Ok(Captured { code: status.code(), stdout: read_back(out, limit), stderr: read_back(err, limit) })
+    Ok(Captured {
+        code: status.code(),
+        stdout: read_back(out, limit),
+        stderr: read_back(err, limit),
+    })
 }
 
 /// A user-supplied number of seconds as a timeout: positive, and no more than a day.
@@ -106,16 +126,34 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn output_and_exit_code_come_back_and_input_goes_in() {
-        let got = capture(shell("cat; echo err >&2; exit 3"), "hello", Duration::from_secs(5), 1000).unwrap();
-        assert_eq!((got.code, got.stdout.as_str(), got.stderr.trim()), (Some(3), "hello", "err"));
+        let got = capture(
+            shell("cat; echo err >&2; exit 3"),
+            "hello",
+            Duration::from_secs(5),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(
+            (got.code, got.stdout.as_str(), got.stderr.trim()),
+            (Some(3), "hello", "err")
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn a_background_process_holding_the_output_does_not_hold_the_caller() {
         let started = Instant::now();
-        let got = capture(shell("sleep 33 & echo $!"), "", Duration::from_secs(10), 1000).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5), "must not wait for the background sleep");
+        let got = capture(
+            shell("sleep 33 & echo $!"),
+            "",
+            Duration::from_secs(10),
+            1000,
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "must not wait for the background sleep"
+        );
         // The background process is left running, as a launching hook intends; stop only that one.
         let pid = got.stdout.trim();
         assert!(pid.parse::<u32>().is_ok(), "{pid:?}");
@@ -126,7 +164,9 @@ mod tests {
     #[test]
     fn a_command_that_overruns_is_killed_and_so_is_everything_it_started() {
         let started = Instant::now();
-        let error = capture(shell("sleep 30"), "", Duration::from_millis(300), 1000).err().unwrap();
+        let error = capture(shell("sleep 30"), "", Duration::from_millis(300), 1000)
+            .err()
+            .unwrap();
         assert!(error.contains("timed out"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(5));
     }
@@ -134,13 +174,22 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn output_is_capped() {
-        let got = capture(shell("yes x | head -c 100000"), "", Duration::from_secs(5), 100).unwrap();
+        let got = capture(
+            shell("yes x | head -c 100000"),
+            "",
+            Duration::from_secs(5),
+            100,
+        )
+        .unwrap();
         assert_eq!(got.stdout.len(), 100);
     }
 
     #[test]
     fn user_timeouts_are_clamped_not_panics() {
-        assert_eq!(timeout_from_seconds(1e30), Some(Duration::from_secs(86_400)));
+        assert_eq!(
+            timeout_from_seconds(1e30),
+            Some(Duration::from_secs(86_400))
+        );
         assert_eq!(timeout_from_seconds(0.5), Some(Duration::from_millis(500)));
         assert_eq!(timeout_from_seconds(-1.0), None);
         assert_eq!(timeout_from_seconds(f64::NAN), None);

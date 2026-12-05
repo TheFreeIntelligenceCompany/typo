@@ -6,7 +6,7 @@
 //! the production bundled catalog (`provider`) and the production level filter
 //! (`crate::thinking::available`), so `tests/reference/vitest-json-suite.py`
 //! can replay the original Vitest assertions against Rust in one process.
-use super::{provider, Value};
+use super::{Value, provider};
 
 /// `getModel(provider, id)` from the pinned catalog: an entry, or null when the
 /// provider or model ID is not bundled.
@@ -32,8 +32,7 @@ fn supported_levels(model: &Value) -> Value {
 #[test]
 #[ignore = "driven by tests/reference/vitest-json-suite.py on the pinned Pi checkout"]
 fn upstream_suite_adapter() {
-    let inputs =
-        std::fs::read_to_string(std::env::var_os("PI_UPSTREAM_INPUTS").unwrap()).unwrap();
+    let inputs = std::fs::read_to_string(std::env::var_os("PI_UPSTREAM_INPUTS").unwrap()).unwrap();
     let inputs = json::parse(&inputs).unwrap();
     let mut results = Value::new_array();
     for call in inputs.members() {
@@ -67,10 +66,7 @@ mod tests {
             json::array!["medium", "high", "xhigh"]
         );
         // Unknown IDs stay absent instead of being fabricated from a provider template.
-        assert_eq!(
-            model(&"openai".into(), &"not-a-model".into()),
-            Value::Null
-        );
+        assert_eq!(model(&"openai".into(), &"not-a-model".into()), Value::Null);
         assert_eq!(
             model(&"not-a-provider".into(), &"gpt-5.5".into()),
             Value::Null

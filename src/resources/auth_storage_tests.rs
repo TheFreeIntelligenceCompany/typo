@@ -564,24 +564,31 @@ fn local_writers_do_not_exhaust_the_cross_process_retry_window() {
     let (done, finished) = mpsc::channel();
     thread::scope(|scope| {
         let directory = &dir;
-        scope.spawn(move || update_json(directory, "auth.json", |doc| {
-            entered.send(()).unwrap();
-            released.recv().unwrap();
-            doc["first"] = true.into();
-            Ok(())
-        }).unwrap());
+        scope.spawn(move || {
+            update_json(directory, "auth.json", |doc| {
+                entered.send(()).unwrap();
+                released.recv().unwrap();
+                doc["first"] = true.into();
+                Ok(())
+            })
+            .unwrap()
+        });
         holding.recv().unwrap();
         scope.spawn(move || {
             let result = update_json(directory, "auth.json", |doc| {
                 doc["second"] = true.into();
                 Ok(())
             });
-            done.send(result.map_err(|error| error.to_string())).unwrap();
+            done.send(result.map_err(|error| error.to_string()))
+                .unwrap();
         });
         let early = finished.recv_timeout(Duration::from_millis(400));
         release.send(()).unwrap();
         assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
-        assert_eq!(finished.recv().unwrap().unwrap(), object!{first:true, second:true});
+        assert_eq!(
+            finished.recv().unwrap().unwrap(),
+            object! {first:true, second:true}
+        );
     });
     fs::remove_dir_all(dir).unwrap();
 }
@@ -711,7 +718,11 @@ fn legacy_reclaim_preserves_a_replacement_file() {
     let dir = temp_dir("legacy-lock-replaced");
     let lock = dir.join("auth.json.lock");
     fs::write(&lock, b"legacy").unwrap();
-    let old = fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+    let old = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock)
+        .unwrap();
     old.try_lock().unwrap();
     let observed = snapshot_of(&old).unwrap();
     fs::rename(&lock, dir.join("old")).unwrap();

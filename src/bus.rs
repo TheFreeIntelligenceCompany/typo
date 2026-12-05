@@ -851,9 +851,7 @@ impl RemoteStreamCodec {
 fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> Result<Option<String>, BusError> {
     let mut raw = Vec::new();
     loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|e| BusError::Io(e.to_string()))?;
+        let available = reader.fill_buf().map_err(|e| BusError::Io(e.to_string()))?;
         if available.is_empty() {
             if raw.is_empty() {
                 return Ok(None);
@@ -993,7 +991,8 @@ impl InProcessBus {
         {
             let mut st = self.state.lock().unwrap();
             st.peers.insert(address.agent_id.clone(), info);
-            st.mailboxes.insert(address.agent_id.clone(), mailbox.clone());
+            st.mailboxes
+                .insert(address.agent_id.clone(), mailbox.clone());
         }
         Arc::new(InProcessBusTransport {
             bus: self.clone(),
@@ -1017,7 +1016,8 @@ impl InProcessBus {
             let mut st = self.state.lock().unwrap();
             st.rate.check(&envelope.from.agent_id)?;
             st.replay.check_and_record(&envelope)?;
-            let target_ids = resolve_tree_recipients(&st.peers, &envelope.from.agent_id, &envelope.to)?;
+            let target_ids =
+                resolve_tree_recipients(&st.peers, &envelope.from.agent_id, &envelope.to)?;
             let boxes: Vec<Arc<Mailbox>> = target_ids
                 .iter()
                 .filter_map(|id| st.mailboxes.get(id).cloned())
@@ -1686,8 +1686,7 @@ mod unix_uds {
             return;
         };
         let token = hello["token"].as_str().unwrap_or("");
-        if hello["type"] != "auth"
-            || !constant_time_eq(token.as_bytes(), expected_token.as_bytes())
+        if hello["type"] != "auth" || !constant_time_eq(token.as_bytes(), expected_token.as_bytes())
         {
             let _ = write_json_line(
                 &mut writer.lock().unwrap(),
@@ -1743,10 +1742,7 @@ mod unix_uds {
             );
             st.writers.insert(agent_id.clone(), writer.clone());
             let next_seq = st.replay.next_seq_for(&address);
-            let pending = st
-                .pending_mailboxes
-                .remove(&agent_id)
-                .unwrap_or_default();
+            let pending = st.pending_mailboxes.remove(&agent_id).unwrap_or_default();
             (next_seq, pending)
         };
         if write_json_line(
@@ -2135,7 +2131,10 @@ mod unix_uds {
             let req_id = format!("r{}", self.req_seq.fetch_add(1, Ordering::Relaxed));
             frame["reqId"] = req_id.as_str().into();
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            self.pending_replies.lock().unwrap().insert(req_id.clone(), tx);
+            self.pending_replies
+                .lock()
+                .unwrap()
+                .insert(req_id.clone(), tx);
             let mut last_err: Option<io::Error> = None;
             for attempt in 0..8 {
                 let res = {
@@ -2228,7 +2227,11 @@ mod unix_uds {
             if self.closed.swap(true, Ordering::SeqCst) {
                 return;
             }
-            let _ = self.writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
+            let _ = self
+                .writer
+                .lock()
+                .unwrap()
+                .shutdown(std::net::Shutdown::Both);
             self.mailbox.notify.notify_all();
             if let Some(h) = self.reader_thread.lock().unwrap().take() {
                 let _ = h.join();
@@ -2415,7 +2418,8 @@ mod unix_uds {
                 let mut peers = read_and_prune_peers(&self.peers_file(), &self.ws_dir);
                 peers.retain(|p| {
                     !(p["sessionId"].as_str() == Some(self.session_id.as_str())
-                        && p["socket"].as_str() == Some(self.socket_path.to_string_lossy().as_ref()))
+                        && p["socket"].as_str()
+                            == Some(self.socket_path.to_string_lossy().as_ref()))
                 });
                 let mut entry = object! {
                     "sessionId": self.session_id.as_str(),
@@ -2604,8 +2608,7 @@ mod unix_uds {
                 .ok()
                 .is_some_and(|meta| {
                     use std::os::unix::fs::{FileTypeExt, MetadataExt};
-                    meta.file_type().is_socket()
-                        && (meta.dev(), meta.ino()) == self.socket_identity
+                    meta.file_type().is_socket() && (meta.dev(), meta.ino()) == self.socket_identity
                 });
             if should_unlink {
                 let _ = fs::remove_file(&self.socket_path);

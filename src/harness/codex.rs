@@ -253,7 +253,11 @@ pub(crate) fn run(
         return Err("Operation aborted".into());
     }
     if timed_out.load(Ordering::Relaxed) {
-        return Err(format!("OpenAI Codex harness timed out after {}s", ctx.spec.timeout_secs).into());
+        return Err(format!(
+            "OpenAI Codex harness timed out after {}s",
+            ctx.spec.timeout_secs
+        )
+        .into());
     }
     if let Some(err) = turn_error {
         return Err(err.into());

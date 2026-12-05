@@ -33,12 +33,8 @@ pub const DEFAULT_MAX_CONCURRENT: usize = 6;
 pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
 pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
 
-pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
-    "subagent",
-    "send_message",
-    "list_peers",
-    "wait_subagent",
-];
+pub const SUBAGENT_TOOL_NAMES: [&str; 4] =
+    ["subagent", "send_message", "list_peers", "wait_subagent"];
 
 pub const MESSAGING_ONLY_TOOL_NAMES: [&str; 2] = ["send_message", "list_peers"];
 
@@ -760,10 +756,8 @@ impl SubagentManager {
 
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
         #[cfg(unix)]
-        if let (Ok(sock), Ok(token)) = (
-            std::env::var(ENV_BUS_SOCKET),
-            std::env::var(ENV_BUS_TOKEN),
-        ) && !sock.is_empty()
+        if let (Ok(sock), Ok(token)) = (std::env::var(ENV_BUS_SOCKET), std::env::var(ENV_BUS_TOKEN))
+            && !sock.is_empty()
             && !token.is_empty()
         {
             let transport = LocalUdsTransport::connect(
@@ -1175,7 +1169,8 @@ impl SubagentManager {
     }
 
     pub fn set_max_depth(&self, depth: u32) {
-        self.max_depth_limit.store(depth.clamp(1, 8), Ordering::Relaxed);
+        self.max_depth_limit
+            .store(depth.clamp(1, 8), Ordering::Relaxed);
     }
 
     pub fn workspace_hash(&self) -> Option<String> {
@@ -1520,9 +1515,7 @@ impl SubagentManager {
             let records = self.records.lock().unwrap();
             records
                 .iter()
-                .find(|r| {
-                    r.id == id_or_handle || r.handle.eq_ignore_ascii_case(id_or_handle)
-                })
+                .find(|r| r.id == id_or_handle || r.handle.eq_ignore_ascii_case(id_or_handle))
                 .map(|r| (r.id.clone(), r.status.is_terminal()))
         };
         let Some((target_id, is_terminal)) = target else {
@@ -1655,7 +1648,8 @@ impl SubagentManager {
     #[cfg(unix)]
     pub fn detach_for_reload(&self) -> Result<Option<PathBuf>, Error> {
         self.detached.store(true, Ordering::SeqCst);
-        let (bus_socket, bus_token) = if let Some(server) = self.tree_server.lock().unwrap().take() {
+        let (bus_socket, bus_token) = if let Some(server) = self.tree_server.lock().unwrap().take()
+        {
             let sock = server.socket_path().to_path_buf();
             let tok = server.token_hex().to_owned();
             server.detach_for_reload();
@@ -1729,7 +1723,11 @@ impl SubagentManager {
             busMessages: bus_msgs_json,
         };
         let root = crate::bus::runtime_root()?;
-        let path = root.join(format!("subagents-{}-{}.json", std::process::id(), now_ms()));
+        let path = root.join(format!(
+            "subagents-{}-{}.json",
+            std::process::id(),
+            now_ms()
+        ));
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, payload.dump().as_bytes())?;
         {
@@ -1809,7 +1807,10 @@ impl SubagentManager {
                 id: id.clone(),
                 handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
                 role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
-                parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
+                parent_id: item["parentId"]
+                    .as_str()
+                    .unwrap_or("coordinator")
+                    .to_owned(),
                 depth: item["depth"].as_u32().unwrap_or(1),
                 max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
                 background: item["background"] == true,
@@ -1983,9 +1984,7 @@ impl SubagentManager {
                     rec.usage.total_tokens = parsed["usage"]["totalTokens"]
                         .as_u64()
                         .unwrap_or(rec.usage.total_tokens);
-                    rec.usage.cost = parsed["usage"]["cost"]
-                        .as_f64()
-                        .unwrap_or(rec.usage.cost);
+                    rec.usage.cost = parsed["usage"]["cost"].as_f64().unwrap_or(rec.usage.cost);
                 }
                 rec.progress_details(None)
             })
@@ -2165,17 +2164,19 @@ impl SubagentManager {
         }
         #[cfg(unix)]
         if let Some(server) = self.tree_server.lock().unwrap().clone() {
-            match server.send_from_coordinator(recipient.clone(), kind, topic.clone(), None, payload)
-            {
+            match server.send_from_coordinator(
+                recipient.clone(),
+                kind,
+                topic.clone(),
+                None,
+                payload,
+            ) {
                 Ok(env) => return Ok(env.id),
                 Err(err) => {
                     if let Recipient::Agent(target) = &recipient
                         && let Some(ws) = self.workspace_bus.lock().unwrap().clone()
-                        && let Ok(count) = ws.send_text(
-                            Recipient::WorkspaceSession(target.clone()),
-                            topic,
-                            text,
-                        )
+                        && let Ok(count) =
+                            ws.send_text(Recipient::WorkspaceSession(target.clone()), topic, text)
                     {
                         return Ok(format!("ws-sent-{count}"));
                     }
@@ -2229,7 +2230,10 @@ impl SubagentManager {
         args: &Value,
         cancel: &Cancellation,
     ) -> Result<Value, Error> {
-        let target = args["subagent_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let target = args["subagent_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let action = args["action"].as_str().unwrap_or("wait");
         let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
 
@@ -2408,8 +2412,8 @@ impl SubagentManager {
             .ok_or("subagent requires a non-empty `task` string")?
             .to_owned();
 
-        let requested_read_only = args["read_only"] == true
-            || args["mode"].as_str() == Some("read_only");
+        let requested_read_only =
+            args["read_only"] == true || args["mode"].as_str() == Some("read_only");
         let requested_coding = args["mode"].as_str() == Some("coding");
 
         // 3. Monotonic permission tightening: a read_only parent can NEVER
@@ -2493,7 +2497,9 @@ impl SubagentManager {
         }
 
         // 5. Monotonic timeout clamping
-        let requested_timeout = args["timeout_secs"].as_u64().unwrap_or(DEFAULT_TIMEOUT_SECS);
+        let requested_timeout = args["timeout_secs"]
+            .as_u64()
+            .unwrap_or(DEFAULT_TIMEOUT_SECS);
         let timeout_secs = match self.config.remaining_timeout_secs {
             Some(parent_rem) => requested_timeout.min(parent_rem.saturating_sub(1).max(1)),
             None => requested_timeout.clamp(1, 900),
@@ -2513,73 +2519,70 @@ impl SubagentManager {
         };
 
         // 7. Model / provider / thinking overrides
-        let (child_provider, child_model) = match (args["provider"].as_str(), args["model"].as_str())
-        {
-            (Some(p), Some(m)) => (p.to_owned(), m.to_owned()),
-            (None, Some(m)) => {
-                if let Some((p, rest)) = m.split_once('/') {
-                    let is_router_parent = matches!(
-                        inherited_provider.provider.as_str(),
-                        "openrouter" | "vercel-ai-gateway" | "huggingface" | "together"
-                    );
-                    if is_router_parent {
-                        // On multi-vendor routers like OpenRouter, model IDs are `vendor/model`
-                        // (e.g. `deepseek/deepseek-chat`). Only switch provider if `p` is the
-                        // router itself (stripping redundant prefix) or a non-builtin custom
-                        // `models.json` alias (e.g. `otherqa/alt`, `anth/claude`). Never let a
-                        // built-in vendor slug (like `deepseek`) hijack an OpenRouter catalog ID.
-                        let is_builtin_vendor = crate::provider_names::PROVIDERS
-                            .iter()
-                            .any(|bp| bp.0 == p);
-                        if p == inherited_provider.provider {
-                            (p.to_owned(), rest.to_owned())
-                        } else if !is_builtin_vendor
-                            && inherited_provider.custom_providers.iter().any(|cp| cp == p)
-                        {
-                            (p.to_owned(), rest.to_owned())
+        let (child_provider, child_model) =
+            match (args["provider"].as_str(), args["model"].as_str()) {
+                (Some(p), Some(m)) => (p.to_owned(), m.to_owned()),
+                (None, Some(m)) => {
+                    if let Some((p, rest)) = m.split_once('/') {
+                        let is_router_parent = matches!(
+                            inherited_provider.provider.as_str(),
+                            "openrouter" | "vercel-ai-gateway" | "huggingface" | "together"
+                        );
+                        if is_router_parent {
+                            // On multi-vendor routers like OpenRouter, model IDs are `vendor/model`
+                            // (e.g. `deepseek/deepseek-chat`). Only switch provider if `p` is the
+                            // router itself (stripping redundant prefix) or a non-builtin custom
+                            // `models.json` alias (e.g. `otherqa/alt`, `anth/claude`). Never let a
+                            // built-in vendor slug (like `deepseek`) hijack an OpenRouter catalog ID.
+                            let is_builtin_vendor =
+                                crate::provider_names::PROVIDERS.iter().any(|bp| bp.0 == p);
+                            if p == inherited_provider.provider {
+                                (p.to_owned(), rest.to_owned())
+                            } else if !is_builtin_vendor
+                                && inherited_provider.custom_providers.iter().any(|cp| cp == p)
+                            {
+                                (p.to_owned(), rest.to_owned())
+                            } else {
+                                (inherited_provider.provider.clone(), m.to_owned())
+                            }
                         } else {
-                            (inherited_provider.provider.clone(), m.to_owned())
+                            let is_known_provider =
+                                inherited_provider.known_providers.iter().any(|kp| kp == p)
+                                    || matches!(
+                                        p,
+                                        "anthropic"
+                                            | "openai"
+                                            | "openai-codex"
+                                            | "openrouter"
+                                            | "google"
+                                            | "mistral"
+                                            | "xai"
+                                            | "kimi-code"
+                                            | "github-copilot"
+                                            | "groq"
+                                            | "deepseek"
+                                            | "amazon-bedrock"
+                                            | "azure-openai-responses"
+                                            | "bedrock"
+                                            | "azure"
+                                            | "local"
+                                    );
+                            if is_known_provider {
+                                (p.to_owned(), rest.to_owned())
+                            } else {
+                                (inherited_provider.provider.clone(), m.to_owned())
+                            }
                         }
                     } else {
-                        let is_known_provider = inherited_provider
-                            .known_providers
-                            .iter()
-                            .any(|kp| kp == p)
-                            || matches!(
-                                p,
-                                "anthropic"
-                                    | "openai"
-                                    | "openai-codex"
-                                    | "openrouter"
-                                    | "google"
-                                    | "mistral"
-                                    | "xai"
-                                    | "kimi-code"
-                                    | "github-copilot"
-                                    | "groq"
-                                    | "deepseek"
-                                    | "amazon-bedrock"
-                                    | "azure-openai-responses"
-                                    | "bedrock"
-                                    | "azure"
-                                    | "local"
-                            );
-                        if is_known_provider {
-                            (p.to_owned(), rest.to_owned())
-                        } else {
-                            (inherited_provider.provider.clone(), m.to_owned())
-                        }
+                        (inherited_provider.provider.clone(), m.to_owned())
                     }
-                } else {
-                    (inherited_provider.provider.clone(), m.to_owned())
                 }
-            }
-            (Some(p), None) => (p.to_owned(), inherited_provider.model.clone()),
-            (None, None) => (
-                inherited_provider.provider.clone(),
-                inherited_provider.model.clone(),
-            ),
-        };
+                (Some(p), None) => (p.to_owned(), inherited_provider.model.clone()),
+                (None, None) => (
+                    inherited_provider.provider.clone(),
+                    inherited_provider.model.clone(),
+                ),
+            };
         let child_thinking = args["thinking"]
             .as_str()
             .map(str::to_owned)
@@ -2634,9 +2637,14 @@ impl SubagentManager {
             && !is_external
             && self.config.transport == SubagentTransportKind::LocalRpcProcess
         {
-            crate::bus::runtime_root()
-                .ok()
-                .map(|root| root.join(format!("sa-res-{}-{}-{}.json", id, std::process::id(), now_ms())))
+            crate::bus::runtime_root().ok().map(|root| {
+                root.join(format!(
+                    "sa-res-{}-{}-{}.json",
+                    id,
+                    std::process::id(),
+                    now_ms()
+                ))
+            })
         } else {
             None
         };
@@ -2728,12 +2736,9 @@ impl SubagentManager {
             std::thread::Builder::new()
                 .name(format!("typo-subagent-{id}"))
                 .spawn(move || {
-                    let _ = mgr.run_child_sync(
-                        spawn_spec,
-                        &bg_cancel,
-                        running_ref,
-                        move |d| hook_update(d),
-                    );
+                    let _ = mgr.run_child_sync(spawn_spec, &bg_cancel, running_ref, move |d| {
+                        hook_update(d)
+                    });
                 })?;
 
             let body = object! {
@@ -2805,7 +2810,10 @@ impl SubagentManager {
             }
             #[cfg(not(unix))]
             {
-                Err("External subscription harnesses require Unix domain sockets (macOS/Linux)".into())
+                Err(
+                    "External subscription harnesses require Unix domain sockets (macOS/Linux)"
+                        .into(),
+                )
             }
         } else {
             match self.config.transport {
@@ -3033,10 +3041,9 @@ impl SubagentManager {
         }
 
         // Attach to existing Tree Bus (if child) or start coordinator's Tree Bus server.
-        let (bus_socket, bus_token, maybe_server) = if let (Ok(sock), Ok(tok)) = (
-            std::env::var(ENV_BUS_SOCKET),
-            std::env::var(ENV_BUS_TOKEN),
-        ) && !sock.is_empty()
+        let (bus_socket, bus_token, maybe_server) = if let (Ok(sock), Ok(tok)) =
+            (std::env::var(ENV_BUS_SOCKET), std::env::var(ENV_BUS_TOKEN))
+            && !sock.is_empty()
             && !tok.is_empty()
         {
             (PathBuf::from(sock), tok, None)
@@ -3106,12 +3113,7 @@ impl SubagentManager {
             use crate::harness::HarnessEvent;
             match ev {
                 HarnessEvent::ResolvedModel(model) => {
-                    self.update_record_and_emit(
-                        &spec.id,
-                        None,
-                        |r| r.model = model,
-                        on_update,
-                    );
+                    self.update_record_and_emit(&spec.id, None, |r| r.model = model, on_update);
                 }
                 HarnessEvent::TextDelta(delta) => {
                     self.update_record_and_emit(
@@ -3139,10 +3141,7 @@ impl SubagentManager {
                     summary,
                 } => {
                     if !call_id.is_empty() {
-                        tool_starts
-                            .lock()
-                            .unwrap()
-                            .insert(call_id, Instant::now());
+                        tool_starts.lock().unwrap().insert(call_id, Instant::now());
                     }
                     self.update_record_and_emit(
                         &spec.id,
@@ -3255,10 +3254,9 @@ impl SubagentManager {
     {
         // Attach child to existing Tree Bus (if we are already a child) or
         // lazily start the coordinator's Tree Bus server.
-        let (bus_socket, bus_token) = if let (Ok(sock), Ok(tok)) = (
-            std::env::var(ENV_BUS_SOCKET),
-            std::env::var(ENV_BUS_TOKEN),
-        ) && !sock.is_empty()
+        let (bus_socket, bus_token) = if let (Ok(sock), Ok(tok)) =
+            (std::env::var(ENV_BUS_SOCKET), std::env::var(ENV_BUS_TOKEN))
+            && !sock.is_empty()
             && !tok.is_empty()
         {
             (PathBuf::from(sock), tok)
@@ -3351,7 +3349,10 @@ impl SubagentManager {
         );
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
             cmd.env(ENV_SUBAGENT_CUSTOM_BASE_URL, base_url);
-            cmd.env(ENV_SUBAGENT_CUSTOM_PROVIDER, &spec.inherited_provider.provider);
+            cmd.env(
+                ENV_SUBAGENT_CUSTOM_PROVIDER,
+                &spec.inherited_provider.provider,
+            );
             cmd.env(ENV_SUBAGENT_CUSTOM_MODEL, &spec.inherited_provider.model);
             if let Some(api) = &spec.inherited_provider.custom_api {
                 cmd.env(ENV_SUBAGENT_CUSTOM_API, api);
@@ -3376,12 +3377,7 @@ impl SubagentManager {
         let mut child = cmd.spawn()?;
         let pid = child.id();
         *running_child.pid.lock().unwrap() = Some(pid);
-        self.update_record_and_emit(
-            &spec.id,
-            None,
-            |r| r.pid = Some(pid),
-            on_update,
-        );
+        self.update_record_and_emit(&spec.id, None, |r| r.pid = Some(pid), on_update);
 
         let child_stdin = Arc::new(Mutex::new(child.stdin.take()));
         let child_stdout = child.stdout.take().ok_or("missing child stdout")?;
@@ -3760,95 +3756,96 @@ impl SubagentManager {
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
-        let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
-            let cb = |d: Value| on_update(d);
-            match event["type"].as_str() {
-                Some("message_start") if event["message"]["role"] == "assistant" => {
-                    mgr_ref.update_record_and_emit(
-                        &spec_id,
-                        None,
-                        |r| {
-                            if !r.transcript.is_empty() && !r.transcript.ends_with('\n') {
-                                r.transcript.push('\n');
-                            }
-                        },
-                        &cb,
-                    );
-                }
-                Some("message_update") => {
-                    let delta_ev = &event["assistantMessageEvent"];
-                    if delta_ev["type"] == "text_delta"
-                        && let Some(delta) = delta_ev["delta"].as_str()
-                    {
+        let response =
+            session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
+                let cb = |d: Value| on_update(d);
+                match event["type"].as_str() {
+                    Some("message_start") if event["message"]["role"] == "assistant" => {
                         mgr_ref.update_record_and_emit(
                             &spec_id,
-                            Some(delta),
-                            |r| r.transcript.push_str(delta),
+                            None,
+                            |r| {
+                                if !r.transcript.is_empty() && !r.transcript.ends_with('\n') {
+                                    r.transcript.push('\n');
+                                }
+                            },
                             &cb,
                         );
                     }
+                    Some("message_update") => {
+                        let delta_ev = &event["assistantMessageEvent"];
+                        if delta_ev["type"] == "text_delta"
+                            && let Some(delta) = delta_ev["delta"].as_str()
+                        {
+                            mgr_ref.update_record_and_emit(
+                                &spec_id,
+                                Some(delta),
+                                |r| r.transcript.push_str(delta),
+                                &cb,
+                            );
+                        }
+                    }
+                    Some("tool_execution_start") => {
+                        let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
+                        let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
+                        let summary = summarize_tool_args(&tname, &event["args"]);
+                        tool_starts.insert(call_id, Instant::now());
+                        mgr_ref.update_record_and_emit(
+                            &spec_id,
+                            None,
+                            |r| {
+                                r.active_tool = Some(if summary.is_empty() {
+                                    tname.clone()
+                                } else {
+                                    format!("{tname} {summary}")
+                                });
+                                r.tool_calls.push(SubagentToolTrace {
+                                    name: tname,
+                                    summary,
+                                    status: "running".to_owned(),
+                                    duration_ms: None,
+                                });
+                            },
+                            &cb,
+                        );
+                    }
+                    Some("tool_execution_end") => {
+                        let tname = event["toolName"].as_str().unwrap_or("tool");
+                        let call_id = event["toolCallId"].as_str().unwrap_or("");
+                        let is_err = event["isError"] == true;
+                        let dur = tool_starts
+                            .remove(call_id)
+                            .map(|t| t.elapsed().as_millis() as u64);
+                        mgr_ref.update_record_and_emit(
+                            &spec_id,
+                            None,
+                            |r| {
+                                r.active_tool = None;
+                                if let Some(trace) = r
+                                    .tool_calls
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|tc| tc.name == tname && tc.status == "running")
+                                {
+                                    trace.status = if is_err { "error" } else { "ok" }.to_owned();
+                                    trace.duration_ms = dur;
+                                }
+                            },
+                            &cb,
+                        );
+                    }
+                    Some("message_end") if event["message"]["role"] == "assistant" => {
+                        let usage = event["message"]["usage"].clone();
+                        mgr_ref.update_record_and_emit(
+                            &spec_id,
+                            None,
+                            |r| r.usage.add_from_value(&usage),
+                            &cb,
+                        );
+                    }
+                    _ => {}
                 }
-                Some("tool_execution_start") => {
-                    let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
-                    let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
-                    let summary = summarize_tool_args(&tname, &event["args"]);
-                    tool_starts.insert(call_id, Instant::now());
-                    mgr_ref.update_record_and_emit(
-                        &spec_id,
-                        None,
-                        |r| {
-                            r.active_tool = Some(if summary.is_empty() {
-                                tname.clone()
-                            } else {
-                                format!("{tname} {summary}")
-                            });
-                            r.tool_calls.push(SubagentToolTrace {
-                                name: tname,
-                                summary,
-                                status: "running".to_owned(),
-                                duration_ms: None,
-                            });
-                        },
-                        &cb,
-                    );
-                }
-                Some("tool_execution_end") => {
-                    let tname = event["toolName"].as_str().unwrap_or("tool");
-                    let call_id = event["toolCallId"].as_str().unwrap_or("");
-                    let is_err = event["isError"] == true;
-                    let dur = tool_starts
-                        .remove(call_id)
-                        .map(|t| t.elapsed().as_millis() as u64);
-                    mgr_ref.update_record_and_emit(
-                        &spec_id,
-                        None,
-                        |r| {
-                            r.active_tool = None;
-                            if let Some(trace) = r
-                                .tool_calls
-                                .iter_mut()
-                                .rev()
-                                .find(|tc| tc.name == tname && tc.status == "running")
-                            {
-                                trace.status = if is_err { "error" } else { "ok" }.to_owned();
-                                trace.duration_ms = dur;
-                            }
-                        },
-                        &cb,
-                    );
-                }
-                Some("message_end") if event["message"]["role"] == "assistant" => {
-                    let usage = event["message"]["usage"].clone();
-                    mgr_ref.update_record_and_emit(
-                        &spec_id,
-                        None,
-                        |r| r.usage.add_from_value(&usage),
-                        &cb,
-                    );
-                }
-                _ => {}
-            }
-        })?;
+            })?;
 
         bus.update_status(&spec.id, "completed", None);
         Ok(response.text)

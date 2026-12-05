@@ -38,14 +38,25 @@ If you decline, free-pi exits and asks again next time.";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionGate {
     Ok,
-    Notice { latest: String, message: Option<String> },
-    Block { min: String, latest: Option<String> },
+    Notice {
+        latest: String,
+        message: Option<String>,
+    },
+    Block {
+        min: String,
+        latest: Option<String>,
+    },
 }
 
 /// Compare two dotted semver strings (`major.minor.patch`).
 pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |s: &str| -> (u64, u64, u64) {
-        let core = s.trim().trim_start_matches('v').split('-').next().unwrap_or("");
+        let core = s
+            .trim()
+            .trim_start_matches('v')
+            .split('-')
+            .next()
+            .unwrap_or("");
         let mut it = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
         (
             it.next().unwrap_or(0),
@@ -57,10 +68,7 @@ pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// Evaluate `/client-version` against `current`.
-pub fn evaluate_version_gate(
-    current: &str,
-    info: &api::ClientVersionResponse,
-) -> VersionGate {
+pub fn evaluate_version_gate(current: &str, info: &api::ClientVersionResponse) -> VersionGate {
     if let Some(ref min) = info.min
         && compare_semver(current, min).is_lt()
     {
@@ -130,7 +138,8 @@ pub fn open_browser(url: &str) -> bool {
         .args(["/C", "start", "", url])
         .spawn();
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let res: io::Result<std::process::Child> = Err(io::Error::new(io::ErrorKind::Other, "unsupported"));
+    let res: io::Result<std::process::Child> =
+        Err(io::Error::new(io::ErrorKind::Other, "unsupported"));
     res.is_ok()
 }
 
@@ -188,8 +197,7 @@ pub fn run_connect_login(
                 credentials::save_consent_receipt(agent_dir, freepi::CONSENT_VERSION)?;
                 if let Ok(mut st) = freepi::state().lock() {
                     st.consent_current = true;
-                    st.is_guest =
-                        credentials::token_kind(&token) == credentials::TokenKind::Guest;
+                    st.is_guest = credentials::token_kind(&token) == credentials::TokenKind::Guest;
                 }
                 return Ok(token);
             }
@@ -232,9 +240,15 @@ pub fn run_device_login(
     writeln!(stderr, "  URL:  {browser_url}")?;
     writeln!(stderr, "  Code: {}", flow.user_code)?;
     if open_browser(browser_url) {
-        writeln!(stderr, "Opened browser. Waiting for GitHub authorization...")?;
+        writeln!(
+            stderr,
+            "Opened browser. Waiting for GitHub authorization..."
+        )?;
     } else {
-        writeln!(stderr, "Open the URL above and enter the code to sign in...")?;
+        writeln!(
+            stderr,
+            "Open the URL above and enter the code to sign in..."
+        )?;
     }
     stderr.flush()?;
 
@@ -309,10 +323,7 @@ pub fn run_login(
 
 /// Ensure a valid FreePi token exists on startup (reusing stored credential,
 /// starting a guest trial if allowed, or prompting interactive login).
-pub fn ensure_authenticated(
-    agent_dir: &Path,
-    device_login: bool,
-) -> Result<String, Error> {
+pub fn ensure_authenticated(agent_dir: &Path, device_login: bool) -> Result<String, Error> {
     let base_url = freepi::base_url();
     if let Some(cred) = credentials::load_credential(agent_dir, &base_url) {
         let is_guest = credentials::token_kind(&cred.token) == credentials::TokenKind::Guest;

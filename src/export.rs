@@ -307,7 +307,11 @@ fn parse_css_hex(value: &str) -> Option<[u8; 3]> {
         return None;
     }
     let rgb = u32::from_str_radix(hex, 16).ok()?;
-    Some([(rgb >> 16) as u8, ((rgb >> 8) & 255) as u8, (rgb & 255) as u8])
+    Some([
+        (rgb >> 16) as u8,
+        ((rgb >> 8) & 255) as u8,
+        (rgb & 255) as u8,
+    ])
 }
 
 /// CSS for the generated system theme. Terminal CSS keeps empty foreground
@@ -616,9 +620,8 @@ mod system_css_tests {
 
     fn sample() -> TerminalColors {
         let palette = [
-            0x45475a, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xca9ee6, 0x81c8be,
-            0xbabfc6, 0x515467, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xca9ee6,
-            0x81c8be, 0xbabfc6,
+            0x45475a, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xca9ee6, 0x81c8be, 0xbabfc6,
+            0x515467, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xca9ee6, 0x81c8be, 0xbabfc6,
         ];
         TerminalColors {
             foreground: Some(Rgb::new(0xcd, 0xd6, 0xf4)),
@@ -646,7 +649,10 @@ mod system_css_tests {
             "--exportCardBg: rgb(27, 41, 73);",
             "--exportInfoBg: rgb(52, 63, 86);",
         ] {
-            assert!(css.lines().any(|candidate| candidate == line), "{line}\n{css}");
+            assert!(
+                css.lines().any(|candidate| candidate == line),
+                "{line}\n{css}"
+            );
         }
     }
 
@@ -659,7 +665,10 @@ mod system_css_tests {
             "--toolTitle: ;",
             "--userMessageBg: #203056;",
         ] {
-            assert!(css.lines().any(|candidate| candidate == line), "{line}\n{css}");
+            assert!(
+                css.lines().any(|candidate| candidate == line),
+                "{line}\n{css}"
+            );
         }
     }
 }

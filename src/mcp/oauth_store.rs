@@ -304,10 +304,8 @@ mod tests {
     fn competing_accounts_claim_legacy_credentials_once() {
         let mut nonce = [0u8; 16];
         getrandom::getrandom(&mut nonce).unwrap();
-        let dir = std::env::temp_dir().join(format!(
-            "typo-legacy-{:032x}",
-            u128::from_ne_bytes(nonce)
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("typo-legacy-{:032x}", u128::from_ne_bytes(nonce)));
         fs::create_dir(&dir).unwrap();
         let legacy = "https://mcp.example/";
         let mut states = Value::new_object();

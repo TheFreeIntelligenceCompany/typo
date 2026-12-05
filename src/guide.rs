@@ -20,11 +20,17 @@ const TOPICS: &[(&str, &str)] = &[
 
 pub(crate) fn topic(name: &str) -> Option<&'static str> {
     let name = if name.is_empty() { "index" } else { name };
-    TOPICS.iter().find(|(topic, _)| *topic == name).map(|(_, text)| *text)
+    TOPICS
+        .iter()
+        .find(|(topic, _)| *topic == name)
+        .map(|(_, text)| *text)
 }
 
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
-    TOPICS.iter().map(|(name, _)| *name).filter(|name| *name != "index")
+    TOPICS
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| *name != "index")
 }
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
@@ -48,8 +54,14 @@ mod tests {
     fn every_topic_is_listed_in_the_index_and_nothing_is_empty() {
         let index = super::topic("index").unwrap();
         for name in super::names() {
-            assert!(index.contains(&format!("`{name}`")), "{name} missing from the index");
-            assert!(super::topic(name).unwrap().lines().count() > 5, "{name} is too short");
+            assert!(
+                index.contains(&format!("`{name}`")),
+                "{name} missing from the index"
+            );
+            assert!(
+                super::topic(name).unwrap().lines().count() > 5,
+                "{name} is too short"
+            );
         }
         assert!(super::topic("nope").is_none());
     }

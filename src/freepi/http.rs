@@ -56,7 +56,11 @@ pub fn send_cancellable(
 ) -> Result<HttpResponse, Error> {
     let parsed = url::Url::parse(req.url)?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("Unsupported URL scheme for FreePi request: {}", parsed.scheme()).into());
+        return Err(format!(
+            "Unsupported URL scheme for FreePi request: {}",
+            parsed.scheme()
+        )
+        .into());
     }
 
     let mut cfg = String::new();
@@ -83,7 +87,10 @@ pub fn send_cancellable(
         if k.contains(['\r', '\n', '\0']) || v.contains(['\r', '\n', '\0']) {
             continue;
         }
-        cfg.push_str(&format!("header = {}\n", config_value(&format!("{k}: {v}"))));
+        cfg.push_str(&format!(
+            "header = {}\n",
+            config_value(&format!("{k}: {v}"))
+        ));
     }
 
     if let Some(body) = req.body {

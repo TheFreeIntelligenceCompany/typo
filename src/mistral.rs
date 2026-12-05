@@ -480,8 +480,14 @@ mod tests {
         assert_eq!(body["max_tokens"].as_u64(), Some(128));
         assert_eq!(body["tool_choice"].as_str(), Some("auto"));
         assert!(body["messages"][0]["tool_calls"].is_array());
-        assert_eq!(body["messages"][1]["tool_call_id"].as_str(), Some("call12345"));
-        assert_eq!(body["messages"][1]["content"][0]["image_url"].as_str(), Some("u"));
+        assert_eq!(
+            body["messages"][1]["tool_call_id"].as_str(),
+            Some("call12345")
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["image_url"].as_str(),
+            Some("u")
+        );
     }
 
     #[test]
@@ -493,7 +499,8 @@ mod tests {
         // accompanying text.
         let text_only = object! {input:["text"]};
         let image = object! {type:"image_url",image_url:{url:"data:image/png;base64,AA"}};
-        let only_image = object! {role:"tool",tool_call_id:"c1",name:"get_circle",content:[image.clone()]};
+        let only_image =
+            object! {role:"tool",tool_call_id:"c1",name:"get_circle",content:[image.clone()]};
         let converted = message(&only_image, &text_only, false).expect("tool message");
         assert_eq!(
             converted["content"][0]["text"].as_str(),
@@ -534,7 +541,10 @@ mod tests {
         let (message, stop) = response.finish(&model(), &events).unwrap();
         assert_eq!(stop, "stop");
         assert_eq!(message["content"].as_str(), Some("hello"));
-        assert_eq!(message["_sourceBlocks"]["blocks"][0]["text"].as_str(), Some("hello"));
+        assert_eq!(
+            message["_sourceBlocks"]["blocks"][0]["text"].as_str(),
+            Some("hello")
+        );
     }
 
     #[test]
@@ -545,9 +555,24 @@ mod tests {
         response.event(&object! {id:"c1",choices:[{delta:{tool_calls:[{index:0,function:{arguments:"\"marker.txt\"}"}}]},finish_reason:"tool_calls"}]}, &model(), &events).unwrap();
         let (message, stop) = response.finish(&model(), &events).unwrap();
         assert_eq!(stop, "tool_calls");
-        assert_eq!(message["tool_calls"][0]["function"]["name"].as_str(), Some("read"));
-        assert_eq!(json::parse(message["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap()["path"].as_str(), Some("marker.txt"));
-        assert_eq!(message["_sourceBlocks"]["blocks"][0]["name"].as_str(), Some("read"));
+        assert_eq!(
+            message["tool_calls"][0]["function"]["name"].as_str(),
+            Some("read")
+        );
+        assert_eq!(
+            json::parse(
+                message["tool_calls"][0]["function"]["arguments"]
+                    .as_str()
+                    .unwrap()
+            )
+            .unwrap()["path"]
+                .as_str(),
+            Some("marker.txt")
+        );
+        assert_eq!(
+            message["_sourceBlocks"]["blocks"][0]["name"].as_str(),
+            Some("read")
+        );
     }
 
     #[test]

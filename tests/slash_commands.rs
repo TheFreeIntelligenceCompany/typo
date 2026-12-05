@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory() as tmp:
         # /help
         buf.clear()
         os.write(m, b"/help\r")
-        wait_for(b"Quick Start & Appearance")
+        # /help is taller than the 34-row viewport; its last row stays on screen.
+        wait_for(b"/update, /feedback")
         wait_for(b"/exit, /quit, /q")
 
         # Unknown slash command without a model gives helpful error (not "No API key found")

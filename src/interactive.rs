@@ -1906,45 +1906,11 @@ fn command(
                 emit_notice(fullscreen, "Nothing to clone yet");
             }
         }
-        "/new" if arg.is_empty() => {
-            if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
-                emit_notice(fullscreen, "New session cancelled");
-                return Ok(true);
-            }
-            let mut new_args = args.clone();
-            new_args.session = None;
-            new_args.session_id = None;
-            new_args.fork = None;
-            new_args.resume = false;
-            new_args.continue_session = false;
-            new_args.name = None;
-            if let Some(active) = &agent.session {
-                new_args.no_session = active.path.as_os_str().is_empty();
-                if let Some(parent) = active.path.parent() {
-                    new_args.session_dir = Some(
-                        std::env::current_dir()?
-                            .join(parent)
-                            .to_string_lossy()
-                            .into_owned(),
-                    );
-                }
-            }
-            new_args.provider = agent.connection.as_ref().map(|c| c.provider.clone());
-            new_args.model = agent.connection.as_ref().map(|c| c.model.clone());
-            let session = match Session::open(&new_args)? {
-                Some(s) => s,
-                None => Session::memory(None)?,
-            };
-            let had_running =
-                agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
-            agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
-            if had_running {
-                emit_notice(fullscreen, "New session started (stopped running subagents)");
-            } else {
-                emit_notice(fullscreen, "New session started");
-            }
-        }
-        "/clear" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
+        // `/clear` is Pi's alias for `/new`; an extension may override `/clear` only.
+        "/new" | "/clear"
+            if arg.is_empty()
+                && (name == "/new" || agent.extension_commands().resolve(line).is_none()) =>
+        {
             if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
                 emit_notice(fullscreen, "New session cancelled");
                 return Ok(true);

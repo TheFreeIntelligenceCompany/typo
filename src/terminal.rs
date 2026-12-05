@@ -993,8 +993,10 @@ impl Terminal {
             let unfold = self.bindings.label(Key::TreeFold(false), "Ctrl+→");
             let label = self.bindings.label(Key::Text('L'), "Shift+L");
             let timestamp = self.bindings.label(Key::Text('T'), "Shift+T");
+            // Pi's tree help lists the filter key; the header shows which filter is on.
+            let cycle = self.bindings.label(Key::TreeCycle(true), "Ctrl+O");
             hint.push_str(&format!(
-                "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time"
+                "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time   {cycle} filter"
             ));
         }
         if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {

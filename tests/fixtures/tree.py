@@ -85,6 +85,8 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         send(b"\x1b[27u\x1b[27u")
         first = wait(b"Enter navigate   Esc cancel")
         assert first.index(b"current branch") < first.index(b"old sibling")
+        # Like Pi's tree help, the footer names the filter-cycle key.
+        assert b"Ctrl+O filter" in wait(b"Ctrl+O filter"), first
         send(b"\x1bOd")
         wait(b"Enter navigate   Esc cancel")
         send(b"\x1b[1;3D")

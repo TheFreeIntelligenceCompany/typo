@@ -16,8 +16,10 @@ Commands the earlier walks never reached (`/export`, `/import`, `/name`, `/new`,
 | S4-02 unquoted path stops at a space | Pi parity (quotes work) |
 | S4-08 footer model cut without ellipsis | Pi parity |
 | S4-10 `?/128k` after `/compact` | Pi parity; the no-shrink message is accurate |
-| S4-12, S4-13, S4-14 wording, relative export path, `/free` argument | Open, low |
-| S4-15 `/dream` assumes `typo` on PATH | Open, low (only when typo is run by path) |
+| S4-12 `/new`, `/clear` wording differs | Fixed: both say "New session started", as Pi does |
+| S4-13 bare `/export` prints a relative path | Pi parity (Pi prints the exporter's path as is) |
+| S4-14 `/free <arg>` says "not signed in" | Not a bug: the argument is a model query, which needs sign-in first |
+| S4-15 `/dream` assumes `typo` on PATH | Won't fix: npm and packaged installs put `typo` on PATH; only a build run by its full path is affected |
 
 ## Coding tasks
 

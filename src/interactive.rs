@@ -1741,7 +1741,7 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "{}\n\nChange the mode for this session with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before edits, writes and shell commands\n  auto          a safety check approves low-risk calls, asks about the rest\n  read-only     block edits, writes and shell commands\nSet permissionMode in /settings to keep it. /permissions reload rereads permissions.json.",
+                        "{}\n\nChange the mode for this session with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\nSet permissionMode in /settings to keep a mode. /permissions reload rereads the\nrules and returns to the configured mode.",
                         agent.permissions.format_summary()
                     ),
                 );
@@ -1915,7 +1915,7 @@ fn command(
                 agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
             if had_running {
-                emit_notice(fullscreen, "New session (stopped running subagents)");
+                emit_notice(fullscreen, "New session started (stopped running subagents)");
             } else {
                 emit_notice(fullscreen, "New session started");
             }
@@ -1953,7 +1953,7 @@ fn command(
                 agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
             if had_running {
-                emit_notice(fullscreen, "Started new session (stopped running subagents)");
+                emit_notice(fullscreen, "New session started (stopped running subagents)");
             } else {
                 emit_notice(fullscreen, "New session started");
             }

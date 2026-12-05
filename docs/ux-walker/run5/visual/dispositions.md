@@ -27,8 +27,8 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 | Medium: in fullscreen, a notice issued mid-turn is lost on resize | Open: mid-turn notices arrive in the turn's output stream, not through `show_status`, so they are not kept as notes |
 | Low: Ctrl+C during a retry countdown does nothing; Esc cancels | Not changed: the countdown says "escape to cancel", and Esc works |
 | Low: double blank row after `/session` | Fixed (6811268) |
-| Low: `/session` labels and values split at 40 columns | Open |
+| Low: `/session` labels and values split at 40 columns | Not reproduced after the spacing fix: the path wraps with a 3-column hang; `ID:` puts its value on the next row only because the 36-character ID does not fit after the label |
 | Low: "1 earlier lines", "+1 more lines" | Fixed (6811268) |
 | Low: a denied bash call still shows "● Ran <cmd>" | Fixed: the card is headed "● Bash" |
-| Low: approval hint bar cut without an ellipsis at 30x10 | Open |
+| Low: approval hint bar cut without an ellipsis at 30x10 | Fixed: the hint is clipped with an ellipsis, and the message is shortened so up to three options stay visible |
 | Hypothesis: lines streamed before a resize keep the old wrap width | Not confirmed |

@@ -39,6 +39,7 @@
 - **Fixed:** after `/new`, `/clear`, `/resume`, `/fork` or `/clone`, `ask` mode blocked every tool as "non-interactive" instead of showing the approval prompt. The new session now keeps the terminal's approval prompt, fullscreen setting and update fingerprint.
 - **Fixed:** "1 earlier line" / "+1 more line" grammar in tool cards, and a double blank row after `/session`.
 - **Changed:** the bash tool card is headed "● Bash" (or "● PowerShell") like the other cards; "● Ran" showed before the command ran and stayed when it was denied.
+- **Fixed:** on a short terminal, dialogs shorten their message (an approval preview) to keep up to three options on screen, and the key hint is clipped with an ellipsis instead of being cut mid-word.
 
 ## 0.1.4
 

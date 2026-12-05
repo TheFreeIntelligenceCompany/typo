@@ -357,6 +357,13 @@ impl ExtensionSelector {
         let term = &mut self.term;
         write!(term.output, "\x1b[H\x1b[2J")?;
         let mut rows = 0;
+        // Keep room for up to three options, a blank row and the hint: on a short
+        // terminal the message (an approval preview) is cut, not the choices.
+        let max_rows = term
+            .height
+            .saturating_sub(self.options.len().min(3) + 5)
+            .max(1);
+        let mut cut = false;
         for field in ["title", "message"] {
             if let Some(text) = self.request[field].as_str() {
                 let label = if field == "title"
@@ -375,8 +382,16 @@ impl ExtensionSelector {
                     } else {
                         wrap_with_hang(&line, "", "", term.width)
                     };
-                    rows += wrapped.len();
                     for row in wrapped {
+                        if field == "message" && rows >= max_rows {
+                            if !cut {
+                                cut = true;
+                                rows += 1;
+                                writeln!(term.output, "{}\r", crate::canvas::muted("…"))?;
+                            }
+                            break;
+                        }
+                        rows += 1;
                         // Pi: an accent bold title; typo's message line is secondary.
                         let row = if field == "title" {
                             crate::canvas::bold_accent(&row)
@@ -408,6 +423,7 @@ impl ExtensionSelector {
             writeln!(term.output, "{row}\r")?;
         }
         let hint = term.selection_hint("select", true);
+        let hint = clipped_ellipsis(&hint, term.width.saturating_sub(1));
         write!(term.output, "{hint}")?;
         term.output.flush()?;
         Ok(())

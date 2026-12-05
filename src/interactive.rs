@@ -1738,7 +1738,13 @@ fn command(
         "/permissions" => {
             let trimmed = arg.trim();
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
-                emit_notice(fullscreen, agent.permissions.format_summary());
+                emit_notice(
+                    fullscreen,
+                    format!(
+                        "{}\n\nChange the mode for this session with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before edits, writes and shell commands\n  auto          a safety check approves low-risk calls, asks about the rest\n  read-only     block edits, writes and shell commands\nSet permissionMode in /settings to keep it. /permissions reload rereads permissions.json.",
+                        agent.permissions.format_summary()
+                    ),
+                );
             } else if trimmed.eq_ignore_ascii_case("reload") {
                 let agent_dir = crate::resources::agent_dir()?;
                 let res = crate::resources::Resources::load(
@@ -2656,7 +2662,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
     row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
-    row(&mut out, "/usage, /buy-credits", "Credits, top-up packs, /dashboard, /redeem, /invite, /referrals");
+    row(&mut out, "/usage, /buy-credits", "Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals");
     row(&mut out, "/whats-new, /gift", "FreePi release notes, gift codes, /close-other-session");
     row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
     out.trim_end().to_owned()

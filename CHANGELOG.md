@@ -25,6 +25,7 @@
 - **Fixed:** `/export` errors name the path that failed; `/import` checks the file exists before asking to replace the session, and errors name the user's file instead of an internal temp file.
 - **Fixed:** dialog questions wrap instead of being cut off on narrow terminals; long `/setup` and dialog rows end with `…`.
 - **Changed:** `/new` and `/clear` both report "New session started", as Pi does.
+- **Changed:** bare `/permissions` lists the four modes with what each does, and how to keep one; `/help` describes `/usage` as credits and session cost.
 
 ## 0.1.4
 

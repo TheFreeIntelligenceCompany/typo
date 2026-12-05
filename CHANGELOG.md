@@ -30,6 +30,7 @@
 - **Fixed:** a request that cannot reach the provider (connection refused, DNS, proxy, TLS) reports curl's own error and is retried, instead of "Stream ended without finish_reason".
 - **Changed:** the approval prompt in `ask` mode asks a plain question ("Allow write to notes.txt?"), shows the reason on its own line and previews the command or the first lines a write creates; dialog titles and the selected option use the accent colour, as in Pi.
 - **Changed:** a blank row separates each user prompt from the turn before it, like Pi's padded user message.
+- **Changed:** a collapsed bash result shows the last lines of output under an "… (N earlier lines · Ctrl+O to expand)" row, as Pi does, instead of the first lines.
 
 ## 0.1.4
 

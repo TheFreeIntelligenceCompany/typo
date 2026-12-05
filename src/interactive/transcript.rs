@@ -1283,20 +1283,29 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓"),
                     crate::canvas::muted(&crate::session_picker::clipped_ellipsis(l, max_w))
                 ));
-                for line in lines.iter().take(preview_n) {
+                // Like Pi: the end of the output is what matters, so show its last lines.
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(crate::canvas::dim(&format!(
+                        "     … ({hidden} earlier lines · Ctrl+O to expand)"
+                    )));
+                }
+                for line in &lines[hidden..] {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
                     out.push(format!("     {}", crate::canvas::dim(&clipped)));
                 }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
-                }
             } else {
-                for (i, line) in lines.iter().take(preview_n).enumerate() {
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(format!(
+                        "   {} {}",
+                        crate::canvas::success("✓"),
+                        crate::canvas::dim(&format!("… ({hidden} earlier lines · Ctrl+O to expand)"))
+                    ));
+                }
+                for (i, line) in lines[hidden..].iter().enumerate() {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
-                    if i == 0 {
+                    if i == 0 && hidden == 0 {
                         out.push(format!(
                             "   {} {}",
                             crate::canvas::success("✓"),
@@ -1305,12 +1314,6 @@ pub(crate) fn render_bus_tool_result_labeled(
                     } else {
                         out.push(format!("     {}", crate::canvas::dim(&clipped)));
                     }
-                }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
                 }
             }
             Some(out.join("\n"))

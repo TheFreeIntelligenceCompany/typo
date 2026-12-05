@@ -26,6 +26,7 @@
 - **Fixed:** dialog questions wrap instead of being cut off on narrow terminals; long `/setup` and dialog rows end with `…`.
 - **Changed:** `/new` and `/clear` both report "New session started", as Pi does.
 - **Changed:** bare `/permissions` lists the four modes with what each does, and how to keep one; `/help` describes `/usage` as credits and session cost.
+- **Fixed:** error, abort and truncation notes in the transcript use the theme's error colour after a blank row, as Pi does (they printed as plain text).
 
 ## 0.1.4
 

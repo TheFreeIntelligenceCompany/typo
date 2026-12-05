@@ -1792,7 +1792,10 @@ pub(super) fn saved(
                     lines.push(text);
                 }
             }
-            lines.extend(message_status(message).map(|status| markdown.add_margin(&status)));
+            // Pi paints the status in the error colour after a blank row.
+            lines.extend(message_status(message).map(|status| {
+                format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
+            }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
         }
         "toolResult" => {
@@ -2023,8 +2026,9 @@ impl Live {
             writeln!(
                 out,
                 "{}",
-                crate::width::normalize_terminal_text(&self.markdown.add_margin(&format!(
-                    "Error: Retry failed after {attempt} attempts: {detail}"
+                crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
+                    "error",
+                    &format!("Error: Retry failed after {attempt} attempts: {detail}")
                 )))
             )?;
             if self.shown_error.is_none() {
@@ -2208,8 +2212,10 @@ impl Live {
                 if let Some(status) = message_status(message) {
                     writeln!(
                         out,
-                        "{}",
-                        crate::width::normalize_terminal_text(&self.markdown.add_margin(&status))
+                        "\n{}",
+                        crate::width::normalize_terminal_text(
+                            &self.markdown.add_margin(&self.markdown.paint("error", &status))
+                        )
                     )?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
                 }

@@ -19,6 +19,7 @@
 - **Fixed:** print mode no longer starts the next positional prompt after Ctrl+C/SIGTERM, an interrupted `session_start` hook still runs shutdown and exits 130, and two Ctrl+C presses force an exit even after SIGTERM.
 - **Fixed:** `/compact` shows "Compacting context" on the working line while it summarizes, and says so when the summary did not make the context smaller. Command errors in fullscreen appear as a status line instead of inside the editor frame.
 - **Fixed:** `/usage` says when FreePi credits are unavailable (not signed in, or the request failed) instead of silently showing only session usage. `/help` now lists `/goal`, `/loop`, `/todo`, `/permissions`, `/agent`, `/mode`, `/dream`, `/reload-app`, `/whats-new`, `/gift` and `/close-other-session`.
+- **Changed:** selected rows use Pi's markers: `→` in `/model`, `/settings` and `/provider`, `›` in `/resume` (was `>`). `/fork` ends long messages with `…`.
 
 ## 0.1.4
 

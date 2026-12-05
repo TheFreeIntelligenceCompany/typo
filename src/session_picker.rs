@@ -617,7 +617,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         let mut screen = String::from("\x1b[H\x1b[2JFork from Message\r\n");
         for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
             let mark = if i == selected { "› " } else { "  " };
-            let label = clipped(text.trim(), term.width.saturating_sub(2));
+            let label = clipped_ellipsis(text.trim(), term.width.saturating_sub(2));
             screen.push_str(&format!(
                 "{mark}{label}\r\n  Message {} of {}\r\n\r\n",
                 i + 1,
@@ -932,7 +932,7 @@ pub fn select_model(
             for row_idx in 0..list_h {
                 let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
                     let is_sel = (start + row_idx) == cursor;
-                    let prefix = if is_sel { "> " } else { "  " };
+                    let prefix = if is_sel { "→ " } else { "  " };
                     let (id, desc) = split(&items[i].label);
                     let line = if desc.is_empty() || !show_desc {
                         format!("{prefix}{id}")
@@ -1353,7 +1353,7 @@ pub fn settings_menu(
             .min(term.width.saturating_sub(14).max(12));
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
-            let marker = if cursor == selected { ">" } else { " " };
+            let marker = if cursor == selected { "→" } else { " " };
             let suffix = if matches!(row.choices, SettingChoices::Submenu) {
                 " ›"
             } else {
@@ -1559,7 +1559,7 @@ fn select_preference(
         }
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = clipped(&labels[i], term.width.saturating_sub(3));
-            let line = format!("{} {label}", if row == cursor { ">" } else { " " });
+            let line = format!("{} {label}", if row == cursor { "→" } else { " " });
             let styled = if row == cursor {
                 crate::canvas::selected_row(&line)
             } else {
@@ -1827,7 +1827,7 @@ pub fn select(
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!("{} {indent}{display_title}", if n == selected { ">" } else { " " });
+            let prefix = format!("{} {indent}{display_title}", if n == selected { "›" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix

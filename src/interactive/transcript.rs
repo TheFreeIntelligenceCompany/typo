@@ -755,11 +755,28 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(11));
-            Some(format!(
+            let mut out = vec![format!(
                 " {} {}",
                 crate::canvas::accent("● Write"),
                 crate::canvas::muted(&clip)
-            ))
+            )];
+            // Like Pi, preview what the write creates, not only the file name.
+            const PREVIEW: usize = 4;
+            let content =
+                super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
+            let lines: Vec<&str> = content.trim_end().lines().collect();
+            for line in lines.iter().take(PREVIEW) {
+                let clipped = crate::session_picker::clipped_ellipsis(line, max_w.saturating_sub(5));
+                out.push(format!("     {}", crate::canvas::dim(&clipped)));
+            }
+            if lines.len() > PREVIEW {
+                out.push(crate::canvas::dim(&format!(
+                    "     … (+{} more lines, {} total)",
+                    lines.len() - PREVIEW,
+                    lines.len()
+                )));
+            }
+            Some(out.join("\n"))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);

@@ -1634,7 +1634,17 @@ fn post_with_headers<T>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let mut stderr = child.stderr.take();
+    // Drain stderr while curl runs so a chatty failure cannot fill the pipe and stall the
+    // request; keep only the first 4 KiB for the error message.
+    let stderr = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut kept = Vec::new();
+            let _ = (&mut pipe).take(4096).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+            kept
+        })
+    });
     let mut stdin = child.stdin.take().ok_or("Missing transport pipe")?;
     let stdout = child.stdout.take().ok_or("Missing response pipe")?;
     let child = Arc::new(Mutex::new(child));
@@ -1703,18 +1713,14 @@ fn post_with_headers<T>(
     // curl failed before the server sent anything (connection refused, DNS, proxy, TLS):
     // report curl's own message instead of the parser's "Stream ended" error. Exit 22 is an
     // HTTP error status, which the adapter reports from the response body.
-    if response.is_err() && !received_bytes && matches!(status.code(), Some(c) if c != 0 && c != 22)
-    {
-        let mut text = String::new();
-        if let Some(mut pipe) = stderr.take() {
-            use std::io::Read;
-            let _ = pipe.take(4096).read_to_string(&mut text);
-        }
-        let text = text.trim();
+    // This holds even when the parser accepted the empty stream (no finish_reason required).
+    if !received_bytes && matches!(status.code(), Some(c) if c != 0 && c != 22) {
+        let kept = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
+        let text = redact_url_credentials(String::from_utf8_lossy(&kept).trim());
         return Err(if text.is_empty() {
             format!("Provider request failed ({status})")
         } else {
-            text.to_owned()
+            text
         }
         .into());
     }
@@ -1726,6 +1732,13 @@ fn post_with_headers<T>(
 
 #[cfg(test)]
 mod upstream_tool_choice_tests;
+
+/// curl names the proxy URL in some errors; hide any `user:password@` in it.
+fn redact_url_credentials(text: &str) -> String {
+    static USERINFO: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@ \t\r\n]+@").unwrap());
+    USERINFO.replace_all(text, "${1}***@").into_owned()
+}
 
 #[cfg(test)]
 mod transcript_tests {
@@ -1748,6 +1761,14 @@ mod transcript_tests {
                 {type:"image_url",image_url:{url:"data:image/png;base64,ZmFrZQ=="}},
                 {type:"text",text:"describe this"}
             ]}]
+        );
+    }
+
+    #[test]
+    fn curl_errors_hide_proxy_credentials() {
+        assert_eq!(
+            super::redact_url_credentials("curl: (5) Could not resolve proxy: http://bob:s3cret@px:8080/"),
+            "curl: (5) Could not resolve proxy: http://***@px:8080/"
         );
     }
 

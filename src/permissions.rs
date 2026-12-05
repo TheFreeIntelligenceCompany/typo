@@ -1527,7 +1527,7 @@ pub fn describe_tool_call(tool_name: &str, arguments: &Value) -> String {
 
 /// The approval prompt's question, e.g. "Allow write to notes.txt?".
 fn approval_question(tool_name: &str, arguments: &Value) -> String {
-    if arguments["command"].is_string() {
+    if tool_name == "bash" && arguments["command"].is_string() {
         return format!("Allow {tool_name} to run this command?");
     }
     match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
@@ -1537,31 +1537,51 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
 }
 
 /// What the call will do, so the user approves the content and not only the
-/// file name: the command, or the first lines a write will create.
-fn approval_preview(arguments: &Value) -> Option<String> {
-    const LINES: usize = 8;
-    let text = arguments["command"]
-        .as_str()
-        .or_else(|| arguments["content"].as_str())?;
+/// file name: the command, the first lines a write will create, or else the
+/// arguments themselves. Rows are clipped to the terminal and the row count
+/// leaves room for the question and the choices.
+fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
+    let (width, height) = crate::interactive::terminal_dimensions();
+    let max_rows = height.saturating_sub(12).clamp(1, 8);
+    let max_w = width.saturating_sub(6).clamp(20, 100);
+    let field = match tool_name {
+        "bash" => arguments["command"].as_str(),
+        "write" => arguments["content"].as_str(),
+        _ => None,
+    };
+    let text = match field {
+        Some(text) => text.to_owned(),
+        None if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
+        None => return None,
+    };
     let total = text.lines().count();
     let mut preview: Vec<String> = text
         .lines()
-        .take(LINES)
-        .map(|line| format!("  {}", crate::session_picker::clipped_ellipsis(&visible_controls(line), 100)))
+        .take(max_rows)
+        .map(|line| {
+            format!(
+                "  {}",
+                crate::session_picker::clipped_ellipsis(&visible_controls(line), max_w)
+            )
+        })
         .collect();
-    if total > LINES {
-        preview.push(format!("  … {} more lines", total - LINES));
+    if total > max_rows {
+        preview.push(format!("  … {} more lines", total - max_rows));
     }
     Some(preview.join("\n"))
 }
 
-/// Shows control characters as `\xNN` so a carriage return or escape sequence in a
-/// tool argument cannot hide what the user is approving.
+/// Shows control and text-direction characters as `\xNN` / `\u{NNNN}` so a carriage
+/// return, escape sequence or bidi override in a tool argument cannot hide what the
+/// user is approving.
 fn visible_controls(line: &str) -> String {
     line.chars()
         .map(|c| match c {
             '\t' => "    ".to_owned(),
             c if c.is_control() => format!("\\x{:02x}", u32::from(c)),
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                format!("\\u{{{:04x}}}", u32::from(c))
+            }
             c => c.to_string(),
         })
         .collect()
@@ -1583,7 +1603,7 @@ pub(crate) fn prompt_user_approval(
 ) -> Result<PromptChoice, Error> {
     let title = approval_question(tool_name, arguments);
     let mut message = reason.replace('`', "");
-    if let Some(preview) = approval_preview(arguments) {
+    if let Some(preview) = approval_preview(tool_name, arguments) {
         message.push_str("\n\n");
         message.push_str(&preview);
     }
@@ -1612,8 +1632,11 @@ mod tests {
     #[test]
     fn approval_preview_shows_control_characters() {
         let preview =
-            approval_preview(&json::object! {command:"rm -rf ~\recho hi\x1b[2K"}).unwrap();
-        assert_eq!(preview, "  rm -rf ~\\x0decho hi\\x1b[2K");
+            approval_preview("bash", &json::object! {command:"rm -rf ~\recho hi\x1b[2K\u{202e}"}).unwrap();
+        assert_eq!(preview, "  rm -rf ~\\x0decho hi\\x1b[2K\\u{202e}");
+        // Other tools fall back to their arguments, so nothing is hidden.
+        let preview = approval_preview("send_message", &json::object! {to:"ops"}).unwrap();
+        assert!(preview.contains("\"to\": \"ops\""), "{preview}");
     }
 
     use super::*;

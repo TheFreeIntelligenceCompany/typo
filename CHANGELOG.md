@@ -41,6 +41,7 @@
 - **Changed:** the bash tool card is headed "● Bash" (or "● PowerShell") like the other cards; "● Ran" showed before the command ran and stayed when it was denied.
 - **Fixed:** on a short terminal, dialogs shorten their message (an approval preview) to keep up to three options on screen, and the key hint is clipped with an ellipsis instead of being cut mid-word.
 - **Changed:** the `/model` picker drops the `provider/` prefix from ids on a provider tab (the tab names it), so names and the "· default" marker fit at 80 columns. Picker and dialog modals clear their rows across the full width, so the editor's rules no longer show beside the box.
+- **Changed:** `/resume` rows show the message count next to the age, and the folder in the All folders view; the current session's title is in the accent colour and named sessions in the warning colour, as in Pi. Empty lists use Pi's hints ("No sessions in current folder. Press Tab to view all."). Deleting a session removes its row in place instead of rescanning every session file.
 
 ## 0.1.4
 

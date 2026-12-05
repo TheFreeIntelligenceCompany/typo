@@ -167,20 +167,24 @@ enum Query {
     Words(Vec<(bool, String)>),
 }
 impl Query {
+    /// `re:<pattern>`, case-insensitive; an empty or invalid pattern matches nothing.
+    fn regex(query: &str) -> Option<Self> {
+        let pattern = query.strip_prefix("re:")?.trim();
+        Some(Self::Regex(
+            (!pattern.is_empty())
+                .then(|| {
+                    regex_lite::RegexBuilder::new(pattern)
+                        .case_insensitive(true)
+                        .build()
+                        .ok()
+                })
+                .flatten(),
+        ))
+    }
     fn parse(query: &str) -> Self {
         let query = query.trim();
-        if let Some(pattern) = query.strip_prefix("re:") {
-            let pattern = pattern.trim();
-            return Self::Regex(
-                (!pattern.is_empty())
-                    .then(|| {
-                        regex_lite::RegexBuilder::new(pattern)
-                            .case_insensitive(true)
-                            .build()
-                            .ok()
-                    })
-                    .flatten(),
-            );
+        if let Some(regex) = Self::regex(query) {
+            return regex;
         }
         let query = query.to_lowercase();
         let mut words = Vec::new();
@@ -201,18 +205,8 @@ impl Query {
     /// whitespace and `/` separate tokens, and every token must match.
     fn parse_filter(query: &str) -> Self {
         let query = query.trim();
-        if let Some(pattern) = query.strip_prefix("re:") {
-            let pattern = pattern.trim();
-            return Self::Regex(
-                (!pattern.is_empty())
-                    .then(|| {
-                        regex_lite::RegexBuilder::new(pattern)
-                            .case_insensitive(true)
-                            .build()
-                            .ok()
-                    })
-                    .flatten(),
-            );
+        if let Some(regex) = Self::regex(query) {
+            return regex;
         }
         Self::Words(
             crate::fuzzy::tokens(query)
@@ -1808,6 +1802,50 @@ fn delete_session(
     Ok(Some("Session deleted"))
 }
 
+/// The right-hand column of a `/resume` row: folder (All scope, wide terminals),
+/// message count and age. Empty below 56 columns, where the title needs the room.
+fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usize) -> String {
+    if width < 56 {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    if all && width >= 76 && !item.cwd.is_empty() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let cwd = match item.cwd.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
+            _ => item.cwd.clone(),
+        };
+        parts.push(clipped_middle(&cwd, 24));
+    }
+    let n = item.message_count;
+    parts.push(format!("{n} {}", if n == 1 { "msg" } else { "msgs" }));
+    if item.modified > 0 && now_ms >= item.modified {
+        let secs = (now_ms - item.modified) / 1000;
+        parts.push(if secs < 60 {
+            "just now".to_owned()
+        } else if secs < 3600 {
+            format!("{}m ago", secs / 60)
+        } else if secs < 86_400 {
+            format!("{}h ago", secs / 3600)
+        } else {
+            format!("{}d ago", secs / 86_400)
+        });
+    }
+    parts.join("  ")
+}
+
+/// Pi's empty-state copy for the session selector.
+fn empty_message(all: bool, named: bool, named_key: &str) -> String {
+    match (named, all) {
+        (true, true) => format!("No named sessions found. Press {named_key} to show all."),
+        (true, false) => format!(
+            "No named sessions in current folder. Press {named_key} to show all, or Tab to view all."
+        ),
+        (false, true) => "No sessions found".to_owned(),
+        (false, false) => "No sessions in current folder. Press Tab to view all.".to_owned(),
+    }
+}
+
 pub fn select(
     args: &Args,
     mut active: Option<&mut crate::agent::Agent>,
@@ -1827,6 +1865,10 @@ pub fn select(
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
         let named = if filter.named { "Named" } else { "All names" };
         let w = term.width.max(20);
+        let current = active
+            .as_deref()
+            .and_then(|a| a.session.as_ref())
+            .map(|s| s.path.clone());
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -1857,20 +1899,11 @@ pub fn select(
                 "(no messages)".into()
             };
             let indent = "  ".repeat(depth.min(8));
-            let age = if !filter.paths && w >= 56 && item.modified > 0 && now_ms >= item.modified {
-                let secs = (now_ms - item.modified) / 1000;
-                let tag = if secs < 60 {
-                    "just now".to_owned()
-                } else if secs < 3600 {
-                    format!("{}m ago", secs / 60)
-                } else if secs < 86_400 {
-                    format!("{}h ago", secs / 3600)
-                } else {
-                    format!("{}d ago", secs / 86_400)
-                };
-                format!("  {tag}")
-            } else {
+            let age = if filter.paths {
                 String::new()
+            } else {
+                let meta = row_meta(item, all, now_ms, w);
+                if meta.is_empty() { meta } else { format!("  {meta}") }
             };
             let age_w = age.width();
             let max_title = w.saturating_sub(3 + indent.len() + age_w).max(8);
@@ -1888,18 +1921,29 @@ pub fn select(
                     clipped(&format!("{prefix}{pad}{}", age.trim_start()), w)
                 };
                 crate::canvas::selected_row(&plain_sel)
-            } else if age.is_empty() {
-                prefix
             } else {
-                let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
-                format!("{prefix}{pad}{}", crate::canvas::dim(age.trim_start()))
+                // Pi: the current session's title in the accent colour, named ones in warning.
+                let colored = if current.as_deref() == Some(item.path.as_path()) {
+                    format!("  {indent}{}", crate::canvas::accent(&display_title))
+                } else if !item.name.is_empty() && !filter.paths {
+                    format!("  {indent}{}", crate::canvas::warning(&display_title))
+                } else {
+                    prefix.clone()
+                };
+                if age.is_empty() {
+                    colored
+                } else {
+                    let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
+                    format!("{colored}{pad}{}", crate::canvas::dim(age.trim_start()))
+                }
             };
             screen.push_str(&crate::canvas::paint_line(&styled));
             screen.push_str("\r\n");
         }
         if list.is_empty() {
+            let named_key = term.key_label(Key::Named, "Ctrl+N");
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
-                "No matching sessions",
+                &clipped_ellipsis(&empty_message(all, filter.named, named_key), w),
             )));
             screen.push_str("\r\n");
         }
@@ -1979,7 +2023,8 @@ pub fn select(
                     ) {
                         Ok(Some(message)) => {
                             status = message.into();
-                            items = scan(args, all)?;
+                            // Drop the row in place; `rows` re-roots any child sessions.
+                            items.remove(i);
                         }
                         Ok(None) => {}
                         Err(e) => status = e.to_string(),
@@ -2059,6 +2104,54 @@ pub fn select(
 mod tests {
     use super::*;
 
+    fn item(cwd: &str, count: usize, modified: u64) -> crate::session_list::Item {
+        crate::session_list::Item {
+            path: PathBuf::from("/s.jsonl"),
+            id: "id".into(),
+            parent: None,
+            cwd: cwd.into(),
+            name: String::new(),
+            first: "hi".into(),
+            search: String::new(),
+            modified,
+            file_modified: modified,
+            message_count: count,
+        }
+    }
+
+    #[test]
+    fn resume_rows_show_count_age_and_folder_like_pi() {
+        let now = 10 * 60_000;
+        let one = item("/work/app", 1, now - 3 * 60_000);
+        assert_eq!(row_meta(&one, false, now, 100), "1 msg  3m ago");
+        let many = item("/work/a-very-long-folder-name/with/many/parts", 12, now);
+        assert_eq!(row_meta(&many, false, now, 100), "12 msgs  just now");
+        let all = row_meta(&many, true, now, 100);
+        assert!(all.ends_with("12 msgs  just now") && all.contains('…'), "{all}");
+        assert!(row_meta(&many, true, now, 60).starts_with("12 msgs"));
+        assert_eq!(row_meta(&many, true, now, 40), "");
+    }
+
+    #[test]
+    fn resume_empty_states_use_pi_copy() {
+        assert_eq!(empty_message(false, false, "Ctrl+N"), "No sessions in current folder. Press Tab to view all.");
+        // empty_message(all, named, key)
+        assert_eq!(empty_message(true, false, "Ctrl+N"), "No sessions found");
+        assert_eq!(empty_message(true, true, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
+        assert!(empty_message(false, true, "Alt+N").contains("Press Alt+N to show all, or Tab"));
+    }
+
+    #[test]
+    fn regex_queries_behave_the_same_in_both_parsers() {
+        for query in [Query::parse("re:al.ha"), Query::parse_filter("re:al.ha")] {
+            assert!(query.score("Alpha work").is_some());
+            assert!(query.score("beta").is_none());
+        }
+        for query in [Query::parse("re:(["), Query::parse_filter("re:")] {
+            assert!(query.score("anything").is_none());
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_file_identity_recognizes_session_aliases() {
@@ -2133,6 +2226,7 @@ mod tests {
             search: String::new(),
             modified,
             file_modified: modified,
+            message_count: 0,
         };
         let items = [
             item("child", Some("root"), 10),

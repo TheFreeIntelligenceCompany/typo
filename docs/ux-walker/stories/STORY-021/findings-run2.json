@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F2-021-01",
+    "story_id": "STORY-021",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-STORY-021-01",
+    "description": "/session mid-turn omits the Name: line (session was named, idle /session shows it).",
+    "expected": "Name: line present mid-turn too.",
+    "actual": "Session Info mid-turn lists File/ID/Messages but no Name line; idle shows 'Name: Mid turn name'.",
+    "evidence": "screens-run2/midturn-a.txt",
+    "suggested_fix": "Read the name from session state, not from the idle-only info path."
+  },
+  {
+    "id": "F2-021-02",
+    "story_id": "STORY-021",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-STORY-021-02",
+    "description": "/name mid-turn prints 'Session name set' but footer line 1 does not show the name until the turn ends.",
+    "expected": "Footer updates immediately.",
+    "actual": "Footer shows only the path during streaming; '\u2022 Mid turn name' appears after the turn.",
+    "evidence": "screens-run2/midturn-a.txt vs midturn-b.txt",
+    "suggested_fix": "Refresh footer on name change."
+  },
+  {
+    "id": "F2-021-03",
+    "story_id": "STORY-021",
+    "severity": "medium",
+    "category": "layout",
+    "status": "open",
+    "prev_id": "F-STORY-021-03",
+    "description": "Command output interleaves mid-sentence into the streaming reply.",
+    "expected": "Output queued until the turn ends, or placed on its own line below the stream.",
+    "actual": "'...as deforestation and' / 'Session name set: Mid turn name' / ' forest degradation release...' (reply split in the middle of a sentence).",
+    "evidence": "screens-run2/midturn-a.txt",
+    "suggested_fix": "Buffer slash-command output while streaming."
+  }
+]

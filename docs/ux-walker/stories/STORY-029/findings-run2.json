@@ -1,0 +1,41 @@
+[
+ {
+  "id": "F2-029-1",
+  "story_id": "STORY-029",
+  "severity": "medium",
+  "category": "layout",
+  "status": "open",
+  "prev_id": "F-029-001",
+  "description": "At 80 cols the '/trust' line 'Saved decision: trusted (inherited from /private/.../s' is hard-cut with no ellipsis; the option line below is ellipsized.",
+  "expected": "Ellipsize or wrap",
+  "actual": "Cut mid-path",
+  "evidence": "screens-run2/trust-80.txt",
+  "suggested_fix": "Middle-truncate the path."
+ },
+ {
+  "id": "F2-029-2",
+  "story_id": "STORY-029",
+  "severity": "medium",
+  "category": "layout",
+  "status": "fixed",
+  "prev_id": "F-029-002",
+  "description": "Layout collapsed after /trust save",
+  "expected": "Layout kept",
+  "actual": "Welcome Card and bottom editor intact, 'Saved trust decision: trusted. Restart typo for this to take effect.' shown",
+  "evidence": "walk-report-run2.md",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-029-3",
+  "story_id": "STORY-029",
+  "severity": "suggestion",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": null,
+  "description": "Story text stale: prompt title 'Trust this folder?', five different options and order, lists '1 MCP server that Typo would start'.",
+  "expected": "Story matches product",
+  "actual": "Differs",
+  "evidence": "screens-run2/startup-prompt.txt",
+  "suggested_fix": "Update topic 05 story."
+ }
+]

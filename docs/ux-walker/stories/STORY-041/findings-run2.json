@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F2-041-01",
+    "story_id": "STORY-041",
+    "severity": "high",
+    "category": "disclosure",
+    "status": "open",
+    "prev_id": "F-041-01",
+    "description": "No conflict warning for the reserved ctrl+p or the overridden ctrl+y is visible anywhere in the TUI after startup.",
+    "expected": "Visible warning.",
+    "actual": "Startup screen shows header, [Extensions] only; /hotkeys has no note on ctrl+p being skipped.",
+    "evidence": "screens-run2/startup.txt, hotkeys.txt",
+    "suggested_fix": "Show warnings as in-TUI notices."
+  },
+  {
+    "id": "F2-041-02",
+    "story_id": "STORY-041",
+    "severity": "medium",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-041-02",
+    "description": "After the select dialog closed the layout stays bottom-pinned.",
+    "expected": "",
+    "actual": "Header and footer intact.",
+    "evidence": "screens-run2/after-select.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-041-03",
+    "story_id": "STORY-041",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-041-03",
+    "description": "/hotkeys lists Ctrl+Y under Editing ('Paste the most-recently-deleted text') and Extensions ('Non-reserved override') with no indication which wins.",
+    "expected": "Mark the built-in as overridden.",
+    "actual": "Both rows present.",
+    "evidence": "screens-run2/hotkeys.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-041-04",
+    "story_id": "STORY-041",
+    "severity": "low",
+    "category": "feedback",
+    "status": "unverified",
+    "prev_id": null,
+    "description": "After choosing in the select, my extension's ctx.ui.notify('You chose: ...') was not seen (alt+r's notify did show).",
+    "expected": "Notification visible.",
+    "actual": "Not seen at 0.3s or 1.5s; may be an extension API misuse on my side.",
+    "evidence": "screens-run2/after-select.txt",
+    "suggested_fix": ""
+  }
+]

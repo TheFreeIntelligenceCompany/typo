@@ -1,0 +1,28 @@
+[
+ {
+  "id": "F2-030-1",
+  "story_id": "STORY-030",
+  "severity": "medium",
+  "category": "layout",
+  "status": "open",
+  "prev_id": "F-030-001",
+  "description": "/session 'File:' line wider than the terminal is not wrapped; last column holds the last character, so the shown name is wrong (at 70 cols '.../ss-typl'; at 120 cols the UUID ends in 'l'/'3').",
+  "expected": "Wrap or ellipsize",
+  "actual": "Overwritten final cell",
+  "evidence": "screens-run2/session-70.txt",
+  "suggested_fix": "Wrap long lines in /session output."
+ },
+ {
+  "id": "F2-030-2",
+  "story_id": "STORY-030",
+  "severity": "low",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": null,
+  "description": "Story step 3 calls for TYPO_AGENT_DIR=/tmp/agent-typo etc; not verified: tilde and file:// normalization, proxy injection.",
+  "expected": "n/a",
+  "actual": "not walked",
+  "evidence": "n/a",
+  "suggested_fix": "n/a"
+ }
+]

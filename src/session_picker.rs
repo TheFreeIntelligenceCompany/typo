@@ -75,13 +75,18 @@ pub(crate) fn wrap_with_hang(
     for word in text.split_whitespace() {
         let word_w = word.width();
         let budget = if is_first { first_w } else { hang_w };
-        if current_w > 0 && current_w + 1 + word_w > budget {
+        if current_w > 0 && current_w + 1 + word_w > budget && word_w <= budget {
             flush(&mut out, &mut current, &mut current_w, &mut is_first);
         }
         let budget = if is_first { first_w } else { hang_w };
         if word_w > budget {
-            if current_w > 0 {
+            // Start an over-long word (a path, a URL) on the current line and break it
+            // by grapheme, rather than leaving a short label like `File:` alone on a row.
+            if current_w > 0 && current_w + 2 > budget {
                 flush(&mut out, &mut current, &mut current_w, &mut is_first);
+            } else if current_w > 0 {
+                current.push(' ');
+                current_w += 1;
             }
             for g in word.graphemes(true) {
                 let gw = g.width();
@@ -351,6 +356,7 @@ impl ExtensionSelector {
         self.displayed_seconds = self.seconds_left();
         let term = &mut self.term;
         write!(term.output, "\x1b[H\x1b[2J")?;
+        let mut rows = 0;
         for field in ["title", "message"] {
             if let Some(text) = self.request[field].as_str() {
                 let label = if field == "title"
@@ -360,22 +366,34 @@ impl ExtensionSelector {
                 } else {
                     std::borrow::Cow::Borrowed(text)
                 };
+                // Wrap rather than clip, so a long path or question stays readable.
+                // A line that fits is printed as is: wrapping collapses runs of spaces.
                 for line in label.lines() {
-                    writeln!(term.output, "{}\r", clipped(line, term.width))?;
+                    let line = clean(line);
+                    let wrapped = if line.width() <= term.width {
+                        vec![line]
+                    } else {
+                        wrap_with_hang(&line, "", "", term.width)
+                    };
+                    rows += wrapped.len();
+                    for row in wrapped {
+                        writeln!(term.output, "{row}\r")?;
+                    }
                 }
             }
         }
         if let Some(description) = self.request["description"].as_str() {
             term.description(description)?;
         }
-        let visible = term.height.saturating_sub(5).max(1);
+        // The question may wrap; the options get what is left of the screen.
+        let visible = term.height.saturating_sub(rows.max(2) + 3).max(1);
         let start = (self.index + 1).saturating_sub(visible);
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
             let marker = if self.index == i { "→ " } else { "  " };
             writeln!(
                 term.output,
                 "{marker}{}\r",
-                clipped(option, term.width.saturating_sub(2))
+                clipped_ellipsis(option, term.width.saturating_sub(2))
             )?;
         }
         let hint = term.selection_hint("select", true);
@@ -612,7 +630,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         let mut screen = String::from("\x1b[H\x1b[2JFork from Message\r\n");
         for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
             let mark = if i == selected { "› " } else { "  " };
-            let label = clipped(text.trim(), term.width.saturating_sub(2));
+            let label = clipped_ellipsis(text.trim(), term.width.saturating_sub(2));
             screen.push_str(&format!(
                 "{mark}{label}\r\n  Message {} of {}\r\n\r\n",
                 i + 1,
@@ -905,11 +923,42 @@ pub fn select_model(
                 ));
             }
         } else {
+            // Labels are `id  description`: align descriptions in one column across the
+            // visible page (ids capped at 60% of the row) and end overflow with `…`.
+            let split = |label: &str| -> (String, String) {
+                match label.split_once("  ") {
+                    Some((id, desc)) => (id.to_owned(), desc.trim_start().to_owned()),
+                    None => (label.to_owned(), String::new()),
+                }
+            };
+            let natural_id_w = rows
+                .iter()
+                .skip(start)
+                .take(list_h)
+                .map(|&(i, _)| crate::width::visible_width(&split(&items[i].label).0))
+                .max()
+                .unwrap_or(0);
+            // The id is what tells rows apart: when ids and a readable description can't
+            // both fit (narrow terminals), show ids only rather than truncating every id.
+            let show_desc = natural_id_w + 2 + 12 <= inner_w.saturating_sub(2);
+            let id_w = natural_id_w.min((inner_w.saturating_sub(2)) * 3 / 5);
             for row_idx in 0..list_h {
                 let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
                     let is_sel = (start + row_idx) == cursor;
-                    let prefix = if is_sel { "> " } else { "  " };
-                    let text = pad_to(&format!("{prefix}{}", items[i].label), inner_w);
+                    let prefix = if is_sel { "→ " } else { "  " };
+                    let (id, desc) = split(&items[i].label);
+                    let line = if desc.is_empty() || !show_desc {
+                        format!("{prefix}{id}")
+                    } else {
+                        let id = clipped_ellipsis(&id, id_w);
+                        let gap = id_w.saturating_sub(crate::width::visible_width(&id)) + 2;
+                        format!("{prefix}{id}{}{desc}", " ".repeat(gap))
+                    };
+                    let line = clipped_ellipsis(&line, inner_w);
+                    let text = format!(
+                        "{line}{}",
+                        " ".repeat(inner_w.saturating_sub(crate::width::visible_width(&line)))
+                    );
                     if is_sel {
                         crate::canvas::selected_row(&text)
                     } else {
@@ -960,8 +1009,16 @@ pub fn select_model(
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // Blank one column on each side so borders underneath never touch the modal's
+        // own border (at 80 columns the welcome card's edges otherwise read as `╭╭`/`││`).
+        let gutter = usize::from(left_col > 1 && left_col + box_w <= term.width);
+        let pad = " ".repeat(gutter);
         for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+            frame.push_str(&format!(
+                "\x1b[{};{}H\x1b[0m{pad}{line}\x1b[0m{pad}",
+                top_row + i,
+                left_col - gutter
+            ));
         }
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()?;
@@ -1188,8 +1245,16 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // Blank one column on each side so borders underneath never touch the modal's
+        // own border (at 80 columns the welcome card's edges otherwise read as `╭╭`/`││`).
+        let gutter = usize::from(left_col > 1 && left_col + box_w <= term.width);
+        let pad = " ".repeat(gutter);
         for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+            frame.push_str(&format!(
+                "\x1b[{};{}H\x1b[0m{pad}{line}\x1b[0m{pad}",
+                top_row + i,
+                left_col - gutter
+            ));
         }
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()?;
@@ -1301,7 +1366,7 @@ pub fn settings_menu(
             .min(term.width.saturating_sub(14).max(12));
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
-            let marker = if cursor == selected { ">" } else { " " };
+            let marker = if cursor == selected { "→" } else { " " };
             let suffix = if matches!(row.choices, SettingChoices::Submenu) {
                 " ›"
             } else {
@@ -1506,8 +1571,8 @@ fn select_preference(
             );
         }
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
-            let label = clipped(&labels[i], term.width.saturating_sub(3));
-            let line = format!("{} {label}", if row == cursor { ">" } else { " " });
+            let label = clipped_ellipsis(&labels[i], term.width.saturating_sub(3));
+            let line = format!("{} {label}", if row == cursor { "→" } else { " " });
             let styled = if row == cursor {
                 crate::canvas::selected_row(&line)
             } else {
@@ -1775,7 +1840,7 @@ pub fn select(
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!("{} {indent}{display_title}", if n == selected { ">" } else { " " });
+            let prefix = format!("{} {indent}{display_title}", if n == selected { "›" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix

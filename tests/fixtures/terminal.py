@@ -1,13 +1,16 @@
 """Exercise the terminal entry point with a real PTY and a controlled transport."""
+import fcntl
 import json
 import os
 import pathlib
 import pty
 import re
 import select
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 from pty_helpers import drain_wait
@@ -120,6 +123,16 @@ module.exports = pi => {
         os.write(master, text.encode() + b"\r")
         return read_prompt(required)
 
+    def session_report(required=b"Status:"):
+        # /session is taller than 24 rows and its paths wrap at 80 columns; give the
+        # viewport room so every line is painted whole, then restore the size.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 400, 0, 0))
+        read_prompt()
+        report = send("/session", required)
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        read_prompt()
+        return report
+
     try:
         trust_screen = bytearray()
         deadline = time.monotonic() + 30
@@ -165,10 +178,10 @@ module.exports = pi => {
         assert [c["name"] for c in catalog if c["source"]=="extension"] == ["finish", "name", "catalog", "llama", "mcp"], catalog
         assert next(c for c in catalog if c["name"]=="llama")["sourceInfo"]["path"]=="builtin:llama.cpp"
         assert not (root / "wrong-command").exists()
-        stats = send("/session")
+        stats = session_report(b"(13 tokens)")
         for part in [b"Name: morning", b"File: In-memory", b"User: 1", b"Assistant: 1",
                      b"Tools: 0 calls, 0 results", b"Input: 10", b"Cached: 4 (40.0%)", b"Output: 3", b"Total: 13", b"openrouter/physical-model:", b"(13 tokens)"]:
-            assert part in stats, stats
+            assert part in stats, (part, stats)
         (root / "capture-command-input").touch()
         prompts = [f"/{name} with notes" for name in ("new", "clone", "session", "fork", "tree", "resume")]
         prompts.append("/name\nheading")
@@ -176,7 +189,7 @@ module.exports = pi => {
             assert b"Received prompt" in send(prompt), prompt
         assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == prompts
         (root / "capture-command-input").unlink()
-        assert b"Name: morning" in send("/session")
+        assert b"Name: morning" in session_report(b"Name: morning")
         assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01", b"Model: openai/gpt-4o-mini")
         selected = [json.loads(line) for line in (root / "selection").read_text().splitlines()]
         assert selected[0]["type"] == "session_info_changed" and selected[0]["selected"] == "morning"
@@ -186,9 +199,10 @@ module.exports = pi => {
         assert b"Clone cancelled" in send("/clone", b"Clone cancelled")
         (root / "cancel-clone").unlink()
         assert b"Cloned to new session" in send("/clone", b"Cloned to new session")
-        cloned = send("/session")
+        cloned = session_report()
         def session_id(report):
-            return next(line for line in report.splitlines() if line.startswith(b"ID: "))
+            # The newest report is painted last; earlier ones may still be on screen.
+            return b"ID: " + re.findall(rb"ID: ([^\s\x1b]+)", report)[-1]
         assert session_id(stats) != session_id(cloned)
         assert b"Name: morning" in cloned and b"User: 1" in cloned
         assert b"visible-shell" in send("!printf visible-shell")
@@ -230,6 +244,10 @@ module.exports = pi => {
         before = (root / "requests").read_bytes()
         assert b"Reloaded" in send("/reload", b"Reloaded")
         assert (root / "requests").read_bytes() == before
+        # A broken models.json is reported on reload, not hidden behind "Reloaded".
+        (root / "models.json").write_text('{"providers": {bad')
+        assert b"models.json error" in send("/reload", b"Reloaded")
+        (root / "models.json").unlink()
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
         send("/catalog")
         catalog = json.loads((root / "catalog-result").read_text())
@@ -300,10 +318,10 @@ module.exports = pi => {
         import_session(original, b"\x1b", b"Import cancelled")
         import_session(original, b"\x1b[B\r", b"Import cancelled")
         assert list(root.rglob("full conversation.jsonl")) == [original]
-        assert session_id(send("/session")) != session_id(cloned)
+        assert session_id(session_report()) != session_id(cloned)
         for filename in ["full conversation.jsonl", "full conversation-1.jsonl"]:
             import_session(original, b"\r", b"Session imported from:")
-            report = send("/session")
+            report = session_report()
             assert session_id(report) == session_id(cloned)
             assert ("/" + filename).encode() in report
         stored, = root.rglob("full conversation-1.jsonl")
@@ -315,9 +333,9 @@ module.exports = pi => {
         entries[0].update(id="moved-workspace", cwd=str(root / "no longer here"))
         moved.write_text("".join(json.dumps(row) + "\n" for row in entries))
         import_session(moved, b"\r", b"Import cancelled", b"\x1b[B\r")
-        assert session_id(send("/session")) == session_id(cloned)
+        assert session_id(session_report()) == session_id(cloned)
         import_session(moved, b"\r", b"Session imported from:", b"\r")
-        assert session_id(send("/session")) == b"ID: moved-workspace"
+        assert session_id(session_report()) == b"ID: moved-workspace"
         send("!pwd > imported-cwd")
         assert pathlib.Path((root / "imported-cwd").read_text().strip()).resolve() == root.resolve()
         (root / "settings.json").write_text("{")
@@ -333,7 +351,7 @@ module.exports = pi => {
         assert (root / "settings.json").read_text() == "{"
         (root / "settings.json").write_text("{}")
         assert b"New session" in send("/new", b"New session")
-        report = send("/session")
+        report = session_report()
         assert str(stored.parent).encode() in report and b"File: In-memory" not in report
         def trust(keys):
             os.write(master, b"/trust\r")
@@ -374,7 +392,7 @@ module.exports = pi => {
         assert all(r.get("name") == r.get("contextName") for r in records)
         assert any(r.get("name") == "morning" for r in records)
         assert [r["event"]["reason"] for r in records[::2]] == [
-            "startup", "fork", "new", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
+            "startup", "fork", "new", "reload", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
         ]
         for start, end in zip(records[::2], records[1::2], strict=True):
             assert start["id"] == end["id"]

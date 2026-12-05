@@ -88,6 +88,8 @@ fn listed_section<'a>(
         let scope = match info["scope"].as_str() {
             Some("user") => (0, "user"),
             Some("project") => (1, "project"),
+            // typo's own /dream prompt and typo skill ship inside the binary.
+            _ if source == "builtin" => (3, "built-in"),
             _ => (2, "path"),
         };
         let path = if package {

@@ -1,14 +1,18 @@
 """Fork an off-branch message in a real terminal and edit it before submission."""
 from pty_helpers import drain_wait
 
+import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import pty
 import select
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 
@@ -84,10 +88,14 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             until(b"\x1b[7mf\x1b[0mirst question")
             os.write(master, b"\x03")
             until(b"\x1b[7m \x1b[0m")
+            # The report is taller than 24 rows; give the viewport room for every line.
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 200, 0, 0))
+            until(b"\x1b[7m \x1b[0m")
             os.write(master, b"/session\r")
-            stats = until(b"Cache Re-billed:").replace(b"\r", b"")
+            # Compare text rows: fullscreen positions rows with escapes, and command output has a margin.
+            stats = b"\n".join(row.strip() for row in re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"\n", until(b"Cache Re-billed:").replace(b"\r", b"")).split(b"\n") if row.strip())
             assert b"Total: 5\nUser: 3\nAssistant: 2\nTools: 0 calls, 0 results" in stats
-            assert b"Input: 18,000\n  Cached: 6,000 (33.3%)\n  Uncached: 12,000 (800 written to cache)" in stats
+            assert b"Input: 18,000\nCached: 6,000 (33.3%)\nUncached: 12,000 (800 written to cache)" in stats
             assert b"Output: 2,012\nTotal: 20,012" in stats
             warming = b"idle" if mode == "regular" else b"streaming"
             assert b"Cache Warming\nMode: " + warming + b"\nStatus: Inactive (waiting for first request)" in stats

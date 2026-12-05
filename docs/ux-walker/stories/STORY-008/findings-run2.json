@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F2-008-01",
+    "story_id": "STORY-008",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "fixed",
+    "prev_id": "F-STORY-008-01",
+    "description": "Base URL without scheme is now validated inline",
+    "expected": "Inline validation",
+    "actual": "'Base URL must start with http:// or https://' shown inline, wizard stays on step 2",
+    "evidence": "pane step 2/5",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-008-02",
+    "story_id": "STORY-008",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "fixed",
+    "prev_id": "F-STORY-008-02",
+    "description": "Custom provider completion message now persists",
+    "expected": "Message persists",
+    "actual": "'✓ Added custom provider \"my-proxy\" (http://localhost:11434/v1) and switched to my-proxy/qwen3:32b.' remains under Welcome Card",
+    "evidence": "pane",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-008-03",
+    "story_id": "STORY-008",
+    "severity": "low",
+    "category": "consistency",
+    "status": "fixed",
+    "prev_id": "F-STORY-008-03",
+    "description": "Provider id sanitisation no longer leaves a trailing hyphen",
+    "expected": "No dangling hyphen",
+    "actual": "'My Proxy!' became 'my-proxy'",
+    "evidence": "pane step 2/5 title",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-008-04",
+    "story_id": "STORY-008",
+    "severity": "low",
+    "category": "disclosure",
+    "status": "open",
+    "prev_id": null,
+    "description": "Step 2 says '(leave blank to use placeholder)' but the field is pre-filled with https://api.example.com/v1, so Enter saves a fake URL",
+    "expected": "Placeholder text that is not accepted as a value, or hint that it is a real default",
+    "actual": "Pre-filled value looks like input; 'Enter save (or skip if blank)' is ambiguous",
+    "evidence": "pane step 2/5",
+    "suggested_fix": "Show the example as dim placeholder and require a value"
+  }
+]

@@ -18,3 +18,17 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 | V12 | `/tree` unselected rows cut without an ellipsis at 120 columns | Not reproduced: at 120 columns, long single-line and pasted multi-line messages both end with an ellipsis on the current build |
 | V13 | `@` completion repeats the name in the description | Not changed: Pi shows the display path, which equals the name at the top level, and cuts it without an ellipsis |
 | V14 | `/model` at 80 columns cuts "· default" and repeats the provider prefix | Open |
+
+## Adversarial test of the round-5 changes (Sonnet tester, about 14 model turns)
+
+| Finding | Disposition |
+|---------|-------------|
+| High: after `/new`, ask mode blocked tools as "non-interactive" | Fixed (6811268); checked live |
+| Medium: in fullscreen, a notice issued mid-turn is lost on resize | Open: mid-turn notices arrive in the turn's output stream, not through `show_status`, so they are not kept as notes |
+| Low: Ctrl+C during a retry countdown does nothing; Esc cancels | Not changed: the countdown says "escape to cancel", and Esc works |
+| Low: double blank row after `/session` | Fixed (6811268) |
+| Low: `/session` labels and values split at 40 columns | Open |
+| Low: "1 earlier lines", "+1 more lines" | Fixed (6811268) |
+| Low: a denied bash call still shows "● Ran <cmd>" | Open |
+| Low: approval hint bar cut without an ellipsis at 30x10 | Open |
+| Hypothesis: lines streamed before a resize keep the old wrap width | Not confirmed |

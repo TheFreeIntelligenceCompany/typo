@@ -409,14 +409,22 @@ fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<
             continue;
         }
         let content = cache.entry(file.clone()).or_insert_with(|| {
-            fs::read(&file).ok().map(|bytes| {
+            // Re-check the opened file's identity: the path may have been swapped for a link to
+            // a credential file since ripgrep read it.
+            let mut handle = fs::File::open(&file).ok()?;
+            if crate::permissions::is_credential_handle(&handle, agent_dir) {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            handle.read_to_end(&mut bytes).ok()?;
+            Some(
                 String::from_utf8_lossy(&bytes)
                     .replace("\r\n", "\n")
                     .replace('\r', "\n")
                     .split('\n')
                     .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
+                    .collect::<Vec<_>>(),
+            )
         });
         if let Some(content) = content {
             let mut i = (n as f64 - context).max(1.0);

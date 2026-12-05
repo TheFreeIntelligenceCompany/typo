@@ -203,11 +203,21 @@ fn real_path(path: &Path) -> PathBuf {
                 return rest.iter().rev().fold(real, |acc, part| acc.join(part));
             }
             if let Ok(target) = std::fs::read_link(existing) {
-                let parent = existing.parent().unwrap_or(existing);
-                match crate::path_input::resolve(parent, &target) {
-                    Ok(next) => break rest.iter().rev().fold(next, |acc, part| acc.join(part)),
-                    Err(_) => return current.clone(),
+                // Join the target the way the kernel does: a `..` applies to the real folder
+                // reached so far, not to the spelling (`deep/../x` with `deep` a symlink).
+                use std::path::Component;
+                let mut next = existing.parent().unwrap_or(existing).to_path_buf();
+                for part in target.components() {
+                    match part {
+                        Component::ParentDir => {
+                            next = next.canonicalize().unwrap_or(next);
+                            next.pop();
+                        }
+                        Component::CurDir => {}
+                        other => next.push(other.as_os_str()),
+                    }
                 }
+                break rest.iter().rev().fold(next, |acc, part| acc.join(part));
             }
             match (existing.parent(), existing.file_name()) {
                 (Some(parent), Some(name)) => {
@@ -229,6 +239,10 @@ fn same_path(a: &Path, b: &Path) -> bool {
         a == b
     }
 }
+
+/// Path separators to trim from a folder before appending to it. On Unix `\\` is an ordinary
+/// file-name character (a folder may be named `reports\\`).
+const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
 /// Index of the first glob or shell-expansion character in `s`.
 fn first_dynamic(s: &str) -> Option<usize> {
@@ -265,7 +279,7 @@ fn path_pattern_forms(pattern: &str, lexical_cwd: &Path) -> (String, String) {
         if tail.is_empty() {
             folder.to_owned()
         } else {
-            format!("{}/{tail}", folder.trim_end_matches(['/', '\\']))
+            format!("{}/{tail}", folder.trim_end_matches(SEPARATORS))
         }
     };
     let lexical = join(&glob_literal(&base), &rest);
@@ -296,8 +310,10 @@ fn path_pattern_forms(pattern: &str, lexical_cwd: &Path) -> (String, String) {
 ///   path that misses falls back to the mode's normal handling (ask or classifier), so being
 ///   strict here never blocks work. A bare `*` or `**` still allows every path.
 fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allow: bool) -> bool {
-    if allow && matches!(pattern, "*" | "**") {
-        return true;
+    let escapes = raw.replace('\\', "/").split('/').any(|seg| seg == "..");
+    // A path with `..` never matches an `allow` rule, not even a bare `*`.
+    if allow && (escapes || matches!(pattern, "*" | "**")) {
+        return !escapes;
     }
     let Ok(lexical) = crate::tools::resolve_path(cwd, raw) else {
         return !allow && glob_matches_fs(pattern, raw);
@@ -307,9 +323,7 @@ fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allo
     let real_cwd = real_path(&lexical_cwd);
     let (lexical_pattern, real_pattern) = path_pattern_forms(pattern, &lexical_cwd);
     if allow {
-        let escapes = raw.replace('\\', "/").split('/').any(|seg| seg == "..");
-        return !escapes
-            && glob_matches(&lexical_pattern, &lexical.to_string_lossy())
+        return glob_matches(&lexical_pattern, &lexical.to_string_lossy())
             && glob_matches(&real_pattern, &real.to_string_lossy());
     }
     let mut paths = vec![lexical.clone(), real];
@@ -573,6 +587,19 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
 struct CredentialStore {
     dir: PathBuf,
     files: Vec<PathBuf>,
+    /// Device and inode of each existing credential file, so a hard link elsewhere is caught.
+    ids: Vec<(u64, u64)>,
+}
+
+#[cfg(unix)]
+fn file_id(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 impl CredentialStore {
@@ -587,12 +614,23 @@ impl CredentialStore {
             }
             files.push(file);
         }
-        Self { dir, files }
+        let ids = files.iter().filter_map(|f| std::fs::metadata(f).ok().as_ref().and_then(file_id)).collect();
+        Self { dir, files, ids }
     }
 
+    /// Is `path` a credential file, by path or (on Unix) by identity?
     fn is_file(&self, path: &Path) -> bool {
         self.files.iter().any(|f| same_path(f, path))
+            || (!self.ids.is_empty() && std::fs::metadata(path).ok().as_ref().and_then(file_id).is_some_and(|id| self.ids.contains(&id)))
     }
+}
+
+/// Is the open file `file` one of the credential files? Compares identity, so it holds even
+/// if the path was swapped for a link after an earlier check. Always `false` off Unix.
+pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path>) -> bool {
+    let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
+    let store = CredentialStore::new(agent_dir);
+    file.metadata().ok().as_ref().and_then(file_id).is_some_and(|id| store.ids.contains(&id))
 }
 
 /// Is `path` (absolute) one of the credential files in `agent_dir`? Used by `grep` to drop
@@ -604,7 +642,8 @@ pub(crate) fn is_credential_file(path: &Path, agent_dir: Option<&Path>) -> bool 
 }
 
 /// Is `path` a credential file, or (for tools that search recursively) the folder holding them?
-fn is_credential_path(path: &str, recursive: bool, cwd: &Path, agent_dir: Option<&Path>) -> bool {
+/// `read` also opens alternate spellings when the name is missing, so `reading` checks that file.
+fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, agent_dir: Option<&Path>) -> bool {
     let lexical = normalize_lexical_path(path).to_ascii_lowercase();
     let by_name = ["/.typo/agent/auth.json", "/.pi/agent/auth.json", "/.typo/agent/secrets.json", "/.pi/agent/secrets.json"];
     if by_name.iter().any(|n| lexical.ends_with(n) || lexical == n.trim_start_matches('/')) {
@@ -618,7 +657,11 @@ fn is_credential_path(path: &str, recursive: bool, cwd: &Path, agent_dir: Option
     };
     let store = CredentialStore::new(agent_dir);
     let real = real_path(&resolved);
-    store.is_file(&real) || (recursive && same_path(&store.dir, &real))
+    if store.is_file(&real) || (recursive && same_path(&store.dir, &real)) {
+        return true;
+    }
+    reading
+        && crate::tools::read_path(cwd, path).is_ok_and(|opened| opened != resolved && store.is_file(&real_path(&opened)))
 }
 
 /// Direct access to credential files. Unlike the rest of the safety floor this holds in every
@@ -644,7 +687,7 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
             let recursive = tool_name == "grep";
             for key in ["path", "file_path", "directory", "dir", "cwd"] {
                 if let Some(path) = arguments[key].as_str()
-                    && is_credential_path(path, recursive, cwd, agent_dir)
+                    && is_credential_path(path, recursive, tool_name == "read", cwd, agent_dir)
                 {
                     return blocked(&format!("credential file `{path}`"));
                 }
@@ -704,11 +747,14 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
             match c {
                 c if c == q => quote = None,
                 '\\' if powershell => word.push('/'),
-                '\\' if q == '"' => {
-                    if let Some(next) = chars.next() {
-                        word.push(next);
+                // Bash removes a backslash inside double quotes only before $ ` " \ and newline.
+                '\\' if q == '"' => match chars.peek() {
+                    Some('$' | '`' | '"' | '\\') => word.push(chars.next().expect("peeked")),
+                    Some('\n') => {
+                        chars.next();
                     }
-                }
+                    _ => word.push('\\'),
+                },
                 c => word.push(c),
             }
             continue;
@@ -796,13 +842,14 @@ fn expand_braces(word: &str) -> Option<Vec<String>> {
         match group(&w) {
             None => done.push(w),
             Some((open, close)) => {
+                // Check the cap before building the alternatives.
+                if done.len() + todo.len() + w[open + 1..close].matches(',').count() + 1 > MAX_BRACE_WORDS {
+                    return None;
+                }
                 for alt in w[open + 1..close].split(',') {
                     todo.push(format!("{}{alt}{}", &w[..open], &w[close + 1..]));
                 }
             }
-        }
-        if done.len() + todo.len() > MAX_BRACE_WORDS {
-            return None;
         }
     }
     Some(done)
@@ -828,7 +875,7 @@ struct ShellCheck<'a> {
     store: &'a CredentialStore,
     budget: usize,
     real: std::collections::HashMap<PathBuf, PathBuf>,
-    listings: std::collections::HashMap<PathBuf, Vec<(String, PathBuf)>>,
+    listings: std::collections::HashMap<PathBuf, std::rc::Rc<Vec<(String, PathBuf)>>>,
 }
 
 /// Why a command was refused, for the error message.
@@ -881,18 +928,17 @@ impl<'a> ShellCheck<'a> {
         Some(out)
     }
 
-    /// Entries of `dir` with their real paths, cached and budgeted.
-    fn list(&mut self, dir: &Path) -> Option<Vec<(String, PathBuf)>> {
+    /// Names and paths of the entries of `dir`, cached; one budget unit per folder. Callers
+    /// resolve only the entries whose names match, so a large folder costs little.
+    fn list(&mut self, dir: &Path) -> Option<std::rc::Rc<Vec<(String, PathBuf)>>> {
         if let Some(hit) = self.listings.get(dir) {
             return Some(hit.clone());
         }
-        let mut entries = Vec::new();
-        if let Ok(read) = std::fs::read_dir(dir) {
-            for entry in read.flatten() {
-                let real = self.real(&entry.path())?;
-                entries.push((entry.file_name().to_string_lossy().into_owned(), real));
-            }
-        }
+        self.budget = self.budget.checked_sub(1)?;
+        let entries: Vec<_> = std::fs::read_dir(dir)
+            .map(|read| read.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect())
+            .unwrap_or_default();
+        let entries = std::rc::Rc::new(entries);
         self.listings.insert(dir.to_path_buf(), entries.clone());
         Some(entries)
     }
@@ -947,27 +993,29 @@ impl<'a> ShellCheck<'a> {
         }
 
         // Only tools for which `-r` means "walk the folder" count; `ls -r` only reverses order.
+        // Any word of a simple command that names such a tool counts, not just the first, so
+        // wrappers and their options (`nice -n 5 grep -r`, `timeout 10 grep -r`,
+        // `env A=1 grep -r`, `sudo -u me cp -a`) cannot hide it. This errs strict.
         let recursive = segments.iter().any(|segment| {
-            let Some(cmd) = segment.iter().find(|w| !w.contains('=') && !matches!(w.as_str(), "sudo" | "env" | "command" | "exec" | "nice" | "time")) else {
-                return false;
-            };
-            let cmd = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
-            let flag = |letters: &[char], long: &[&str]| {
-                segment.iter().any(|w| long.contains(&w.as_str()) || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters)))
-            };
-            match cmd {
-                "tar" | "zip" | "rsync" | "rg" => true,
-                "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
-                "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
-                _ => false,
-            }
+            segment.iter().enumerate().any(|(i, word)| {
+                let after = &segment[i + 1..];
+                let flag = |letters: &[char], long: &[&str]| {
+                    after.iter().any(|w| long.contains(&w.as_str()) || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters)))
+                };
+                match word.rsplit(SEPARATORS).next().unwrap_or(word) {
+                    "tar" | "zip" | "rsync" | "rg" => true,
+                    "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
+                    "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
+                    _ => false,
+                }
+            })
         });
         let literal_hint = |w: &str| {
             let lower = w.to_ascii_lowercase();
             lower.contains("auth") || lower.contains("secr") || lower.contains(".json")
         };
         let credential_name = |w: &str| {
-            let name = w.rsplit(['/', '\\']).next().unwrap_or(w);
+            let name = w.rsplit(SEPARATORS).next().unwrap_or(w);
             name.eq_ignore_ascii_case("auth.json") || name.eq_ignore_ascii_case("secrets.json")
         };
         let shell_glob = glob::MatchOptions {
@@ -978,10 +1026,11 @@ impl<'a> ShellCheck<'a> {
 
         // `VAR=path`, `--file=path` and `curl -d @path` hide a path inside a word.
         let mut words: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for w in segments.iter().flatten() {
             let mut add = |w: &str| {
                 let w = substitute_known_vars(w);
-                if !w.is_empty() && !words.contains(&w) {
+                if !w.is_empty() && seen.insert(w.clone()) {
                     words.push(w);
                 }
             };
@@ -1001,10 +1050,10 @@ impl<'a> ShellCheck<'a> {
                 // A name built at run time. Block it when its literal folder part is the agent
                 // folder and it hints at a credential (`agent/${f}`, `${f}.json` after `cd agent`).
                 let prefix = &word[..first_dynamic(word).unwrap_or(word.len())];
-                let dir_part = prefix.rfind(['/', '\\']).map_or("", |i| &prefix[..=i]);
+                let dir_part = prefix.rfind(SEPARATORS).map_or("", |i| &prefix[..=i]);
                 let has_dir = !dir_part.is_empty();
                 let hint = literal_hint(word);
-                if unknown_dir && hint {
+                if unknown_dir && hint && could_be_credential_name(word) {
                     return Scan::Reaches;
                 }
                 for base in dirs.clone() {
@@ -1042,7 +1091,7 @@ impl<'a> ShellCheck<'a> {
                     // A glob: resolve its literal folder part, then match the rest against the
                     // credential files (catches `ag*/auth.json`, `link_to_agent/*`) and, when
                     // the rest is one name, against the folder's entries (catches `lnk_*`).
-                    let cut = word[..at].rfind(['/', '\\']);
+                    let cut = word[..at].rfind(SEPARATORS);
                     let (folder, rest) = match cut {
                         Some(i) => (&word[..=i], &word[i + 1..]),
                         None => (".", word.as_str()),
@@ -1053,16 +1102,24 @@ impl<'a> ShellCheck<'a> {
                             // `ls agent/*`: naming the agent folder together with a glob.
                             return Scan::Reaches;
                         }
-                        let pattern = format!("{}/{rest}", glob_literal(&folder).trim_end_matches(['/', '\\']));
+                        let pattern = format!("{}/{rest}", glob_literal(&folder).trim_end_matches(SEPARATORS));
                         let Ok(compiled) = glob::Pattern::new(&pattern) else { continue };
                         if self.store.files.iter().any(|f| compiled.matches_path_with(f, shell_glob)) {
                             return Scan::Reaches;
                         }
-                        if !rest.contains(['/', '\\']) {
+                        if !rest.contains(SEPARATORS) {
                             let Ok(name_glob) = glob::Pattern::new(rest) else { continue };
                             let Some(entries) = self.list(&folder) else { return Scan::GaveUp };
-                            if entries.iter().any(|(name, real)| name_glob.matches_with(name, shell_glob) && self.store.is_file(real)) {
-                                return Scan::Reaches;
+                            // Check each matching entry as it is resolved, so a match found
+                            // before the budget runs out always wins.
+                            for (name, path) in entries.iter() {
+                                if !name_glob.matches_with(name, shell_glob) {
+                                    continue;
+                                }
+                                let Some(real) = self.real(path) else { return Scan::GaveUp };
+                                if self.store.is_file(&real) {
+                                    return Scan::Reaches;
+                                }
                             }
                         }
                     }
@@ -1073,6 +1130,44 @@ impl<'a> ShellCheck<'a> {
         // credential name in another.
         if names_store && variable_hint { Scan::Reaches } else { Scan::Clean }
     }
+}
+
+/// Could a word built from variables name `auth.json` or `secrets.json`? Each `$name`,
+/// `${...}` or backtick part becomes `*` and the last path part is matched against both names,
+/// so `${f}.json` and `${a}s.json` could, and `manifest-${p}.json` could not.
+fn could_be_credential_name(word: &str) -> bool {
+    let name = word.rsplit(SEPARATORS).next().unwrap_or(word);
+    let mut pattern = String::new();
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '$' if chars.peek() == Some(&'{') => {
+                for c in chars.by_ref() {
+                    if c == '}' {
+                        break;
+                    }
+                }
+                pattern.push('*');
+            }
+            '$' => {
+                while chars.peek().is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_') {
+                    chars.next();
+                }
+                pattern.push('*');
+            }
+            '`' => {
+                for c in chars.by_ref() {
+                    if c == '`' {
+                        break;
+                    }
+                }
+                pattern.push('*');
+            }
+            c => pattern.push(c),
+        }
+    }
+    let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
+    glob::Pattern::new(&pattern).is_ok_and(|p| p.matches_with("auth.json", options) || p.matches_with("secrets.json", options))
 }
 
 enum Scan {
@@ -1948,6 +2043,107 @@ mod tests {
         let long = "word ".repeat(200_000);
         assert!(shell(&work, &agent, &format!("echo {long}")).is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn review_round_two_budget_wrappers_backslashes_and_dynamic_names() {
+        use std::os::unix::fs::symlink;
+        let (root, agent, work) = credential_sandbox("round2");
+        let s = root.to_string_lossy().into_owned();
+        let store = CredentialStore::new(&agent);
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+
+        // A glob's matching entry wins even when the folder is large and the budget is small:
+        // only entries whose names match are resolved.
+        let big = root.join("big");
+        std::fs::create_dir_all(&big).unwrap();
+        for i in 0..50 {
+            std::fs::write(big.join(format!("file{i}")), "").unwrap();
+        }
+        symlink(agent.join("auth.json"), big.join("lnk_auth")).unwrap();
+        let mut check = ShellCheck::new(&store);
+        check.budget = 8;
+        assert_eq!(check.run("cat lnk*", false, &big), Some(REACHES));
+
+        // Wrapper commands and their options do not hide a recursive tool.
+        for command in [
+            "nice -n 5 grep -r token ../agent",
+            "timeout 10 grep -r token ../agent",
+            "env A=1 grep -R token ../agent",
+            "stdbuf -oL rg token ../agent",
+            "sudo -u me nohup cp -a ../agent /tmp/x",
+        ] {
+            assert!(shell(command).is_some(), "should block: {command}");
+        }
+
+        // A dynamic `cd` only refuses names that could be a credential file.
+        for command in ["cd \"$build_dir\" && cat \"manifest-${profile}.json\"", "cd $X && make $TARGET"] {
+            assert!(shell(command).is_none(), "should allow: {command}");
+        }
+        for command in ["cd $X && cat ${f}.json", "cd $X && cat ${a}s.json", "cd $X && cat auth.json"] {
+            assert!(shell(command).is_some(), "should block: {command}");
+        }
+
+        // Inside double quotes a backslash stays unless it escapes $ ` " \ or a newline.
+        assert_eq!(
+            shell_segments("cat \"a\\uth \\$x \\\" \\\\\" b\\ c", false, true),
+            vec![vec!["cat".to_owned(), "a\\uth $x \" \\".to_owned(), "b c".to_owned()]]
+        );
+
+        // Many distinct words finish quickly.
+        let words: String = (0..100_000).map(|i| format!("w{i} ")).collect();
+        let started = std::time::Instant::now();
+        assert!(shell(&format!("echo {words}")).is_none());
+        assert!(shell(&format!("echo {}", "{a,b,c,d,e,f,g,h}".repeat(20))).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+
+        // A Unix folder name ending in a backslash is literal: `*.txt` there does not reach the
+        // sibling without it.
+        let odd = root.join("reports\\");
+        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::create_dir_all(root.join("reports")).unwrap();
+        let rule = |path: &str| PermissionRule { tool: "*".into(), path: Some(path.into()), command: None, reason: None };
+        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(odd.clone()), allow: vec![rule("*.txt")], ..Default::default() };
+        let verdict = |policy: &PermissionPolicy, path: &str| policy.evaluate_static_in("write", &object! { path: path }, None);
+        assert!(matches!(verdict(&policy, "x.txt"), PolicyVerdict::Allow { .. }));
+        assert_eq!(verdict(&policy, &format!("{s}/reports/x.txt")), PolicyVerdict::NeedsClassifier);
+
+        // A bare `*` allow never covers a path with `..`.
+        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(work.clone()), allow: vec![rule("*")], ..Default::default() };
+        assert!(matches!(verdict(&policy, "src/x.rs"), PolicyVerdict::Allow { .. }));
+        assert_eq!(verdict(&policy, "../x.rs"), PolicyVerdict::NeedsClassifier);
+
+        // A dangling link whose target goes through a symlink and then `..` is resolved the
+        // way the kernel resolves it.
+        std::fs::create_dir_all(root.join("a1")).unwrap();
+        std::fs::create_dir_all(root.join("outside")).unwrap();
+        symlink(root.join("a1"), work.join("deep")).unwrap();
+        symlink("deep/../outside/new.txt", work.join("lnk_phys")).unwrap();
+        let policy = PermissionPolicy { mode: PermissionMode::Auto, cwd: Some(work.clone()), deny: vec![rule(&format!("{s}/outside/**"))], ..Default::default() };
+        assert!(matches!(verdict(&policy, "lnk_phys"), PolicyVerdict::Deny { .. }));
+
+        // `read` falls back to alternate spellings; the credential floor checks that file too.
+        let curly = root.join("bob\u{2019}s agent");
+        std::fs::create_dir_all(&curly).unwrap();
+        std::fs::write(curly.join("auth.json"), "{}").unwrap();
+        let alias = format!("{s}/bob's agent/auth.json");
+        assert!(credential_violation_in("read", &object! { path: alias.as_str() }, &work, Some(&curly)).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_to_credential_files_are_credential_files() {
+        let (root, agent, work) = credential_sandbox("hardlink");
+        std::fs::hard_link(agent.join("auth.json"), work.join("hl")).unwrap();
+        assert!(credential_violation_in("read", &object! { path: "hl" }, &work, Some(&agent)).is_some());
+        assert!(credential_violation_in("bash", &object! { command: "cat hl" }, &work, Some(&agent)).is_some());
+        assert!(is_credential_file(&work.join("hl"), Some(&agent)));
+        let handle = std::fs::File::open(work.join("hl")).unwrap();
+        assert!(is_credential_handle(&handle, Some(&agent)));
+        assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -818,10 +818,11 @@ impl Editor {
             frame.clear(&mut self.term.output)?;
             return writeln!(self.term.output, "{rendered}");
         }
-        // In regular (inline) mode, clear the editor frame before opening an
-        // interactive overlay slash command so closing the overlay does not leave
-        // a stale bordered `/settings` box behind in terminal scrollback.
-        if !self.term.is_fullscreen() {
+        // Clear the editor frame before opening an interactive overlay slash
+        // command. Inline, closing the overlay would otherwise leave a stale
+        // bordered `/settings` box in scrollback; fullscreen, the submitted
+        // `/model` text and its cursor would stay visible under the dialog.
+        {
             let cmd = source.trim().split_whitespace().next().unwrap_or("");
             if matches!(
                 cmd,

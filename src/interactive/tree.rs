@@ -20,12 +20,69 @@ struct Row {
     settings: bool,
 }
 
+/// Pi's `formatToolCall`: a short `[tool: target]` summary of a tool call.
+fn tool_call_label(call: &Value) -> String {
+    let args = &call["arguments"];
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = |key: &str, default: &str| {
+        let p = args[key]
+            .as_str()
+            .or_else(|| args["file_path"].as_str().filter(|_| key == "path"))
+            .unwrap_or(default);
+        match p.strip_prefix(home.as_str()) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => p.to_owned(),
+        }
+    };
+    let name = call["name"].as_str().unwrap_or("tool");
+    match name {
+        "read" => {
+            let mut display = path("path", "");
+            let (offset, limit) = (args["offset"].as_u64(), args["limit"].as_u64());
+            if offset.is_some() || limit.is_some() {
+                let start = offset.unwrap_or(1);
+                display.push_str(&format!(":{start}"));
+                if let Some(limit) = limit {
+                    display.push_str(&format!("-{}", start + limit.max(1) - 1));
+                }
+            }
+            format!("[read: {display}]")
+        }
+        "write" | "edit" => format!("[{name}: {}]", path("path", "")),
+        "bash" => {
+            let raw = args["command"].as_str().unwrap_or("");
+            let cmd = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = cmd.chars().take(50).collect();
+            let more = if raw.chars().count() > 50 { "..." } else { "" };
+            format!("[bash: {short}{more}]")
+        }
+        "grep" => format!(
+            "[grep: /{}/ in {}]",
+            args["pattern"].as_str().unwrap_or(""),
+            path("path", ".")
+        ),
+        "find" => format!(
+            "[find: {} in {}]",
+            args["pattern"].as_str().unwrap_or(""),
+            path("path", ".")
+        ),
+        _ => format!("[{name}]"),
+    }
+}
+
 fn rows(session: &Session) -> Vec<Row> {
     let entries = &session.transcript;
     let labels = crate::session::resolved_labels(entries);
     let active: HashSet<_> = session
         .branch_entries()
         .filter_map(|e| e["id"].as_str())
+        .collect();
+    let tool_calls: HashMap<&str, &Value> = entries
+        .iter()
+        .filter(|e| e["type"] == "message" && e["message"]["role"] == "assistant")
+        .flat_map(|e| e["message"]["content"].members())
+        .filter(|part| part["type"] == "toolCall")
+        .filter_map(|part| Some((part["id"].as_str()?, part)))
         .collect();
     let mut forest = crate::session_tree::forest(entries);
     let on_path = |i: &usize| {
@@ -52,38 +109,78 @@ fn rows(session: &Session) -> Vec<Row> {
             .as_str()
             .and_then(|id| labels[id]["label"].as_str())
             .unwrap_or("");
-        let (role, text) = match kind {
+        let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let field = |name: &str| e[name].as_str().unwrap_or("").to_owned();
+        // Labels follow Pi's tree selector (getEntryDisplayText).
+        let text = match kind {
             "message" => {
                 let msg = &e["message"];
                 let role = msg["role"].as_str().unwrap_or("message");
-                let text = session_message::user_text(msg);
-                if role == "assistant"
-                    && text.trim().is_empty()
-                    && !matches!(msg["stopReason"].as_str(), Some("error" | "aborted"))
-                {
-                    pending.extend(
-                        children
-                            .iter()
-                            .rev()
-                            .map(|&child| (child, child_depth, parent)),
-                    );
-                    continue;
+                let text = flat(&session_message::user_text(msg));
+                match role {
+                    "user" => format!("user: {text}"),
+                    "assistant" if !text.is_empty() => format!("assistant: {text}"),
+                    "assistant" if msg["stopReason"] == "aborted" => {
+                        "assistant: (aborted)".into()
+                    }
+                    "assistant" if msg["stopReason"] == "error" => format!(
+                        "assistant: {}",
+                        flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
+                            .chars()
+                            .take(80)
+                            .collect::<String>()
+                    ),
+                    // Tool-call-only turns are structure, not content: hoist their children.
+                    "assistant" => {
+                        pending.extend(
+                            children
+                                .iter()
+                                .rev()
+                                .map(|&child| (child, child_depth, parent)),
+                        );
+                        continue;
+                    }
+                    "toolResult" => msg["toolCallId"]
+                        .as_str()
+                        .and_then(|id| tool_calls.get(id))
+                        .map(|call| tool_call_label(call))
+                        .unwrap_or_else(|| {
+                            format!("[{}]", msg["toolName"].as_str().unwrap_or("tool"))
+                        }),
+                    "bashExecution" => {
+                        format!("[bash]: {}", flat(msg["command"].as_str().unwrap_or("")))
+                    }
+                    other => format!("[{other}]"),
                 }
-                (role, text)
             }
-            "custom_message" => (
-                e["customType"].as_str().unwrap_or(kind),
-                session_message::user_text(e),
+            "custom_message" => format!(
+                "[{}]: {}",
+                field("customType"),
+                flat(&session_message::user_text(e))
             ),
-            "compaction" | "branch_summary" => {
-                (kind, e["summary"].as_str().unwrap_or("").to_owned())
-            }
-            _ => (kind, String::new()),
+            "compaction" => format!(
+                "[compaction: {}k tokens]",
+                (e["tokensBefore"].as_f64().unwrap_or(0.0) / 1000.0).round()
+            ),
+            "branch_summary" => format!("[branch summary]: {}", flat(&field("summary"))),
+            "model_change" => format!("[model: {}]", field("modelId")),
+            "thinking_level_change" => format!("[thinking: {}]", field("thinkingLevel")),
+            "custom" => format!("[custom: {}]", field("customType")),
+            "context_edit" => format!(
+                "[context {}: {}]",
+                if e["replacement"].is_null() { "omit" } else { "replace" },
+                field("targetId")
+            ),
+            "label" => format!(
+                "[label: {}]",
+                e["label"].as_str().unwrap_or("(cleared)")
+            ),
+            "session_info" => match e["name"].as_str() {
+                Some(name) if !name.is_empty() => format!("[title: {name}]"),
+                _ => "[title: empty]".into(),
+            },
+            other => format!("[{other}]"),
         };
-        let text = format!(
-            "{role}: {}",
-            text.split_whitespace().collect::<Vec<_>>().join(" ")
-        );
         let child_parent = Some(rows.len());
         pending.extend(
             children
@@ -695,4 +792,39 @@ fn navigate(
     }
     super::emit_notice(agent.settings.fullscreen, "Navigated to selected point");
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_labels_follow_pi_tree_selector() {
+        let mut session = Session::memory(None).unwrap();
+        for entry in [
+            json::object! {"type":"message",message:{role:"user",content:"fix\nthe  bug"}},
+            json::object! {"type":"message",message:{role:"assistant",content:[
+                {"type":"toolCall",id:"c1",name:"read",arguments:{path:"a.txt",offset:1,limit:10}}
+            ]}},
+            json::object! {"type":"message",message:{role:"toolResult",toolCallId:"c1",toolName:"read",content:[]}},
+            json::object! {"type":"message",message:{role:"toolResult",toolCallId:"gone",toolName:"grep",content:[]}},
+            json::object! {"type":"message",message:{role:"bashExecution",command:"echo hi",output:"hi"}},
+            json::object! {"type":"message",message:{role:"assistant",content:[],stopReason:"aborted"}},
+            json::object! {"type":"model_change",provider:"openrouter",modelId:"m1"},
+        ] {
+            session.append_entry(entry).unwrap();
+        }
+        let texts: Vec<_> = rows(&session).into_iter().map(|row| row.text).collect();
+        assert_eq!(
+            texts,
+            [
+                "user: fix the bug",
+                "[read: a.txt:1-10]",
+                "[grep]",
+                "[bash]: echo hi",
+                "assistant: (aborted)",
+                "[model: m1]",
+            ]
+        );
+    }
 }

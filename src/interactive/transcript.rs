@@ -719,7 +719,8 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         "read" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let range = match (args["offset"].as_u64(), args["limit"].as_u64()) {
-                (Some(o), Some(l)) => format!(":{o}..{}", o + l),
+                // Inclusive, like Pi's tree label: offset 1 + limit 10 reads lines 1-10.
+                (Some(o), Some(l)) => format!(":{o}-{}", o + l.max(1) - 1),
                 (Some(o), None) => format!(":{o}+"),
                 (None, Some(l)) => format!(" (first {l} lines)"),
                 _ => String::new(),

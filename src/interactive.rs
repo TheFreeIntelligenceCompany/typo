@@ -1240,12 +1240,18 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
 
 const RELOADED: &str = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
 
-/// The reload notice, preceded by any `-e` path that has since disappeared.
+/// The reload notice, preceded by any `-e` path that has since disappeared and,
+/// like Pi, any models.json error (so a broken file is never reported as reloaded).
 fn reload_notice(agent: &Agent) -> String {
+    let models_error = crate::resources::agent_dir()
+        .and_then(|dir| crate::resources::config(&dir, "models.json"))
+        .err()
+        .map(|error| format!("models.json error: {error}\n"));
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
+        .chain(models_error)
         .chain([RELOADED.to_owned()])
         .collect()
 }
@@ -1751,17 +1757,7 @@ fn command(
                 return Ok(true);
             }
             agent.reload(args, sink)?;
-            if let Err(error) = crate::resources::config(&crate::resources::agent_dir()?, "models.json") {
-                if fullscreen {
-                    emit_notice(
-                        true,
-                        crate::canvas::error(&format!("models.json error: {error}")),
-                    );
-                } else {
-                    eprintln!("models.json error: {error}");
-                }
-            }
-            // Fullscreen prints the notice into the transcript, after the chat is
+            // Fullscreen prints the notice (including any models.json error) into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
                 println!(" {}", reload_notice(agent));
@@ -2586,7 +2582,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
     row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
-    row(&mut out, "/fast [off|fast|ultrafast]", "Toggle Codex/Anthropic fast or priority speed tier");
+    row(&mut out, "/fast [tier]", "Codex/Anthropic speed tier: off, fast, ultrafast, priority, flex");
     section(&mut out, "Tools, Shortcuts & Utilities");
     row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
@@ -3115,7 +3111,8 @@ pub fn run(
     #[cfg(unix)]
     let signal_cancel = std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone()));
     #[cfg(unix)]
-    let _signal_handle = crate::terminal::install_signal_handler(signal_cancel.clone())?;
+    let _signal_handle =
+        crate::terminal::install_signal_handler(signal_cancel.clone(), false)?;
     agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
@@ -4072,5 +4069,27 @@ mod codemode_tests {
         let event = json::object! {"type":"tool_execution_end",toolName:"codemode",result:{content:[{"type":"text",text:"Script completed\nWall time 0.2 seconds\nOutput:\n"},{"type":"text",text:"returned"}]}};
         render(&event, &mut out).unwrap();
         assert_eq!(out, b"returned\n");
+    }
+}
+
+#[cfg(test)]
+mod help_layout_tests {
+    use super::*;
+
+    /// Every `/help` row starts its description in the same column.
+    #[test]
+    fn help_descriptions_share_one_column() {
+        let text = strip_ansi_and_controls(&slash_help_text(), true);
+        let starts: std::collections::BTreeSet<usize> = text
+            .lines()
+            .filter(|line| line.starts_with("  ") && line.trim_start().starts_with(['/', '@']))
+            .filter_map(|line| {
+                // The description starts after the first run of 2+ spaces that follows the command.
+                let body = &line[2..];
+                let gap = body.find("  ")?;
+                Some(2 + gap + body[gap..].len() - body[gap..].trim_start().len())
+            })
+            .collect();
+        assert_eq!(starts.len(), 1, "description columns differ: {starts:?}\n{text}");
     }
 }

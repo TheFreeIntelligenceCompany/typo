@@ -230,6 +230,10 @@ module.exports = pi => {
         before = (root / "requests").read_bytes()
         assert b"Reloaded" in send("/reload", b"Reloaded")
         assert (root / "requests").read_bytes() == before
+        # A broken models.json is reported on reload, not hidden behind "Reloaded".
+        (root / "models.json").write_text('{"providers": {bad')
+        assert b"models.json error" in send("/reload", b"Reloaded")
+        (root / "models.json").unlink()
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
         send("/catalog")
         catalog = json.loads((root / "catalog-result").read_text())
@@ -374,7 +378,7 @@ module.exports = pi => {
         assert all(r.get("name") == r.get("contextName") for r in records)
         assert any(r.get("name") == "morning" for r in records)
         assert [r["event"]["reason"] for r in records[::2]] == [
-            "startup", "fork", "new", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
+            "startup", "fork", "new", "reload", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
         ]
         for start, end in zip(records[::2], records[1::2], strict=True):
             assert start["id"] == end["id"]

@@ -128,7 +128,8 @@ module.exports = pi => {
         # viewport room so every line is painted whole, then restore the size.
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 400, 0, 0))
         read_prompt()
-        report = send("/session", required)
+        # Labels are dim, like Pi: drop styling so "Name: x" reads as one string.
+        report = re.sub(rb"\x1b\[[0-9;]*m", b"", send("/session", required))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         read_prompt()
         return report
@@ -189,7 +190,7 @@ module.exports = pi => {
             assert b"Received prompt" in send(prompt), prompt
         assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == prompts
         (root / "capture-command-input").unlink()
-        assert b"Name: morning" in session_report(b"Name: morning")
+        assert b"Name: morning" in session_report(b" morning\x1b")
         assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01", b"Model: openai/gpt-4o-mini")
         selected = [json.loads(line) for line in (root / "selection").read_text().splitlines()]
         assert selected[0]["type"] == "session_info_changed" and selected[0]["selected"] == "morning"

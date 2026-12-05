@@ -34,6 +34,7 @@
 - **Security:** the approval prompt shows control characters in a command or path as `\xNN`, so a carriage return or escape sequence cannot make the prompt display a different command from the one that runs.
 - **Changed:** the write tool card previews the first 4 lines of the file it creates, with a "+N more lines, M total" row, as Pi does.
 - **Security:** curl transport errors hide `user:password@` in proxy URLs; curl's stderr is drained while the request runs so a full pipe cannot stall it; the approval prompt falls back to the call's arguments for tools other than bash and write, escapes bidirectional-text controls, and sizes its preview to the terminal so the question stays on screen.
+- **Changed:** `/session` shows bold section headings, dim labels and plain values, as Pi does; it was all dim.
 
 ## 0.1.4
 

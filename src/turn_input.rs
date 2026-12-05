@@ -538,7 +538,7 @@ impl LiveTurn {
         });
         let status = active.cache_warming_status(self.cache_mode);
         let selected = active.selected_name();
-        let text = crate::interactive::session_info_text(&crate::interactive::SessionInfo {
+        let text = crate::interactive::session_info_block(&crate::interactive::SessionInfo {
             stats: &stats,
             name: session.name(),
             cache_mode: self.cache_mode,
@@ -549,7 +549,7 @@ impl LiveTurn {
         });
         drop(session);
         drop(active);
-        self.write(&crate::interactive::notice_block(&text));
+        self.write(&text);
     }
     fn rename(&self, name: &str) -> Result<(), Error> {
         self.active.lock().unwrap().rename(name)?;

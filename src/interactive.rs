@@ -303,6 +303,30 @@ pub(crate) struct SessionInfo<'a> {
     pub selected: Option<&'a str>,
 }
 
+/// `/session` as Pi shows it: bold section headings, dim labels, plain values.
+/// Styled after wrapping so long paths still wrap; continuation rows (indented
+/// three or more columns) stay plain.
+pub(crate) fn session_info_block(info: &SessionInfo<'_>) -> String {
+    notice_block(&session_info_text(info))
+        .split('\n')
+        .map(|line| {
+            let lead = line.len() - line.trim_start_matches(' ').len();
+            if line.trim().is_empty() || lead > 2 {
+                return line.to_owned();
+            }
+            let (indent, body) = line.split_at(lead);
+            match body.split_once(": ") {
+                Some((label, value)) => {
+                    format!("{indent}{} {value}", crate::canvas::dim(&format!("{label}:")))
+                }
+                None if lead <= 1 => format!("{indent}\x1b[1m{body}\x1b[22m"),
+                None => line.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     use std::fmt::Write as _;
     let stats = info.stats;
@@ -2012,7 +2036,7 @@ fn command(
                 .map(|c| format!("{}/{}", c.provider, c.model));
             emit_notice(
                 fullscreen,
-                session_info_text(&SessionInfo {
+                session_info_block(&SessionInfo {
                     stats: &stats,
                     name: session.name(),
                     cache_mode: agent.settings.cache_warming_mode,

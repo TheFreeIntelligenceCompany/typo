@@ -965,11 +965,16 @@ pub fn select_model(
         } else {
             // Labels are `id  description`: align descriptions in one column across the
             // visible page (ids capped at 60% of the row) and end overflow with `…`.
+            // The tab already names the provider, so ids drop its `provider/` prefix
+            // (display only; the selected value is unchanged).
+            let tab_prefix = format!("{active_key}/");
             let split = |label: &str| -> (String, String) {
-                match label.split_once("  ") {
-                    Some((id, desc)) => (id.to_owned(), desc.trim_start().to_owned()),
-                    None => (label.to_owned(), String::new()),
-                }
+                let (id, desc) = match label.split_once("  ") {
+                    Some((id, desc)) => (id, desc.trim_start()),
+                    None => (label, ""),
+                };
+                let id = id.strip_prefix(tab_prefix.as_str()).filter(|s| !s.is_empty()).unwrap_or(id);
+                (id.to_owned(), desc.to_owned())
             };
             let natural_id_w = rows
                 .iter()
@@ -1049,15 +1054,12 @@ pub fn select_model(
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
-        // Blank one column on each side so borders underneath never touch the modal's
-        // own border (at 80 columns the welcome card's edges otherwise read as `╭╭`/`││`).
-        let gutter = usize::from(left_col > 1 && left_col + box_w <= term.width);
-        let pad = " ".repeat(gutter);
+        // Clear each modal row across the full width, so the editor's rules and the
+        // welcome card's edges underneath never show beside the box as stray `─`/`│`.
         for (i, line) in modal_lines.iter().enumerate() {
             frame.push_str(&format!(
-                "\x1b[{};{}H\x1b[0m{pad}{line}\x1b[0m{pad}",
-                top_row + i,
-                left_col - gutter
+                "\x1b[{row};1H\x1b[0m\x1b[2K\x1b[{row};{left_col}H{line}\x1b[0m",
+                row = top_row + i,
             ));
         }
         term.output.write_all(frame.as_bytes())?;
@@ -1285,15 +1287,12 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
-        // Blank one column on each side so borders underneath never touch the modal's
-        // own border (at 80 columns the welcome card's edges otherwise read as `╭╭`/`││`).
-        let gutter = usize::from(left_col > 1 && left_col + box_w <= term.width);
-        let pad = " ".repeat(gutter);
+        // Clear each modal row across the full width, so the editor's rules and the
+        // welcome card's edges underneath never show beside the box as stray `─`/`│`.
         for (i, line) in modal_lines.iter().enumerate() {
             frame.push_str(&format!(
-                "\x1b[{};{}H\x1b[0m{pad}{line}\x1b[0m{pad}",
-                top_row + i,
-                left_col - gutter
+                "\x1b[{row};1H\x1b[0m\x1b[2K\x1b[{row};{left_col}H{line}\x1b[0m",
+                row = top_row + i,
             ));
         }
         term.output.write_all(frame.as_bytes())?;

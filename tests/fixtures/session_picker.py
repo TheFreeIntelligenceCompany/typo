@@ -161,23 +161,23 @@ with tempfile.TemporaryDirectory() as temp:
                 until("Session name: Active Ω".encode())
                 os.write(master, b"/model fixture/test-\x01\r")
                 screen = until(b"Esc cancel")
-                assert b"fixture/test-one" in screen and b"fixture/test-two" in screen, screen
+                assert b"test-one " in screen and b"test-two " in screen, screen
                 os.write(master, b"\x1b[B")
                 screen = until(b"Esc cancel")
-                assert "→ fixture/test-two".encode() in screen, screen
+                assert "→ test-two".encode() in screen, screen
                 # A five-row window fits a single model. The filtered selection survives
                 # both shrinking and expanding the selector without any keystrokes.
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 48, 0, 0))
                 screen = until(b"Esc cancel")
-                assert "→ fixture/test-two".encode() in screen and b"fixture/test-one" not in screen, screen
+                assert "→ test-two".encode() in screen and b"test-one " not in screen, screen
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
                 screen = until(b"Esc cancel")
-                assert "→ fixture/test-two".encode() in screen and b"fixture/test-one" in screen, screen
+                assert "→ test-two".encode() in screen and b"test-one " in screen, screen
                 os.write(master, b"\r")
                 until(b"Model: test-two")
                 os.write(master, b"/model\r")
                 screen = until(b"Esc cancel")
-                assert "→ fixture/test-two".encode() in screen, screen
+                assert "→ test-two".encode() in screen, screen
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 project = root / "restored-project"

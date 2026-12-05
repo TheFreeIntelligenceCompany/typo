@@ -40,6 +40,7 @@
 - **Fixed:** "1 earlier line" / "+1 more line" grammar in tool cards, and a double blank row after `/session`.
 - **Changed:** the bash tool card is headed "● Bash" (or "● PowerShell") like the other cards; "● Ran" showed before the command ran and stayed when it was denied.
 - **Fixed:** on a short terminal, dialogs shorten their message (an approval preview) to keep up to three options on screen, and the key hint is clipped with an ellipsis instead of being cut mid-word.
+- **Changed:** the `/model` picker drops the `provider/` prefix from ids on a provider tab (the tab names it), so names and the "· default" marker fit at 80 columns. Picker and dialog modals clear their rows across the full width, so the editor's rules no longer show beside the box.
 
 ## 0.1.4
 

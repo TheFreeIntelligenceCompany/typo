@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F2-053-01",
+    "story_id": "STORY-053",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "fixed",
+    "prev_id": "F-053-001",
+    "description": "Run 1: image paste binding missing from /hotkeys.",
+    "expected": "Listed.",
+    "actual": "`Ctrl+V  Paste image from clipboard` shown.",
+    "evidence": "screens-run2/01-wsl-hotkeys.txt",
+    "suggested_fix": "-"
+  },
+  {
+    "id": "F2-053-02",
+    "story_id": "STORY-053",
+    "severity": "low",
+    "category": "consistency",
+    "status": "unverified",
+    "prev_id": null,
+    "description": "WSL_DISTRO_NAME=Ubuntu on macOS still shows Ctrl+V.",
+    "expected": "Alt+V under WSL.",
+    "actual": "Ctrl+V",
+    "evidence": "screens-run2/01-wsl-hotkeys.txt",
+    "suggested_fix": "Verify on Linux/WSL; if detection is OS-gated, fine."
+  }
+]

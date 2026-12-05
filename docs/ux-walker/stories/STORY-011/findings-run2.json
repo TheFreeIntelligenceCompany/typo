@@ -1,0 +1,67 @@
+[
+  {
+    "id": "F2-011-01",
+    "story_id": "STORY-011",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "unverified",
+    "prev_id": "F-STORY-011-01",
+    "description": "Unavailable enabledModels in /scoped-models (not re-checked)",
+    "expected": "",
+    "actual": "",
+    "evidence": "not walked: needs enabledModels with credential-less provider",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-011-02",
+    "story_id": "STORY-011",
+    "severity": "medium",
+    "category": "layout",
+    "status": "unverified",
+    "prev_id": "F-STORY-011-02",
+    "description": "/thinking and Shift+Tab output corrupting the Skills line (not reproduced)",
+    "expected": "",
+    "actual": "/thinking and Shift+Tab ran without screen corruption; Shift+Tab on a non-reasoning model produced no feedback at all",
+    "evidence": "pane",
+    "suggested_fix": "Show 'model has no reasoning'"
+  },
+  {
+    "id": "F2-011-03",
+    "story_id": "STORY-011",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-STORY-011-03",
+    "description": "Reasoning model ends at 'thinking off' after switching from a non-reasoning model",
+    "expected": "Level restored (medium) as at launch",
+    "actual": "Launch with claude-sonnet-4.5 shows '• medium'; /model switch gpt-4o-mini -> sonnet-4.5 shows '• thinking off' (via /model, same cause expected for Ctrl+P; Ctrl+P not walked)",
+    "evidence": "footer excerpts",
+    "suggested_fix": "Restore previous thinking level when moving to a reasoning model"
+  },
+  {
+    "id": "F2-011-04",
+    "story_id": "STORY-011",
+    "severity": "low",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-STORY-011-04",
+    "description": "Alt vs Option and ^S vs Ctrl+S",
+    "expected": "Consistent notation",
+    "actual": "/scoped-models still shows 'Alt+↑/Alt+↓ reorder'; /model uses 'Ctrl+S'",
+    "evidence": "pane",
+    "suggested_fix": "Use Option on macOS"
+  },
+  {
+    "id": "F2-011-05",
+    "story_id": "STORY-011",
+    "severity": "low",
+    "category": "disclosure",
+    "status": "open",
+    "prev_id": null,
+    "description": "/scoped-models Ctrl+P cycles a provider filter but the active provider is never named; list also contains every provider with an env key (google, huggingface, openai) all ticked",
+    "expected": "Header shows 'Provider: huggingface'",
+    "actual": "Only 'Ctrl+P provider' hint; list switched silently from google to huggingface to openai",
+    "evidence": "pane",
+    "suggested_fix": "Show active filter in the header"
+  }
+]

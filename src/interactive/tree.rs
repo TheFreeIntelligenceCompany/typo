@@ -541,8 +541,6 @@ fn select(
                 Key::Text('L') => {
                     // Pi's label input (tree-selector.js:1222-1235): the tree header stays,
                     // the list is replaced by the target entry and a `> ` input.
-                    let w = term.width.max(20).saturating_sub(1);
-                    let clip = |t: &str| crate::session_picker::clipped_ellipsis(t, w);
                     let key = |k: Key, d: &str| crate::canvas::dim(&term.key_label(k, d));
                     let label_hint = format!(
                         "  {} {}  {} {}",
@@ -556,10 +554,10 @@ fn select(
                             // Input-mode keys: in the tree, Ctrl+U is the filter key.
                             &mut Terminal::open(crate::terminal::Mode::DialogInput)?,
                             &[
-                                crate::canvas::bold_accent(&clip(&format!("Session Tree   {}", modes[mode]))),
-                                String::new(),
-                                clip(&format!("  › {}", row.text)),
-                                crate::canvas::muted(&clip("  Label (empty to remove):")),
+                                (crate::canvas::bold_accent, format!("Session Tree   {}", modes[mode])),
+                                (crate::session_picker::plain, String::new()),
+                                (crate::session_picker::plain, format!("  › {}", row.text)),
+                                (crate::canvas::muted, "  Label (empty to remove):".to_owned()),
                             ],
                             "  > ",
                             &label_hint,

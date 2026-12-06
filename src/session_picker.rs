@@ -1962,10 +1962,10 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
     // the session being renamed (its first message).
     let context = if first.trim().is_empty() { "(no messages)" } else { first.trim() };
     let w = term.width.max(20).saturating_sub(1);
-    let head = [
-        crate::canvas::bold_accent(&clipped_ellipsis(" Rename Session", w)),
-        crate::canvas::muted(&clipped_ellipsis(&format!(" {}", clean(context)), w)),
-        String::new(),
+    let head: [HeadRow; 3] = [
+        (crate::canvas::bold_accent, " Rename Session".into()),
+        (crate::canvas::muted, format!(" {}", clean(context))),
+        (plain, String::new()),
     ];
     let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
     let mut hint = format!(" {enter} to save · {esc} to cancel");
@@ -1978,9 +1978,19 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
 /// A one-line text input drawn full screen under `head`, with Pi's `> ` prompt and a
 /// hint below. Returns the trimmed value, or `None` on Esc. `allow_empty` lets Enter
 /// return an empty value (e.g. to remove a label).
+/// A `line_input` head row: its plain text and the style to paint it with. Rows are
+/// clipped at the current width on every draw, so a resize never leaves them cut
+/// without "…".
+pub(crate) type HeadRow = (fn(&str) -> String, String);
+
+/// Unstyled head row.
+pub(crate) fn plain(text: &str) -> String {
+    text.to_owned()
+}
+
 pub(crate) fn line_input(
     term: &mut Terminal,
-    head: &[String],
+    head: &[HeadRow],
     prompt: &str,
     hint: &str,
     prefill: &str,
@@ -1998,6 +2008,8 @@ pub(crate) fn line_input(
             after.chars().next_back().unwrap_or(' '),
             after.chars().rev().skip(1).collect::<String>()
         );
+        let w = term.width.max(20).saturating_sub(1);
+        let head: Vec<String> = head.iter().map(|(style, text)| style(&clipped_ellipsis(text, w))).collect();
         for row in head.iter().map(String::as_str).chain([input.as_str(), ""]) {
             screen.push_str(&crate::canvas::paint_line(row));
             screen.push_str("\r\n");

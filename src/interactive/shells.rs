@@ -239,7 +239,9 @@ fn open_drawer() -> Result<(), Error> {
                         list_cursor = (list_cursor + 1) % items.len();
                     }
                 }
-                Key::Resize => {}
+                // The terminal reflows the old drawer rows on resize; clear them so the
+                // redraw does not sit under a copy of the previous frame.
+                Key::Resize => term.output.write_all(b"\x1b[2J")?,
                 _ => {}
             }
             last_draw = Instant::now() - Duration::from_secs(1);

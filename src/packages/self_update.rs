@@ -9,6 +9,14 @@ pub(super) fn run(force: bool) -> Result<(), Error> {
     if let Some(managed) = super::managed_update::detect(&executable)? {
         return super::managed_update::run(managed, force);
     }
+    // A `cargo build` output is the developer's own checkout: replacing it would lose their build.
+    if crate::auto_update::classify(&executable, false) == crate::auto_update::Kind::Development {
+        return Err(format!(
+            "Updates are skipped for a development build ({}). Rebuild it from your checkout instead.",
+            executable.display()
+        )
+        .into());
+    }
     #[cfg(unix)]
     if crate::auto_update::classify(&executable, false) == crate::auto_update::Kind::Standalone {
         return run_standalone(&executable, force);

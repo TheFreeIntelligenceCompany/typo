@@ -514,3 +514,14 @@ elif args[:2]==["root","-g"]:
         "{\n  \"name\": \"pi-extensions\",\n  \"private\": true\n}"
     );
 }
+
+#[test]
+fn a_development_build_skips_self_update_and_says_why() {
+    let f = Fixture::new("dev-self-update");
+    let before = fs::read(env!("CARGO_BIN_EXE_typo")).unwrap();
+    let out = f.command().args(["update", "--self"]).output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("development build"), "{stderr}");
+    assert_eq!(fs::read(env!("CARGO_BIN_EXE_typo")).unwrap(), before, "the build output is untouched");
+}

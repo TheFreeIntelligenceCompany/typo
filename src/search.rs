@@ -553,8 +553,13 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
         fs::write(agent.join("secrets.json"), "TOKEN_ABC123\n").unwrap();
         fs::write(agent.join("notes.md"), "TOKEN_ABC123\n").unwrap();
         fs::write(root.join("plain.txt"), "TOKEN_ABC123\n").unwrap();
+        // Pi's folder next to the active one holds credentials too.
+        let pi = root.join(".pi/agent");
+        fs::create_dir_all(&pi).unwrap();
+        fs::write(pi.join("auth.json"), "TOKEN_ABC123\n").unwrap();
+        fs::write(pi.join("notes.md"), "TOKEN_ABC123\n").unwrap();
         let cancel = Cancellation::default();
-        for args in [object! { pattern: "TOKEN_ABC123" }, object! { pattern: "TOKEN_ABC123", path: ".typo", context: 1 }] {
+        for args in [object! { pattern: "TOKEN_ABC123" }, object! { pattern: "TOKEN_ABC123", path: ".typo", context: 1 }, object! { pattern: "TOKEN_ABC123", path: ".pi" }] {
             let result = grep_with(&root, &args, &cancel, Some(&agent)).unwrap();
             let text = result["content"][0]["text"].as_str().unwrap().to_owned();
             assert!(!text.contains("auth.json") && !text.contains("secrets.json"), "{text}");

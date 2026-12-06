@@ -1786,6 +1786,14 @@ impl Editor {
         self.viewport_pending = self.term.is_fullscreen();
     }
 
+    /// `redraw_transcript` for the same session and branch (after a dialog closed):
+    /// command notices shown before it stay on screen.
+    pub fn redraw_transcript_keeping_notes(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.keep_notes = true;
+        }
+        self.redraw_transcript(messages)
+    }
     pub fn redraw_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
         self.term.refresh_dimensions();
         self.widgets.suggestions.clear();

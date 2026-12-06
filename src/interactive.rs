@@ -1915,7 +1915,7 @@ fn command(
                 emit_notice(fullscreen, "Nothing to clone yet");
             }
         }
-        // `/clear` is Pi's alias for `/new`; an extension may override `/clear` only.
+        // `/clear` is typo's alias for `/new` (Pi has no `/clear`); an extension may override `/clear` only.
         "/new" | "/clear"
             if arg.is_empty()
                 && (name == "/new" || agent.extension_commands().resolve(line).is_none()) =>

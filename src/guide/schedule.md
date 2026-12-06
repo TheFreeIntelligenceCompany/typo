@@ -18,7 +18,7 @@ typo cron install                   # once: launchd (macOS) or cron (Linux) runs
 typo cron status
 ```
 
-The schedule is an interval (`30s`, `5m`, `2h`) or a five-field cron expression in local time. A job that was missed while the computer slept runs once when it wakes, not once per missed time. Add `--cwd`, `--model provider/model`, `--tools read,grep`, `--timeout 10m` or `--max-runs 5` as needed.
+The schedule is an interval (`30s`, `5m`, `2h`) or a five-field cron expression in local time. Job names are unique: without `--name` a job is named after the prompt's first four words, and a name already in use is refused (the error gives that job's id). A job that was missed while the computer slept runs once when it wakes, not once per missed time. Add `--cwd`, `--model provider/model`, `--tools read,grep`, `--timeout 10m` or `--max-runs 5` as needed.
 
 The `scheduled_job` tool does the same from a session (actions: list, create, show, update, pause, resume, delete, run, logs). A job it creates is read-only unless a mode is requested, and never gets more freedom than the session that created it. `cron_create` is different: it loops inside the open session only.
 
@@ -29,7 +29,7 @@ typo trigger add deploy 'A deploy of {{body.service}} finished with {{body.statu
 typo trigger serve            # listens on 127.0.0.1:7717
 ```
 
-`add` stores a generated bearer token in the vault and shows it once on a terminal. Re-adding the same name updates the trigger but keeps its credentials, so existing callers keep working; pass `--token-secret` or `--hmac-secret` to change them. Other apps call:
+`add` stores a generated bearer token in the vault and shows it once on a terminal. Re-adding the same name updates the trigger but keeps its credentials, so existing callers keep working; pass `--token-secret` or `--hmac-secret` to change them. A secret named with those flags must already exist (`typo secret set NAME`). `typo trigger rm` also deletes the token `add` generated; a secret you named yourself stays in the vault. Other apps call:
 
 ```sh
 curl -X POST 'http://127.0.0.1:7717/trigger/deploy?wait=1' \

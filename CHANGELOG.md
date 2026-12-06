@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** `typo trigger rm` also deletes the bearer token `typo trigger add` generated (`TYPO_TRIGGER_<NAME>_TOKEN`) and says so; a secret named with `--token-secret` stays. `typo trigger add --token-secret NAME` (or `--hmac-secret`) refuses a secret that is not in the vault or the environment, instead of saving a trigger that rejects every request.
+- **Fixed:** `typo cron add` (and the `scheduled_job` tool) refuses a job name already in use, naming the existing job's id, so `cron show <name>` always finds one job. An explicit `--name ""` is an error; leaving `--name` out names the job after the prompt's first four words.
+- **Fixed:** `/update` and `typo update --self` say the update server could not be reached (with curl's error) instead of "response has no version", name a proxy or rate-limit answer, and skip a development build with a message saying so.
+- **Fixed:** built-in skill and guide files under `builtin/` are written 0644 whatever the umask (one was seen at 0664), and older loose copies are tightened.
+
 - **Security:** curl errors hide `user:password@` in a proxy given without `scheme://` too. (Known limit: a provider base URL that embeds credentials is still passed in curl's argv; keys in headers already go through stdin.)
 - **Security:** the credential floor covers both `~/.typo/agent` and `~/.pi/agent` whichever is active (the built-in `grep` could return the other folder's `auth.json`), catches NTFS hard links to credential files on Windows, checks the file `read` actually opened (a symlink swapped in after approval is refused), and refuses a recursive shell tool on a folder above the agent folder (`grep -r x ~`, `tar czf x.tgz ..`). Glob expansion in the shell check reads a folder as a stream and charges its work limit per 256 entries, so a huge folder cannot exhaust memory.
 - **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument N is not valid UTF-8` (by position, so part of an `--api-key` value or terminal control characters are never echoed) and exits 1.

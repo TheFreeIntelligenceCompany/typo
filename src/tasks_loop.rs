@@ -371,6 +371,19 @@ pub struct GoalState {
     pub verification_requested: bool,
 }
 
+/// The notice when a goal finishes: verified done, or out of follow-up turns.
+pub fn goal_end_notice(goal: &GoalState, capped: bool) -> String {
+    let objective = crate::session_picker::clipped_ellipsis(goal.objective.trim(), 80);
+    if capped {
+        format!(
+            "Goal mode stopped after {} follow-up turns, its limit: {objective}. Run /goal again to keep going.",
+            goal.max_continuations
+        )
+    } else {
+        format!("Goal complete: {objective}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GoalDecision {
     Continue(String),
@@ -1197,6 +1210,14 @@ mod tests {
             restored.items[0].note.as_deref(),
             Some("reproduced with unit test")
         );
+    }
+
+    #[test]
+    fn goal_end_notice_says_done_or_out_of_turns() {
+        let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false };
+        assert_eq!(goal_end_notice(&goal, false), "Goal complete: Ship feature");
+        let capped = goal_end_notice(&goal, true);
+        assert!(capped.starts_with("Goal mode stopped after 8 follow-up turns") && capped.contains("/goal again"), "{capped}");
     }
 
     #[test]

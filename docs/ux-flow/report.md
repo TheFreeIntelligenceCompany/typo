@@ -42,7 +42,7 @@ detail: `redundancy.md`.
 ## Simplification proposals (ranked)
 
 1. **Approval preview grows with the terminal.** Done in this pass (`approval_preview`, CHANGELOG).
-2. **Say when a goal ends,** and make `/goal stop` say "stops after this turn" until it can interrupt.
+2. **Say when a goal ends** (done 2026-12-06: `goal_end_notice`), and make `/goal stop` say "stops after this turn" until it can interrupt.
    Typo-only, display-only. S.
 3. ~~Add `/goal` to `src/help.txt`~~: rejected on lead check (see J5 row).
 4. **Hide `Ctrl+D delete` on the active session** in `/resume` instead of offering and refusing. Check

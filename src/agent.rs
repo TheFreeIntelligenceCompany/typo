@@ -9387,15 +9387,25 @@ impl Agent {
                         content: "The previous response reached its token limit during reasoning. Continue the original request from the current workspace. Use a tool for the next concrete step or give your answer now."
                     })));
                 }
+                // Say when a goal ends, so the user is not left waiting for more turns.
+                let mut goal_ended = None;
                 if sink.cancel.aborted() || stop == "error" {
-                    *self.goal.lock().unwrap() = None;
+                    if self.goal.lock().unwrap().take().is_some() {
+                        goal_ended = Some(if stop == "error" {
+                            "Goal mode ended: the turn stopped on an error.".to_owned()
+                        } else {
+                            "Goal mode ended: the turn was cancelled.".to_owned()
+                        });
+                    }
                 } else if pending.is_empty() && !requested && inbox_arrived == 0 {
                     let decision = {
                         let mut goal_guard = self.goal.lock().unwrap();
                         if let Some(goal) = goal_guard.as_mut() {
                             let todos = self.todos.lock().unwrap();
+                            let capped = goal.continuations_used >= goal.max_continuations;
                             let d = goal.evaluate_before_settle(&todos);
                             if d == crate::tasks_loop::GoalDecision::Complete {
+                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped));
                                 *goal_guard = None;
                             }
                             Some(d)
@@ -9410,6 +9420,10 @@ impl Agent {
                             content: nudge.as_str()
                         })));
                     }
+                }
+                if let Some(text) = goal_ended {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                    sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
                 }
                 if pending.is_empty() && !requested && inbox_arrived == 0 {
                     self.end_agent_run(new_messages, false, sink)?;

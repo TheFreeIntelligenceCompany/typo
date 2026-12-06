@@ -336,7 +336,7 @@
 
 ##### Steps
 1. The command runs → its card is headed **`● Bash`** (`● PowerShell` on Windows), like the other tools; "● Ran" is gone [`src/interactive/transcript.rs:750`].
-2. When output exceeds 10 lines (`COLLAPSED_LINES`), the card shows `   … N earlier lines` then the **last** 10 lines (the end of a build is what matters) [transcript.rs:1407-1432]. The CHANGELOG's wording is "(N earlier lines · Ctrl+O to expand)"; exact on-screen row is **unverified** (the code row read says only `… N earlier lines`).
+2. When output exceeds 10 lines (`COLLAPSED_LINES`), the card shows `   … N earlier lines` then the **last** 10 lines (the end of a build is what matters) [transcript.rs:1407-1432]. This 10-line collapse applies to `!` user commands; the model's bash tool card collapses to its last 4 lines. Verified live (run 6): the row reads `… (N earlier lines · Ctrl+O to expand)`.
 3. `Ctrl+O` expands to the full output and collapses again [STORY-032].
 4. A failing command shows `✗` with `exit N` pulled onto the summary row so the code is not hidden behind "+N more lines" [transcript.rs:1259-1270].
 
@@ -646,7 +646,7 @@
 3. Prompt: "tests/retry.rs::backoff_caps is flaky; find out why". Model calls `grep` and `read` → no dialogs (read-only tools) [perm:1388-1393].
 4. Model proposes a fix with `edit` → dialog `Allow edit to src/retry.rs?` showing the JSON arguments (edit has no content preview) [perm:1585-1594, 1604-1610]. She chooses `Allow once`.
 5. Model runs `cargo test retry -q` via `bash` → dialog `Allow bash to run this command?` with the command preview. She chooses `Allow bash for this session` so test reruns do not interrupt her [perm:1655-1672].
-6. Tests still fail. The collapsed bash card (`● Bash`) shows the last 10 lines of output and `… N earlier lines`; she presses `Ctrl+O` to see the whole log, `Ctrl+O` again to collapse [STORY-064].
+6. Tests still fail. The collapsed bash card (`● Bash`) shows the last 4 lines of output and `… (N earlier lines · Ctrl+O to expand)` (the 10-line collapse is for commands the user runs with `!`); she presses `Ctrl+O` to see the whole log, `Ctrl+O` again to collapse [STORY-064].
 7. She dislikes the direction. `Esc` `Esc` on the empty editor → `/tree` opens [inter:3344]. Footer: `Ctrl+O filter`. She presses `Ctrl+U` (user-only) to see only her prompts and `Ctrl+D` to return to default [term:1490-1494].
 8. She moves to the first user message's child (the assistant's first reply) and presses `Shift+L`, types `before jitter fix`, `Enter` → label shown as `[before jitter fix]` [tree:450-466]. `Shift+T` toggles label times [tree:468].
 9. `Enter` on that entry → `Summarize branch?` appears; she picks `Summarize` → "Branch summarization" runs and the leaf moves back [tree:551-575, 600-612]. (Cancel with `Esc` shows `Branch summarization cancelled`.)

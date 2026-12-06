@@ -56,7 +56,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|stop — Run a verified completion loop"),
     ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
-    ("permissions", "[status|reload|unrestricted|ask|auto|read-only] — View or switch tool permission mode"),
+    ("permissions", "[status|reload|save|unrestricted|ask|auto|read-only] — View, switch, or save the tool permission mode"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
     (
         "fast",

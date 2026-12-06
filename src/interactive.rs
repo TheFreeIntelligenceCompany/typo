@@ -1773,7 +1773,7 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "{}\n\nChange the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\nSet permissionMode in /settings to keep a mode. /permissions reload rereads the\nrules and returns to the configured mode (--permission-mode, else settings).",
+                        "{}\n\nChange the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\n/permissions save keeps the current mode for future runs. /permissions reload rereads the\nrules and returns to the configured mode (--permission-mode, else settings).",
                         agent.permissions.format_summary()
                     ),
                 );
@@ -1798,6 +1798,25 @@ fn command(
                     fullscreen,
                     format!("Reloaded permissions.\n{}", agent.permissions.format_summary()),
                 );
+            } else if trimmed.eq_ignore_ascii_case("save") {
+                let mode = agent.permissions.mode.as_str();
+                crate::resources::update_global_settings(|s| {
+                    s["permissionMode"] = mode.into();
+                    Ok(())
+                })?;
+                let mut msg = format!("Saved `{mode}` as permissionMode in settings.json; new typo runs start in it.");
+                // Say so when something outranks the saved value in this folder.
+                let res = crate::resources::Resources::load(
+                    &agent.settings.shell.cwd,
+                    Some(agent.prompt_resources.trusted),
+                )?;
+                if let Some(project) = res.setting("permissionMode").as_str().filter(|m| *m != mode) {
+                    msg.push_str(&format!("\nThis project's settings set permissionMode to `{project}`, which wins here."));
+                }
+                if let Some(flag) = agent.args.permission_mode.as_deref().filter(|m| *m != mode) {
+                    msg.push_str(&format!("\nThis run's --permission-mode `{flag}` still applies on /permissions reload."));
+                }
+                emit_notice(fullscreen, msg);
             } else if let Some(mode) = crate::permissions::PermissionMode::parse(trimmed) {
                 agent.permissions.mode = mode;
                 emit_notice(
@@ -1806,7 +1825,7 @@ fn command(
                 );
             } else {
                 return Err(format!(
-                    "Unknown /permissions argument `{trimmed}`. Use `status`, `reload`, `unrestricted`, `ask`, `auto`, or `read-only`."
+                    "Unknown /permissions argument `{trimmed}`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`."
                 )
                 .into());
             }

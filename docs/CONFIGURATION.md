@@ -300,7 +300,7 @@ Configure `"defaultClassifierModel": "typesafe/jev-latest"` (or `"openrouter/typ
 
 ## Tool Permissions & System-1 Auto-Approve (`permissions.json`)
 
-Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [unrestricted|ask|auto|read-only]` (for the current session; bare `/permissions` shows the active mode and rules and lists the modes):
+Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [unrestricted|ask|auto|read-only]` (until typo exits, across `/new` and `/resume`; `/permissions save` writes the current mode to `settings.json` for future runs; bare `/permissions` shows the active mode and rules and lists the modes). When the mode is not `unrestricted`, the footer starts with a badge such as `ask mode`:
 - `unrestricted` (default, except over ACP): permits tools unless matched by an explicit `deny` rule.
 - `ask`: allows read-only tools; prompts interactively (or blocks headlessly) for writes/shell/mutating tools unless matched by an `allow` rule.
 - `auto`: runs deterministic rules + a built-in hard safety floor (blocking destructive root/home `rm` including quoted/subshell forms, pipe-to-shell / process-substitution remote execution, raw disk overwrites, fork bombs, and direct/traversal access to `auth.json` or SSH private keys) first, then evaluates gray-area calls with a System-1 classifier (`typesafe/jev` or `llama-cpp`). Auto-approves only when `p(safe) >= permissionClassifierThreshold` (default `0.85`) and risk is `read_only` or `local_reversible`; fails closed to `ask` on uncertainty, errors, or timeouts.

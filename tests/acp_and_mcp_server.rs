@@ -343,6 +343,10 @@ if last["role"] == "user" and "SLOW_CANCEL" in str(last.get("content", "")):
     print("data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}) + "\n", flush=True)
     print("data: [DONE]\n", flush=True)
 elif last["role"] == "tool":
+    # The denied call tells the model to stop and ask, not to retry or work around it.
+    denied = [m for m in body["messages"] if m.get("role") == "tool" and m.get("tool_call_id") == "w2"]
+    text = json.dumps(denied)
+    assert "The user denied this `write` call, so it did not run." in text and "requires approval" not in text, text
     msg = {"content": "AFTER_PERMISSIONS"}
     print("data: " + json.dumps({"choices": [{"delta": msg, "finish_reason": "stop"}]}) + "\n")
     print("data: [DONE]\n")

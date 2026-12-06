@@ -2777,7 +2777,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 4. Variation: press `Esc` / `Ctrl+C` on the dialog → treated as Deny [perm:1672-1674].
 
 ##### Variations
-- **Deny:** the tool result is the failed call ``Tool `bash` denied by user (`bash` requires approval in `ask` permission mode.).`` [agent:5917-5919]; the model sees it and usually asks what to do instead. How the denied card looks in the transcript: **unverified**; the earlier "● Ran" card that stayed after a denial was changed to "● Bash" [CHANGELOG Unreleased].
+- **Deny:** the tool result is the failed call ``The user denied this `bash` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed.`` [agent Deny arm]; the model stops and asks. How the denied card looks in the transcript: **unverified**; the earlier "● Ran" card that stayed after a denial was changed to "● Bash" [CHANGELOG Unreleased].
 - **Multi-line command:** the preview shows at most `min(max(height-12,1),8)` rows, each clipped to `width-6` (20..100) columns with an ellipsis; extra rows become `  … N more lines` [perm:1599-1627].
 - **Control characters:** a command containing `\r`, ESC or a bidi override is shown as `\x0d`, `\x1b`, `\u{202e}` so the prompt cannot display a different command than the one that runs [perm:1633-1646, test at perm:1691].
 - **Non-interactive (`-p`, `--mode json`, `--mode rpc`):** no dialog; the call is blocked with ``Tool `bash` blocked in non-interactive mode: … Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it.`` [agent:5905-5907].
@@ -3414,7 +3414,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 - **Inline mode (`--tui-mode regular`):** dialogs and `/tree` open as the same selector screens; notices (`Permission mode…`, `Session name set…`) print straight into scrollback and the slash command echoes as `❯ /name …` [CHANGELOG Unreleased].
 - **Short terminal (`80x14`):** approvals in steps 4, 5, 10 start on `Deny` when their preview is cut [STORY-058].
 - **`/resume` from inside the session** instead of `typo -r`: `^R rename` shows in the hint and the active session's title is accent-coloured [picker:1979-1983, 1938].
-- **Denied approval:** choose `Deny` in step 4 → the model receives ``Tool `edit` denied by user (…)`` and proposes a different approach [agent:5917].
+- **Denied approval:** choose `Deny` in step 4 → the model receives ``The user denied this `edit` call, so it did not run. …`` and stops to ask how to proceed [agent Deny arm].
 
 ##### Edge Cases
 - `Deny` on `bash`, then `Allow once` on a retry: no memory of the denial; each call prompts again.

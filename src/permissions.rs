@@ -43,6 +43,31 @@ pub enum PermissionMode {
     ReadOnly,
 }
 
+/// `/permissions` arguments with their descriptions: the manual and the slash
+/// completions both read this table.
+pub(crate) const PERMISSION_ARGS: [(&str, &str); 7] = [
+    ("status", "Show the mode and rules"),
+    ("reload", "Reread rules, return to the configured mode"),
+    ("save", "Keep the current mode for future runs"),
+    ("unrestricted", "run every tool unless a deny rule matches"),
+    ("ask", "ask before any tool that isn't read-only, unless an allow rule matches"),
+    ("auto", "a classifier approves low-risk calls and asks about the rest"),
+    ("read-only", "allow only read-only tools"),
+];
+
+/// The text bare `/permissions` prints under the summary. One sentence per line,
+/// so the notice wraps at sentence boundaries only.
+pub(crate) fn mode_manual() -> String {
+    let mut text = String::from("Change the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:");
+    for (mode, desc) in &PERMISSION_ARGS[3..] {
+        text.push_str(&format!("\n  {mode:<13} {desc}"));
+    }
+    text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.");
+    text.push_str("\n/permissions save keeps the current mode for future runs.");
+    text.push_str("\n/permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings).");
+    text
+}
+
 impl PermissionMode {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -1367,7 +1392,9 @@ impl PermissionPolicy {
         // 4. ReadOnly mode blocks all non-read-only tools immediately.
         if self.mode == PermissionMode::ReadOnly && !is_read_only_tool(tool_name) {
             return PolicyVerdict::Deny {
-                reason: format!("Tool `{tool_name}` is blocked in `read-only` permission mode."),
+                reason: format!(
+                    "Tool `{tool_name}` is blocked in `read-only` permission mode. Do not retry it; tell the user that this step needs a less restrictive permission mode."
+                ),
             };
         }
 
@@ -1622,7 +1649,12 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         && pairs.iter().all(|e| e["oldText"].is_string() && e["newText"].is_string()))
     .then(|| {
         let mut lines = Vec::new();
-        for e in &pairs {
+        for (k, e) in pairs.iter().enumerate() {
+            // With several pairs, an empty `newText` would leave `-` lines that read
+            // as part of the next edit; number them.
+            if pairs.len() > 1 {
+                lines.push(format!("edit {} of {}", k + 1, pairs.len()));
+            }
             lines.extend(e["oldText"].as_str().unwrap_or("").lines().map(|l| format!("- {l}")));
             lines.extend(e["newText"].as_str().unwrap_or("").lines().map(|l| format!("+ {l}")));
         }
@@ -1701,7 +1733,7 @@ pub(crate) fn prompt_user_approval(
     let opt_session = format!("Allow {tool_name} for this session");
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
-    match crate::session_picker::select_dialog_with_message(&title, Some(&message), &refs, Some(2), hidden_command)? {
+    match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
@@ -1736,7 +1768,15 @@ mod tests {
         )
         .unwrap();
         assert!(both.contains("- one") && both.contains("+ two") && both.contains("- three") && both.contains("+ four"), "{both}");
+        let multi = approval_preview(
+            "edit",
+            &json::object! {path:"a.rs", edits:[{oldText:"a", newText:""}, {oldText:"c", newText:"d"}]},
+        )
+        .unwrap();
+        let (one, two) = (multi.find("edit 1 of 2").unwrap(), multi.find("edit 2 of 2").unwrap());
+        assert!(one < multi.find("- a").unwrap() && two < multi.find("- c").unwrap() && one < two, "{multi}");
         let legacy = approval_preview("edit", &json::object! {path:"a.rs", oldText:"a", newText:"b"}).unwrap();
+        assert!(!legacy.contains("edit 1 of"), "{legacy}");
         assert!(legacy.contains("- a") && legacy.contains("+ b"), "{legacy}");
     }
 
@@ -1966,6 +2006,14 @@ mod tests {
     }
 
     #[test]
+    fn the_mode_manual_breaks_lines_only_between_sentences() {
+        for line in mode_manual().lines().filter(|l| !l.starts_with("  ")) {
+            assert!(line.ends_with(':') || line.ends_with('.') || line.ends_with(')'), "{line}");
+        }
+        assert!(!mode_manual().contains("auto          block destructive"));
+    }
+
+    #[test]
     fn read_only_and_auto_modes_route_tools_correctly() {
         let ro = PermissionPolicy {
             mode: PermissionMode::ReadOnly,
@@ -1975,10 +2023,13 @@ mod tests {
             ro.evaluate_static("read", &object! { path: "src/lib.rs" }),
             PolicyVerdict::Allow { .. }
         ));
-        assert!(matches!(
-            ro.evaluate_static("write", &object! { path: "src/lib.rs" }),
-            PolicyVerdict::Deny { .. }
-        ));
+        match ro.evaluate_static("write", &object! { path: "src/lib.rs" }) {
+            // Print mode, cron and ACP get this text too: no slash command in it.
+            PolicyVerdict::Deny { reason, .. } => {
+                assert!(reason.contains("Do not retry it") && !reason.contains("/permissions"), "{reason}");
+            }
+            other => panic!("expected Deny, got {other:?}"),
+        }
 
         let auto = PermissionPolicy {
             mode: PermissionMode::Auto,

@@ -5919,8 +5919,10 @@ impl Agent {
                     .insert(tool_name.to_owned());
                 Ok(None)
             }
+            // Tell the model what a Deny means: retrying, or reaching the same goal
+            // through another tool, would get around the user's decision.
             PromptChoice::Deny => Ok(Some(format!(
-                "Tool `{tool_name}` denied by user ({escalation_reason})."
+                "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed."
             ))),
         }
     }

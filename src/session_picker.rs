@@ -316,6 +316,9 @@ pub struct ExtensionSelector {
     /// frame the editor was already drawing can land on top of the first paint.
     opened: std::time::Instant,
     settled: bool,
+    /// A tool approval: the hint says Esc denies (set by `approval_dialog` only, so
+    /// extension dialogs keep Pi's hint).
+    approval: bool,
 }
 impl ExtensionSelector {
     pub fn open(request: json::JsonValue) -> Result<Self, Error> {
@@ -346,6 +349,7 @@ impl ExtensionSelector {
             cut: false,
             opened: std::time::Instant::now(),
             settled: false,
+            approval: false,
         };
         selector.render()?;
         Ok(selector)
@@ -453,7 +457,17 @@ impl ExtensionSelector {
             };
             writeln!(term.output, "{row}\r")?;
         }
-        let hint = term.selection_hint("select", true);
+        let hint = if self.approval {
+            approval_hint(
+                &term.key_label(Key::Up, "↑"),
+                &term.key_label(Key::Down, "↓"),
+                &term.key_label(Key::Enter, "Enter"),
+                &term.key_label(Key::Cancel, "Esc"),
+                term.width.saturating_sub(1),
+            )
+        } else {
+            term.selection_hint("select", true)
+        };
         let hint = clipped_ellipsis(&hint, term.width.saturating_sub(1));
         // Dim like every other dialog's hint, so it does not read as a fourth choice.
         write!(term.output, "{}", crate::canvas::dim(&hint))?;
@@ -521,6 +535,31 @@ pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Er
     select_dialog_with_message(title, None, options, None, false)
 }
 
+/// The approval dialog's hint: says that Esc denies, and drops whole parts when
+/// narrow (navigation first) so the safe key is never the part cut off.
+pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, width: usize) -> String {
+    let nav = if up == "↑" && down == "↓" { "↑↓".to_owned() } else { format!("{up}/{down}") };
+    [
+        format!("{nav} select   {enter} choose   {cancel} deny"),
+        format!("{enter} choose   {cancel} deny"),
+        format!("{cancel} deny"),
+    ]
+    .into_iter()
+    .find(|hint| hint.width() <= width)
+    .unwrap_or_else(|| format!("{cancel} deny"))
+}
+
+/// A tool approval: `select_dialog_with_message` with the approval hint.
+pub fn approval_dialog(
+    title: &str,
+    message: &str,
+    options: &[&str],
+    cut_default: usize,
+    start_on_cut_default: bool,
+) -> Result<Option<String>, Error> {
+    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, true)
+}
+
 /// A select dialog with a secondary message (a reason or preview) under the title.
 pub fn select_dialog_with_message(
     title: &str,
@@ -528,6 +567,17 @@ pub fn select_dialog_with_message(
     options: &[&str],
     cut_default: Option<usize>,
     start_on_cut_default: bool,
+) -> Result<Option<String>, Error> {
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, false)
+}
+
+fn select_dialog_inner(
+    title: &str,
+    message: Option<&str>,
+    options: &[&str],
+    cut_default: Option<usize>,
+    start_on_cut_default: bool,
+    approval: bool,
 ) -> Result<Option<String>, Error> {
     let mut request = json::object! {
         method: "select",
@@ -544,6 +594,11 @@ pub fn select_dialog_with_message(
         request["message"] = message.into();
     }
     let mut selector = ExtensionSelector::open(request)?;
+    if approval {
+        // `open` already painted with the plain hint; repaint with the approval one.
+        selector.approval = true;
+        selector.render()?;
+    }
     loop {
         let key = selector.next_key()?;
         if let Some(reply) = selector.handle_key(key)? {
@@ -2539,6 +2594,15 @@ mod trust_tests {
         assert!(!first.last().unwrap().1, "never trust is last");
         let again = trust_options(cwd, Some(true));
         assert!(again.iter().all(|o| o.0.is_some()), "{again:?}");
+    }
+
+    #[test]
+    fn approval_hint_keeps_the_deny_key_when_narrow() {
+        let hint = |w| approval_hint("↑", "↓", "Enter", "Esc", w);
+        assert_eq!(hint(99), "↑↓ select   Enter choose   Esc deny");
+        assert_eq!(hint(39), "↑↓ select   Enter choose   Esc deny");
+        assert_eq!(hint(29), "Enter choose   Esc deny");
+        assert_eq!(hint(10), "Esc deny");
     }
 
     #[test]

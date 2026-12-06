@@ -264,6 +264,18 @@ fn provider_login_rotates_credentials_and_logout_removes_them_live() {
 }
 
 #[test]
+fn approval_dialog_names_esc_as_deny_and_the_model_is_told_to_stop() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/approval_dialog.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn concurrent_extension_tools_render_updates_in_fullscreen() {
     let status = Command::new("python3")
         .args([

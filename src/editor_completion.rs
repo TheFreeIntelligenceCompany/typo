@@ -292,6 +292,12 @@ impl Catalog {
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
+                "permissions" => ranked(
+                    crate::permissions::PERMISSION_ARGS,
+                    prefix,
+                    |(id, _)| id.to_string(),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
                 "theme" if !prefix.contains('/') => ranked(
                     crate::canvas::CURATED_THEMES
                         .iter()

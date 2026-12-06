@@ -66,6 +66,9 @@
 - **Fixed (from the 2026-12-06 `/ux-visual` pass):**
   - An edit approval shows the change as `- old` / `+ new` lines instead of raw JSON, including a legacy top-level `oldText`/`newText` pair sent alongside `edits` (both run). An edit whose preview is cut starts on Deny, like a cut command.
   - The trust prompt lists `shellCommandPrefix`, `shellPath` and `npmCommand` among the things that run code.
+  - After a Deny, the model is told the call did not run and to stop and ask how to proceed, instead of retrying it or working around it with another tool. `read-only` mode tells it the step needs a less restrictive mode.
+  - The approval dialog's hint reads `↑↓ select   Enter choose   Esc deny`, and drops the arrow keys first when narrow so `Esc deny` stays visible. An edit with several replacements numbers them (`edit 1 of 2`).
+  - Bare `/permissions` no longer breaks lines mid-sentence and says correctly that destructive commands are blocked in every mode except `unrestricted`. `/permissions ` completes its arguments.
   - On a short terminal the approval keeps one row for the command by clipping its title.
   - The trust prompt lists a project's plain settings (it said "Nothing in it that Typo would load" while asking for trust). It keeps its explanation at 40x15 by dropping the blank rows first, and its hint no longer wraps mid-word.
   - Selector hints fit narrow terminals: the arrow-key part goes first, so the confirm and cancel keys stay. Selector hints are dim.

@@ -1786,8 +1786,9 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "{}\n\nChange the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\n/permissions save keeps the current mode for future runs. /permissions reload rereads the\nrules and returns to the configured mode (--permission-mode, else settings).",
-                        agent.permissions.format_summary()
+                        "{}\n\n{}",
+                        agent.permissions.format_summary(),
+                        crate::permissions::mode_manual()
                     ),
                 );
             } else if trimmed.eq_ignore_ascii_case("reload") {

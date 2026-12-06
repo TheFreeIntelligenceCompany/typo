@@ -744,3 +744,164 @@
 - Resume cancelled by `session_before_switch` hook → `Resume cancelled` [inter:1525-1528].
 - Empty session folder: `No sessions in current folder. Press Tab to view all.` [picker:1862].
 - **Walk mode:** `kitty-pty`.
+
+----
+
+#### [STORY-078] Short Flow: Schedule, Inspect and Remove a Cron Job
+
+- **Source ID:** `TMP-10-25`
+- **Canonical Walk Mode:** `shell`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Mina, who wants a daily summary run without leaving a scheduler behind.
+- **Goal:** Add a job, see it listed, install the OS scheduler, then remove everything and leave the crontab as it was.
+- **Preconditions:** No existing crontab (`crontab -l` prints `no crontab for user`); `TYPO_AGENT_DIR` points at a scratch folder.
+- **Ideal path:** 5.
+- **Alternate paths:** `typo guide schedule` (STORY-080).
+
+##### Steps
+1. `typo cron add 5m "say hello" --name j1` → `Added j-<8 hex> (j1). Next run in 4m.` and `Nothing runs these yet: ... typo cron install`. `crontab -l` is still empty.
+2. `typo cron list` → one row `j-... j1 [5m] next in 4m · never run`; `typo cron next 3` lists upcoming runs.
+3. `typo cron install` → `Installed. cron runs '<binary> cron tick' every minute.` plus a note that scheduled runs do not see shell environment variables. `crontab -l` now has one `* * * * * PATH=... TYPO_AGENT_DIR=... <binary> cron tick` line; `typo cron status` → `scheduler installed`, `jobs 1 (1 active)`.
+4. `typo cron uninstall` → `Uninstalled.`; `typo cron rm all` → `Removed N jobs.`
+5. `crontab -l` → `no crontab for user` again. `automation/jobs.json` and `tick.log` are mode 0600, the `automation` folder is 0700.
+
+##### Variations
+- Unicode prompt (`héllo 日本語 🎉`) with `'0 9 * * 1-5'` is accepted: `Next run in 1d 6h`.
+- Prompt from stdin (`-`) is the route for very long prompts.
+
+##### Edge Cases
+- Bad schedule `bogus` → `Invalid schedule ... use an interval like 5m/30s/2h or a 5-field cron expression`, exit 1. `61 25 * * *` → `Cron value 61 out of range 0..=59`. `0s` is rejected the same way as `bogus`.
+- A 200 KB prompt as an argument fails with the OS error `Argument list too long`.
+- Adding a second job named `j1` succeeds; `typo cron show j1` then fails with `Several jobs are named j1; use an id.`
+- `--name ""` is accepted and silently falls back to the first words of the prompt.
+- **Walk mode:** `shell`.
+
+----
+
+#### [STORY-079] Short Flow: Create, Fire and Remove a Trigger
+
+- **Source ID:** `TMP-10-26`
+- **Canonical Walk Mode:** `shell`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev, who wants GitHub or a script to start a read-only run.
+- **Goal:** Define a trigger, check its auth, fire it locally and clean up including its token.
+- **Preconditions:** Scratch `TYPO_AGENT_DIR`; no triggers.
+- **Ideal path:** 6.
+- **Alternate paths:** `typo secret` (STORY-081).
+
+##### Steps
+1. `typo trigger list` → `No triggers. Add one with: typo trigger add deploy '...'`.
+2. `typo trigger add t1 'summarize {{body.msg}}'` → `Added trigger t1: POST /trigger/t1` and `A bearer token was generated and stored in the vault as TYPO_TRIGGER_T1_TOKEN`. `triggers.json` and `secrets.json` are mode 0600.
+3. `typo trigger list` → `t1  POST /trigger/t1  · token TYPO_TRIGGER_T1_TOKEN · read-only · <cwd>`.
+4. `typo trigger fire t1 --data '{"msg":"hi"}'` → prints a run header (`# permission mode: read-only · timeout: 1800s`, the prompt) and the result. The run log under `automation/runs/trigger-t1/` is mode 0600 in a 0700 folder. Without a provider key it ends `# failed (exit 1)`.
+5. `typo trigger serve --port 7790` then `curl -X POST :7790/trigger/t1` with no token or a wrong token → `401 Unauthorized`; a GET → `405`. `--bind 0.0.0.0` prints a warning about cleartext tokens.
+6. `typo trigger rm t1` → `Removed t1.` The generated token stays in the vault: remove it with `typo secret rm TYPO_TRIGGER_T1_TOKEN`.
+
+##### Variations
+- Re-adding `t1` with a new prompt prints `Updated trigger t1 (kept its existing credentials)`.
+
+##### Edge Cases
+- Name `bad name!` → `A trigger name is letters, digits, - and _ (at most 64).`, exit 1.
+- `--permission-mode bogus` and `--port 99999` are rejected with clear messages; `fire nope` → `No trigger nope`; `fire --data '{bad'` exits 1.
+- `--token-secret NOPE` for a secret that does not exist is accepted and listed as `token NOPE`.
+- **Walk mode:** `shell`.
+
+----
+
+#### [STORY-080] Short Flow: Read Built-in Guide Topics
+
+- **Source ID:** `TMP-10-27`
+- **Canonical Walk Mode:** `shell`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Sam, who asks the tool how it works instead of searching the web.
+- **Goal:** List topics, read one, and save it to a file.
+- **Preconditions:** None.
+- **Ideal path:** 3.
+- **Alternate paths:** `typo --help`.
+
+##### Steps
+1. `typo guide` → `# Typo guide` and a list of 11 topics (settings, tools, mcp, skills, secrets, subagents, hooks, schedule, statusline, permissions, automation) plus where files live.
+2. `typo guide secrets > g.txt` → exit 0; the file has zero escape characters and starts `# Secrets (passwords, tokens, API keys)`.
+3. `typo guide schedule` → covers `typo cron` and `typo trigger`.
+
+##### Edge Cases
+- Unknown topic (`nope`, `SECRETS`, `../etc/passwd`) → `No guide topic X. Topics: ...`, exit 1. Topic names are case-sensitive.
+- Extra arguments (`typo guide secrets extra`) are ignored, exit 0.
+- **Walk mode:** `shell`.
+
+----
+
+#### [STORY-081] Short Flow: Store, Use and Remove a Secret
+
+- **Source ID:** `TMP-10-28`
+- **Canonical Walk Mode:** `shell`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Ana, who needs a token out of her shell history.
+- **Goal:** Store a value, run a command with it, then delete it.
+- **Preconditions:** Scratch `TYPO_AGENT_DIR`; synthetic value only.
+- **Ideal path:** 5.
+- **Alternate paths:** `--clipboard` (not exercised).
+
+##### Steps
+1. `printf synthetic123 | typo secret set TEST_SECRET --stdin` → `Stored TEST_SECRET (12 characters).` The value is not echoed.
+2. `typo secret list` / `--json` → name, length, update time only.
+3. `typo secret get TEST_SECRET` into a pipe prints the exact bytes with no trailing newline; on a terminal it refuses unless `--show`.
+4. `typo secret run TEST_SECRET -- sh -c 'echo ${#TEST_SECRET}'` → `12`. While `typo secret run ... -- sleep 3` runs, `ps -eo args` does not contain the value.
+5. `typo secret rm TEST_SECRET` → `Removed TEST_SECRET.`; a second `rm` → `No secret named TEST_SECRET.`, exit 1.
+
+##### Edge Cases
+- Names `bad name`, `""` and a 5000-character name are rejected (`A secret name is letters, digits and underscores, starting with a letter or underscore.`; the long name was rejected, exit 1). An empty value → `The value is empty, so nothing was stored.`
+- `secrets.json` is mode 0600 but holds the value in plain text.
+- `typo secret get NOPE` → `No secret named NOPE.`, exit 1.
+- **Walk mode:** `shell`.
+
+----
+
+#### [STORY-082] Short Flow: Inspect Peers, Tasks and Speed Mode
+
+- **Source ID:** `TMP-10-29`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Lee, on OpenRouter, checking what the session is doing and trying fast mode.
+- **Goal:** Read the empty states of `/peers` and `/tasks`, toggle `/fast`, and use a bad argument.
+- **Preconditions:** Fresh session, nothing running, OpenRouter model. Run at 100x30 and 40x15, in fullscreen and `--tui-mode regular`.
+- **Ideal path:** 4.
+- **Alternate paths:** `/subagents` is an alias for `/tasks`.
+
+##### Steps
+1. `/peers` → `Peers & Messaging Bus  depth 0/3`, `Workspace peer bus: disabled (run /peers on or pass --peer-bus ...)`, `Same-folder sessions: none discovered`, `Subagents in tree: 0 total (0 running)`.
+2. `/tasks` → `TASK BROWSER filter=ALL  0 total · 0 running · 0 msgs`, a list pane `No tasks in this session.` and Detail and Preview panes. At 40x15 the hint shortens to `↑↓ O Tab M X Esc close`. `Esc` closes it.
+3. `/fast` → `Speed mode: fast saved · inactive on openrouter (openai-completions) (Responses/Anthropic only)`; the footer still shows `openai/gpt-4o-mini` and nothing else changes. `/fast` again → `Speed mode: standard (off)`; `settings.json` ends with `serviceTier: off`.
+4. `/fast bogus` → `Usage: /fast [off|fast|ultrafast|priority|flex|spark]  (no args toggles/cycles fast mode)`.
+
+##### Edge Cases
+- A shell command run through the bash tool with `sleep 120` was a foreground call; `/tasks` showed 0 tasks, so it lists subagents, not shell commands.
+- In inline mode at 40 columns the messages break in the middle of words (`op` / `enrouter`); fullscreen wraps on word boundaries.
+- **Walk mode:** `kitty-pty`.
+
+----
+
+#### [STORY-083] Short Flow: Check for Updates Without Being Overwritten
+
+- **Source ID:** `TMP-10-30`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Ravi, running a cargo-built binary, who wants no surprise replacement.
+- **Goal:** Run `/update` online and offline and confirm the binary is untouched.
+- **Preconditions:** A copy of the dev binary; `HTTPS_PROXY=127.0.0.1:9` for the offline run.
+- **Ideal path:** 2.
+- **Alternate paths:** `TYPO_AUTO_UPDATE=off|notify|install` or the `autoUpdate` setting (default `install`; a misspelling means `notify`; development builds are never replaced).
+
+##### Steps
+1. Offline, `/update` → `Typo v0.1.4 (FreePi protocol v0.6.28)`, `Self-update skipped/failed: The latest typo version response has no version`, then `You can also update manually via npx -y free-typo-code@latest or cargo install --locked --force free-typo-code`.
+2. Quit; `cmp` the binary against the original copy → identical.
+
+##### Edge Cases
+- The offline message does not say the network is unreachable. The online `/update` was not observed (the session was busy).
+- **Walk mode:** `kitty-pty`.

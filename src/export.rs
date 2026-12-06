@@ -612,6 +612,21 @@ pub(crate) fn branch_jsonl(
 #[cfg(test)]
 mod system_css_tests {
     use super::*;
+
+    #[test]
+    fn fallback_system_themes_keep_panels_visible() {
+        // Used when the terminal does not report its colours (tmux, many SSH
+        // sessions). Panels equal to the background hid code blocks and prompts.
+        for (css, background) in [
+            (include_str!("../assets/export/system-dark.css"), "#000000"),
+            (include_str!("../assets/export/system-light.css"), "#ffffff"),
+        ] {
+            for token in ["selectedBg", "userMessageBg", "customMessageBg", "toolPendingBg", "toolSuccessBg", "toolErrorBg"] {
+                let line = css.lines().find(|l| l.starts_with(&format!("--{token}:"))).unwrap();
+                assert!(!line.contains(background), "{line}");
+            }
+        }
+    }
     use crate::terminal_palette::{Appearance, Rgb, TerminalColors};
 
     fn sample() -> TerminalColors {

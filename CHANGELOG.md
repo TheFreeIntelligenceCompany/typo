@@ -49,6 +49,7 @@
 - **Fixed:** a possible freeze during a turn: the redraw check and an extension notification took two locks in opposite orders. They now take them in the same order.
 - **Fixed:** the approval dialog shows the command or file preview before the reason. On a terminal too short to show it, the dialog starts on "Deny", so Enter never approves something you could not see.
 - **Fixed:** `/tree` labels each tool result with the call it answered, even when the provider reuses call IDs such as `call_0`; previously every result showed the last call's arguments.
+- **Fixed:** under the system theme on a terminal that does not report its colours (tmux, many SSH sessions), code blocks, user prompts and tool cards had a background identical to the terminal's (pure black or white), so code looked like prose. The fallback themes now use the panel colours the system theme computes for a black or white terminal. Code blocks still have no fences, so copying gives only the code.
 
 ## 0.1.4
 

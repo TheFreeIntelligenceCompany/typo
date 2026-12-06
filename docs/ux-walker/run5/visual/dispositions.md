@@ -6,7 +6,7 @@ Findings are in `findings.json`. The medium and high findings were handled as fo
 |----|---------|-------------|
 | V01 | Approval prompt: backticks in the title, reason glued to "Allow once", no preview, no colour | Fixed (2379c83, ed814d3): plain question, reason on its own line, preview chosen by tool (else the arguments), control and bidi characters escaped, sized to the terminal, accent title and selection |
 | V02 | Transport failure shown as "Stream ended without finish_reason", in the wrong colour | Fixed (2379c83, ed814d3, adbdea6): curl's own error, credentials redacted, still retried; error rows use the error colour |
-| V03 | Fenced code block has no fence or label under the system theme | Open: needs a design decision on code-block styling for the system theme |
+| V03 | Fenced code block has no fence or label under the system theme | Fixed (owner chose to keep the band, no fences): the fallback system themes painted every panel the background colour; they now use the solver's panel colours for a black or white terminal |
 | V04 | No blank row before each user prompt | Fixed (e23d99e) |
 | V05 | Two cursors and editor rule stubs beside dialogs | Fixed: modal rows are cleared across the full width (fc63691), and fullscreen clears the submitted command and its cursor before the dialog opens; checked live at 120x36 |
 | V06 | Notice lost after resize | Fixed: reproduced at 120x36 → 80x24; notices are kept across the resize reload and re-inserted after their turn |

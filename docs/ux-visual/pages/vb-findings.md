@@ -71,7 +71,7 @@ Not verified: `/hooks` with hooks configured (only the empty notice was seen); `
 | VB-03 | Fixed: /shells drops the output box (and its heading) before the hint. |
 | VB-04 | Fixed: /theme sizes its list to the terminal height. |
 | VB-05 | Fixed: below 60 columns /help stacks each command over its indented description. |
-| VB-06 | Deferred: slash-popup ranking ("/re" → referrals) needs a Pi ranking check. |
+| VB-06 | Fixed: FreePi account commands moved to the end of the built-in list, so "/re" lists rename, resume, reload before referrals. |
 | VB-07 | Partly fixed (titles, wizard rows clip with …); list rows deferred. |
 | VB-08 | Fixed: `title_with_count` keeps the count and shortens the title; multi-line titles clip per line. |
 | VB-09, VB-10, VB-11 | Fixed: cursor + "e.g." placeholder, "Enter next" before the last step, blank URL only allowed for real local defaults. |

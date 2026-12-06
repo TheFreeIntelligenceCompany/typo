@@ -70,7 +70,7 @@ Not verified: `/hooks` with hooks configured (only the empty notice was seen); `
 | VB-02 | Fixed: the /model modal clears rows the previous frame drew and the new one does not. |
 | VB-03 | Fixed: /shells drops the output box (and its heading) before the hint. |
 | VB-04 | Fixed: /theme sizes its list to the terminal height. |
-| VB-05 | Deferred: /help column layout at 40/30 cols. |
+| VB-05 | Fixed: below 60 columns /help stacks each command over its indented description. |
 | VB-06 | Deferred: slash-popup ranking ("/re" → referrals) needs a Pi ranking check. |
 | VB-07 | Partly fixed (titles, wizard rows clip with …); list rows deferred. |
 | VB-08 | Fixed: `title_with_count` keeps the count and shortens the title; multi-line titles clip per line. |

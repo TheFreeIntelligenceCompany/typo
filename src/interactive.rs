@@ -2638,9 +2638,12 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
 
 fn slash_help_text() -> String {
     use std::fmt::Write as _;
-    let max_w = terminal_width().saturating_sub(2).max(40);
+    let max_w = terminal_width().saturating_sub(2).max(16);
     let col_w = 24usize;
-    let desc_w = max_w.saturating_sub(col_w + 4).max(16);
+    // Below 60 columns two columns leave the description too little room: stack
+    // each row (command, then its description indented) instead.
+    let stacked = max_w < 58;
+    let desc_w = if stacked { max_w.saturating_sub(4).max(12) } else { max_w.saturating_sub(col_w + 4).max(16) };
     let mut out = String::new();
     let section = |out: &mut String, title: &str| {
         if !out.is_empty() {
@@ -2650,6 +2653,13 @@ fn slash_help_text() -> String {
     };
     let row = |out: &mut String, cmd: &str, desc: &str| {
         let wrapped = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
+        if stacked {
+            let _ = writeln!(out, "  {}", crate::canvas::accent(cmd));
+            for line in &wrapped {
+                let _ = writeln!(out, "    {}", crate::canvas::muted(line));
+            }
+            return;
+        }
         let pad = " ".repeat(col_w.saturating_sub(crate::width::visible_width(cmd)));
         if let Some(first) = wrapped.first() {
             let _ = writeln!(

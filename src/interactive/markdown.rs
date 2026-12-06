@@ -114,6 +114,15 @@ impl Markdown {
                 } else {
                     "\x1b[39m".to_owned()
                 }
+            } else if let Ok(index @ 0..=15) = value.parse::<u8>() {
+                // An ANSI palette index, rendered in the terminal's own colours.
+                if crate::system_theme::is_background_token(key) {
+                    if index < 8 { format!("\x1b[4{index}m") } else { format!("\x1b[10{}m", index - 8) }
+                } else if index < 8 {
+                    format!("\x1b[3{index}m")
+                } else {
+                    format!("\x1b[9{}m", index - 8)
+                }
             } else if let Some(hex) = value.strip_prefix('#')
                 && hex.len() == 6
                 && let Ok(rgb) = u32::from_str_radix(hex, 16)
@@ -286,6 +295,43 @@ impl Markdown {
         }
         format!("{}{text}\x1b[39m", self.style(color, ""))
     }
+    /// `/goal`'s injected instructions are for the model; the transcript shows one
+    /// `◆ Goal: <objective>` line, wrapped under the objective for up to 3 rows.
+    fn goal_line(&self, objective: &str, width: usize) -> String {
+        let pad = " ".repeat(self.output_pad);
+        let lead = "◆ Goal: ";
+        let room = width.saturating_sub(2 * self.output_pad + lead.chars().count()).max(8);
+        let mut rows: Vec<String> = Vec::new();
+        for word in objective.split_whitespace() {
+            match rows.last_mut() {
+                Some(row) if crate::width::visible_width(row) + 1 + crate::width::visible_width(word) <= room => {
+                    row.push(' ');
+                    row.push_str(word);
+                }
+                _ => rows.push(word.to_owned()),
+            }
+        }
+        if rows.len() > 3 {
+            let rest = rows[2..].join(" ");
+            rows.truncate(2);
+            rows.push(crate::session_picker::clipped_ellipsis(&rest, room));
+        }
+        let hang = " ".repeat(lead.chars().count());
+        rows.iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let row = crate::session_picker::clipped_ellipsis(row, room);
+                if i == 0 {
+                    format!("{pad}{}{}{row}", self.paint("accent", "◆"), self.paint("muted", " Goal: "))
+                } else {
+                    format!("{pad}{hang}{row}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    }
+
     pub(crate) fn bold(&self, text: &str) -> String {
         if self.styled && !text.is_empty() {
             format!("\x1b[1m{text}\x1b[22m")
@@ -301,6 +347,11 @@ impl Markdown {
             .as_ref()
             .map(|h| h.transform(src, width, kind, streaming));
         let src = transformed.as_deref().unwrap_or(src);
+        if kind == "user"
+            && let Some(objective) = crate::tasks_loop::goal_objective(src)
+        {
+            return self.goal_line(objective, full_width);
+        }
         let mut role_theme;
         let theme = match kind {
             "user" | "assistant-thinking" => {
@@ -1425,6 +1476,37 @@ mod tests {
         let theme = Markdown::palette("--selectedBg: ;\n--text: ;");
         assert_eq!(theme.colors.get("selectedBg").map(String::as_str), Some("\x1b[49m"));
         assert_eq!(theme.colors.get("text").map(String::as_str), Some("\x1b[39m"));
+    }
+
+    #[test]
+    fn goal_prompt_renders_as_one_goal_line() {
+        let md = Markdown::with_styles(false);
+        let prompt = crate::tasks_loop::GoalState::new("Reply with the word hi and finish".into(), 3).initial_prompt();
+        let out = md.render(&prompt, 100, "user", false);
+        assert_eq!(out.trim_end(), " ◆ Goal: Reply with the word hi and finish");
+        let narrow = md.render(&prompt, 30, "user", false);
+        assert_eq!(narrow.trim_end(), " ◆ Goal: Reply with the word\n         hi and finish");
+        // Ordinary prompts are untouched.
+        assert!(md.render("[Goal Mode Active] is a phrase", 80, "user", false).contains('❯'));
+    }
+
+    #[test]
+    fn palette_indices_use_the_terminal_palette() {
+        let theme = Markdown::palette("--accent: 5;\n--thinkingXhigh: 13;\n--toolPendingBg: 2;");
+        assert_eq!(theme.colors.get("accent").map(String::as_str), Some("\x1b[35m"));
+        assert_eq!(theme.colors.get("thinkingXhigh").map(String::as_str), Some("\x1b[95m"));
+        assert_eq!(theme.colors.get("toolPendingBg").map(String::as_str), Some("\x1b[42m"));
+    }
+
+    #[test]
+    fn system_theme_without_a_reported_background_uses_palette_signal_colours() {
+        let css = crate::export::terminal_theme_vars(Some("system"), None, &Default::default()).unwrap();
+        let theme = Markdown::palette(&css);
+        // Unless this terminal answered OSC 11, links are the palette's blue and code bands are gone.
+        if !crate::terminal_palette::has_background() {
+            assert_eq!(theme.colors.get("mdLink").map(String::as_str), Some("\x1b[34m"));
+            assert_eq!(theme.colors.get("toolPendingBg").map(String::as_str), Some("\x1b[49m"));
+        }
     }
 
     #[test]

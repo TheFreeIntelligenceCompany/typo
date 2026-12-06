@@ -231,7 +231,11 @@ fn draw_theme_list(
         .unwrap_or(0)
         + 2)
     .clamp(12, 32);
-    let visible = items.len().min(10);
+    // Fit the terminal: rows already drawn, plus the position line, a blank and
+    // the hint below the list. Otherwise the title and selection scroll away.
+    let above = screen.matches("\r\n").count();
+    let room = term.height.saturating_sub(above + 3).max(1);
+    let visible = items.len().min(10).min(room);
     let start = selected
         .saturating_sub(visible / 2)
         .min(items.len() - visible);

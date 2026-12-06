@@ -1846,8 +1846,8 @@ impl Editor {
     pub fn set_border_color(&mut self, color: Option<(String, String)>) {
         self.border_color = color;
     }
-    pub fn print_hotkeys(&self) {
-        self.term.print_hotkeys();
+    pub fn hotkeys_text(&self) -> String {
+        self.term.hotkeys_text()
     }
     pub fn reload_bindings(&mut self) {
         self.term.reload_bindings();

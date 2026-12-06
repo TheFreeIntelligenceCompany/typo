@@ -1014,8 +1014,8 @@ impl Terminal {
             }
         }
     }
-    pub fn print_hotkeys(&self) {
-        self.bindings.print_hotkeys();
+    pub fn hotkeys_text(&self) -> String {
+        self.bindings.format_hotkeys(crate::interactive::terminal_width())
     }
     pub fn reload_bindings(&mut self) {
         self.bindings = crate::keybindings::Bindings::load(self.mode);

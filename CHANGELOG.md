@@ -71,7 +71,14 @@
   - The `/resume` delete confirmation reads like Pi's ("Delete session? Enter confirm · Esc cancel", in the error colour, shortened when narrow) instead of printing a clipped file path. Its key notation is consistent (Ctrl+D and Ctrl+R, not ^D and ^R), and message counts no longer include typo's system-prompt record.
   - `/copy` from the editor no longer leaves a stale editor frame.
   - `/todo add` prints only the added item.
-  - Tool headers show lists as "N items" instead of JSON.
+  - Tool headers show lists as a count (`items=[2]`) instead of JSON.
+  - `/hotkeys` output now survives a terminal resize, like other command output.
+  - Dialogs fit small terminals: `/theme` sizes its list to the screen, `/shells` drops its output box before its hint, a `/model` dialog no longer leaves a ghost corner after a resize, and titles with a `(k/N)` count shorten the title and keep the count.
+  - `/tasks` with no subagent tasks prints one line instead of three empty panes.
+  - The custom-provider wizard shows a cursor and an "e.g." placeholder, says "Enter next" until the last step, and no longer saves the made-up `https://api.example.com/v1` when the URL is left blank.
+  - `/goal` shows one `◆ Goal: <objective>` line instead of the nine-line instruction block (the model still receives the full text); the start notice is shorter.
+  - The `system` theme in a terminal that does not report its background (tmux, SSH) uses the terminal's own palette for links, code and diffs, like Pi, instead of fixed navy, green and maroon, and draws no code band.
+  - The obsidian, ember, nord and paper scrollbars have readable contrast.
 
 ## 0.1.4
 

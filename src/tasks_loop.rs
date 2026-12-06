@@ -377,6 +377,13 @@ pub enum GoalDecision {
     Complete,
 }
 
+/// The objective of a `/goal` initial prompt, so the transcript can show it as one line.
+pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
+    let rest = prompt.strip_prefix("[Goal Mode Active]\nObjective: ")?;
+    let objective = rest.split_once("\n\nWork autonomously")?.0;
+    (!objective.trim().is_empty()).then_some(objective.trim())
+}
+
 impl GoalState {
     pub fn new(objective: String, max_continuations: usize) -> Self {
         Self {

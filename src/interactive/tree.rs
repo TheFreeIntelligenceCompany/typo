@@ -363,8 +363,9 @@ fn select(
                 format!("  ({}/{})", index + 1, visible.len())
             };
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-                &crate::session_picker::clipped_ellipsis(
-                    &format!("Session Tree   {}{counter}", modes[mode]),
+                &crate::session_picker::title_with_count(
+                    &format!("Session Tree   {}", modes[mode]),
+                    &counter,
                     w,
                 ),
             )));

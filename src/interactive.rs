@@ -1463,7 +1463,16 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tasks" | "/subagents" => {
             if let Some(filter) = tasks::TaskFilter::from_arg(arg) {
-                tasks::run(agent, filter)?;
+                let snap = agent.subagents.snapshot();
+                if tasks::visible_entries(&snap, tasks::TaskFilter::All).is_empty() {
+                    // Three empty framed panes said less than one line.
+                    emit_notice(
+                        fullscreen,
+                        "No subagent tasks yet. They appear here when the agent starts subagents.",
+                    );
+                } else {
+                    tasks::run(agent, filter)?;
+                }
             } else {
                 emit_notice(
                     fullscreen,
@@ -1720,7 +1729,7 @@ fn command(
                 agent.pending_goal_prompt = Some(prompt);
                 emit_notice(
                     fullscreen,
-                    format!("Goal mode started (max {max_cont} verification continuations): {objective}"),
+                    format!("Goal mode started · up to {max_cont} follow-up turns · /goal stop ends it"),
                 );
             }
         }
@@ -3616,7 +3625,9 @@ pub fn run(
                 }
                 #[cfg(any(unix, windows))]
                 if line.trim() == "/hotkeys" {
-                    editor.print_hotkeys();
+                    // Through the notice path, so a resize keeps it like other command output.
+                    emit_notice(fullscreen, editor.hotkeys_text());
+                    flush_notices(&mut editor);
                     continue;
                 }
                 if matches!(line.trim(), "/quit" | "/exit" | "/q") {

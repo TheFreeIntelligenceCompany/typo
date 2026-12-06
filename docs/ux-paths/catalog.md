@@ -3281,7 +3281,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 
 ##### Steps
 1. `/todo add Reproduce the bug` → summary of the list prints; `/todo` shows it; `/todo clear` empties it; changes are stored in the session [inter:1642-1668].
-2. `/goal --max 3 make cargo test pass` → ``Goal mode started (max 3 verification continuations): make cargo test pass`` and the initial prompt is submitted [inter:1689-1713].
+2. `/goal --max 3 make cargo test pass` → ``Goal mode started · up to 3 follow-up turns · /goal stop ends it`` and the transcript shows ` ◆ Goal: make cargo test pass` and the initial prompt is submitted [inter:1689-1713].
 3. `/goal status` → `Active goal: …`, `Continuations used: n/3`, then the todo summary; `/goal stop` → `Goal mode stopped.` [inter:1670-1688].
 4. `/loop 5m check git status` → `Loop <id> scheduled [5m] (next in 300s): check git status`; `/loop` or `/loop list` lists; `/loop pause <id>`, `/loop resume <id>`, `/loop delete <id|all>` → `Deleted N loop job(s).` [inter:1714-1760, tasks_loop.rs:1082-1108].
 

@@ -432,6 +432,26 @@ pub(crate) fn terminal_theme_vars(
             false,
         )?
         .into()),
+        None | Some("system") => {
+            // No reported background (tmux, SSH, terminals without OSC 11): keep the css
+            // greys for neutral text, but take signal colours from the terminal's own
+            // palette (ANSI indices) and draw no panel backgrounds, as Pi's system theme
+            // does. Fixed navy/green/maroon ignored the user's palette and read badly.
+            let mut css = theme_vars(theme, colorfgbg, files)?.into_owned();
+            let appearance = if light {
+                crate::terminal_palette::Appearance::Light
+            } else {
+                crate::terminal_palette::Appearance::Dark
+            };
+            let generated = crate::system_theme::generate(&Default::default(), appearance);
+            for (token, color) in &generated.colors {
+                if !color.is_empty() || crate::system_theme::is_background_token(token) {
+                    css.push_str(&crate::system_theme::css_line(token, color));
+                    css.push('\n');
+                }
+            }
+            Ok(css.into())
+        }
         _ => theme_vars(theme, colorfgbg, files),
     }
 }

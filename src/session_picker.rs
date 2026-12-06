@@ -552,6 +552,17 @@ pub fn select_dialog_with_message(
     }
 }
 
+/// A title with a `(k/N)` count: on a narrow terminal the title is shortened
+/// with "…" and the count kept, instead of the terminal wrapping or cutting it.
+pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> String {
+    let counter_w = crate::width::visible_width(counter);
+    if crate::width::visible_width(title) + counter_w <= width || counter_w + 8 > width {
+        clipped_ellipsis(&format!("{title}{counter}"), width)
+    } else {
+        format!("{}{counter}", clipped_ellipsis(title, width - counter_w))
+    }
+}
+
 pub fn confirm(message: &str) -> Result<bool, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     loop {
@@ -808,6 +819,8 @@ pub fn select_model(
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
+    // Rows the last frame drew, so a resize can clear what the new frame does not cover.
+    let mut last_rows: Option<std::ops::Range<usize>> = None;
     loop {
         let filter = Query::parse_filter(&query);
         // When a search query is active, jump to the provider tab containing
@@ -1129,6 +1142,14 @@ pub fn select_model(
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // After a resize the old box can sit on rows the new one does not cover;
+        // clear those, or its corner stays on screen as a ghost.
+        let rows_now = top_row..top_row + modal_h;
+        if let Some(old) = last_rows.replace(rows_now.clone()) {
+            for row in old.filter(|r| !rows_now.contains(r) && *r <= term.height) {
+                frame.push_str(&format!("\x1b[{row};1H\x1b[0m\x1b[2K"));
+            }
+        }
         // Clear each modal row across the full width, so the editor's rules and the
         // welcome card's edges underneath never show beside the box as stray `─`/`│`.
         for (i, line) in modal_lines.iter().enumerate() {
@@ -1660,11 +1681,17 @@ fn select_preference(
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
-        let title_line = if rows.is_empty() {
-            title.to_owned()
-        } else {
-            format!("{title}  ({}/{})", cursor + 1, rows.len())
-        };
+        let counter = if rows.is_empty() { String::new() } else { format!("  ({}/{})", cursor + 1, rows.len()) };
+        // Titles may span lines (e.g. /llama access notes): clip each line, count on the first.
+        let title_line = title
+            .split("\r\n")
+            .enumerate()
+            .map(|(i, line)| {
+                let width = term.width.saturating_sub(1).max(1);
+                if i == 0 { title_with_count(line, &counter, width) } else { clipped_ellipsis(line, width) }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
         push_row(&mut screen, &crate::canvas::bold_accent(&title_line));
         push_row(
             &mut screen,
@@ -1963,13 +1990,7 @@ pub fn select(
         };
         let mut screen = crate::canvas::clear_screen_seq();
         // On a narrow terminal clip the labels, not the (k/N) count.
-        let labels = format!("Select session   {scope}   {order}   {named}");
-        let counter_w = crate::width::visible_width(&counter);
-        let header = if crate::width::visible_width(&labels) + counter_w <= w || counter_w + 8 > w {
-            clipped_ellipsis(&format!("{labels}{counter}"), w)
-        } else {
-            format!("{}{counter}", clipped_ellipsis(&labels, w - counter_w))
-        };
+        let header = title_with_count(&format!("Select session   {scope}   {order}   {named}"), &counter, w);
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(&header)));
         screen.push_str("\r\n");
         let search_line = format!("Search: {}", clipped(&filter.query, w.saturating_sub(9)));

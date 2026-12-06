@@ -1460,7 +1460,7 @@ fn generic_header(name: &Value, arguments: &Value) -> String {
         let text = if let Some(s) = value.as_str() {
             s.lines().next().unwrap_or("").to_owned()
         } else if value.is_array() {
-            format!("{} item{}", value.len(), if value.len() == 1 { "" } else { "s" })
+            format!("[{}]", value.len())
         } else if value.is_object() {
             "{…}".to_owned()
         } else {

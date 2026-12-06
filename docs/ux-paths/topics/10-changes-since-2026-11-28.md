@@ -531,7 +531,7 @@
 
 ##### Steps
 1. `/todo add Reproduce the bug` → summary of the list prints; `/todo` shows it; `/todo clear` empties it; changes are stored in the session [inter:1642-1668].
-2. `/goal --max 3 make cargo test pass` → ``Goal mode started (max 3 verification continuations): make cargo test pass`` and the initial prompt is submitted [inter:1689-1713].
+2. `/goal --max 3 make cargo test pass` → ``Goal mode started · up to 3 follow-up turns · /goal stop ends it`` and the transcript shows ` ◆ Goal: make cargo test pass` and the initial prompt is submitted [inter:1689-1713].
 3. `/goal status` → `Active goal: …`, `Continuations used: n/3`, then the todo summary; `/goal stop` → `Goal mode stopped.` [inter:1670-1688].
 4. `/loop 5m check git status` → `Loop <id> scheduled [5m] (next in 300s): check git status`; `/loop` or `/loop list` lists; `/loop pause <id>`, `/loop resume <id>`, `/loop delete <id|all>` → `Deleted N loop job(s).` [inter:1714-1760, tasks_loop.rs:1082-1108].
 
@@ -1095,7 +1095,7 @@
 ##### Steps
 1. `/goal --max 3` `Enter` → error `Usage: /goal [--max N] <objective> | /goal status | /goal stop`; no turn starts [inter:1696-1711].
 2. Same for `/goal --max x fix it` (bad N) → the same usage error [inter:1704-1709].
-3. `/goal --max 3 make cargo test pass` → ``Goal mode started (max 3 verification continuations): …`` and a panel line ` ◆ Goal (step 1/4): make cargo test pass` appears [tasks:311-326].
+3. `/goal --max 3 make cargo test pass` → ``Goal mode started · up to 3 follow-up turns · /goal stop ends it`` and a panel line ` ◆ Goal (step 1/4): make cargo test pass` appears [tasks:311-326].
 4. `/todo add Reproduce the bug` → header becomes ` ◆ Goal (0/1 done · step 1/4): make cargo test pass` and the item is listed below (up to 5 items) [tasks:312-318, 345-353].
 5. `/goal stop` → `Goal mode stopped.`; with only unfinished todos the header is ` ☑ Todos (0/1)` [tasks:337-338].
 

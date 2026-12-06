@@ -163,7 +163,12 @@ module.exports = pi => {
         changelog.unlink()
         send("/changelog", b"No changelog entries found.")
         assert (root / "requests").read_bytes() == before_copy
+        # /hotkeys is a transcript notice taller than 24 rows; paint it whole, as for /session.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 80, 400, 0, 0))
+        read_prompt()
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        read_prompt()
         assert all(label in hotkeys for label in (b"Keyboard Shortcuts", b"Navigation", b"Editing", b"Ctrl+X"))
         copy_shortcut(b"\x18")
         assert (root / "requests").read_bytes() == before_copy
@@ -249,7 +254,11 @@ module.exports = pi => {
         (root / "models.json").write_text('{"providers": {bad')
         assert b"models.json error" in send("/reload", b"Reloaded")
         (root / "models.json").unlink()
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 80, 400, 0, 0))
+        read_prompt()
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        read_prompt()
         send("/catalog")
         catalog = json.loads((root / "catalog-result").read_text())
         assert any(c["source"] == "prompt" and c["name"] == "review" for c in catalog)

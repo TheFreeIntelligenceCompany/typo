@@ -22,7 +22,7 @@
 
 ##### Steps
 1. Submit "run cargo test -q and tell me the failures" → the model calls `bash`; the policy returns `Ask` for a non-read-only tool in ask mode with reason ``bash` requires approval in `ask` permission mode.` [perm:1411-1414]. A Notification hook with `permission_prompt` also fires if one is configured [agent:5893-5898].
-2. Dialog opens. Title is a plain question: **`Allow bash to run this command?`** [perm:1585-1588]. Body shows the command indented two spaces (the preview comes first, the reason second, with the backticks removed from the reason) [perm:1655-1666]. Options: **`Allow once`**, **`Allow bash for this session`**, **`Deny`** [perm:1667-1670]. Title and selected option use the accent colour [CHANGELOG Unreleased, "approval prompt"].
+2. Dialog opens. Title is a plain question: **`Allow bash to run this command?`** [perm:1585-1588]. Body shows the command indented two spaces (the preview comes first, the reason second, with the backticks removed from the reason) [perm:1655-1666]. Options: **`Allow once`**, **`Allow bash for this session`**, **`Deny`** [perm:1667-1670]. Title and selected option use the accent colour [CHANGELOG Unreleased, "approval prompt"]. A dim hint row reads `↑↓ select   Enter choose   Esc deny` (it narrows from the left: `Enter choose   Esc deny`, then `Esc deny`; see STORY-094) [picker:approval_hint].
 3. Press `Down` then `Enter` on `Allow bash for this session` → the call runs and `bash` is added to `session_allowed_tools`; later bash calls in this session skip the dialog [agent:5911-5915, perm:1403-1407]. A pick of `Allow once` runs this call only [agent:5910].
 4. Variation: press `Esc` / `Ctrl+C` on the dialog → treated as Deny [perm:1672-1674].
 
@@ -51,7 +51,7 @@
 - **Goal:** Review a `write` call's target and first lines, then approve it and see the result card.
 - **Preconditions:** ask mode; the model is asked to "create `notes/retry-plan.md` with a short plan".
 - **Ideal path:** 2.
-- **Alternate paths:** `edit` calls show the JSON arguments instead of a content preview (see Variations).
+- **Alternate paths:** `edit` calls show `- old` / `+ new` lines instead of a content preview (see Variations and STORY-095).
 
 ##### Steps
 1. The model calls `write` with `path` and `content` → dialog title **`Allow write to notes/retry-plan.md?`** (the question uses `path` or `file_path`) [perm:1585-1594].
@@ -61,7 +61,7 @@
 
 ##### Variations
 - **Path with control characters or a bidi override:** shown escaped in the title [perm:1594, 1633].
-- **`edit` or other tools:** `approval_preview` falls back to `arguments.pretty(2)` (JSON) because only `bash` and `write` have dedicated fields [perm:1604-1610]. For tools with only a `path`, no preview body is built beyond the JSON [perm:1608-1611].
+- **`edit` or other tools:** `edit` shows `- old` / `+ new` lines, numbered `edit k of N` when it has several pairs (STORY-095) [perm:approval_preview]; other tools fall back to `arguments.pretty(2)` (JSON) because only `bash` and `write` have dedicated fields [perm:1604-1610]. For tools with only a `path`, no preview body is built beyond the JSON [perm:1608-1611].
 - **Tool with no arguments:** title `Allow <tool>?` and no preview [perm:1594-1595, 1610].
 - **Grammar:** "+1 more line" and "1 earlier line" are singular for a count of one [CHANGELOG Unreleased].
 
@@ -118,7 +118,7 @@
 - **Alternate paths:** `/settings` → `permissionMode` (persists) [`src/interactive/settings.rs:31`]; `--permission-mode` (one run).
 
 ##### Steps
-1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the four modes with one-line descriptions: `unrestricted`, `ask`, `auto`, `read-only`, and the lines "In every mode, deny rules and the credential-file block still apply." and "/permissions save keeps the current mode for future runs. /permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings)." [inter:1763-1776, perm:1419-1430].
+1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the manual: `Change the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:` and the four modes (`unrestricted`, `ask`, `auto`, `read-only`) each with a one-line description, then `Deny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.`, `/permissions save keeps the current mode for future runs.` and `/permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings).` (STORY-096) [perm:mode_manual, inter:/permissions arm].
 2. `/permissions read-only` → ``Permission mode set to `read-only` until typo exits.`` [inter:1794-1797]. Ask the model to write a file → denied ``Tool `write` is blocked in `read-only` permission mode.`` with no dialog [perm:1368-1372].
 3. `/permissions reload` → rereads `permissions.json` and `settings`, returns to the configured mode (a `--permission-mode` flag outranks settings), keeps `session_allowed_tools`, prints `Reloaded permissions.` plus the summary [inter:1777-1791].
 4. `/permissions yolo` → error ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:1798-1803].
@@ -176,7 +176,7 @@
 - **Alternate paths:** `typo -r` at startup [picker header]; `typo -c` for the latest.
 
 ##### Steps
-1. `/resume` `Enter` at `100x30` → header `Select session   Current folder   Threaded   All names  (1/N)`; each row is `› title` on the left and, right-aligned and dim, `12 msgs  3h ago` (`1 msg`, `just now`, `5m ago`, `2d ago`) [picker:1823-1850, 1879-1960].
+1. `/resume` `Enter` at `100x30` → header `Resume Session (Current Folder)` on the left and `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/N)` on the right (STORY-098) [picker:resume_header]; each row is `› title` on the left and, right-aligned and dim, `12 msgs  3h ago` (`1 msg`, `just now`, `5m ago`, `2d ago`) [picker:1823-1850, 1879-1960].
 2. Row colours: the current session's title is in the accent colour, named sessions use the warning colour, others plain [picker:1938-1950]. A session with no text shows `(no messages)` [picker:1917].
 3. `Tab` → `All folders`; at width >= 76 each row also shows the folder (home abbreviated to `~`, middle-clipped to 24 columns) before the count [picker:1827-1837].
 4. Resize to `50` columns → the metadata column disappears entirely (below 56) so titles get the room; the hint becomes two short lines `Enter open  Esc cancel  Tab dir  Ctrl+S sort` / `Ctrl+N named  Ctrl+P path  ^D del  ^R rename` [picker:1824-1826, 1990-2000].
@@ -364,7 +364,7 @@
 
 ##### Steps
 1. Launch in tmux with `--use-theme system` → typo falls back to `assets/export/system-dark.css` or `system-light.css` [commit 552a897].
-2. Show a reply with a code block, a user prompt and a tool card → each has a panel background distinct from the terminal's pure black or white (before, all panel colours equalled the page colour) [CHANGELOG Unreleased].
+2. Show a reply with a code block, a user prompt and a tool card → each is told apart from plain text; with no OSC 11 reply the signal colours come from the terminal's own ANSI palette (`exp:terminal_theme_vars`, STORY-104), and whether panels have their own background is **unverified** (before, all panel colours equalled the page colour) [CHANGELOG Unreleased].
 3. Select and copy the code block → the clipboard has only the code; blocks have no fences [CHANGELOG Unreleased].
 
 ##### Variations
@@ -644,7 +644,7 @@
 1. `typo --session-dir ./tmp/sessions -n "Flaky retry test"` → footer line 1 shows the name; welcome card shows the model [STORY-021].
 2. `/permissions` `Enter` → summary shows `Permissions mode: ask` and the four modes [inter:1763-1776]. She reads that deny rules and the credential block still apply.
 3. Prompt: "tests/retry.rs::backoff_caps is flaky; find out why". Model calls `grep` and `read` → no dialogs (read-only tools) [perm:1388-1393].
-4. Model proposes a fix with `edit` → dialog `Allow edit to src/retry.rs?` showing the JSON arguments (edit has no content preview) [perm:1585-1594, 1604-1610]. She chooses `Allow once`.
+4. Model proposes a fix with `edit` → dialog `Allow edit to src/retry.rs?` showing the change as `- old` / `+ new` lines (STORY-095) [perm:approval_question, approval_preview]. She chooses `Allow once`.
 5. Model runs `cargo test retry -q` via `bash` → dialog `Allow bash to run this command?` with the command preview. She chooses `Allow bash for this session` so test reruns do not interrupt her [perm:1655-1672].
 6. Tests still fail. The collapsed bash card (`● Bash`) shows the last 4 lines of output and `… (N earlier lines · Ctrl+O to expand)` (the 10-line collapse is for commands the user runs with `!`); she presses `Ctrl+O` to see the whole log, `Ctrl+O` again to collapse [STORY-064].
 7. She dislikes the direction. `Esc` `Esc` on the empty editor → `/tree` opens [inter:3344]. Footer: `Ctrl+O filter`. She presses `Ctrl+U` (user-only) to see only her prompts and `Ctrl+D` to return to default [term:1490-1494].
@@ -655,7 +655,7 @@
 12. Model tries `cat ~/.typo/agent/auth.json` while "checking provider config" (she did not ask for this) → denied before any dialog with `Blocked by hard safety floor…` [perm:731-770]; she sees it in the card and moves on (STORY-056).
 13. Tests pass. `/name Flaky retry: deterministic clock` → notice `Session name set: Flaky retry: deterministic clock`; `/session` shows bold headings, dim labels [inter:1967-2010, CHANGELOG Unreleased].
 14. She resizes the pane to `70x24` to make room for another window; the `Session name set…` notice is still in the transcript [STORY-063].
-15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker `Select session   Current folder   Threaded   All names`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
+15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker header `Resume Session (Current Folder)` / `◉ Current Folder | ○ All  Name: All  Sort: Threaded`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
 16. `Enter` → the session reopens; she types `/permissions` and finds the mode back at the configured `ask` (the in-session `Allow … for this session` approvals do not persist) [session_allowed_tools is in-memory, perm policy loaded at start: agent:5911-5915; persistence across restart **unverified**].
 17. `/tree` → her label `[before jitter fix]` is still shown, and `• ` marks every entry on the active path to the current leaf.
 18. She asks for a commit message, `/copy` `Enter` → last reply on the clipboard.
@@ -687,7 +687,7 @@
 - **Alternate paths:** `typo -a` to trust for one run; `typo config` TUI.
 
 ##### Steps
-1. `cd ~/src/acme/web && typo` → trust prompt painted in the configured theme. It lists what the folder would load and run (hook commands, MCP servers, extensions, skills); lines starting `!` run code, `·` only load [picker:535-542, CHANGELOG 0.1.4]. Options in order: `Don't trust this time` (selected first), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (~/src/acme)`, `Never trust this folder` [picker:518-533].
+1. `cd ~/src/acme/web && typo` → trust prompt painted in the configured theme. It lists what the folder would load and run (hook commands, MCP servers, extensions, skills); lines starting `!` run code, `·` only load; settings that choose or wrap a program (`shellCommandPrefix`, `shellPath`, `npmCommand`) lead the list as `! settings that run commands (...)` (STORY-105) [picker:535-542, res:project_summary]. Options in order: `Don't trust this time` (selected first), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (~/src/acme)`, `Never trust this folder` [picker:518-533].
 2. She presses `Down` `Down` `Enter` (`Always trust this folder`) → project settings load; the status line from `.pi/settings.json` appears under the footer [STORY-070].
 3. `/hooks` → lists her `PreToolUse` guard and any warnings [inter:1485-1496].
 4. `/permissions ask` `Enter` → ``Permission mode set to `ask` until typo exits.`` Project settings may only tighten permissions, never loosen [perm:1301-1315].
@@ -725,7 +725,7 @@
 
 ##### Steps
 1. In `/work/api` run `typo` and chat briefly (so a "current" session exists).
-2. `/resume` → header `Select session   Current folder   Threaded   All names  (1/5)`; current session title in the accent colour; rows end with `N msgs  Xh ago` [picker:1879-1950].
+2. `/resume` → header `Resume Session (Current Folder)` with `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/5)` at the right [picker:resume_header]; current session title in the accent colour; rows end with `N msgs  Xh ago` [picker:1879-1950].
 3. Type a query `migration` → list narrows; `Esc` clears the query before closing [picker query handling, STORY-022].
 4. `Tab` → `All folders`; rows now show the folder column (`~/work/web`) at width >= 76 [picker:1827-1837]. Narrow to `50` columns: folder and counts vanish.
 5. `Ctrl+N` → only named sessions; none in this folder → `No named sessions in current folder. Press Ctrl+N to show all, or Tab to view all.` [picker:1857-1861].
@@ -875,7 +875,7 @@
 
 ##### Steps
 1. `/peers` → `Peers & Messaging Bus  depth 0/3`, `Workspace peer bus: disabled (run /peers on or pass --peer-bus ...)`, `Same-folder sessions: none discovered`, `Subagents in tree: 0 total (0 running)`.
-2. `/tasks` → `TASK BROWSER filter=ALL  0 total · 0 running · 0 msgs`, a list pane `No tasks in this session.` and Detail and Preview panes. At 40x15 the hint shortens to `↑↓ O Tab M X Esc close`. `Esc` closes it.
+2. `/tasks` → `TASK BROWSER filter=ALL  0 total · 0 running · 0 msgs`, with no subagents, no peers and the peer bus off, no browser opens: one notice `No subagent tasks yet. They appear here when the agent starts subagents.` (STORY-102) [inter:/tasks arm]. After `/peers on`, or with records, the browser opens: `No tasks in this session.` in the list pane; at 40x15 the hint shortens to `↑↓ O Tab M X Esc close`; `Esc` closes it.
 3. `/fast` → `Speed mode: fast saved · inactive on openrouter (openai-completions) (Responses/Anthropic only)`; the footer still shows `openai/gpt-4o-mini` and nothing else changes. `/fast` again → `Speed mode: standard (off)`; `settings.json` ends with `serviceTier: off`.
 4. `/fast bogus` → `Usage: /fast [off|fast|ultrafast|priority|flex|spark]  (no args toggles/cycles fast mode)`.
 
@@ -1038,8 +1038,8 @@
 - **Alternate paths:** `typo -r`.
 
 ##### Steps
-1. At `80x24`, `/resume` `Enter` → header `Select session   Current folder   Threaded   All names  (1/12)` fits in one line [picker:1937-1946].
-2. At `40x20` repeat → the labels are clipped with `…`, the trailing `  (1/12)` stays whole [picker:1941-1946].
+1. At `80x24`, `/resume` `Enter` → header `Resume Session (Current Folder)  … ◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/12)` fits in one line (90 columns are needed with the title, so at `80x24` the title is dropped and the right side, 58 columns, remains) [picker:resume_header].
+2. At `40x20` repeat → whole parts drop (title, then `Sort:`, then `Name:`, then the inactive scope) and `(1/12)` stays whole [picker:resume_header].
 3. Press `Down` three times → the counter becomes `(4/12)` [picker:1938].
 
 ##### Variations
@@ -1071,7 +1071,7 @@
 
 ##### Variations
 - A short command (no `more lines` row) opens on `Allow once` (STORY-058).
-- Non-shell tools (`edit`, `write`) keep the earlier cut-based default (STORY-058).
+- `edit` also starts on `Deny` when its diff preview has hidden lines (`hidden_command` covers `bash`, `powershell`, `edit`); `write` keeps the earlier cut-based default (STORY-058) [perm:prompt_user_approval].
 
 ##### Edge Cases
 - The check reads the last preview line only: a preview that legitimately ends in `… x more lines` text produced by the command itself is misjudged (conservative, lands on Deny).

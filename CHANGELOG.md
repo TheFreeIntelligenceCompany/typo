@@ -74,7 +74,7 @@
   - Tool headers show lists as a count (`items=[2]`) instead of JSON.
   - `/hotkeys` output now survives a terminal resize, like other command output.
   - Dialogs fit small terminals: `/theme` sizes its list to the screen, `/shells` drops its output box before its hint, a `/model` dialog no longer leaves a ghost corner after a resize, and titles with a `(k/N)` count shorten the title and keep the count.
-  - `/tasks` with no subagent tasks prints one line instead of three empty panes.
+  - `/tasks` with no subagent tasks and the peer bus off prints one line instead of three empty panes (with the peer bus on it still opens, since peers appear live).
   - `/help` on a terminal under 60 columns stacks each command above its description instead of interleaving two columns.
   - The slash popup lists Pi's own commands before FreePi account commands on equal matches (`/re` → rename, resume, reload before referrals).
   - The custom-provider wizard shows a cursor and an "e.g." placeholder, says "Enter next" until the last step, and no longer saves the made-up `https://api.example.com/v1` when the URL is left blank.

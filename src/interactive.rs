@@ -1464,7 +1464,8 @@ fn command(
         "/tasks" | "/subagents" => {
             if let Some(filter) = tasks::TaskFilter::from_arg(arg) {
                 let snap = agent.subagents.snapshot();
-                if tasks::visible_entries(&snap, tasks::TaskFilter::All).is_empty() {
+                // With the peer bus on, the browser shows peers live, so open it even when empty.
+                if snap.records.is_empty() && snap.peers.is_empty() && !agent.subagents.peer_bus_enabled() {
                     // Three empty framed panes said less than one line.
                     emit_notice(
                         fullscreen,

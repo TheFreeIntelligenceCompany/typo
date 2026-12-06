@@ -301,6 +301,21 @@ pub(crate) fn error(text: &str) -> String {
     style_with(&theme.error, text)
 }
 
+/// A selected row that keeps its own title colour (Pi's session list): the selection
+/// background and bold, with `color` ("accent", "warning", or "" for the default text).
+pub(crate) fn selected_row_colored(text: &str, color: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    let fg = match color {
+        "accent" => theme.accent.as_str(),
+        "warning" => theme.warning.as_str(),
+        _ => theme.fg.as_str(),
+    };
+    format!("{}\x1b[1m{fg}{text}{}", theme.selected_bg, theme.reset_to_base())
+}
+
 pub(crate) fn selected_row(text: &str) -> String {
     let theme = current();
     if !theme.styled {

@@ -1,4 +1,5 @@
 """Choose, reopen and cancel saved sessions using an actual terminal."""
+import re
 from pty_helpers import drain_wait
 
 import fcntl
@@ -55,18 +56,22 @@ with tempfile.TemporaryDirectory() as temp:
                 buf.extend(os.read(master, 32768))
             return bytes(buf)
 
+        def plain(data):
+            # The header colours its parts (Pi's /resume look); compare the text.
+            return re.sub(rb"\x1b\[[0-9;]*m", b"", data)
+
         try:
             first = until(path_hint, timeout=30)
             assert b"Atlas" in first and b"Zephyr" not in first, first
-            assert b"f8 sort" in first and b"Threaded   All names" in first, first
+            assert b"f8 sort" in first and b"Name: All  Sort: Threaded" in plain(first), first
             os.write(master, b"\x13")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Recent   All names" in until(path_hint)
+            assert b"Name: All  Sort: Recent" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Fuzzy   All names" in until(path_hint)
+            assert b"Name: All  Sort: Fuzzy" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             path_prefix = str(sessions).encode()[:40]
             assert path_prefix not in first
             os.write(master, b"\x10")
@@ -75,13 +80,13 @@ with tempfile.TemporaryDirectory() as temp:
             assert path_prefix in until(path_hint)
             os.write(master, b"\x1b[18~")
             assert path_prefix not in until(path_hint)
-            assert b"f6 named" in first and b"Threaded   All names" in first, first
+            assert b"f6 named" in first and b"Name: All  Sort: Threaded" in plain(first), first
             os.write(master, b"\x0e")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Threaded   Named" in until(path_hint)
+            assert b"Name: Named  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             if cancel:
                 os.write(master, b"\x1b[B")
                 selected = next(row for row in until(path_hint).splitlines() if row.startswith("› ".encode()))
@@ -135,7 +140,7 @@ with tempfile.TemporaryDirectory() as temp:
                 until(b"Ctrl+R rename")
                 assert (sessions / "Atlas.jsonl").exists()
                 os.write(master, b"\x12")
-                until(b"Enter save")
+                until(b"Enter to save")
                 os.write(master, b"\x15Renamed Atlas\r")
                 until("› Renamed Atlas".encode())
                 atlas = sessions / "Atlas.jsonl"
@@ -152,7 +157,7 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, b"\x04")
                 until(b"Cannot delete the currently active session")
                 os.write(master, b"\x12")
-                until(b"Enter save")
+                until(b"Enter to save")
                 os.write(master, "\x15Active Ω\r".encode())
                 until("› Active Ω".encode())
                 os.write(master, b"\x1b")

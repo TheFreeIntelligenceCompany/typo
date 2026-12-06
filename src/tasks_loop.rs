@@ -384,6 +384,11 @@ pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
     (!objective.trim().is_empty()).then_some(objective.trim())
 }
 
+/// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
+pub(crate) fn goal_label(prompt: &str) -> Option<String> {
+    goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
+}
+
 impl GoalState {
     pub fn new(objective: String, max_continuations: usize) -> Self {
         Self {

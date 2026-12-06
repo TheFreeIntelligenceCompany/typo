@@ -97,7 +97,7 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
                 .join(" ")
         });
         if item.first.is_empty() && m["role"] == "user" {
-            item.first = clean(&text)
+            item.first = crate::tasks_loop::goal_label(&text).unwrap_or_else(|| clean(&text))
         }
         item.search.push(' ');
         item.search.push_str(&text);

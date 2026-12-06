@@ -79,6 +79,8 @@
   - `/goal` shows one `◆ Goal: <objective>` line instead of the nine-line instruction block (the model still receives the full text); the start notice is shorter.
   - The `system` theme in a terminal that does not report its background (tmux, SSH) uses the terminal's own palette for links, code and diffs, like Pi, instead of fixed navy, green and maroon, and draws no code band.
   - The obsidian, ember, nord and paper scrollbars have readable contrast.
+  - Session views follow Pi's look: `/resume` shows `◉ Current Folder | ○ All  Name: All  Sort: Threaded` (dropping whole parts when narrow, never the active scope or the count) and keeps a named or current session's colour on the selected row; `/fork` has Pi's description line, rules and colours, with a compact layout for short terminals; the rename input shows which session it renames; the `/tree` label input keeps the tree header and shows the target entry; `/tree` rows use Pi's role colours (`user:` accent, `assistant:` success, tools muted, settings dim) with the label before the text.
+  - Goal sessions are listed as `◆ Goal: <objective>` in `/resume`, `/fork` and `/tree`.
 
 ## 0.1.4
 

@@ -552,6 +552,66 @@ pub fn select_dialog_with_message(
     }
 }
 
+/// Pi's `/resume` header (session-selector.js:108-129): the title on the left; the
+/// `◉`/`○` scope, `Name:` and `Sort:` on the right, plus typo's `(k/N)` count. When
+/// narrow, whole parts drop in this order: title, Sort, Name, the inactive scope.
+fn resume_header(all: bool, sort: &str, named: bool, counter: &str, width: usize) -> String {
+    use crate::canvas::{accent, bold_accent, muted};
+    let title = if all { "Resume Session (All)" } else { "Resume Session (Current Folder)" };
+    let (active, inactive) = if all {
+        (("◉ All", false), ("○ Current Folder | ", true))
+    } else {
+        (("◉ Current Folder", true), (" | ○ All", false))
+    };
+    let name = if named { "Named" } else { "All" };
+    // (plain text, styled text) for each right-hand part, in display order.
+    let parts = |keep_inactive: bool, keep_name: bool, keep_sort: bool| {
+        let mut plain = String::new();
+        let mut styled = String::new();
+        let scope_first = inactive.1;
+        if keep_inactive && scope_first {
+            plain.push_str(inactive.0);
+            styled.push_str(&muted(inactive.0));
+        }
+        plain.push_str(active.0);
+        styled.push_str(&accent(active.0));
+        if keep_inactive && !scope_first {
+            plain.push_str(inactive.0);
+            styled.push_str(&muted(inactive.0));
+        }
+        if keep_name {
+            plain.push_str(&format!("  Name: {name}"));
+            styled.push_str(&format!("  {}{}", muted("Name: "), accent(name)));
+        }
+        if keep_sort {
+            plain.push_str(&format!("  Sort: {sort}"));
+            styled.push_str(&format!("  {}{}", muted("Sort: "), accent(sort)));
+        }
+        if !counter.is_empty() {
+            plain.push_str(&format!(" {counter}"));
+            styled.push_str(&format!(" {}", muted(counter)));
+        }
+        (crate::width::visible_width(&plain), styled)
+    };
+    let title_w = crate::width::visible_width(title);
+    for (keep_title, i, n, s) in [
+        (true, true, true, true),
+        (false, true, true, true),
+        (false, true, true, false),
+        (false, true, false, false),
+        (false, false, false, false),
+    ] {
+        let (right_w, right) = parts(i, n, s);
+        let need = if keep_title { title_w + 1 + right_w } else { right_w };
+        if need <= width {
+            let left = if keep_title { bold_accent(title) } else { String::new() };
+            let used = if keep_title { title_w } else { 0 };
+            return format!("{left}{}{right}", " ".repeat(width - right_w - used));
+        }
+    }
+    clipped_ellipsis(&format!("{} {counter}", active.0), width)
+}
+
 /// A title with a `(k/N)` count: on a narrow terminal the title is shortened
 /// with "…" and the count kept, instead of the terminal wrapping or cutting it.
 pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> String {
@@ -746,24 +806,76 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         return Ok(None);
     };
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    const DESCRIPTION: &str =
+        "Select a user message to copy the active path up to that point into a new session";
     loop {
-        let count = (term.height.saturating_sub(3) / 3)
+        // Pi's layout (user-message-selector.js:39-104): title, muted description, rules in
+        // the border colour, `› ` accent cursor with bold text, muted "Message i of N".
+        // Short terminals drop the rules and blank rows and keep one description row.
+        let w = term.width.max(20);
+        let full = term.height >= 16;
+        let rule = || match crate::canvas::border_pair() {
+            Some((start, end)) => format!("{start}{}{end}", "─".repeat(w.saturating_sub(1))),
+            None => "─".repeat(w.saturating_sub(1)),
+        };
+        let description: Vec<String> = if full {
+            let mut rows = wrap_with_hang(DESCRIPTION, " ", " ", w.saturating_sub(1));
+            if rows.len() > 2 {
+                let rest = rows[1..].join(" ");
+                rows.truncate(1);
+                rows.push(clipped_ellipsis(&rest, w.saturating_sub(1)));
+            }
+            rows
+        } else {
+            vec![clipped_ellipsis(&format!(" {DESCRIPTION}"), w.saturating_sub(1))]
+        };
+        let mut head: Vec<String> = Vec::new();
+        if full {
+            head.push(String::new());
+        }
+        head.push(crate::canvas::bold_accent(&clipped_ellipsis(" Fork from Message", w.saturating_sub(1))));
+        head.extend(description.iter().map(|row| crate::canvas::muted(row)));
+        if full {
+            head.extend([String::new(), rule(), String::new()]);
+        }
+        // Rows below the list: (scroll position), closing blank + rule, hint.
+        let tail_rows = if full { 4 } else { 2 };
+        let count = (term.height.saturating_sub(head.len() + tail_rows) / 3)
             .clamp(1, 10)
             .min(messages.len());
         let start = selected
             .saturating_sub(count / 2)
             .min(messages.len() - count);
-        let mut screen = String::from("\x1b[H\x1b[2JFork from Message\r\n");
-        for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
-            let mark = if i == selected { "› " } else { "  " };
-            let label = clipped_ellipsis(text.trim(), term.width.saturating_sub(2));
-            screen.push_str(&format!(
-                "{mark}{label}\r\n  Message {} of {}\r\n\r\n",
-                i + 1,
-                messages.len()
-            ));
+        let mut screen = crate::canvas::clear_screen_seq();
+        let mut push_row = |row: &str| {
+            screen.push_str(&crate::canvas::paint_line(row));
+            screen.push_str("\r\n");
+        };
+        for row in &head {
+            push_row(row);
         }
-        screen.push_str(&clipped_ellipsis(&term.selection_hint("fork", true), term.width));
+        for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
+            let label = crate::tasks_loop::goal_label(text).unwrap_or_else(|| text.trim().to_owned());
+            let label = clipped_ellipsis(&label, w.saturating_sub(3));
+            if i == selected {
+                push_row(&format!("{}\x1b[1m{label}\x1b[22m", crate::canvas::accent("› ")));
+            } else {
+                push_row(&format!("  {label}"));
+            }
+            push_row(&crate::canvas::muted(&format!("  Message {} of {}", i + 1, messages.len())));
+            push_row("");
+        }
+        if count < messages.len() {
+            push_row(&crate::canvas::muted(&format!("  ({}/{})", selected + 1, messages.len())));
+        }
+        if full {
+            push_row("");
+            push_row(&rule());
+        }
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped_ellipsis(
+            &term.selection_hint("fork", true),
+            w.saturating_sub(1),
+        ))));
         term.output.write_all(screen.as_bytes())?;
         match term.key()? {
             Key::Up => selected = (selected + messages.len() - 1) % messages.len(),
@@ -1790,24 +1902,58 @@ fn select_preference(
     }
 }
 
-fn rename_input(term: &mut Terminal, name: &str) -> Result<Option<String>, Error> {
+fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<String>, Error> {
+    // Pi's rename layout (session-selector.js:632-644), plus one muted row naming
+    // the session being renamed (its first message).
+    let context = if first.trim().is_empty() { "(no messages)" } else { first.trim() };
+    let w = term.width.max(20).saturating_sub(1);
+    let head = [
+        crate::canvas::bold_accent(&clipped_ellipsis(" Rename Session", w)),
+        crate::canvas::muted(&clipped_ellipsis(&format!(" {}", clean(context)), w)),
+        String::new(),
+    ];
+    let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
+    let mut hint = format!(" {enter} to save · {esc} to cancel");
+    if hint.width() > w {
+        hint = format!(" {enter} save · {esc} cancel");
+    }
+    line_input(term, &head, "> ", &crate::canvas::muted(&clipped_ellipsis(&hint, w)), name, false)
+}
+
+/// A one-line text input drawn full screen under `head`, with Pi's `> ` prompt and a
+/// hint below. Returns the trimmed value, or `None` on Esc. `allow_empty` lets Enter
+/// return an empty value (e.g. to remove a label).
+pub(crate) fn line_input(
+    term: &mut Terminal,
+    head: &[String],
+    prompt: &str,
+    hint: &str,
+    prefill: &str,
+    allow_empty: bool,
+) -> Result<Option<String>, Error> {
     // Keep the suffix reversed so cursor motion and insertions stay on scalar boundaries.
-    let mut before = clean(name);
+    let mut before = clean(prefill);
     let mut after = String::new();
     loop {
-        let hint = term.selection_hint("save", false);
-        write!(
-            term.output,
-            "\x1b[H\x1b[2JRename Session\r\n{}\x1b[7m{}\x1b[27m{}\r\n{hint}",
+        let mut screen = crate::canvas::clear_screen_seq();
+        let input = format!(
+            "{}{}\x1b[7m{}\x1b[27m{}",
+            crate::canvas::accent(prompt),
             clean(&before),
             after.chars().next_back().unwrap_or(' '),
             after.chars().rev().skip(1).collect::<String>()
-        )?;
+        );
+        for row in head.iter().map(String::as_str).chain([input.as_str(), ""]) {
+            screen.push_str(&crate::canvas::paint_line(row));
+            screen.push_str("\r\n");
+        }
+        screen.push_str(&crate::canvas::paint_line(hint));
+        term.output.write_all(screen.as_bytes())?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => {
                 let value = format!("{before}{}", after.chars().rev().collect::<String>());
-                if !value.trim().is_empty() {
+                if allow_empty || !value.trim().is_empty() {
                     return Ok(Some(value.trim().into()));
                 }
             }
@@ -1971,9 +2117,7 @@ pub fn select(
         selected = selected.min(list.len().saturating_sub(1));
         let count = term.height.saturating_sub(6).max(1);
         let offset = selected.saturating_sub(count - 1);
-        let scope = if all { "All folders" } else { "Current folder" };
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
-        let named = if filter.named { "Named" } else { "All names" };
         let w = term.width.max(20);
         let current = active
             .as_deref()
@@ -1989,9 +2133,7 @@ pub fn select(
             format!("  ({}/{})", selected + 1, list.len())
         };
         let mut screen = crate::canvas::clear_screen_seq();
-        // On a narrow terminal clip the labels, not the (k/N) count.
-        let header = title_with_count(&format!("Select session   {scope}   {order}   {named}"), &counter, w);
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(&header)));
+        screen.push_str(&crate::canvas::paint_line(&resume_header(all, order, filter.named, counter.trim_start(), w.saturating_sub(1))));
         screen.push_str("\r\n");
         let search_line = format!("Search: {}", clipped(&filter.query, w.saturating_sub(9)));
         screen.push_str(&crate::canvas::paint_line(&search_line));
@@ -2029,7 +2171,17 @@ pub fn select(
                     let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
                     clipped(&format!("{prefix}{pad}{}", age.trim_start()), w)
                 };
-                crate::canvas::selected_row(&plain_sel)
+                // Pi keeps the title's colour on the selected row (accent for the
+                // current session, warning for a named one), in bold on the selection bg.
+                let color = if current.as_deref() == Some(item.path.as_path()) {
+                    "accent"
+                } else if !item.name.is_empty() && !filter.paths {
+                    "warning"
+                } else {
+                    ""
+                };
+                let padded = format!("{plain_sel}{}", " ".repeat(w.saturating_sub(plain_sel.width())));
+                crate::canvas::selected_row_colored(&padded, color)
             } else {
                 // Pi: the current session's title in the accent colour, named ones in warning.
                 let colored = if current.as_deref() == Some(item.path.as_path()) {
@@ -2148,7 +2300,7 @@ pub fn select(
             Key::Rename => {
                 if let Some(current) = active.as_deref_mut()
                     && let Some(&(i, _)) = list.get(selected)
-                    && let Some(name) = rename_input(&mut term, &items[i].name)?
+                    && let Some(name) = rename_input(&mut term, &items[i].name, &items[i].first)?
                 {
                     let path = &items[i].path;
                     let result = if current

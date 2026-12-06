@@ -1,6 +1,7 @@
 """Navigate between sibling branches without forking a new session file."""
 from pty_helpers import drain_wait
 
+import re
 import json
 import os
 from pathlib import Path
@@ -91,7 +92,9 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         wait(b"Enter navigate   Esc cancel")
         send(b"\x1b[1;3D")
         folded = wait(b"Enter navigate   Esc cancel")
-        assert "⊞ • user: current branch".encode() in folded and b"current result" not in folded
+        # Markers and role prefixes are coloured (Pi's tree look); compare the text.
+        plain_folded = re.sub(rb"\x1b\[[0-9;]*m", b"", folded)
+        assert "⊞ • user: current branch".encode() in plain_folded and b"current result" not in folded
         send(b"\x1bOc")
         assert b"current result" in wait(b"Enter navigate   Esc cancel")
         send(b"\x15")

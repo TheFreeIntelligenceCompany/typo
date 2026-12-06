@@ -18,6 +18,68 @@ struct Row {
     text: String,
     label: String,
     settings: bool,
+    /// Pi's colour role for the row text: user, assistant, tool, bash, custom,
+    /// compaction, summary or meta (getEntryDisplayText).
+    tone: &'static str,
+}
+
+/// Colour a tree row like Pi's tree selector (tree-selector.js:551-708): the cursor,
+/// fold and active-path markers in accent, the label in warning before the text, the
+/// role prefix in its role colour. Segments end by restoring the base foreground (not
+/// a full reset), so the selection background and bold carry across the whole row.
+fn paint_tree_row(
+    cursor: &str,
+    indent: &str,
+    markers: &str,
+    label: &str,
+    tone: &str,
+    text: &str,
+    selected: bool,
+) -> String {
+    let theme = crate::canvas::current();
+    if !theme.styled {
+        return format!("{cursor}{indent}{markers}{label}{text}");
+    }
+    let base = format!(
+        "{}\x1b[22m{}",
+        if theme.fg.is_empty() { "\x1b[39m" } else { theme.fg.as_str() },
+        if selected { "\x1b[1m" } else { "" }
+    );
+    let seg = |color: &str, t: &str| -> String {
+        if t.is_empty() || color.is_empty() { t.to_owned() } else { format!("{color}{t}{base}") }
+    };
+    let (prefix, body) = match tone {
+        "user" | "assistant" | "summary" | "custom" => text
+            .split_once(": ")
+            .map_or(("", text), |(p, b)| (&text[..p.len() + 2], b)),
+        _ => ("", text),
+    };
+    let prefix_color = match tone {
+        "user" | "custom" => theme.accent.as_str(),
+        "assistant" => theme.success.as_str(),
+        "summary" => theme.warning.as_str(),
+        _ => "",
+    };
+    let body = match tone {
+        "tool" => seg(&theme.muted, body),
+        "bash" | "meta" => seg(&theme.dim, body),
+        "compaction" => seg(
+            if theme.border_accent.is_empty() { &theme.accent } else { &theme.border_accent },
+            body,
+        ),
+        "assistant" if body == "(aborted)" => seg(&theme.muted, body),
+        _ => body.to_owned(),
+    };
+    format!(
+        "{}{base}{}{}{}{}{}{body}{}",
+        if selected { theme.selected_bg.as_str() } else { "" },
+        seg(&theme.accent, cursor),
+        seg(&theme.dim, indent),
+        seg(&theme.accent, markers),
+        seg(&theme.warning, label),
+        seg(prefix_color, prefix),
+        theme.reset_to_base()
+    )
 }
 
 /// Pi's `formatToolCall`: a short `[tool: target]` summary of a tool call.
@@ -146,7 +208,10 @@ fn rows(session: &Session) -> Vec<Row> {
                 let role = msg["role"].as_str().unwrap_or("message");
                 let text = flat(&session_message::user_text(msg));
                 match role {
-                    "user" => format!("user: {text}"),
+                    "user" => format!(
+                        "user: {}",
+                        crate::tasks_loop::goal_label(&session_message::user_text(msg)).unwrap_or(text)
+                    ),
                     "assistant" if !text.is_empty() => format!("assistant: {text}"),
                     "assistant" if msg["stopReason"] == "aborted" => {
                         "assistant: (aborted)".into()
@@ -209,6 +274,19 @@ fn rows(session: &Session) -> Vec<Row> {
             },
             other => format!("[{other}]"),
         };
+        let tone = match kind {
+            "message" => match e["message"]["role"].as_str() {
+                Some("user") => "user",
+                Some("assistant") => "assistant",
+                Some("toolResult") => "tool",
+                Some("bashExecution") => "bash",
+                _ => "meta",
+            },
+            "custom_message" => "custom",
+            "compaction" => "compaction",
+            "branch_summary" => "summary",
+            _ => "meta",
+        };
         let child_parent = Some(rows.len());
         pending.extend(
             children
@@ -226,6 +304,7 @@ fn rows(session: &Session) -> Vec<Row> {
             entry: i,
             depth,
             text,
+            tone,
             label: label.into(),
             settings: matches!(
                 kind,
@@ -380,11 +459,12 @@ fn select(
                 let active = entries[row.entry]["id"]
                     .as_str()
                     .is_some_and(|id| active_path.contains(id));
+                // Pi's order: cursor, indent, fold, active-path marker, [label], text.
                 let label = if row.label.is_empty() {
                     String::new()
                 } else {
                     format!(
-                        " [{}{}]",
+                        "[{}{}] ",
                         row.label,
                         if show_times && !row.label_time.is_empty() {
                             format!(" · {}", row.label_time)
@@ -393,36 +473,24 @@ fn select(
                         }
                     )
                 };
-                let prefix = format!(
-                    "{}{}{}",
-                    if j == index { "› " } else { "  " },
-                    "  ".repeat(row.depth.min(12)),
-                    if folded.contains(&row.entry) {
-                        "⊞ "
-                    } else {
-                        ""
-                    }
+                let cursor = if j == index { "› " } else { "  " };
+                let indent = "  ".repeat(row.depth.min(12));
+                let markers = format!(
+                    "{}{}",
+                    if folded.contains(&row.entry) { "⊞ " } else { "" },
+                    if active { "• " } else { "" }
                 );
-                // Before the text, so clipping a long row never removes it.
-                let prefix = if active { format!("{prefix}• ") } else { prefix };
-                let suffix = label;
-                let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
-                let suffix_w = unicode_width::UnicodeWidthStr::width(suffix.as_str());
-                let body_budget = w.saturating_sub(prefix_w + suffix_w);
-                let text = if body_budget > 0 {
-                    format!(
-                        "{prefix}{}{suffix}",
-                        crate::session_picker::clipped_ellipsis(&row.text, body_budget)
-                    )
+                let lead_w = unicode_width::UnicodeWidthStr::width(
+                    format!("{cursor}{indent}{markers}{label}").as_str(),
+                );
+                // The text is clipped first; the markers and label stay unless very narrow.
+                let (label, body) = if lead_w + 4 <= w {
+                    (label, crate::session_picker::clipped_ellipsis(&row.text, w - lead_w))
                 } else {
-                    format!("{prefix}{}{suffix}", row.text)
+                    let all = crate::session_picker::clipped_ellipsis(&format!("{label}{}", row.text), w.saturating_sub(lead_w - unicode_width::UnicodeWidthStr::width(label.as_str())).max(1));
+                    (String::new(), all)
                 };
-                let clipped_row = crate::session_picker::clipped_ellipsis(&text, w);
-                let styled = if j == index {
-                    crate::canvas::selected_row(&clipped_row)
-                } else {
-                    clipped_row
-                };
+                let styled = paint_tree_row(cursor, &indent, &markers, &label, row.tone, &body, j == index);
                 screen.push_str(&crate::canvas::paint_line(&styled));
                 screen.push_str("\r\n");
             }
@@ -464,10 +532,32 @@ fn select(
                 }
                 Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
                 Key::Text('L') => {
+                    // Pi's label input (tree-selector.js:1222-1235): the tree header stays,
+                    // the list is replaced by the target entry and a `> ` input.
+                    let w = term.width.max(20).saturating_sub(1);
+                    let clip = |t: &str| crate::session_picker::clipped_ellipsis(t, w);
+                    let key = |k: Key, d: &str| crate::canvas::dim(&term.key_label(k, d));
+                    let label_hint = format!(
+                        "  {} {}  {} {}",
+                        key(Key::Enter, "Enter"),
+                        crate::canvas::muted("save"),
+                        key(Key::Cancel, "Esc"),
+                        crate::canvas::muted("cancel")
+                    );
                     if let Some(row) = visible.get(index)
-                        && let Some(label) = crate::editor::Editor::read_dialog(
-                            &json::object! {method:"input",title:"Label (empty to remove):",prefill:row.label.as_str()},
-                            Terminal::key,
+                        && let Some(label) = crate::session_picker::line_input(
+                            // Input-mode keys: in the tree, Ctrl+U is the filter key.
+                            &mut Terminal::open(crate::terminal::Mode::DialogInput)?,
+                            &[
+                                crate::canvas::bold_accent(&clip(&format!("Session Tree   {}", modes[mode]))),
+                                String::new(),
+                                clip(&format!("  › {}", row.text)),
+                                crate::canvas::muted(&clip("  Label (empty to remove):")),
+                            ],
+                            "  > ",
+                            &label_hint,
+                            &row.label,
+                            true,
                         )?
                     {
                         let target = entries[row.entry]["id"].clone();

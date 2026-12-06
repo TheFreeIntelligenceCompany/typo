@@ -45,9 +45,9 @@ detail: `redundancy.md`.
 2. **Say when a goal ends** (done 2026-12-06: `goal_end_notice`), and make `/goal stop` say "stops after this turn" until it can interrupt.
    Typo-only, display-only. S.
 3. ~~Add `/goal` to `src/help.txt`~~: rejected on lead check (see J5 row).
-4. **Hide `Ctrl+D delete` on the active session** in `/resume` instead of offering and refusing. Check
+4. ~~Hide `Ctrl+D delete` on the active session~~: rejected on lead check: Pi's session-selector shows the same hint and refuses with the same error (Pi parity). in `/resume` instead of offering and refusing. Check
    Pi's selector first. S.
-5. **Save the colour choice on Esc in first-run onboarding** (keep the default), so it does not
+5. **Save the colour choice on Esc in first-run onboarding** (done 2026-12-06; checked live: Esc wrote `theme: obsidian` and the second launch skipped the picker) (keep the default), so it does not
    return every launch. Confirm live first. S.
 6. **Order the empty `/` popup by use** (`/new`, `/resume`, `/model` before aliases) and give
    aliases one description format. M; touches completion ordering tests.

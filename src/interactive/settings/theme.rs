@@ -748,7 +748,16 @@ pub(super) fn onboarding_picker(
             &hint,
         )?;
         match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
+            Key::Cancel => {
+                // "Esc skip": keep the fullscreen default (obsidian) and save it, so the
+                // picker does not come back on every launch.
+                agent.settings.theme_preview = None;
+                agent.settings.color_blind = color_blind_at_start;
+                let _ = apply(agent, sink, setting, "obsidian")?;
+                let _ = Markdown::for_agent(agent);
+                return Ok(());
+            }
+            Key::Interrupt | Key::Eof | Key::Delete => {
                 agent.settings.theme_preview = None;
                 agent.settings.color_blind = color_blind_at_start;
                 let _ = Markdown::for_agent(agent);

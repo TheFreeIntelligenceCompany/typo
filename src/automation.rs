@@ -32,7 +32,7 @@ const HELP: &str = "Usage:
 (`'0 9 * * 1-5'`). <job> is an id or a name.
 
 Options for add:
-  --name NAME             Short name (default: the first words of the prompt)
+  --name NAME             Short, unique name (default: the prompt's first four words)
   --cwd DIR               Working directory (default: the current one)
   --model PROVIDER/MODEL  Model for this job (default: your default model)
   --permission-mode MODE  unrestricted, ask, auto or read-only (default: auto). Nobody is there to
@@ -578,6 +578,9 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     let [schedule, prompt_parts @ ..] = positional.as_slice() else {
         return Err(format!("Give a schedule and a prompt\n\n{HELP}").into());
     };
+    if name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err("--name is empty. Leave it out to name the job after the prompt's first words.".into());
+    }
     let mut prompt = prompt_parts.join(" ");
     if prompt == "-" {
         prompt = std::io::read_to_string(std::io::stdin())?;
@@ -622,6 +625,10 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
         tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
     };
     with_store(|store| {
+        // `show`, `rm` and the rest accept a name, which must then pick out one job.
+        if let Some(existing) = store.jobs.iter().find(|j| j.name == job.name) {
+            return Err(format!("A job named `{}` already exists ({}). Choose another name with --name.", job.name, existing.id).into());
+        }
         store.jobs.push(job.clone());
         Ok(())
     })?;

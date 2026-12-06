@@ -24,7 +24,7 @@ use std::{
 const HELP: &str = "Usage:
   typo trigger add <name> <prompt> [options]   Define a trigger (use - to read the prompt from stdin)
   typo trigger list                            Triggers and how they authenticate
-  typo trigger rm <name>                       Delete one
+  typo trigger rm <name>                       Delete one (and the token add generated for it)
   typo trigger fire <name> [--data JSON|-]     Run one now, as a request would (no HTTP, no auth)
   typo trigger serve [--port N] [--bind ADDR]  Listen for requests (default 127.0.0.1:7717)
   typo trigger install | uninstall | status    Keep the listener running: at login, restarted if it stops
@@ -40,8 +40,8 @@ default to the read-only permission mode. Re-adding an existing name updates the
 keeps its credentials unless you pass a secret flag.
 
 Options for add:
-  --token-secret NAME     Vault secret holding the bearer token (default: a new one is generated)
-  --hmac-secret NAME      Vault secret to verify X-Hub-Signature-256 / X-Typo-Signature with
+  --token-secret NAME     Existing vault secret holding the bearer token (default: a new one is generated)
+  --hmac-secret NAME      Existing vault secret to verify X-Hub-Signature-256 / X-Typo-Signature with
   --cwd DIR               Working directory (default: the current one)
   --model PROVIDER/MODEL  Model for its runs
   --permission-mode MODE  unrestricted, ask, auto or read-only (default: read-only)
@@ -592,6 +592,11 @@ mod service {
 // Commands
 // ---------------------------------------------------------------------------------------------
 
+/// The vault name `add` gives the bearer token it generates for `name`.
+fn generated_secret_name(name: &str) -> String {
+    format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"))
+}
+
 fn random_token() -> String {
     let mut bytes = [0u8; 24];
     let _ = getrandom::getrandom(&mut bytes);
@@ -643,6 +648,10 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
         if !crate::secret_command::valid_name(secret) {
             return Err(format!("`{secret}` is not a secret name (letters, digits and underscores)").into());
         }
+        // A trigger whose secret is unset rejects every request; say so now, not at the first call.
+        if secret_value(secret).is_none() {
+            return Err(format!("No secret named {secret} in the vault or the environment. Create it first with: typo secret set {secret}").into());
+        }
     }
     let mut all = load()?;
     let prior = all.iter().find(|t| t.name == *name).map(|t| (t.token_secret.clone(), t.hmac_secret.clone()));
@@ -658,7 +667,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
                 kept = true;
             }
             _ => {
-                let secret = format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"));
+                let secret = generated_secret_name(name);
                 let token = random_token();
                 crate::secret_command::store(&secret, &token)?;
                 token_secret = Some(secret.clone());
@@ -724,6 +733,27 @@ fn fire(args: &[String]) -> Result<ExitCode, Error> {
     Ok(if record.status == "ok" { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
+/// Delete a trigger. The bearer token `add` generated for it goes too, since nothing else can use
+/// it; a secret the user named with --token-secret or --hmac-secret stays in the vault.
+fn remove(args: &[String]) -> Result<ExitCode, Error> {
+    let name = args.first().ok_or("Give a trigger name")?;
+    let mut all = load()?;
+    let Some(index) = all.iter().position(|t| &t.name == name) else {
+        return Err(format!("No trigger `{name}`").into());
+    };
+    let removed = all.remove(index);
+    save(&all)?;
+    let generated = generated_secret_name(name);
+    // `a-b` and `a_b` share a generated name, so keep it while another trigger still uses it.
+    let still_used = all.iter().any(|t| t.token_secret.as_deref() == Some(generated.as_str()));
+    if removed.token_secret.as_deref() == Some(generated.as_str()) && !still_used && crate::secret_command::forget(&generated)? {
+        println!("Removed trigger `{name}` and its generated token {generated}.");
+    } else {
+        println!("Removed trigger `{name}`.");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
     let Some((command, rest)) = args.split_first() else {
         println!("{HELP}");
@@ -736,18 +766,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         }
         "add" => add(rest),
         "list" | "ls" => list(),
-        "rm" | "remove" | "delete" => {
-            let name = rest.first().ok_or("Give a trigger name")?;
-            let mut all = load()?;
-            let before = all.len();
-            all.retain(|t| &t.name != name);
-            if all.len() == before {
-                return Err(format!("No trigger `{name}`").into());
-            }
-            save(&all)?;
-            println!("Removed `{name}`.");
-            Ok(ExitCode::SUCCESS)
-        }
+        "rm" | "remove" | "delete" => remove(rest),
         "fire" | "test" => fire(rest),
         "serve" => serve(rest),
         "install" => service::install(rest),
@@ -811,6 +830,7 @@ mod tests {
             assert_eq!(updated.token_secret.as_deref(), Some(secret.as_str()), "the secret name is kept");
             assert_eq!(secret_value(&secret).as_deref(), Some(token.as_str()), "the stored token is not rotated");
             // Explicit secret flags still take effect on a re-add.
+            crate::secret_command::store("MY_OWN_TOKEN", "synthetic-test-token").unwrap();
             add(&["t1".to_owned(), "third".to_owned(), "--token-secret".to_owned(), "MY_OWN_TOKEN".to_owned()]).unwrap();
             assert_eq!(load().unwrap()[0].token_secret.as_deref(), Some("MY_OWN_TOKEN"));
             return;

@@ -584,53 +584,107 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
 /// Where Typo keeps credentials: `auth.json` (API keys, OAuth tokens) and `secrets.json` (the
 /// vault) in the agent folder. Paths are real, so a symlink or a custom `TYPO_AGENT_DIR` cannot
 /// hide them, and when a credential file is itself a symlink its target is protected too.
+///
+/// Both default folders (`~/.typo/agent` and Pi's `~/.pi/agent`) are covered whichever one is
+/// active, and so is the sibling of an agent folder named like one of them.
 struct CredentialStore {
-    dir: PathBuf,
+    /// The active agent folder first, then the other folders that may hold credentials.
+    dirs: Vec<PathBuf>,
     files: Vec<PathBuf>,
-    /// Device and inode of each existing credential file, so a hard link elsewhere is caught.
+    /// File identity (device and inode, or volume serial and file index on Windows) of each
+    /// existing credential file, so a hard link elsewhere is caught.
     ids: Vec<(u64, u64)>,
 }
 
 #[cfg(unix)]
-fn file_id(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    Some((meta.dev(), meta.ino()))
+    file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
-#[cfg(not(unix))]
-fn file_id(_meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+#[cfg(unix)]
+fn path_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
+    let info = winapi_util::file::information(file).ok()?;
+    Some((info.volume_serial_number(), info.file_index()))
+}
+
+/// Windows needs an open handle for the file index; a folder does not open and has no identity.
+#[cfg(windows)]
+fn path_id(path: &Path) -> Option<(u64, u64)> {
+    handle_id(&std::fs::File::open(path).ok()?)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn handle_id(_file: &std::fs::File) -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(not(any(unix, windows)))]
+fn path_id(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
 impl CredentialStore {
     fn new(agent_dir: &Path) -> Self {
-        let dir = agent_dir.canonicalize().unwrap_or_else(|_| agent_dir.to_path_buf());
-        let mut files = Vec::new();
-        for name in ["auth.json", "secrets.json"] {
-            let file = dir.join(name);
-            let target = real_path(&file);
-            if target != file {
-                files.push(target);
-            }
-            files.push(file);
+        let mut roots: Vec<PathBuf> = crate::path_input::home_dir().into_iter().collect();
+        let lower = agent_dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        if lower.ends_with("/.typo/agent") || lower.ends_with("/.pi/agent") {
+            roots.extend(agent_dir.parent().and_then(Path::parent).map(Path::to_path_buf));
         }
-        let ids = files.iter().filter_map(|f| std::fs::metadata(f).ok().as_ref().and_then(file_id)).collect();
-        Self { dir, files, ids }
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let candidates = std::iter::once(agent_dir.to_path_buf())
+            .chain(roots.iter().flat_map(|root| [root.join(".typo/agent"), root.join(".pi/agent")]));
+        for dir in candidates {
+            let dir = dir.canonicalize().unwrap_or(dir);
+            if !dirs.iter().any(|d| same_path(d, &dir)) {
+                dirs.push(dir);
+            }
+        }
+        let mut files = Vec::new();
+        for dir in &dirs {
+            for name in ["auth.json", "secrets.json"] {
+                let file = dir.join(name);
+                let target = real_path(&file);
+                if target != file {
+                    files.push(target);
+                }
+                files.push(file);
+            }
+        }
+        let ids = files.iter().filter_map(|f| path_id(f)).collect();
+        Self { dirs, files, ids }
     }
 
-    /// Is `path` a credential file, by path or (on Unix) by identity?
+    /// Is `path` a credential file, by path or by identity?
     fn is_file(&self, path: &Path) -> bool {
         self.files.iter().any(|f| same_path(f, path))
-            || (!self.ids.is_empty() && std::fs::metadata(path).ok().as_ref().and_then(file_id).is_some_and(|id| self.ids.contains(&id)))
+            || (!self.ids.is_empty() && path_id(path).is_some_and(|id| self.ids.contains(&id)))
+    }
+
+    /// Is `path` one of the folders holding credential files?
+    fn is_dir(&self, path: &Path) -> bool {
+        self.dirs.iter().any(|d| same_path(d, path))
+    }
+
+    /// Does a recursive walk of `path` reach a credential folder (`path` is one or contains one)?
+    fn walk_reaches(&self, path: &Path) -> bool {
+        self.dirs.iter().any(|d| d.ancestors().any(|a| same_path(a, path)))
     }
 }
 
 /// Is the open file `file` one of the credential files? Compares identity, so it holds even
-/// if the path was swapped for a link after an earlier check. Always `false` off Unix.
+/// if the path was swapped for a link after an earlier check. Always `false` on platforms
+/// without a file identity.
 pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path>) -> bool {
     let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
     let store = CredentialStore::new(agent_dir);
-    file.metadata().ok().as_ref().and_then(file_id).is_some_and(|id| store.ids.contains(&id))
+    handle_id(file).is_some_and(|id| store.ids.contains(&id))
 }
 
 /// Is `path` (absolute) one of the credential files in `agent_dir`? Used by `grep` to drop
@@ -657,7 +711,7 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
     };
     let store = CredentialStore::new(agent_dir);
     let real = real_path(&resolved);
-    if store.is_file(&real) || (recursive && same_path(&store.dir, &real)) {
+    if store.is_file(&real) || (recursive && store.is_dir(&real)) {
         return true;
     }
     reading
@@ -704,7 +758,7 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
             let mut dir_names = Vec::new();
             if let (Some(dir), Some(store)) = (agent_dir, &store) {
                 dir_names.push(dir.to_string_lossy().to_ascii_lowercase());
-                dir_names.push(store.dir.to_string_lossy().to_ascii_lowercase());
+                dir_names.extend(store.dirs.iter().map(|d| d.to_string_lossy().to_ascii_lowercase()));
             }
             let in_agent_dir = text.contains(".typo/agent") || text.contains(".pi/agent") || dir_names.iter().any(|d| text.contains(d.as_str()));
             let names_file = text.contains("secrets.json") || text.contains("auth.json");
@@ -858,6 +912,8 @@ fn expand_braces(word: &str) -> Option<Vec<String>> {
 /// Upper bound on file-system lookups for one command, so a huge command (a heredoc, a long
 /// generated line) cannot stall the permission check.
 const SHELL_CHECK_BUDGET: usize = 20_000;
+/// Folder entries a glob may read per budget unit.
+const ENTRIES_PER_LOOKUP: usize = 256;
 /// Upper bound on distinct `cd` targets tracked for one command.
 const MAX_SHELL_DIRS: usize = 64;
 
@@ -875,7 +931,6 @@ struct ShellCheck<'a> {
     store: &'a CredentialStore,
     budget: usize,
     real: std::collections::HashMap<PathBuf, PathBuf>,
-    listings: std::collections::HashMap<PathBuf, std::rc::Rc<Vec<(String, PathBuf)>>>,
 }
 
 /// Why a command was refused, for the error message.
@@ -884,7 +939,7 @@ const TOO_COMPLEX: &str = "the credential store (the command is too complex to c
 
 impl<'a> ShellCheck<'a> {
     fn new(store: &'a CredentialStore) -> Self {
-        Self { store, budget: SHELL_CHECK_BUDGET, real: Default::default(), listings: Default::default() }
+        Self { store, budget: SHELL_CHECK_BUDGET, real: Default::default() }
     }
 
     /// One budgeted, cached symlink resolution. `None` when the budget is spent.
@@ -928,23 +983,30 @@ impl<'a> ShellCheck<'a> {
         Some(out)
     }
 
-    /// Names and paths of the entries of `dir`, cached; one budget unit per folder. Callers
-    /// resolve only the entries whose names match, so a large folder costs little.
-    fn list(&mut self, dir: &Path) -> Option<std::rc::Rc<Vec<(String, PathBuf)>>> {
-        if let Some(hit) = self.listings.get(dir) {
-            return Some(hit.clone());
-        }
+    /// Does an entry of `dir` whose name matches `name_glob` resolve to a credential file?
+    /// Entries are read as a stream and never collected, so a huge folder cannot fill memory.
+    /// Reading costs one budget unit per [`ENTRIES_PER_LOOKUP`] entries (at least one), and each
+    /// matching entry one more as it is resolved, so a match found before the budget runs out
+    /// always wins. `None` when the budget is spent.
+    fn glob_reaches(&mut self, dir: &Path, name_glob: &glob::Pattern, options: glob::MatchOptions) -> Option<bool> {
         self.budget = self.budget.checked_sub(1)?;
-        let entries: Vec<_> = std::fs::read_dir(dir)
-            .map(|read| read.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect())
-            .unwrap_or_default();
-        let entries = std::rc::Rc::new(entries);
-        self.listings.insert(dir.to_path_buf(), entries.clone());
-        Some(entries)
+        for (i, entry) in std::fs::read_dir(dir).into_iter().flatten().flatten().enumerate() {
+            if i > 0 && i % ENTRIES_PER_LOOKUP == 0 {
+                self.budget = self.budget.checked_sub(1)?;
+            }
+            if !name_glob.matches_with(&entry.file_name().to_string_lossy(), options) {
+                continue;
+            }
+            let real = self.real(&entry.path())?;
+            if self.store.is_file(&real) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     fn run(mut self, command: &str, powershell: bool, cwd: &Path) -> Option<&'static str> {
-        let dir_name = self.store.dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let dir_name = self.store.dirs[0].file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let risky = |text: &str| {
             let lower = text.to_ascii_lowercase();
             ["auth", "secr", "..", "~", ".typo", ".pi/"].iter().any(|n| lower.contains(n))
@@ -1058,7 +1120,7 @@ impl<'a> ShellCheck<'a> {
                 }
                 for base in dirs.clone() {
                     let Some(folders) = self.resolve(&base, if has_dir { dir_part } else { "." }) else { return Scan::GaveUp };
-                    if folders.iter().any(|d| same_path(d, &self.store.dir)) && (has_dir || hint) {
+                    if folders.iter().any(|d| self.store.is_dir(d)) && (has_dir || hint) {
                         return Scan::Reaches;
                     }
                 }
@@ -1078,12 +1140,13 @@ impl<'a> ShellCheck<'a> {
                             if self.store.is_file(&path) {
                                 return Scan::Reaches;
                             }
-                            if same_path(&path, &self.store.dir) {
+                            if self.store.is_dir(&path) {
                                 names_store = true;
-                                // `grep -r key ../agent`, `tar czf x.tgz ../agent`.
-                                if recursive {
-                                    return Scan::Reaches;
-                                }
+                            }
+                            // `grep -r key ../agent`, `tar czf x.tgz ~`: a recursive tool on the
+                            // agent folder or a folder above it.
+                            if recursive && self.store.walk_reaches(&path) {
+                                return Scan::Reaches;
                             }
                         }
                         continue;
@@ -1098,7 +1161,7 @@ impl<'a> ShellCheck<'a> {
                     };
                     let Some(folders) = self.resolve(&base, folder) else { return Scan::GaveUp };
                     for folder in folders {
-                        if same_path(&folder, &self.store.dir) && cut.is_some() {
+                        if self.store.is_dir(&folder) && cut.is_some() {
                             // `ls agent/*`: naming the agent folder together with a glob.
                             return Scan::Reaches;
                         }
@@ -1109,17 +1172,10 @@ impl<'a> ShellCheck<'a> {
                         }
                         if !rest.contains(SEPARATORS) {
                             let Ok(name_glob) = glob::Pattern::new(rest) else { continue };
-                            let Some(entries) = self.list(&folder) else { return Scan::GaveUp };
-                            // Check each matching entry as it is resolved, so a match found
-                            // before the budget runs out always wins.
-                            for (name, path) in entries.iter() {
-                                if !name_glob.matches_with(name, shell_glob) {
-                                    continue;
-                                }
-                                let Some(real) = self.real(path) else { return Scan::GaveUp };
-                                if self.store.is_file(&real) {
-                                    return Scan::Reaches;
-                                }
+                            match self.glob_reaches(&folder, &name_glob, shell_glob) {
+                                None => return Scan::GaveUp,
+                                Some(true) => return Scan::Reaches,
+                                Some(false) => {}
                             }
                         }
                     }
@@ -1887,6 +1943,62 @@ mod tests {
 
     #[cfg(unix)]
     /// `<S>/agent` holding real credential files and `<S>/work` as the session folder.
+    /// A recursive tool on a folder above the agent folder walks into it.
+    #[cfg(unix)]
+    #[test]
+    fn credential_floor_blocks_recursive_tools_on_ancestors_of_the_agent_folder() {
+        let (root, agent, work) = credential_sandbox("ancestor");
+        let s = root.to_string_lossy().into_owned();
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        for command in ["grep -r token ..".to_owned(), format!("rg token {s}"), format!("tar czf /tmp/x.tgz {s}"), "cd .. && grep -R token .".to_owned()] {
+            assert!(shell(&command).is_some(), "should block: {command}");
+        }
+        for command in ["grep -r token .", "rg token src", "ls ..", "cp -r src ../copy"] {
+            assert!(shell(command).is_none(), "should allow: {command}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Pi's folder is protected while Typo's is active (and the other way round), including a
+    /// symlink to one of its files.
+    #[cfg(unix)]
+    #[test]
+    fn credential_floor_covers_the_other_default_agent_folder() {
+        let root = std::env::temp_dir().join(format!("typo-perm-sibling-{}-{}", std::process::id(), crate::session::millis()));
+        let typo = root.join(".typo/agent");
+        let pi = root.join(".pi/agent");
+        std::fs::create_dir_all(&typo).unwrap();
+        std::fs::create_dir_all(&pi).unwrap();
+        for (i, (active, other)) in [(&typo, &pi), (&pi, &typo)].into_iter().enumerate() {
+            std::fs::write(other.join("auth.json"), "{}").unwrap();
+            let link = format!("lnk{i}");
+            std::os::unix::fs::symlink(other.join("auth.json"), root.join(&link)).unwrap();
+            assert!(credential_violation_in("read", &object! { path: link.as_str() }, &root, Some(active.as_path())).is_some(), "read {link}");
+            let command = format!("cat {link}");
+            assert!(credential_violation_in("bash", &object! { command: command.as_str() }, &root, Some(active.as_path())).is_some(), "{command}");
+            assert!(is_credential_file(&root.join(&link), Some(active.as_path())), "grep {link}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Glob expansion charges each folder entry, so a huge folder exhausts the budget instead of
+    /// being read into memory whole.
+    #[cfg(unix)]
+    #[test]
+    fn shell_glob_listing_is_charged_per_entry() {
+        let (root, agent, work) = credential_sandbox("bigdir");
+        for i in 0..4 * ENTRIES_PER_LOOKUP {
+            std::fs::write(work.join(format!("f{i}")), "").unwrap();
+        }
+        let store = CredentialStore::new(&agent);
+        let mut check = ShellCheck::new(&store);
+        check.budget = 4;
+        assert!(matches!(check.scan("cat x*", false, &work), Scan::GaveUp));
+        let mut check = ShellCheck::new(&store);
+        assert!(matches!(check.scan("cat x*", false, &work), Scan::Clean));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn credential_sandbox(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("typo-perm-{name}-{}-{}", std::process::id(), crate::session::millis()));
         let agent = root.join("agent");

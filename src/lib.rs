@@ -668,20 +668,27 @@ fn run_args(mut args: Args) -> Result<(), Error> {
 pub fn run_cli() -> ExitCode {
     // `std::env::args()` panics on non-UTF-8 arguments; convert explicitly so
     // a bad byte reports an error instead of exiting 101.
-    let mut arguments = Vec::new();
-    for argument in std::env::args_os().skip(1) {
-        match argument.into_string() {
-            Ok(argument) => arguments.push(argument),
-            Err(argument) => {
-                eprintln!(
-                    "Error: argument is not valid UTF-8: {}",
-                    argument.to_string_lossy()
-                );
-                return ExitCode::FAILURE;
-            }
+    match utf8_arguments(std::env::args_os().skip(1)) {
+        Ok(arguments) => run_cli_with(arguments),
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
         }
     }
-    run_cli_with(arguments)
+}
+
+/// The arguments as strings, or an error naming the first bad one by position only: echoing it
+/// could print part of an `--api-key` value or pass terminal control characters through.
+fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, String> {
+    arguments
+        .into_iter()
+        .enumerate()
+        .map(|(i, argument)| {
+            argument
+                .into_string()
+                .map_err(|_| format!("Error: argument {} is not valid UTF-8", i + 1))
+        })
+        .collect()
 }
 
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
@@ -1434,5 +1441,17 @@ pub fn describe_cli() -> JsonValue {
             "130": "Terminated by SIGINT",
             "143": "Terminated by SIGTERM"
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod argument_tests {
+    #[test]
+    fn invalid_utf8_argument_is_reported_by_position_without_its_bytes() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(b"--api-key=SYNTH\x1b]0;x\x07\xff".to_vec());
+        let error = super::utf8_arguments(["-p".into(), bad]).unwrap_err();
+        assert_eq!(error, "Error: argument 2 is not valid UTF-8");
+        assert_eq!(super::utf8_arguments(["a".into(), "b".into()]).unwrap(), ["a", "b"]);
     }
 }

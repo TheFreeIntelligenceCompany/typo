@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument is not valid UTF-8: …` and exits 1.
+- **Security:** the provider URL is passed to curl through `--config -` instead of its argv, so a base URL with `user:key@` is not visible to other processes; curl errors hide `user:password@` in a proxy given without `scheme://` too.
+- **Security:** the credential floor covers both `~/.typo/agent` and `~/.pi/agent` whichever is active (the built-in `grep` could return the other folder's `auth.json`), catches NTFS hard links to credential files on Windows, checks the file `read` actually opened (a symlink swapped in after approval is refused), and refuses a recursive shell tool on a folder above the agent folder (`grep -r x ~`, `tar czf x.tgz ..`). Glob expansion in the shell check reads a folder as a stream and charges its work limit per 256 entries, so a huge folder cannot exhaust memory.
+- **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument N is not valid UTF-8` (by position, so part of an `--api-key` value or terminal control characters are never echoed) and exits 1.
 - **Fixed:** `typo --list-models | head` no longer panics on a broken pipe; the listing is written once and a closed reader exits 0.
 - **Fixed:** SIGINT in print (`-p`/`--mode json`) mode now aborts the turn like SIGTERM/SIGHUP — running tools are reaped, the aborted assistant message is persisted, and `typo` exits 130. Interactive Ctrl+C handling is unchanged.
 - **Fixed:** a built-in value flag at the end of the command line (e.g. `typo --provider`) reports `Error: Option --provider requires a value` instead of `Unknown option`.

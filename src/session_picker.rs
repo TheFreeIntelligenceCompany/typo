@@ -338,15 +338,6 @@ impl ExtensionSelector {
             cut: false,
         };
         selector.render()?;
-        // An approval whose preview did not fit starts on its safe choice, so
-        // Enter never approves something the user could not see.
-        if selector.cut
-            && let Some(i) = selector.request["cutDefault"].as_usize()
-            && i < selector.options.len()
-        {
-            selector.index = i;
-            selector.render()?;
-        }
         Ok(selector)
     }
     pub fn id(&self) -> &json::JsonValue {
@@ -359,6 +350,22 @@ impl ExtensionSelector {
         })
     }
     fn render(&mut self) -> Result<(), Error> {
+        let was_cut = self.cut;
+        self.draw()?;
+        // An approval whose preview stops fitting (on open or after a resize)
+        // moves to its safe choice, so Enter never approves an unseen command.
+        if self.cut
+            && !was_cut
+            && let Some(i) = self.request["cutDefault"].as_usize()
+            && i < self.options.len()
+            && self.index != i
+        {
+            self.index = i;
+            self.draw()?;
+        }
+        Ok(())
+    }
+    fn draw(&mut self) -> Result<(), Error> {
         self.displayed_seconds = self.seconds_left();
         let term = &mut self.term;
         write!(term.output, "\x1b[H\x1b[2J")?;

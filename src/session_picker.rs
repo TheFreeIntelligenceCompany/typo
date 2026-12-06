@@ -327,6 +327,10 @@ impl ExtensionSelector {
                 .filter_map(|s| s.as_str().map(str::to_owned))
                 .collect()
         };
+        let initial = request["initialIndex"]
+            .as_usize()
+            .filter(|&i| i < options.len())
+            .unwrap_or(0);
         let mut selector = Self {
             deadline: request["timeout"]
                 .as_u64()
@@ -338,7 +342,7 @@ impl ExtensionSelector {
             term: Terminal::open(crate::terminal::Mode::Selector)?,
             request,
             options,
-            index: 0,
+            index: initial,
             cut: false,
             opened: std::time::Instant::now(),
             settled: false,
@@ -506,7 +510,7 @@ impl ExtensionSelector {
 }
 
 pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Error> {
-    select_dialog_with_message(title, None, options, None)
+    select_dialog_with_message(title, None, options, None, false)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -515,6 +519,7 @@ pub fn select_dialog_with_message(
     message: Option<&str>,
     options: &[&str],
     cut_default: Option<usize>,
+    start_on_cut_default: bool,
 ) -> Result<Option<String>, Error> {
     let mut request = json::object! {
         method: "select",
@@ -523,6 +528,9 @@ pub fn select_dialog_with_message(
     };
     if let Some(i) = cut_default {
         request["cutDefault"] = i.into();
+        if start_on_cut_default {
+            request["initialIndex"] = i.into();
+        }
     }
     if let Some(message) = message {
         request["message"] = message.into();

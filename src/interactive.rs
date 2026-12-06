@@ -1485,15 +1485,19 @@ fn command(
         "/hooks" if arg.trim().is_empty() => {
             let hooks = &agent.prompt_resources.hooks;
             let lines = hooks.describe();
-            let mut text = if lines.is_empty() {
+            let text = if lines.is_empty() {
                 "No hooks configured. Add a `hooks` section to settings.json; see `typo guide hooks`.".to_owned()
             } else {
                 format!("{} hook{}:\n{}", lines.len(), if lines.len() == 1 { "" } else { "s" }, lines.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"))
             };
+            // Clean the config-derived text first, then colour the warnings:
+            // `printable` would strip the ESC of the colour code and leave
+            // `[38;2;…m` showing.
+            let mut text = printable(&text);
             for warning in &hooks.warnings {
-                text.push_str(&format!("\n{}", crate::canvas::warning(&format!("  ! {warning}"))));
+                text.push_str(&format!("\n{}", crate::canvas::warning(&printable(&format!("  ! {warning}")))));
             }
-            emit_notice(fullscreen, printable(&text));
+            emit_notice(fullscreen, text);
         }
         "/agent" | "/mode" => {
             agent_command(agent, arg, fullscreen)?;
@@ -1691,13 +1695,17 @@ fn command(
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
                 let mut objective = trimmed;
-                if let Some(rest) = trimmed.strip_prefix("--max ") {
-                    let mut parts = rest.splitn(2, char::is_whitespace);
-                    if let (Some(n_str), Some(obj)) = (parts.next(), parts.next())
-                        && let Ok(n) = n_str.parse::<usize>()
-                    {
-                        max_cont = n;
-                        objective = obj.trim();
+                if let Some(rest) = trimmed.strip_prefix("--max") {
+                    // `--max N` with no objective, or a bad N, is a usage error,
+                    // not an objective of "--max 3" that starts spending turns.
+                    let mut parts = rest.trim_start().splitn(2, char::is_whitespace);
+                    let n = parts.next().and_then(|n| n.parse::<usize>().ok());
+                    match (n, parts.next().map(str::trim)) {
+                        (Some(n), Some(obj)) => {
+                            max_cont = n;
+                            objective = obj;
+                        }
+                        _ => objective = "",
                     }
                 }
                 if objective.is_empty() {
@@ -1765,7 +1773,7 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "{}\n\nChange the mode for this session with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\nSet permissionMode in /settings to keep a mode. /permissions reload rereads the\nrules and returns to the configured mode (--permission-mode, else settings).",
+                        "{}\n\nChange the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\nSet permissionMode in /settings to keep a mode. /permissions reload rereads the\nrules and returns to the configured mode (--permission-mode, else settings).",
                         agent.permissions.format_summary()
                     ),
                 );
@@ -1794,7 +1802,7 @@ fn command(
                 agent.permissions.mode = mode;
                 emit_notice(
                     fullscreen,
-                    format!("Permission mode set to `{}` for this session.", mode.as_str()),
+                    format!("Permission mode set to `{}` until typo exits.", mode.as_str()),
                 );
             } else {
                 return Err(format!(

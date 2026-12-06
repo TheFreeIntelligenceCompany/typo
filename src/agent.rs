@@ -2015,7 +2015,12 @@ impl Agent {
         let prompter = self.permission_prompter.take();
         let fingerprint = self.binary_fingerprint.take();
         let fullscreen = self.settings.fullscreen;
+        // A mode chosen with /permissions (e.g. ask) holds for the whole run: a
+        // fresh session silently falling back to unrestricted would run tools the
+        // user asked to approve. Rules still come from the new session's folder.
+        let mode = self.permissions.mode;
         *self = next;
+        self.permissions.mode = mode;
         self.interactive_prompt_available = interactive;
         self.permission_prompter = prompter;
         self.binary_fingerprint = fingerprint;

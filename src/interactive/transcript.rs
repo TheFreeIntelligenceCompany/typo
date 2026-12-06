@@ -206,13 +206,10 @@ fn format_compact_tokens(n: u64) -> String {
 
 fn short_tool_label(name: &str, args: &Value) -> Option<String> {
     let raw = match name {
-        "read" | "write" | "edit" => args["path"].as_str().map(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(p)
-                .to_owned()
-        }),
+        // The path as the model gave it, not the bare file name: with parallel
+        // calls the results arrive after all the headers, and `src/x.rs` vs
+        // `tests/x.rs` is how a result is matched to its call.
+        "read" | "write" | "edit" => args["path"].as_str().map(str::to_owned),
         "grep" => args["pattern"]
             .as_str()
             .filter(|s| !s.is_empty())

@@ -57,6 +57,9 @@
 - **Fixed:** under the system theme on a terminal that does not report its colours (tmux, many SSH sessions), code blocks, user prompts and tool cards had a background identical to the terminal's (pure black or white), so code looked like prose. The fallback themes now use the panel colours the system theme computes for a black or white terminal. Code blocks still have no fences, so copying gives only the code.
 - **Fixed (security):** `/permissions reload` dropped a `--permission-mode` given on the command line and fell back to the settings mode (for example from `ask` to `unrestricted`). The flag now outranks settings on reload, as it does at startup.
 - **Fixed:** an approval dialog opened right after parallel tool calls could stay hidden behind the last editor frame until a key was pressed. The dialog now repaints once shortly after it opens.
+- **Changed:** an approval for a shell command whose preview hides some lines starts on "Deny", like a dialog cut by a short terminal. Tool results name the file by the path the model gave (`src/retry.rs`, not `retry.rs`), so results from parallel calls can be matched to their calls.
+- **Fixed (security):** `/new`, `/clear`, `/resume` and `/fork` reset a mode chosen with `/permissions` (for example `ask`) to the configured mode, so tools then ran without approval. The mode now holds until typo exits.
+- **Fixed:** `/hooks` warnings showed a raw colour code (`[38;2;…m`). `/goal --max 3` with no objective started a goal named "--max 3"; it now prints the usage. Shell tools find `typo` (for `/dream` and the typo skill) even when it is not installed on `PATH`: the running binary's folder is added at the end of `PATH`.
 
 ## 0.1.4
 

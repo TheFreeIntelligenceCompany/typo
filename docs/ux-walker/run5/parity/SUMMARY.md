@@ -14,3 +14,27 @@ Reading the results:
 - **t1, t2, t3 and t5:** both tools met the hidden check. Typo took less time and less money in every run (one run per task per tool).
 - **t4:** Claude Code scored 2 points higher on average out of 40. Every lost point on both sides is the "actionable hint" criterion. A one-sided permutation test over the 8 scores gives p = 0.10 (70 splits), so four runs each do not show a real difference. The standard deviations are 1.3 for typo and 1.7 for Claude Code.
 - **What could still differ:** typo deliberately keeps Pi 1.0.0's system prompt. If a difference does exist, the prompt wording is the likely place for it. Changing the prompt would break Pi parity, so it was not tested.
+
+## Follow-up on 2026-12-06: today's build and one extra prompt line (t4, n=4 each)
+
+Two new arms ran on the current branch build (7e03128 and later), in parallel, from fresh clones:
+- **Control:** Pi's system prompt unchanged.
+- **Tweak:** the same build, with this line in the agent folder's `APPEND_SYSTEM.md`: "When you write or change text a user will read (error messages, help, prompts), make it actionable: say what went wrong and what the user can do next, with a concrete example when one helps."
+
+| Arm | Scores | Mean |
+|---|---|---|
+| typo, earlier build (2026-12-05) | 28, 31, 30, 30 | 29.75 |
+| typo, current build, control | 34, 30, 30, 32 | 31.5 |
+| typo, current build, tweak | 34, 33, 35, 37 | 34.75 |
+| Claude Code | 31, 32, 30, 34 | 31.75 |
+
+One-sided permutation tests:
+- control against Claude Code: difference 0.25, p = 0.5, so no difference;
+- tweak against control: difference 3.25, p = 0.043;
+- tweak against Claude Code: difference 3.0, p = 0.043.
+
+All tweak runs kept the original tests passing. The rubric's D criterion still marks messages like "(example: --priority med)" as having no actionable hint, so the rubric undercounts both arms.
+
+Conclusions:
+- Without any change, typo is level with Claude Code on this task. The earlier gap was within run-to-run variation.
+- The extra line makes typo better than Claude Code here. Shipping it by default changes typo's system prompt away from Pi 1.0.0's, so that is left to the owner. Users can already add it themselves in `~/.typo/agent/APPEND_SYSTEM.md`.

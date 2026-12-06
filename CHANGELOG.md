@@ -69,7 +69,7 @@
   - After a Deny, the model is told the call did not run and to stop and ask how to proceed, instead of retrying it or working around it with another tool. `read-only` mode tells it the step needs a less restrictive mode.
   - The approval dialog's hint reads `↑↓ select   Enter choose   Esc deny`, and drops the arrow keys first when narrow so `Esc deny` stays visible. An edit with several replacements numbers them (`edit 1 of 2`).
   - After a resize, the rename and `/tree` label inputs re-clip their top rows with "…" at the new width, and `/shells` no longer leaves rows of the old drawer above the new one.
-  - In fullscreen, notices printed by commands (`/permissions`, `/help`, `/hotkeys`) stay on screen after a dialog such as `/tasks`, `/thinking` or `/shells` closes. Commands that switch the session or branch (`/resume`, `/tree`, `/fork`, `/clone`, `/import`) still start from the new transcript.
+  - In fullscreen, notices printed by commands (`/permissions`, `/help`, `/hotkeys`) stay on screen after a dialog such as `/tasks`, `/thinking` or `/shells` closes. Commands that switch the session or branch (`/resume`, `/tree`, `/fork`, `/clone`, `/import`) and `/trust` still start from a fresh transcript.
   - Skipping the first-run colour picker with Esc saves the default (obsidian), so the picker no longer returns on every launch. Ctrl+C still saves nothing.
   - Goal mode says when a goal ends: `Goal complete: <objective>`, that it stopped at its follow-up turn limit, or that the turn was cancelled or hit an error. Before, it ended silently.
   - The approval preview uses the terminal's height instead of stopping at 8 rows, so a longer edit can be read in full in a tall terminal.

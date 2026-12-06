@@ -3758,11 +3758,12 @@ pub fn run(
                                         | "/llama"
                                 );
                             if fullscreen && needs_redraw {
-                                // Commands that switch the session or branch show a different
-                                // transcript; the rest only closed a dialog, so earlier notices stay.
+                                // Commands that switch the session or branch, or reload the project
+                                // (/trust), start from a fresh transcript; the rest only closed a
+                                // dialog, so earlier notices stay.
                                 let same_transcript = !matches!(
                                     cmd_name,
-                                    "/resume" | "/tree" | "/fork" | "/clone" | "/import"
+                                    "/resume" | "/tree" | "/fork" | "/clone" | "/import" | "/trust"
                                 ) && agent.session.as_ref().map(|s| &s.header["id"]) == session_id.as_ref();
                                 if same_transcript {
                                     editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;

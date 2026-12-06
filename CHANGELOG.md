@@ -55,6 +55,8 @@
 - **Fixed:** the approval dialog shows the command or file preview before the reason. When the terminal is too short to show it, on open or after a resize, the dialog moves to "Deny", so Enter never approves something you could not see.
 - **Fixed:** `/tree` labels each tool result with the call it answered, even when the provider reuses call IDs such as `call_0`; previously every result showed the last call's arguments.
 - **Fixed:** under the system theme on a terminal that does not report its colours (tmux, many SSH sessions), code blocks, user prompts and tool cards had a background identical to the terminal's (pure black or white), so code looked like prose. The fallback themes now use the panel colours the system theme computes for a black or white terminal. Code blocks still have no fences, so copying gives only the code.
+- **Fixed (security):** `/permissions reload` dropped a `--permission-mode` given on the command line and fell back to the settings mode (for example from `ask` to `unrestricted`). The flag now outranks settings on reload, as it does at startup.
+- **Fixed:** an approval dialog opened right after parallel tool calls could stay hidden behind the last editor frame until a key was pressed. The dialog now repaints once shortly after it opens.
 
 ## 0.1.4
 

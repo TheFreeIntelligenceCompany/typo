@@ -312,6 +312,10 @@ pub struct ExtensionSelector {
     index: usize,
     /// The last render had to cut the message to fit the terminal.
     cut: bool,
+    /// When the dialog opened, and whether it has been repainted since: a
+    /// frame the editor was already drawing can land on top of the first paint.
+    opened: std::time::Instant,
+    settled: bool,
 }
 impl ExtensionSelector {
     pub fn open(request: json::JsonValue) -> Result<Self, Error> {
@@ -336,6 +340,8 @@ impl ExtensionSelector {
             options,
             index: 0,
             cut: false,
+            opened: std::time::Instant::now(),
+            settled: false,
         };
         selector.render()?;
         Ok(selector)
@@ -444,12 +450,33 @@ impl ExtensionSelector {
     }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
         let Some(key) = self.term.poll_key()? else {
-            if self.displayed_seconds != self.seconds_left() {
+            if self.displayed_seconds != self.seconds_left() || self.settle_due() {
                 self.render()?;
             }
             return Ok(None);
         };
         self.handle_key(key)
+    }
+    /// The editor stops drawing within ~20 ms of a dialog opening, but a frame
+    /// already in flight can overwrite the first paint; paint once more after
+    /// that window so the dialog never waits for a key to appear.
+    const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+    fn settle_due(&mut self) -> bool {
+        let due = !self.settled && self.opened.elapsed() >= Self::SETTLE;
+        self.settled |= due;
+        due
+    }
+    /// Block for the next key, repainting once after the settle window.
+    fn next_key(&mut self) -> Result<Key, Error> {
+        if !self.settled {
+            let wait = Self::SETTLE.saturating_sub(self.opened.elapsed());
+            if let Some(key) = self.term.wait_key(wait)? {
+                return Ok(key);
+            }
+            self.settled = true;
+            self.render()?;
+        }
+        Ok(self.term.key()?)
     }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
         let id = self.id().clone();
@@ -502,7 +529,7 @@ pub fn select_dialog_with_message(
     }
     let mut selector = ExtensionSelector::open(request)?;
     loop {
-        let key = selector.term.key()?;
+        let key = selector.next_key()?;
         if let Some(reply) = selector.handle_key(key)? {
             return Ok(reply["value"].as_str().map(str::to_owned));
         }

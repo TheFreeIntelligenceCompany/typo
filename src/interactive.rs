@@ -1765,7 +1765,7 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "{}\n\nChange the mode for this session with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\nSet permissionMode in /settings to keep a mode. /permissions reload rereads the\nrules and returns to the configured mode.",
+                        "{}\n\nChange the mode for this session with /permissions <mode>:\n  unrestricted  run every tool unless a deny rule matches\n  ask           ask before any tool that isn't read-only, unless an allow rule matches\n  auto          block destructive commands; a classifier approves low-risk calls\n                and asks about unclear ones\n  read-only     allow only read-only tools\nIn every mode, deny rules and the credential-file block still apply.\nSet permissionMode in /settings to keep a mode. /permissions reload rereads the\nrules and returns to the configured mode (--permission-mode, else settings).",
                         agent.permissions.format_summary()
                     ),
                 );
@@ -1780,7 +1780,8 @@ fn command(
                     &agent_dir,
                     &agent.settings.shell.cwd,
                     agent.prompt_resources.trusted,
-                    res.setting("permissionMode").as_str(),
+                    // A `--permission-mode` flag outranks settings, as at startup.
+                    agent.args.permission_mode.as_deref().or(res.setting("permissionMode").as_str()),
                     res.setting("permissionClassifierModel").as_str(),
                     res.setting("permissionClassifierThreshold").as_f64(),
                 );

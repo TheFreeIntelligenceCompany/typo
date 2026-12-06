@@ -1,4 +1,5 @@
 """Choose, reopen and cancel saved sessions using an actual terminal."""
+import re
 from pty_helpers import drain_wait
 
 import fcntl
@@ -55,18 +56,22 @@ with tempfile.TemporaryDirectory() as temp:
                 buf.extend(os.read(master, 32768))
             return bytes(buf)
 
+        def plain(data):
+            # The header colours its parts (Pi's /resume look); compare the text.
+            return re.sub(rb"\x1b\[[0-9;]*m", b"", data)
+
         try:
             first = until(path_hint, timeout=30)
             assert b"Atlas" in first and b"Zephyr" not in first, first
-            assert b"f8 sort" in first and b"Threaded   All names" in first, first
+            assert b"f8 sort" in first and b"Name: All  Sort: Threaded" in plain(first), first
             os.write(master, b"\x13")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Recent   All names" in until(path_hint)
+            assert b"Name: All  Sort: Recent" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Fuzzy   All names" in until(path_hint)
+            assert b"Name: All  Sort: Fuzzy" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             path_prefix = str(sessions).encode()[:40]
             assert path_prefix not in first
             os.write(master, b"\x10")
@@ -75,16 +80,16 @@ with tempfile.TemporaryDirectory() as temp:
             assert path_prefix in until(path_hint)
             os.write(master, b"\x1b[18~")
             assert path_prefix not in until(path_hint)
-            assert b"f6 named" in first and b"Threaded   All names" in first, first
+            assert b"f6 named" in first and b"Name: All  Sort: Threaded" in plain(first), first
             os.write(master, b"\x0e")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Threaded   Named" in until(path_hint)
+            assert b"Name: Named  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Threaded   All names" in until(path_hint)
+            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
             if cancel:
                 os.write(master, b"\x1b[B")
-                selected = next(row for row in until(path_hint).splitlines() if row.startswith(b"> "))
+                selected = next(row for row in until(path_hint).splitlines() if row.startswith("› ".encode()))
                 os.write(master, b"\x17")
                 assert selected in until(path_hint)
                 os.write(master, b"A")
@@ -120,7 +125,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"Zephyr" in until(path_hint)
                 os.write(master, "Ω".encode())
                 filtered = until(path_hint)
-                assert b"> Zephyr" in filtered and b"Atlas" not in filtered
+                assert "› Zephyr".encode() in filtered and b"Atlas" not in filtered
                 os.write(master, b"\r")
                 missing = until(b"Enter select")
                 assert b"cwd from session file does not exist" in missing and "→ Continue".encode() in missing, missing
@@ -132,12 +137,12 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, b"\x04")
                 until(b"Enter confirm")
                 os.write(master, b"y\x1b")
-                until(b"^R rename")
+                until(b"Ctrl+R rename")
                 assert (sessions / "Atlas.jsonl").exists()
                 os.write(master, b"\x12")
-                until(b"Enter save")
+                until(b"Enter to save")
                 os.write(master, b"\x15Renamed Atlas\r")
-                until(b"> Renamed Atlas")
+                until("› Renamed Atlas".encode())
                 atlas = sessions / "Atlas.jsonl"
                 record = json.loads(atlas.read_text().splitlines()[-1])
                 assert record["name"] == "Renamed Atlas" and record["parentId"] == "b", record
@@ -148,36 +153,36 @@ with tempfile.TemporaryDirectory() as temp:
                 assert not atlas.exists() and atlas.with_suffix(".jsonl.trashed").exists()
                 # The only remaining session is active and lives outside the current folder.
                 os.write(master, b"\t")
-                until(b"> Zephyr")
+                until("› Zephyr".encode())
                 os.write(master, b"\x04")
                 until(b"Cannot delete the currently active session")
                 os.write(master, b"\x12")
-                until(b"Enter save")
+                until(b"Enter to save")
                 os.write(master, "\x15Active Ω\r".encode())
-                until("> Active Ω".encode())
+                until("› Active Ω".encode())
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master, b"/name\r")
                 until("Session name: Active Ω".encode())
                 os.write(master, b"/model fixture/test-\x01\r")
                 screen = until(b"Esc cancel")
-                assert b"fixture/test-one" in screen and b"fixture/test-two" in screen, screen
+                assert b"test-one " in screen and b"test-two " in screen, screen
                 os.write(master, b"\x1b[B")
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen, screen
+                assert "→ test-two".encode() in screen, screen
                 # A five-row window fits a single model. The filtered selection survives
                 # both shrinking and expanding the selector without any keystrokes.
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 48, 0, 0))
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen and b"fixture/test-one" not in screen, screen
+                assert "→ test-two".encode() in screen and b"test-one " not in screen, screen
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen and b"fixture/test-one" in screen, screen
+                assert "→ test-two".encode() in screen and b"test-one " in screen, screen
                 os.write(master, b"\r")
                 until(b"Model: test-two")
                 os.write(master, b"/model\r")
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen, screen
+                assert "→ test-two".encode() in screen, screen
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 project = root / "restored-project"

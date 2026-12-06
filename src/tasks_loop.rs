@@ -331,7 +331,13 @@ impl TodoList {
                 .iter()
                 .find(|i| i.status == TodoStatus::InProgress)
                 .or_else(|| self.items.iter().find(|i| i.status == TodoStatus::Pending));
-            if let Some(item) = current {
+            if total <= 5 {
+                // The rows below list every item; naming the current one here too
+                // showed a one-item list twice.
+                if total > 0 {
+                    rows.push(format!(" ☑ Todos ({done}/{total})"));
+                }
+            } else if let Some(item) = current {
                 rows.push(format!(
                     " ☑ Todos ({done}/{total}): {} {}",
                     item.status.icon(),
@@ -365,10 +371,52 @@ pub struct GoalState {
     pub verification_requested: bool,
 }
 
+/// The notice when a goal finishes: verified done, or out of follow-up turns.
+pub fn goal_end_notice(goal: &GoalState, capped: bool) -> String {
+    let objective = crate::session_picker::clipped_ellipsis(goal.objective.trim(), 80);
+    if capped {
+        format!(
+            "Goal mode stopped after {} follow-up turns, its limit: {objective}. Run /goal again to keep going.",
+            goal.max_continuations
+        )
+    } else {
+        format!("Goal complete: {objective}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GoalDecision {
     Continue(String),
     Complete,
+}
+
+/// The objective of a `/goal` initial prompt, so the transcript can show it as one line.
+pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
+    // Only the exact generated text: the fixed text before and after the objective
+    // must both match, so a pasted look-alike or an objective containing the
+    // boundary line is not cut short or hidden.
+    let template = GoalState::new(String::new(), 1).initial_prompt();
+    let (head, tail) = template.split_once("Objective: ")?;
+    let objective = prompt.strip_prefix(head)?.strip_prefix("Objective: ")?.strip_suffix(tail)?;
+    (!objective.trim().is_empty()).then_some(objective.trim())
+}
+
+/// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
+pub(crate) fn goal_label(prompt: &str) -> Option<String> {
+    goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
+}
+
+/// `goal_label` for text already flattened to one line (session lists).
+pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
+    let template = GoalState::new(String::new(), 1).initial_prompt();
+    let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (head, tail) = template.split_once("Objective: ")?;
+    let (head, tail) = (flatten(head), flatten(tail));
+    let objective = flatten(flat)
+        .strip_prefix(&format!("{head} Objective: "))?
+        .strip_suffix(&format!(" {tail}"))?
+        .to_owned();
+    (!objective.is_empty()).then(|| format!("◆ Goal: {objective}"))
 }
 
 impl GoalState {
@@ -1112,6 +1160,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn panel_names_each_todo_once() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Reproduce the bug", status: "pending" }] })
+            .unwrap();
+        let rows = list.panel_lines(None);
+        let text = rows.join("\n");
+        assert_eq!(text.matches("Reproduce the bug").count(), 1, "{text}");
+        assert_eq!(rows[0], " ☑ Todos (0/1)");
+    }
+
+    #[test]
     fn todo_crud_and_session_restore_roundtrip() {
         let mut list = TodoList::default();
         let (summary, mutated) = list
@@ -1151,6 +1210,14 @@ mod tests {
             restored.items[0].note.as_deref(),
             Some("reproduced with unit test")
         );
+    }
+
+    #[test]
+    fn goal_end_notice_says_done_or_out_of_turns() {
+        let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false };
+        assert_eq!(goal_end_notice(&goal, false), "Goal complete: Ship feature");
+        let capped = goal_end_notice(&goal, true);
+        assert!(capped.starts_with("Goal mode stopped after 8 follow-up turns") && capped.contains("/goal again"), "{capped}");
     }
 
     #[test]

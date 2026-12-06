@@ -64,6 +64,9 @@ pub(crate) struct Footer {
     provider_count: usize,
     subscription: bool,
     service_tier: Option<String>,
+    /// Shown only when it is not the default (`unrestricted`), so a user sees
+    /// at a glance that tools will ask, be classified, or be refused.
+    permission_mode: Option<&'static str>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
 }
@@ -375,6 +378,9 @@ impl Footer {
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
+            permission_mode: Some(agent.permissions.mode)
+                .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
+                .map(crate::permissions::PermissionMode::as_str),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
         };
@@ -524,6 +530,10 @@ impl Footer {
             && let Some(meter) = crate::freepi::credits::format_meter_status(me)
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
+        }
+        if let Some(mode) = self.permission_mode {
+            // First on the line: truncation cuts from the end.
+            left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
         }
         let running_shells = crate::background_shells::manager().running_count();
         if running_shells > 0 {
@@ -907,6 +917,7 @@ mod tests {
             provider_count: 1,
             subscription: false,
             service_tier: None,
+            permission_mode: None,
             status_line: None,
             custom: Vec::new(),
         }
@@ -1038,6 +1049,17 @@ mod tests {
             line.contains("auto • medium → gpt-5.6-luna • medium"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn non_default_permission_mode_leads_the_stats_line() {
+        let mut footer = sample();
+        assert!(!plain(&footer, 120)[1].contains(" mode"));
+        footer.permission_mode = Some("ask");
+        let line = &plain(&footer, 120)[1];
+        assert!(line.starts_with("ask mode "), "{line}");
+        // Narrow terminals cut from the end, so the badge stays.
+        assert!(plain(&footer, 20)[1].starts_with("ask mode"));
     }
 
     #[test]

@@ -1,0 +1,36 @@
+ │ Row 3    │ Data 5   │ Data 6   │
+ └──────────┴──────────┴──────────┘
+
+ │ This is a blockquote.
+
+ Here is some inline code and bold text.
+ 73.1 tok/s · ╭ Select model (4) ────────────────────────────────────────────────────────────────────────╮
+  ❯ Do these  │ [ OpenRouter ]  + Add provider                                                           │ dit calc.py
+    to add th │ Search: deepseek-r1█                                                                     │
+ ● Read calc. ├──────────────────────────────────────────────────────────────────────────────────────────┤
+   ✓ 2 lines  │ → openrouter/tngtech/deepseek-r1t2-chimera    TNG: DeepSeek R1T2 Chimera                 │
+ ● Ran seq 1  │   openrouter/deepseek/deepseek-r1-0528        DeepSeek: R1 0528                          │
+   ✓ 1        │   openrouter/deepseek/deepseek-v4-pro-0813    DeepSeek: DeepSeek V4 Pro 0813             │
+     2        │   openrouter/deepseek/deepseek-v3.1-terminus  DeepSeek: DeepSeek V3.1 Terminus           │
+     3        │                                                                                          │
+     4        │                                                                                          │
+     … (+56 m │                                                                                          │
+ ● Edit calc. │                                                                                          │
+   ✓ Edited ( │                                                                                          │
+     +1 # vis │                                                                                          │
+      1 def a │                                                                                          │
+      2     r │                                                                                          │
+ ● Write note │                                                                                          │
+   ✓ Successf │                                                                                          │
+ Done.        │                                                                                          │
+ 4.4 tok/s ·  │                                                                                          │
+              ├──────────────────────────────────────────────────────────────────────────────────────────┤
+ Tool output: │ ←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel                        │
+───────────── ╰──────────────────────────────────────────────────────────────────────────────────────────╯ ─────────────
+ /model
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+

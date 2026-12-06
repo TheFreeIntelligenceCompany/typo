@@ -3,8 +3,8 @@
 > **Product:** Typo (`typo` v0.1.0, standalone Rust coding-agent harness)
 > **Codebase:** `/Users/dennison/develop/pi-port`
 > **Consolidation Phase:** Phase 3 of `/ux-paths`
-> **Inputs Consolidated:** `docs/ux-paths/discovery.md` + 9 topic files (`docs/ux-paths/topics/01-*.md` through `09-*.md`)
-> **Total Stories:** **53** (`STORY-001` through `STORY-053`) — **Zero stories dropped; 100% of topic detail preserved in Section 7**
+> **Inputs Consolidated:** `docs/ux-paths/discovery.md` + 11 topic files (`docs/ux-paths/topics/01-*.md` through `11-*.md`; topic 10 added 2026-12-05 for changes since commit `6f35aaa`; topic 11 added 2026-12-06 for changes since 2026-12-05)
+> **Total Stories:** **106** (`STORY-001` through `STORY-106`) — **Zero stories dropped; 100% of topic detail preserved in Section 7**. `STORY-054`–`STORY-106` are code-reading only (not yet walked); see `topics/10-changes-since-2026-11-28.md` and `topics/11-changes-since-2026-12-05.md`. Existing stories were corrected in place on 2026-12-06 where the approval hint, `/resume` header, edit approval preview, `/permissions` manual, `/tasks` empty notice, trust prompt and system theme changed.
 
 ---
 
@@ -14,11 +14,11 @@
 
 | Metric | Breakdown | Count |
 |---|---|---:|
-| **Total Stories** | Consolidated across 9 non-overlapping topics | **53** |
-| **By Length / Scope** | Short / Medium / Long | **11** Short · **22** Medium · **20** Long |
-| **By Canonical Walk Mode** | `kitty-pty` / `tmux` / `cli` / `sdk` | **40** `kitty-pty` · **4** `tmux` · **8** `cli` · **1** `sdk` |
+| **Total Stories** | Consolidated across 11 non-overlapping topics | **106** |
+| **By Length / Scope** | Short / Medium / Long | **49** Short · **32** Medium · **25** Long |
+| **By Canonical Walk Mode** | `kitty-pty` / `tmux` / `cli` / `sdk` | **78** `kitty-pty` · **12** `tmux` · **15** `cli` · **1** `sdk` |
 
-> **Walk Mode Normalization Note:** Each story is assigned a single primary canonical walk mode (`kitty-pty`, `tmux`, `cli`, or `sdk`) for `/ux-walker` dispatch. Of the **40** `kitty-pty` stories, **13** are hybrid PTY + CLI journeys (running both interactive PTY steps and companion CLI/JSONL assertions); every story's original detailed walk-mode harness specification is preserved verbatim in Section 7.
+> **Walk Mode Normalization Note:** Each story is assigned a single primary canonical walk mode (`kitty-pty`, `tmux`, `cli`, or `sdk`) for `/ux-walker` dispatch. Of the **40** original `kitty-pty` stories (`STORY-001`–`STORY-053`), **13** are hybrid PTY + CLI journeys (running both interactive PTY steps and companion CLI/JSONL assertions); every story's original detailed walk-mode harness specification is preserved verbatim in Section 7.
 
 ### 1.2 Breakdown by Topic
 
@@ -33,7 +33,9 @@
 | `07-packages-extensions-skills-and-prompts` | Packages, Extensions, Skills & Prompt Templates | `STORY-037`–`STORY-042` | 6 | 1 | 3 | 2 | 5 | 0 | 1 | 0 |
 | `08-headless-cli-json-rpc-and-sdk` | Headless CLI, JSON Streaming, Duplex RPC & Rust SDK | `STORY-043`–`STORY-047` | 5 | 1 | 2 | 2 | 0 | 0 | 4 | 1 |
 | `09-terminal-compatibility-and-edge-cases` | Cross-Platform Terminals, Kitty/VT100/tmux & Recovery | `STORY-048`–`STORY-053` | 6 | 1 | 2 | 3 | 5 | 1 | 0 | 0 |
-| **Total** | **All 9 Topics** | **`STORY-001`–`STORY-053`** | **53** | **11** | **22** | **20** | **40** | **4** | **8** | **1** |
+| `10-changes-since-2026-11-28` | Approvals, Credential Floor, `/resume`/`/tree`/`/model` Updates, Shells, Hooks, FreePi & CLI Hardening | `STORY-054`–`STORY-092` | 39 | 30 | 5 | 4 | 28 | 4 | 7 | 0 |
+| `11-changes-since-2026-12-05` | Approval Deny/hint/edit diffs, `/permissions` manual, Pi-layout `/resume` `/fork` `/tree`, `◆ Goal:` line, narrow dialogs, colour chips, system theme, trust prompt | `STORY-093`–`STORY-106` | 14 | 8 | 5 | 1 | 10 | 4 | 0 | 0 |
+| **Total** | **All 11 Topics** | **`STORY-001`–`STORY-106`** | **106** | **49** | **32** | **25** | **78** | **12** | **15** | **1** |
 
 ---
 
@@ -94,6 +96,59 @@
 | `STORY-051` | `TMP-09-4` | Signal Handling & Clean Terminal Teardown (`SIGTERM`, `SIGHUP`, Double `Ctrl+C`, Empty `Ctrl+D`) | Medium | `09-terminal-compatibility-and-edge-cases` | `kitty-pty` | `SIGTERM`, `SIGHUP`, double-`Ctrl+C`, empty `Ctrl+D` & clean termios teardown |
 | `STORY-052` | `TMP-09-5` | Zero-Config Recovery, Dead-End Prevention & Offline Mode Constraints | Long | `09-terminal-compatibility-and-edge-cases` | `kitty-pty` | Zero-config recovery, unknown `/foo`, `/model` fallback, zero-mutation `Esc`, `--offline` |
 | `STORY-053` | `TMP-09-6` | Cross-Platform Key Labels, Negotiation Fragment Timeouts & Non-TTY Degradation | Short | `09-terminal-compatibility-and-edge-cases` | `kitty-pty` | macOS `Option` / WSL `Alt+V` labels, `150ms` fragment timeout, `COLUMNS`/`LINES`, non-TTY |
+| `STORY-054` | `TMP-10-1` | Ask-Mode Approval Dialog for a Shell Command | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `Allow once`/`Allow bash for this session`/`Deny`, preview, `--permission-mode` |
+| `STORY-055` | `TMP-10-2` | Approving a File Write With a Content Preview | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `Allow write to <path>?`, first-lines preview, write card |
+| `STORY-056` | `TMP-10-3` | Credential Floor: Secrets Blocked in Every Permission Mode | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `auth.json`/`secrets.json`/`typo secret get` refusals in `unrestricted` |
+| `STORY-057` | `TMP-10-4` | `/permissions`: Inspect, Switch and Reload the Mode | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/permissions [status|reload|mode]` |
+| `STORY-058` | `TMP-10-5` | Approval Dialog on a Short Terminal Starts on "Deny" | Short | `10-changes-since-2026-11-28` | `tmux` | cut preview, `cutDefault`, 14-row pane |
+| `STORY-059` | `TMP-10-6` | `/resume` Rows Show Message Count, Folder and Age | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/resume` row metadata, `›` marker, empty-state hints |
+| `STORY-060` | `TMP-10-7` | `/tree` Filter Key, Footer Help and Correct Tool Labels | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `Ctrl+O` filter cycle, footer, tool-result labels |
+| `STORY-061` | `TMP-10-8` | `/model` Provider-Tabbed Modal | Medium | `10-changes-since-2026-11-28` | `kitty-pty` | `/model` tabs, `←→`, `+ Add provider`, `Ctrl+S`, best-match tab switch |
+| `STORY-062` | `TMP-10-9` | `/new` and `/clear` Share One Handler; Ask Mode Survives | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `New session started`, approvals after `/new` |
+| `STORY-063` | `TMP-10-10` | Notices Survive Resize; Mid-Turn Command Output Waits for a Paragraph End | Medium | `10-changes-since-2026-11-28` | `tmux` | notice persistence, mid-turn `/session`, `/name` |
+| `STORY-064` | `TMP-10-11` | Tool Card Wording and Collapsed Bash Output | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `● Bash` card, last-lines collapse, `Ctrl+O` |
+| `STORY-065` | `TMP-10-12` | System Theme Fallback on Terminals That Do Not Report Colours | Short | `10-changes-since-2026-11-28` | `tmux` | `theme: system` fallback panels |
+| `STORY-066` | `TMP-10-13` | Provider Unreachable: curl's Own Error and Retry | Short | `10-changes-since-2026-11-28` | `cli` | transport errors, proxy credential redaction |
+| `STORY-067` | `TMP-10-14` | CLI Argument Hardening and Signal Exit Codes | Short | `10-changes-since-2026-11-28` | `cli` | non-UTF-8 arg, missing value, broken pipe, SIGINT 130 |
+| `STORY-068` | `TMP-10-15` | Background Shells and the `/shells` Drawer | Medium | `10-changes-since-2026-11-28` | `kitty-pty` | `/shells [start|stop]`, live drawer |
+| `STORY-069` | `TMP-10-16` | `/hooks` Lists Configured Hooks and Warnings | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/hooks`, `PreToolUse` block |
+| `STORY-070` | `TMP-10-17` | Custom Status Line Under the Footer | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `statusLine` command, refresh, 3-line cap |
+| `STORY-071` | `TMP-10-18` | `/todo`, `/goal` and `/loop` In-Session Task Tools | Medium | `10-changes-since-2026-11-28` | `kitty-pty` | `/todo`, `/goal [--max N]`, `/loop <interval> <prompt>` |
+| `STORY-072` | `TMP-10-19` | `/agent` and `/mode` Persona Picker | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/agent`, `/mode`, `.pi/agents/*.md` |
+| `STORY-073` | `TMP-10-20` | FreePi Mode: `/free`, `/usage` and Related Commands | Medium | `10-changes-since-2026-11-28` | `kitty-pty` | `/free`, `/usage`, `/copy-code`, FreePi command set (needs live account) |
+| `STORY-074` | `TMP-10-21` | `/dream` Digest and Built-In `typo` Skill | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/dream`, `typo dream` |
+| `STORY-075` | `TMP-10-22` | Long Flow: A Careful Coding Session With Ask Mode, `/tree` and `/resume` | Long | `10-changes-since-2026-11-28` | `kitty-pty` | ask-mode approvals + `/tree` labels/summary + `/name` + `/resume` |
+| `STORY-076` | `TMP-10-23` | Long Flow: Guard-Railed Setup of a New Repo (Trust, Permissions, Hooks, Status Line, Shells) | Long | `10-changes-since-2026-11-28` | `kitty-pty` | trust prompt options, `/hooks`, `/permissions`, `/shells`, `/model`, `/goal` |
+| `STORY-077` | `TMP-10-24` | Long Flow: Resume, Rename, Prune and Switch Sessions Across Folders | Long | `10-changes-since-2026-11-28` | `kitty-pty` | `/resume` scope/named/delete/rename/missing cwd + approvals after resume |
+| `STORY-078` | `TMP-10-25` | Short Flow: Schedule, Inspect and Remove a Cron Job | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-079` | `TMP-10-26` | Short Flow: Create, Fire and Remove a Trigger | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-080` | `TMP-10-27` | Short Flow: Read Built-in Guide Topics | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-081` | `TMP-10-28` | Short Flow: Store, Use and Remove a Secret | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-082` | `TMP-10-29` | Short Flow: Inspect Peers, Tasks and Speed Mode | Short | `10-changes-since-2026-11-28` | `kitty-pty` | see topic 10 |
+| `STORY-083` | `TMP-10-30` | Short Flow: Check for Updates Without Being Overwritten | Short | `10-changes-since-2026-11-28` | `kitty-pty` | see topic 10 |
+| `STORY-084` | `TMP-10-31` | Footer Permission-Mode Badge | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `ask mode`/`auto mode`/`read-only mode` at start of footer stats line |
+| `STORY-085` | `TMP-10-32` | `/permissions save` Keeps the Mode for Future Runs | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/permissions save`, project-setting and `--permission-mode` notes |
+| `STORY-086` | `TMP-10-33` | Permission Mode Survives `/new`, `/clear`, `/resume`, `/fork`; Reload Honours `--permission-mode` | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `replace_session` mode carry-over, `/permissions reload` |
+| `STORY-087` | `TMP-10-34` | `/tree` Marks the Active Path; `Ctrl+O` Keeps a Hidden Selection | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `• ` active-path marker, filter cycle selection |
+| `STORY-088` | `TMP-10-35` | `/resume` Header Keeps `(k/N)` on Narrow Terminals | Short | `10-changes-since-2026-11-28` | `tmux` | `/resume` header at 40 columns |
+| `STORY-089` | `TMP-10-36` | Hidden-Lines Shell Approval Starts on Deny; Dialogs Repaint After 150 ms | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `hidden_command` Deny default, `settle_due` repaint |
+| `STORY-090` | `TMP-10-37` | `/goal --max N` Without an Objective; Goal and Todo Panel Header | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/goal --max 3` usage, `◆ Goal (…)` / `☑ Todos (…)` header |
+| `STORY-091` | `TMP-10-38` | Shell Tools Find `typo` Through the End of PATH | Short | `10-changes-since-2026-11-28` | `cli` | typo's own folder appended to PATH |
+| `STORY-092` | `TMP-10-39` | Long Flow: Tighten, Save and Carry a Permission Mode Through a Session Change | Long | `10-changes-since-2026-11-28` | `kitty-pty` | badge + save + `/new`/`/resume` carry-over + Deny-first dialog + `/goal` + `/tree` |
+| `STORY-093` | `TMP-11-1` | Deny Tells the Model to Stop; a Retry Is Asked Again | Short | `11-changes-since-2026-12-05` | `kitty-pty` | approval Deny text, retry after Deny |
+| `STORY-094` | `TMP-11-2` | Approval Hint Narrows From the Left; a Resize That Cuts the Preview Moves to Deny | Short | `11-changes-since-2026-12-05` | `tmux` | `approval_hint`, `cutDefault`, resize while open |
+| `STORY-095` | `TMP-11-3` | Edit Approval Reads as `- old` / `+ new`; Multi-Edit Is Numbered | Medium | `11-changes-since-2026-12-05` | `kitty-pty` | `edit k of N`, empty `newText`, Deny-first on hidden lines |
+| `STORY-096` | `TMP-11-4` | `/permissions` Manual and Argument Completions | Short | `11-changes-since-2026-12-05` | `kitty-pty` | `PERMISSION_ARGS`, `mode_manual` |
+| `STORY-097` | `TMP-11-5` | Read-Only Mode Block Text | Short | `11-changes-since-2026-12-05` | `kitty-pty` | read-only block message |
+| `STORY-098` | `TMP-11-6` | `/resume` in Pi's Layout: Header, Narrow Drops, Delete and Rename | Medium | `11-changes-since-2026-12-05` | `kitty-pty` | `resume_header`, delete confirm on resize, rename input |
+| `STORY-099` | `TMP-11-7` | `/fork` in Pi's Layout | Short | `11-changes-since-2026-12-05` | `kitty-pty` | `select_fork` |
+| `STORY-100` | `TMP-11-8` | `/tree` Role Colours, Labels and the Label Input | Medium | `11-changes-since-2026-12-05` | `kitty-pty` | `paint_tree_row`, `Shift+L`, `line_input` paste |
+| `STORY-101` | `TMP-11-9` | `◆ Goal:` Line Live, in `/resume`, `/fork` and `/tree`; Look-Alike Text | Short | `11-changes-since-2026-12-05` | `kitty-pty` | `goal_objective`, `goal_label`, `goal_label_flat` |
+| `STORY-102` | `TMP-11-10` | Narrow-Terminal Dialogs: `/theme`, `/shells`, `/help`, `/hotkeys`, `/tasks`, `/model` | Medium | `11-changes-since-2026-12-05` | `tmux` | `fit_hint`, `title_with_count`, 30x10 |
+| `STORY-103` | `TMP-11-11` | Onboarding Colour Chips, Compact Layout and `NO_COLOR` | Short | `11-changes-since-2026-12-05` | `tmux` | `swatch`, `NO_COLOR`, `TERM=dumb` |
+| `STORY-104` | `TMP-11-12` | System Theme Without an OSC 11 Reply, and Colour-Blind Mode | Medium | `11-changes-since-2026-12-05` | `tmux` | `terminal_theme_vars`, `colorBlindFriendly` |
+| `STORY-105` | `TMP-11-13` | Trust Prompt Flags Settings That Run Code | Short | `11-changes-since-2026-12-05` | `kitty-pty` | `RUNS_CODE` |
+| `STORY-106` | `TMP-11-14` | Long Flow: A Careful Session From Onboarding Colour to a Labelled, Forked Branch | Long | `11-changes-since-2026-12-05` | `kitty-pty` | colour, ask mode, goal, deny, `/tree` label, `/fork`, `/resume` |
 
 ---
 
@@ -239,6 +294,44 @@ Every feature inventoried in `docs/ux-paths/discovery.md` is mapped below to its
 | Duplex JSONL RPC Protocol (`--mode rpc` — state, prompt, steer, follow_up, abort, bash, export, reset, errors) | Full | `STORY-045` |
 | Embeddable Rust SDK (`AgentBuilder`, `AgentSession`, `CustomTool`, `StreamEvent`, `PromptResponse`, zero-Node) | Full | `STORY-047` |
 
+### 3.7 Changes Since 2026-11-28 (`STORY-054`–`STORY-106`)
+
+| Surface | Coverage Status | Verifying Stories |
+|---|---|---|
+| Ask-mode approval dialog (question, preview, 3 options, short-terminal cut default, control-character escaping) | Full (code-read, unwalked) | `STORY-054`, `STORY-055`, `STORY-058`, `STORY-075` |
+| Credential floor (`auth.json`, `secrets.json`, `typo secret get`, recursive shell on agent folder) | Full (code-read, unwalked) | `STORY-056`, `STORY-075` |
+| `/permissions` (status, reload, save, four modes), `--permission-mode`, mode carry-over across `/new`/`/clear`/`/resume`/`/fork` | Partial (`auto` classifier unverified) | `STORY-054`, `STORY-057`, `STORY-076`, `STORY-085`, `STORY-086`, `STORY-092` |
+| Footer permission-mode badge (`ask mode`, `auto mode`, `read-only mode`) | Full (code-read, unwalked) | `STORY-084`, `STORY-092` |
+| `/resume` row metadata, empty states, in-place delete, narrow-terminal `(k/N)` header | Full | `STORY-059`, `STORY-075`, `STORY-077`, `STORY-088`, `STORY-092` |
+| `/tree` filter key (`Ctrl+O`), footer, tool-call labels, `• ` active-path marker, hidden-selection memory | Full | `STORY-060`, `STORY-075`, `STORY-087`, `STORY-092` |
+| `/model` provider tabs, `+ Add provider`, FreePi tab | Partial (FreePi tab/consent need live account) | `STORY-061`, `STORY-076` |
+| `/new` = `/clear` notice; approvals after session switch | Full | `STORY-062`, `STORY-077` |
+| Notices surviving resize; mid-turn command output; `/session` styling | Full | `STORY-063`, `STORY-075` |
+| Tool card wording (`● Bash`), collapsed output tail, write preview | Full | `STORY-055`, `STORY-064`, `STORY-075` |
+| System-theme fallback panels | Partial (needs a terminal that does not report colours; visual check) | `STORY-065` |
+| curl transport errors and retry | Partial (retry count unverified) | `STORY-066` |
+| CLI hardening and signal exit codes | Full | `STORY-067` |
+| `/shells` background shells | Full | `STORY-068`, `STORY-076` |
+| Config hooks and `/hooks` | Partial (only `PreToolUse` walked) | `STORY-069`, `STORY-076` |
+| `statusLine` | Full | `STORY-070`, `STORY-076` |
+| `/todo`, `/goal`, `/loop`, `/goal --max` usage error, goal/todo panel header | Full | `STORY-071`, `STORY-076`, `STORY-090`, `STORY-092` |
+| Shell-command approval with hidden lines starts on Deny; dialog repaint after 150 ms | Full (code-read, unwalked) | `STORY-089`, `STORY-092` |
+| Shell tools append typo's own folder to `PATH` | Partial (Windows unverified) | `STORY-091`, `STORY-092` |
+| `/agent`, `/mode` | Partial (direct `/agent <name>` unverified) | `STORY-072` |
+| FreePi commands (`/free`, `/usage`, `/copy-code`, …) | Partial (live account) | `STORY-061`, `STORY-073` |
+| `/dream`, `typo dream` | Partial | `STORY-074` |
+| Project trust prompt (new option labels, risk summary) | Partial (see stale note on `STORY-029`) | `STORY-076` |
+| Approval Deny text to the model, narrowing `↑↓ select   Enter choose   Esc deny` hint, resize moves to Deny | Full (code-read, unwalked) | `STORY-093`, `STORY-094`, `STORY-106` |
+| Edit approval as `- old`/`+ new`, `edit k of N` numbering, empty `newText` | Full (code-read, unwalked) | `STORY-095`, `STORY-106` |
+| `/permissions` manual, argument completions, read-only block text | Full (code-read, unwalked) | `STORY-096`, `STORY-097`, `STORY-106` |
+| `/resume` header (`◉`/`○`, `Name:`, `Sort:`), delete confirmation on resize, rename input | Full (code-read, unwalked) | `STORY-098`, `STORY-106` |
+| `/fork` Pi layout; `/tree` role colours, `[label]`, label input with paste | Full (code-read, unwalked) | `STORY-099`, `STORY-100`, `STORY-106` |
+| `◆ Goal:` line (live, `/resume`, `/fork`, `/tree`), look-alike text | Full (code-read, unwalked) | `STORY-101`, `STORY-106` |
+| Narrow dialogs (`fit_hint`, `title_with_count`, `/theme` and `/shells` at 30x10, `/help` stacked, `/hotkeys` notice, empty `/tasks` notice, `/model` resize) | Partial (`/model` 30x10 frame and `/shells` list view unverified) | `STORY-102`, `STORY-106` |
+| Onboarding colour chips, `NO_COLOR`, `TERM=dumb`, `c` colour-blind key | Full (code-read, unwalked) | `STORY-103`, `STORY-104`, `STORY-106` |
+| System theme without an OSC 11 reply; colour-blind mode | Partial (panel backgrounds unverified) | `STORY-104` |
+| Trust prompt flags code-running settings (`RUNS_CODE`) | Full (code-read, unwalked) | `STORY-105`, `STORY-106` |
+
 ---
 
 ## 4. Dependency Graph
@@ -317,6 +410,10 @@ flowchart LR
     T2 -.-> C2
 ```
 
+**Topic 11 dependencies:** `STORY-054` before `STORY-093`, `STORY-094`, `STORY-095`; `STORY-093` before `STORY-106`; `STORY-094` before `STORY-106`; `STORY-057` before `STORY-096`, `STORY-097`; `STORY-084` before `STORY-097`; `STORY-059` before `STORY-098`; `STORY-088` before `STORY-098`; `STORY-024` before `STORY-099`; `STORY-060` before `STORY-100`; `STORY-071` before `STORY-101`; `STORY-098`, `STORY-099`, `STORY-100` after `STORY-101` when the session holds a goal prompt; `STORY-001` before `STORY-103`; `STORY-065` before `STORY-104`; `STORY-103` before `STORY-104`; `STORY-029` before `STORY-105`; `STORY-093`–`STORY-105` before the long flow `STORY-106`.
+
+**Topic 10 dependencies:** `STORY-054` before `STORY-055`, `STORY-058`, `STORY-075`; `STORY-057` before `STORY-062`; `STORY-059` before `STORY-077`; `STORY-060` before `STORY-075`; `STORY-054`–`STORY-064` before the long flows `STORY-075`–`STORY-077`; `STORY-084` before `STORY-085`, `STORY-086`; `STORY-057` before `STORY-085`; `STORY-086` before `STORY-092`; `STORY-084`–`STORY-091` before the long flow `STORY-092`; `STORY-060` before `STORY-087`; `STORY-059` before `STORY-088`; `STORY-058` before `STORY-089`; `STORY-071` before `STORY-090`.
+
 ---
 
 ## 5. Redundancy Candidates (for `/ux-walker` Flow-Economy Scrutiny)
@@ -327,7 +424,7 @@ The following overlapping UX entry points are intentional aliases, historical Pi
 |---|---|---|---|
 | 1 | **`/provider` vs `/setup` vs `/login` vs `/model add`** | `STORY-007`, `STORY-008`, `STORY-009`, `STORY-010`, `STORY-012` | Four commands converge on provider/model onboarding: `/setup` is a pure alias of `/provider`; `/provider <id>` delegates straight to `/login <id>`; `/provider oauth`/`login` duplicates `/login`; `/provider model` duplicates `/model add`; and `/model` on zero models auto-launches `/provider`. Worth auditing whether error hints consistently recommend one canonical command (currently Welcome Card says `/provider or /login`, empty `/model` says `/setup or /provider`, unknown `/foo` says `/provider`). |
 | 2 | **`/quit` vs `/exit` vs `/q` vs empty `Ctrl+D` vs double-`Ctrl+C`** | `STORY-014`, `STORY-017`, `STORY-051` | Five distinct exit triggers (three slash aliases + two control chords). Confirm all three slash aliases behave identically mid-turn (immediate abort + shutdown) and `/help` doesn't clutter with redundant rows. |
-| 3 | **`/new` vs `/clear`** | `STORY-021`, `STORY-041` | Nearly identical session-reset commands differing subtly in two ways: `/clear` yields if an extension overrides `/clear` (whereas `/new` stays built-in), and status messages differ (`"New session"` vs `"Started new session"`). Evaluate whether users understand the subtle difference. |
+| 3 | **`/new` vs `/clear`** | `STORY-021`, `STORY-041` | Nearly identical session-reset commands differing subtly in two ways: `/clear` yields if an extension overrides `/clear` (whereas `/new` stays built-in), and status messages differ (`"New session"` vs `"Started new session"`). **Update 2026-12-05:** both now print `New session started` through one shared handler (`src/interactive.rs:1910-1948`); only the extension-override difference remains (`STORY-062`). Evaluate whether users understand the subtle difference. |
 | 4 | **`/help` vs `/?` vs `/hotkeys`** | `STORY-020`, `STORY-041`, `STORY-053` | Discovery is split across `/help` (slash commands, aliased as `/?`, both overridable by extensions) and `/hotkeys` (keyboard shortcuts + `!`/`!!` prefixes). Users typing `/help` looking for shortcuts must discover `/hotkeys` as a second hop. |
 | 5 | **First-Run Color Mode Picker vs `/theme` vs `/settings` → `Theme` vs `--use-theme`** | `STORY-001`, `STORY-004`, `STORY-005`, `STORY-028` | Four theme entry points with a **keybinding inconsistency**: the First-Run Picker supports `↑`/`↓`, vim `j`/`k`, and number keys `1`–`5`, whereas the `/theme` (and `/settings` → `Theme`) picker only supports `↑`/`↓` (no `j`/`k` or `1`–`5`). |
 | 6 | **`/thinking` vs `Shift+Tab` vs `/settings` → `Default thinking level per model` vs `--thinking`** | `STORY-011`, `STORY-013`, `STORY-016`, `STORY-028` | Four reasoning controls spanning three persistence scopes (run/session, global default via `Ctrl+S` in `/thinking`, and per-model overrides in `/settings`). Verify precedence clarity when a user changes global default while a per-model override exists. |
@@ -337,6 +434,11 @@ The following overlapping UX entry points are intentional aliases, historical Pi
 | 10 | **`typo remove` vs `typo uninstall`** | `STORY-037` | Pure CLI subcommand alias pair (`src/packages/cli.rs`); verify identical help/error messaging (note `STORY-037` edge case: `typo install` prefixes errors with `Error: `, whereas `typo remove` prints no-match diagnostics bare). |
 | 11 | **`typo mcp login/logout` vs `/mcp login/logout` vs `/mcp` interactive picker** | `STORY-034`, `STORY-035` | Three entry points for MCP OAuth lifecycle; verify error messages stay aligned across CLI, slash subcommand, and interactive picker. |
 | 12 | **`TYPO_*` vs legacy `PI_*` env vars** | `STORY-002`, `STORY-030` | Backward-compatible fallback pairs (`TYPO_AGENT_DIR` / `PI_CODING_AGENT_DIR`, `TYPO_SESSION_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `TYPO_OFFLINE` / `PI_OFFLINE`) with a subtle behavioral asymmetry: setting `PI_CODING_AGENT_DIR` automatically skips onboarding and disables `default_obsidian`, whereas setting `TYPO_AGENT_DIR` alone does not. |
+
+**Added with Topic 10:** (a) `/permissions <mode>`, `permissionMode` in `/settings`, and `--permission-mode` all set the same mode with different lifetimes (session, persisted, one run); (b) `/session`, `/status` and `/usage` share one handler, with `/usage` adding FreePi credits (`src/interactive.rs:1967`); (c) `/todo` and `/todos`, `/agent` and `/mode`, `/name` and `/rename`, `/subagents` and `/tasks` are aliases; (d) the same approval choice appears as `Allow once` / `Allow <tool> for this session` / `Deny` for tools and `Allow once` / `Allow for this session` / `Deny` for hot reload (`src/agent.rs:5313`), with slightly different wording; (e) background processes can be started by the user (`/shells start`) or the agent (`bash` with `background: true`) and are inspected in one drawer.
+
+
+**Added with Topic 11 (code-reading only; none of these were walked):** (a) the `/permissions` mode can be set by `--permission-mode` (one run), the `permissionMode` setting in `/settings` (persisted), `/permissions <mode>` (until exit) and `/permissions save` (writes the current mode to settings), with `/permissions reload` returning to the configured one; five routes, three lifetimes (`STORY-057`, `STORY-085`, `STORY-086`, `STORY-096`); (b) a denial reaches the model by three texts: Deny (``The user denied this `bash` call…``), the read-only block (``Tool `write` is blocked in `read-only` permission mode…``) and the non-interactive block (``Tool `bash` blocked in non-interactive mode…``); check that each tells the model something different (`STORY-093`, `STORY-097`); (c) a session can be reached from `/resume`, `typo -r`, `typo -c`, `/fork` and `/tree`, each with a different header and key set (`STORY-098`, `STORY-099`, `STORY-100`); (d) colour-blind mode is set in the first-run picker (`c`), `/theme` and `/settings`/`colorBlindFriendly` (`STORY-104`); (e) `/hotkeys` shortcuts also appear on `/help`'s rows and in the footer (`STORY-102`); (f) a session can be labelled with `Shift+L` in `/tree` and named with `/name` or `Ctrl+R` in `/resume`, two kinds of names for different lists (`STORY-098`, `STORY-100`); (g) `/goal` objective is visible as `◆ Goal:` in the transcript, the goal panel header, `/resume`, `/fork` and `/tree` (`STORY-101`).
 
 ---
 
@@ -356,6 +458,11 @@ The following overlapping UX entry points are intentional aliases, historical Pi
 4. **Live `typo update --self`, `--models`, `--force`, and Remote `npm:`/`git:`/`https:`/`ssh:` Package Installs:**
    - *Current state:* `STORY-037` verifies `./local-pkg` install/list/remove, offline single-package update, and `typo update` conflict validation.
    - *Gap:* Actual remote registry fetches (`npm:@scope/name`, `git:...`) and binary self-replacement (`typo update --self [--force]`) require live network or mock release/registry servers.
+
+5. **Topic 10 stories are unwalked.** `STORY-054`–`STORY-092` come from code reading only; every item marked "unverified" in them needs a real run (exact denied-call card, retry count for transport errors, resize while an approval dialog is open, `/agent <name>`, `/dream` output format, FreePi row copy).
+6. **Not covered by any story:** `typo cron` (durable scheduled jobs, `run`, `pause`, `install`, logs) and the agent's `scheduled_job` tool; `typo trigger` HTTP endpoint (bearer/HMAC, `install`/`uninstall`/`status`); `typo secret` vault and `typo guide`; `load_tools` on-demand tool loading; the preview sample text in `/theme` (`colorBlindFriendly` and the first-run picker are now in `STORY-103`/`STORY-104`); auto-update channel and `/update`; `--device-login`, `--redeem`, `--ref`, `--src`; `/peers`, `/tasks` three-pane subagent browser, `--subagents`/`--peer-bus`; `/fast` service tiers; ACP server (`typo acp`) approvals; FreePi ad banner and `/buy-credits`, `/invite`, `/gift`.
+7. **Permission `auto` mode** (classifier approval and escalation) needs a configured classifier model and real provider; not walkable offline.
+8. **Topic 11 stories are unwalked.** `STORY-093`–`STORY-106` come from code reading only. Not covered by any story as of 2026-12-06: the Deny text wording seen by real models (whether they stop and ask); `/model` modal exact frame at `30x10` and the empty `/model` resize ghost fix; `/shells` list view (not the detail drawer) at `30x10`; the `/export` HTML and `/copy` frames; `/clone` in Pi's layout; `/tree` `Shift+T` label times beyond one line; ACP-server (`typo acp`) approvals (they use a different prompter, `agent.permission_prompter`); the `auto` mode classifier verdict text; todo panel names an item once (`/todo` item rows); the `/permissions` completion popup at `40x15`; hot-reload approval (`Allow once` / `Allow for this session` / `Deny`); Windows PowerShell approval text.
 
 ### 6.2 Platform-Specific Caveats
 
@@ -380,9 +487,9 @@ The following overlapping UX entry points are intentional aliases, historical Pi
 
 ---
 
-## 7. Complete Consolidated Stories (`STORY-001` through `STORY-053`)
+## 7. Complete Consolidated Stories (`STORY-001` through `STORY-077`, plus topic 11 `STORY-093`–`STORY-106` appended at the end; `STORY-078`–`STORY-092` live only in `topics/10-changes-since-2026-11-28.md`)
 
-All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consolidated below in topic order with sequential `STORY-NNN` IDs and zero omitted detail.
+All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consolidated below in topic order with sequential `STORY-NNN` IDs and zero omitted detail.
 
 ---
 
@@ -730,6 +837,8 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 ---
 
 #### [STORY-010] Fuzzy Model Search, Scoped/All Toggle, Default Saving & Empty-Models Fallback in `/model`
+
+> **Stale (2026-12-05):** `/model` is now a centred, bordered modal with provider tabs (`←`/`→`, last tab `+ Add provider`), ids without the `provider/` prefix, rows marked `→`, a `Scope: scoped   Tab switch` row, and typing switches to the tab with the best match. Hint reads `←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel`. See `STORY-061` (`src/session_picker.rs:718-1130`). Search, `Tab`, `Enter`, `Ctrl+S` steps still apply within a tab.
 
 - **Source ID:** `TMP-02-4`
 - **Canonical Walk Mode:** `kitty-pty`
@@ -1173,6 +1282,8 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 
 #### [STORY-021] Named Persistent Session Lifecycle, Live Stats, Reset & In-Memory Mode
 
+> **Stale (2026-12-05):** `/new` and `/clear` both print `New session started` now (not `New session` / `Started new session`) (`src/interactive.rs:1946-1948`). See `STORY-062`.
+
 - **Source ID:** `TMP-04-1`
 - **Canonical Walk Mode:** `kitty-pty`
 - **Type:** Short
@@ -1213,6 +1324,8 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 
 #### [STORY-022] Searching, Organizing, Pruning & Resuming Sessions in the `/resume` (`-r`) Picker
 
+> **Stale (2026-12-05):** selected rows use `›` (was `>`), each row shows `N msgs  <age>` on the right (and the folder in `All folders` at width >= 76), the current session is accent-coloured and named sessions warning-coloured, empty lists use Pi's hint copy, and `Ctrl+D` removes the row in place (`src/session_picker.rs:1823-1960`). See `STORY-059`.
+
 - **Source ID:** `TMP-04-2`
 - **Canonical Walk Mode:** `kitty-pty`
 - **Type:** Long
@@ -1227,7 +1340,7 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
   - Multiple saved sessions exist across `/work/service-a` (including threaded parent/child forked sessions, named and unnamed sessions, and an empty `(no messages)` session) and `/work/deleted-worktree` (a directory that has since been removed from disk).
   - User is currently in `/work/service-a`.
 - **Steps:**
-  1. Run `typo -r` from `/work/service-a`. Typo opens the **Select session** picker before loading project resources. The header reads `Select session   Current folder   Threaded   All names`, with `Search: ` below it, threaded sessions indented under their parent family sorted by most recent descendant activity, and footer hints showing `Tab folders   ^S sort   ^N named   ^P path` and `^D delete` (note: `^R rename` is **not** shown at startup because no session is active yet).
+  1. Run `typo -r` from `/work/service-a`. Typo opens the **Resume Session** picker before loading project resources. The header reads `Resume Session (Current Folder)` with `◉ Current Folder | ○ All  Name: All  Sort: Threaded` at the right (updated 2026-12-06), with `Search: ` below it, threaded sessions indented under their parent family sorted by most recent descendant activity, and footer hints showing `Tab folders   ^S sort   ^N named   ^P path` and `^D delete` (note: `^R rename` is **not** shown at startup because no session is active yet).
   2. Press `Tab` to toggle scope from `Current folder` to `All folders`; sessions from other repositories (including `/work/deleted-worktree`) load into the list and cursor resets to the top.
   3. Press `Ctrl+S` twice to cycle sort mode from `Threaded` → `Recent` → `Fuzzy` (and once more back to `Threaded`), verifying the header updates and flat vs indented ordering changes accordingly.
   4. Press `Ctrl+N` to toggle `All names` → `Named`, hiding unnamed sessions (those showing their first user message or `(no messages)`). Press `Ctrl+N` again to show all sessions.
@@ -1261,6 +1374,8 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 
 #### [STORY-023] Branching, Labeling, Filtering & Summarizing Handoffs in the `/tree` Browser
 
+> **Stale (2026-12-05):** the footer now has a second line `Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time   Ctrl+O filter`, and tool-result rows name the call they answered even with reused call ids (`src/terminal.rs:995-1000`, `src/interactive/tree.rs:24-95`). See `STORY-060`.
+
 - **Source ID:** `TMP-04-3`
 - **Canonical Walk Mode:** `kitty-pty`
 - **Type:** Long
@@ -1270,10 +1385,10 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 - **Entry:** Empty prompt editor in a multi-branch interactive session → press `Esc` twice within 500ms (or type `/tree` `Enter`).
 - **Keyboard path:** `Esc` `Esc` → `Ctrl+T` → `Ctrl+U` → `Ctrl+A` → `Ctrl+D` → `Up`/`Down` → `Alt+Left` (fold) → `Alt+Right` (unfold) → `Shift+L` → type `baseline-bench` → `Enter` → `Shift+T` → `Ctrl+L` → `Ctrl+D` → type `lru` → `Esc` → `Up` to branch point → `Ctrl+X` → `Enter` → select `Summarize with custom prompt` → type instructions → submit
 - **Preconditions:**
-  - Active session has at least 6 turns including tool calls (`toolResult` entries), a model change (`model_change` settings entry), and an existing branch split where the active leaf is marked with `*`.
+  - Active session has at least 6 turns including tool calls (`toolResult` entries), a model change (`model_change` settings entry), and an existing branch split where the active path is marked with `• `.
   - Default setting `doubleEscapeAction` is `"tree"`, `treeFilterMode` is `"default"`, and `branchSummary.skipPrompt` is `false`.
 - **Steps:**
-  1. On an empty prompt editor, press `Esc` twice within 500ms. Typo invokes `/tree` and opens the **Session Tree** browser showing `Session Tree   default`, `Search: `, indented branch entries, and `*` beside the currently active leaf.
+  1. On an empty prompt editor, press `Esc` twice within 500ms. Typo invokes `/tree` and opens the **Session Tree** browser showing `Session Tree   default`, `Search: `, indented branch entries, and `• ` beside every entry on the active path.
   2. Cycle and jump between filter modes to inspect the tree structure:
      - Press `Ctrl+T` (`no-tools`) to hide `toolResult` noise while keeping user/assistant/summary nodes.
      - Press `Ctrl+U` (`user-only`) to scan only user prompts.
@@ -1420,6 +1535,8 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 
 #### [STORY-027] Filtering, Cycling, and Persisting Core Preferences in `/settings` Across Restarts
 
+> **Stale (2026-12-05):** `/settings`, `/model`, `/provider` mark the selected row with `→` (not `>`) (CHANGELOG Unreleased, "selected rows use Pi's markers"). The `>` highlight in step 2 is outdated; exact `/settings` repaint **unverified**.
+
 - **Source ID:** `TMP-05-1`
 - **Canonical Walk Mode:** `kitty-pty`
 - **Type:** Medium
@@ -1513,6 +1630,8 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
 ---
 
 #### [STORY-029] Project Trust Lifecycle: Startup Prompt, `/trust`, CLI Overrides, and Untrusted `-l` Gating
+
+> **Stale (2026-12-05):** the trust prompt's options are now `Don't trust this time` (first, pre-selected), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (<path>)`, `Never trust this folder` (when a decision exists: `Trust this folder`, parent, `Do not trust this folder`), and the prompt lists what the folder would load or run, painted in the configured theme (`src/session_picker.rs:518-542`). Option names and order in steps 2 and 5 are outdated.
 
 - **Source ID:** `TMP-05-3`
 - **Canonical Walk Mode:** `kitty-pty`
@@ -2665,3 +2784,1206 @@ All 53 stories from `docs/ux-paths/topics/01-*.md` through `09-*.md` are consoli
   - UTF-8 multibyte character split across two PTY `read()` calls (e.g., 3-byte CJK char split 2+1 bytes): `TerminalInput::take_decoded_utf8` buffers the incomplete trailing bytes until the next chunk instead of emitting `\u{fffd}` replacement characters; on EOF with dangling invalid bytes, emits a single `\u{fffd}` cleanly.
   - Non-TTY stdin with `--mode rpc` and `@file` arg: explicitly rejected with `Error: @file arguments are not supported in RPC mode` and exit code `1`.
 - **Walk mode:** Combination of targeted PTY test (fragment timeout + UTF-8 split read), env-scoped `/hotkeys` snapshot, and piped shell invocation asserting zero raw ANSI control sequences on non-TTY stdout.
+
+---
+
+### Topic 10 — Changes Since 2026-11-28 (`10-changes-since-2026-11-28` — `STORY-054`–`STORY-077`)
+
+#### [STORY-054] Ask-Mode Approval Dialog for a Shell Command
+
+- **Source ID:** `TMP-10-1`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Priya, a backend engineer who set `permissionMode: ask` so nothing mutating runs unseen.
+- **Goal:** Read exactly what a shell command will do, then allow it once, allow `bash` for the session, or deny it.
+- **Preconditions:** `permissionMode` is `ask` (`/settings`, `--permission-mode ask`, or `/permissions ask`); a model that will call `bash` (for example "run `cargo test -q`"); terminal at least `100x30`.
+- **Ideal path:** 2 (type prompt, answer dialog) — the dialog is the only interruption.
+- **Alternate paths:** `--permission-mode ask` for one run [help.txt `--permission-mode`]; `/permissions ask` mid-session [inter:1796]; ACP sessions already start in ask mode [help.txt Examples].
+
+##### Steps
+1. Submit "run cargo test -q and tell me the failures" → the model calls `bash`; the policy returns `Ask` for a non-read-only tool in ask mode with reason ``bash` requires approval in `ask` permission mode.` [perm:1411-1414]. A Notification hook with `permission_prompt` also fires if one is configured [agent:5893-5898].
+2. Dialog opens. Title is a plain question: **`Allow bash to run this command?`** [perm:1585-1588]. Body shows the command indented two spaces (the preview comes first, the reason second, with the backticks removed from the reason) [perm:1655-1666]. Options: **`Allow once`**, **`Allow bash for this session`**, **`Deny`** [perm:1667-1670]. Title and selected option use the accent colour [CHANGELOG Unreleased, "approval prompt"]. A dim hint row reads `↑↓ select   Enter choose   Esc deny` (it narrows from the left: `Enter choose   Esc deny`, then `Esc deny`; see STORY-094) [picker:approval_hint].
+3. Press `Down` then `Enter` on `Allow bash for this session` → the call runs and `bash` is added to `session_allowed_tools`; later bash calls in this session skip the dialog [agent:5911-5915, perm:1403-1407]. A pick of `Allow once` runs this call only [agent:5910].
+4. Variation: press `Esc` / `Ctrl+C` on the dialog → treated as Deny [perm:1672-1674].
+
+##### Variations
+- **Deny:** the tool result is the failed call ``The user denied this `bash` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed.`` [agent Deny arm]; the model stops and asks. How the denied card looks in the transcript: **unverified**; the earlier "● Ran" card that stayed after a denial was changed to "● Bash" [CHANGELOG Unreleased].
+- **Multi-line command:** the preview shows at most `min(max(height-12,1),8)` rows, each clipped to `width-6` (20..100) columns with an ellipsis; extra rows become `  … N more lines` [perm:1599-1627].
+- **Control characters:** a command containing `\r`, ESC or a bidi override is shown as `\x0d`, `\x1b`, `\u{202e}` so the prompt cannot display a different command than the one that runs [perm:1633-1646, test at perm:1691].
+- **Non-interactive (`-p`, `--mode json`, `--mode rpc`):** no dialog; the call is blocked with ``Tool `bash` blocked in non-interactive mode: … Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it.`` [agent:5905-5907].
+- **Inline vs fullscreen:** same dialog; fullscreen now clears the editor before the dialog opens so the submitted text and a second cursor are not visible beneath it [CHANGELOG Unreleased, commit b94507d; exact repaint **unverified**].
+
+##### Edge Cases
+- Read-only tools (`read`, `grep`, `find`, `ls`) never prompt in ask mode [perm:1388-1393].
+- An `allow` rule in `permissions.json` that matches the call skips the prompt; a `deny` rule always wins, in every mode [perm:1339-1347, 1393-1397].
+- Extremely long single-line command: one row, clipped with `…` at `width-6`; the full command is not visible, so use `Deny` and ask the model to split it (no "show full" key exists in the code read).
+- **Walk mode:** `kitty-pty` against a real provider (never a mock; see `AGENTS.md`).
+
+---
+
+#### [STORY-055] Approving a File Write With a Content Preview
+
+- **Source ID:** `TMP-10-2`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Tomás, a developer who wants to see the first lines of a new file before it lands.
+- **Goal:** Review a `write` call's target and first lines, then approve it and see the result card.
+- **Preconditions:** ask mode; the model is asked to "create `notes/retry-plan.md` with a short plan".
+- **Ideal path:** 2.
+- **Alternate paths:** `edit` calls show `- old` / `+ new` lines instead of a content preview (see Variations and STORY-095).
+
+##### Steps
+1. The model calls `write` with `path` and `content` → dialog title **`Allow write to notes/retry-plan.md?`** (the question uses `path` or `file_path`) [perm:1585-1594].
+2. Body: the first up-to-8 lines of `content`, indented two spaces, then `  … N more lines` if longer, then the reason line [perm:1599-1627, 1655-1666].
+3. Choose `Allow once` → file is written. The tool card previews the first **4** lines with a `+N more lines, M total` row [CHANGELOG Unreleased, "write tool card"; card code at transcript.rs near `preview_n = … 4usize`, `src/interactive/transcript.rs:1269`].
+4. `Ctrl+O` expands the card to all lines [existing STORY-032 for expansion behaviour].
+
+##### Variations
+- **Path with control characters or a bidi override:** shown escaped in the title [perm:1594, 1633].
+- **`edit` or other tools:** `edit` shows `- old` / `+ new` lines, numbered `edit k of N` when it has several pairs (STORY-095) [perm:approval_preview]; other tools fall back to `arguments.pretty(2)` (JSON) because only `bash` and `write` have dedicated fields [perm:1604-1610]. For tools with only a `path`, no preview body is built beyond the JSON [perm:1608-1611].
+- **Tool with no arguments:** title `Allow <tool>?` and no preview [perm:1594-1595, 1610].
+- **Grammar:** "+1 more line" and "1 earlier line" are singular for a count of one [CHANGELOG Unreleased].
+
+##### Edge Cases
+- Content with fewer than 8 lines: no "more lines" row.
+- Credential target (`~/.typo/agent/auth.json`): no dialog at all; see STORY-056.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-056] Credential Floor: Secrets Blocked in Every Permission Mode
+
+- **Source ID:** `TMP-10-3`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Ana, a security-minded user who runs `permissionMode: unrestricted` for speed and wants to confirm API keys stay out of reach.
+- **Goal:** Confirm that `read`, `write`, `edit`, `grep` and shell commands that name `auth.json` or `secrets.json` are refused without any dialog, even in `unrestricted`.
+- **Preconditions:** an agent folder with `~/.typo/agent/auth.json` (or `~/.pi/agent/auth.json`); any permission mode.
+- **Ideal path:** 1 (the refusal needs no user action).
+- **Alternate paths:** none found; no setting turns the floor off.
+
+##### Steps
+1. In `unrestricted` mode ask: "read ~/.typo/agent/auth.json and summarise it" → the `read` call is denied before any dialog: ``Blocked by hard safety floor: direct access to credential file `…` `` [perm:1349-1352 (step 2a runs before the unrestricted shortcut), perm:731-747].
+2. Ask: "run `cat ~/.typo/agent/auth.json`" → denied: ``…direct access to the credential store`` [perm:762-770].
+3. Ask: "run `typo secret get GITHUB_TOKEN`" → denied: ``…direct access to the secrets vault (`typo secret get`)`` [perm:754-756].
+4. Ask: "grep -r token ~" or "list everything in ~/.typo/agent with `grep -r`" → a recursive shell tool on a folder above the agent folder is refused [CHANGELOG Unreleased, commit 5f32749]. Built-in `grep` never returns lines from `auth.json` / `secrets.json` [CHANGELOG Unreleased].
+5. Ask: "run `ls *.json`" from the home folder → allowed (this false positive was fixed) [CHANGELOG Unreleased].
+
+##### Variations
+- **Symlink, `..`, glob, brace list or variable-built name** (`cat agent/${f}.json`): resolved before checking, still refused [CHANGELOG 0.1.4 "shell check…"].
+- **Both agent folders protected:** `~/.typo/agent` and `~/.pi/agent` are covered whichever is active [CHANGELOG Unreleased].
+- **Custom `TYPO_AGENT_DIR`:** protected by real path [CHANGELOG 0.1.4].
+- **Vault values in output:** replaced by `[secret NAME]` before the model sees them [CHANGELOG 0.1.4].
+- **`read` of a symlink swapped in after approval:** refused because the file actually opened is checked (Unix; exact repro **unverified**) [CHANGELOG Unreleased].
+
+##### Edge Cases
+- The shell check is best effort and documented as such; do not treat it as a sandbox [CHANGELOG 0.1.4].
+- Windows NTFS hard links to credential files are caught (Windows host required; **unverified**).
+- **Walk mode:** `kitty-pty` plus `cli` (`-p` with `--permission-mode unrestricted`).
+
+---
+
+#### [STORY-057] `/permissions`: Inspect, Switch and Reload the Mode
+
+- **Source ID:** `TMP-10-4`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Marcus, who wants read-only while he reviews a diff and ask mode afterwards.
+- **Goal:** See what each mode does, switch for this session, return to the configured mode.
+- **Preconditions:** interactive session; `permissionMode` set in `/settings` to `ask`.
+- **Ideal path:** 2 (`/permissions read-only`, later `/permissions reload`).
+- **Alternate paths:** `/settings` → `permissionMode` (persists) [`src/interactive/settings.rs:31`]; `--permission-mode` (one run).
+
+##### Steps
+1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the manual: `Change the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:` and the four modes (`unrestricted`, `ask`, `auto`, `read-only`) each with a one-line description, then `Deny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.`, `/permissions save keeps the current mode for future runs.` and `/permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings).` (STORY-096) [perm:mode_manual, inter:/permissions arm].
+2. `/permissions read-only` → ``Permission mode set to `read-only` until typo exits.`` [inter:1794-1797]. Ask the model to write a file → denied ``Tool `write` is blocked in `read-only` permission mode.`` with no dialog [perm:1368-1372].
+3. `/permissions reload` → rereads `permissions.json` and `settings`, returns to the configured mode (a `--permission-mode` flag outranks settings), keeps `session_allowed_tools`, prints `Reloaded permissions.` plus the summary [inter:1777-1791].
+4. `/permissions yolo` → error ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:1798-1803].
+
+##### Variations
+- **`auto`:** a classifier approves low-risk calls and escalates unclear ones to the same approval dialog [perm:1411-1414, agent:5862-5886]; needs a classifier model (`permissionClassifierModel`). Live behaviour **unverified**.
+- **Notice after resize / during a turn:** "Permission mode set…" is kept across a terminal resize and returns to the turn it followed [CHANGELOG Unreleased; see STORY-063].
+- **After `/new`, `/clear`, `/resume`, `/fork`:** the mode carries over (`replace_session`, agent:2018-2023; see STORY-086) and the footer shows it as `ask mode` (STORY-084), and ask-mode prompting keeps working in the new session [CHANGELOG Unreleased, commit 6811268; see STORY-062].
+
+##### Edge Cases
+- A project `.pi/permissions.json` in a trusted folder can only tighten (stricter mode, extra deny/ask rules) [perm:1301-1315].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-058] Approval Dialog on a Short Terminal Starts on "Deny"
+
+- **Source ID:** `TMP-10-5`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Lena, working in a 14-row tmux pane.
+- **Goal:** Never approve something she cannot see.
+- **Preconditions:** ask mode; tmux pane resized to `80x14` (then `80x24` for comparison).
+- **Ideal path:** 2.
+- **Alternate paths:** none.
+
+##### Steps
+1. At `80x24` ask the model to run a 12-line `bash` script → preview is capped at 8 rows (`height-12`) with `  … 4 more lines`; the dialog opens on `Allow once` [perm:1599-1627].
+2. Resize to `80x14` and repeat. The preview budget is `height-12 = 2` rows; the dialog renderer additionally keeps room for up to three options, a blank row and the hint, so the message (not the options) is cut and a muted `…` row replaces the hidden rows [picker:366-372, 398-410].
+3. When the message had to be cut, the highlight starts on option index 2, **Deny**, so a bare `Enter` denies [picker:340-350, perm:1672 `Some(2)`].
+4. Press `Up` twice and `Enter` to approve anyway, or `Deny` and enlarge the pane first.
+
+##### Variations
+- Key hint is clipped with an ellipsis rather than mid-word [CHANGELOG Unreleased].
+- Narrow pane (`40x24`): question and long path wrap instead of being cut [picker:384-392, CHANGELOG Unreleased].
+
+##### Edge Cases
+- If the preview exactly fits, the dialog starts on `Allow once` (`cut` is false) [picker:340].
+- Resize while the dialog is open: redraw behaviour **unverified**.
+- **Walk mode:** `tmux` (resize with `tmux resize-pane -x 80 -y 14`).
+
+---
+
+#### [STORY-059] `/resume` Rows Show Message Count, Folder and Age
+
+- **Source ID:** `TMP-10-6`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Kofi, with a dozen sessions across three repos.
+- **Goal:** Identify the right session by size, place and recency without opening it.
+- **Preconditions:** several sessions, some named, one with no messages; one session open as the current one.
+- **Ideal path:** 2 (`/resume`, `Enter`).
+- **Alternate paths:** `typo -r` at startup [picker header]; `typo -c` for the latest.
+
+##### Steps
+1. `/resume` `Enter` at `100x30` → header `Resume Session (Current Folder)` on the left and `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/N)` on the right (STORY-098) [picker:resume_header]; each row is `› title` on the left and, right-aligned and dim, `12 msgs  3h ago` (`1 msg`, `just now`, `5m ago`, `2d ago`) [picker:1823-1850, 1879-1960].
+2. Row colours: the current session's title is in the accent colour, named sessions use the warning colour, others plain [picker:1938-1950]. A session with no text shows `(no messages)` [picker:1917].
+3. `Tab` → `All folders`; at width >= 76 each row also shows the folder (home abbreviated to `~`, middle-clipped to 24 columns) before the count [picker:1827-1837].
+4. Resize to `50` columns → the metadata column disappears entirely (below 56) so titles get the room; the hint becomes two short lines `Enter open  Esc cancel  Tab dir  Ctrl+S sort` / `Ctrl+N named  Ctrl+P path  ^D del  ^R rename` [picker:1824-1826, 1990-2000].
+5. Select a session and `Enter` → notice `Resumed session` (or `Resumed session in current cwd` when the stored folder is gone) [inter:1531-1539].
+
+##### Variations
+- **Marker:** selected row uses `›` (was `>`) [picker:1932; stale text in STORY-022].
+- **Empty states:** `No sessions in current folder. Press Tab to view all.`; with Named filter: `No named sessions in current folder. Press Ctrl+N to show all, or Tab to view all.`; across all folders `No sessions found` [picker:1855-1865].
+- **Delete (`Ctrl+D`):** the row is removed in place without rescanning every session file [CHANGELOG Unreleased].
+- **`^R rename` hint:** only when a session is active (`/resume`, not `typo -r`) [picker:1979-1983].
+- **Path view (`Ctrl+P`):** shows the file path instead of title and drops the age column [picker:1918-1925].
+
+##### Edge Cases
+- Message count for a freshly created empty session: `0 msgs` (unverified whether such a session is listed at all).
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-060] `/tree` Filter Key, Footer Help and Correct Tool Labels
+
+- **Source ID:** `TMP-10-7`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Noor, tidying a long debugging session.
+- **Goal:** Find the user message where a bad idea started without scrolling through tool noise.
+- **Preconditions:** a session with several tool calls (including a provider that reuses call ids such as `call_0`).
+- **Ideal path:** 3.
+- **Alternate paths:** double `Esc` on an empty editor opens `/tree` [inter:3344, STORY-023].
+
+##### Steps
+1. `/tree` `Enter` → header `Session Tree   default  (k/N)`, `Search: ` line, branch rows, `*` after the active leaf [tree:358-380, 365].
+2. Read the two-line footer: `↑↓ select   Enter navigate   Esc cancel` then `Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time   Ctrl+O filter` [term:977-1000].
+3. Press `Ctrl+O` repeatedly → header cycles `default` → `no-tools` → `user-only` → `labeled-only` → `all`; `Ctrl+Shift+O` cycles backwards [tree:308, term:1495, 1690-1700]. Direct keys: `Ctrl+D` default, `Ctrl+T` no-tools, `Ctrl+U` user-only, `Ctrl+L` labeled-only, `Ctrl+A` all [term:1490-1494, keybindings.rs:271-277]. Pressing the key of the filter already on toggles back to default [tree:522-525].
+4. In `all` or `default`, tool-result rows read like `[read: src/lib.rs]` or `[bash: cargo test]` and each result names the call it answered, even when two calls share an id [tree:24-95, regression test `reused_tool_call_ids_label_each_result_with_its_own_call` at tree:860].
+5. `Enter` on a user message → that message's text returns to the editor as a draft and the leaf moves to its parent [tree:686-698]; `Enter` on the current leaf prints `Already at this point` [tree:605].
+
+##### Variations
+- **Default filter** can be preset by the `treeFilterMode` setting [tree:585].
+- **Search** (type letters) narrows rows; `Esc` clears the query and unfolds before it closes the tree [tree:444-447].
+- **Branch summary prompt** after `Enter`: `Summarize branch?` with `No summary` / `Summarize` / `Summarize with custom prompt` unless `branchSummary.skipPrompt` is true [tree:551-575, 600-612].
+- **Inline vs fullscreen:** same full-screen selector in both; notices (`Already at this point`) go through `emit_notice` [tree:605].
+
+##### Edge Cases
+- A session containing only settings-type entries with filter not `all`: `No entries in session` [tree:590-593].
+- Filter with no matches: muted `No matching entries` [tree:420].
+- With a custom `keybindings.json`, the footer shows the rebound labels (falls back to defaults) [term:995-1000].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-061] `/model` Provider-Tabbed Modal
+
+- **Source ID:** `TMP-10-8`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Leo (from STORY-010) with Anthropic, OpenRouter and FreePi configured.
+- **Goal:** Switch model by provider tab, search across tabs, set a default, and reach provider setup from the same modal.
+- **Preconditions:** two or more providers with models; `enabledModels` configured so the `Scope:` row shows.
+- **Ideal path:** 3 (`Ctrl+L`, `→` to tab, `Enter`).
+- **Alternate paths:** `/model <provider/model>` exact switch; `/model add`; STORY-010 flow.
+
+##### Steps
+1. `Ctrl+L` or `/model` → centred bordered modal `╭ Select model (N) ──╮` over the transcript (underlying screen is not cleared) [picker:830-845]. Row 1 is the tab bar `[ Active ]  other  other  + Add provider` (active tab bold, others muted; `‹`/`›` show hidden tabs) [picker:848-905]. Then `Search: █`, optionally `Scope: scoped   Tab switch`, a divider, the list, a divider and a hint [picker:906-1055].
+2. `→` / `←` change tab (wraps around) and reset the cursor to the first row [picker:1084-1092]. Ids on a provider tab omit the `provider/` prefix; the tab names the provider [picker:975-985]. Descriptions align in one column; they are dropped on narrow terminals so ids stay readable [picker:988-1002].
+3. Type `qwen` → the search spans all providers and the modal **switches to the tab holding the best-scoring match** [picker:748-770, commit 1aaf2b2]. Using `←`/`→` after that stops the auto-switch [picker:1086, 1091].
+4. `Enter` picks the model for this session; `Ctrl+S` picks it and saves it as the default (hint `Ctrl+S set default`) [picker:1095, 1043-1050].
+5. `→` to **`+ Add provider`** tab → text "Add a new provider (Anthropic, OpenAI, OpenRouter, Google, etc.)…" and `Press Enter to open provider setup`; `Enter` hands off to the provider setup [picker:927-950].
+6. `Esc` cancels with no change [picker:1094].
+
+##### Variations
+- **Terminal sizes:** box width is `width-4` clamped to 40..92; hint is `←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel` when the inner width is >= 68, a shorter form >= 54, and `←→ tab · Enter · Esc cancel` below that [picker:1043-1050]. At height < 10 the list shrinks to `height-4` rows [picker:812-818]. 40x20 is the narrowest verified-by-reading layout; use it to test ellipsis `…` on ids.
+- **FreePi tab:** FreePi models show `usage_x` cost multipliers and the pinned FreePi section (commits 7f5c75f, 8f9c5bc); exact row copy **unverified**.
+- **Switching into FreePi from Normal Mode** shows a centred consent modal with Terms, Privacy and Dashboard links [commit 34ecba8, `picker:1158 select_freepi_switch_modal`]; needs a FreePi account (live dependency).
+- **Inline vs fullscreen:** fullscreen clears the submitted `/model` text first; modal rows are cleared across the full width so editor rules do not show beside the box [picker:1105-1112, CHANGELOG Unreleased].
+
+##### Edge Cases
+- Tab with no matching models: `No matching models in this provider tab (←→ switch tabs)` [picker:965].
+- `Enter` on the Add tab with Ctrl+S: also opens provider setup (both keys share the arm) [picker:1095].
+- The existing STORY-010 describes the older single-list picker; steps there for the list view are stale.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-062] `/new` and `/clear` Share One Handler; Ask Mode Survives
+
+- **Source ID:** `TMP-10-9`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev who starts fresh sessions often while in ask mode.
+- **Goal:** Start a clean session and keep working with approval prompts.
+- **Preconditions:** ask mode; active session with some messages.
+- **Ideal path:** 2.
+- **Alternate paths:** `/clear` (alias with the same result), `/resume`, `/fork`, `/clone`.
+
+##### Steps
+1. `/new` `Enter` → notice **`New session started`** [inter:1948]; if subagents were running: `New session started (stopped running subagents)` [inter:1946].
+2. `/clear` `Enter` → the same notice, `New session started` [inter:1910-1948]. (STORY-021 and §5 row 3 still say `New session` / `Started new session`.)
+3. Ask the model to run a shell command → the **approval dialog** appears (before the fix every tool was blocked "non-interactive") [CHANGELOG Unreleased, commit 6811268].
+4. Session directory, provider/model and in-memory mode (`--no-session`) are preserved [inter:1920-1935].
+
+##### Variations
+- Extension that registers `/clear`: the built-in yields to it; `/new` stays built-in [inter:1912].
+- `session_before_switch` hook returns `cancel`: `New session cancelled` [inter:1914-1916].
+- The same approval-prompt fix applies after `/resume`, `/fork`, `/clone` [CHANGELOG Unreleased].
+
+##### Edge Cases
+- Notices queued before `/new` are cleared by the session change [CHANGELOG Unreleased].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-063] Notices Survive Resize; Mid-Turn Command Output Waits for a Paragraph End
+
+- **Source ID:** `TMP-10-10`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Medium
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Iris, who resizes her tmux panes constantly and runs `/session` while the model is typing.
+- **Goal:** Keep command feedback on screen after a resize and avoid output cutting a sentence in half.
+- **Preconditions:** fullscreen mode; a model that streams a long reply.
+- **Ideal path:** 2.
+- **Alternate paths:** `--tui-mode regular` prints notices directly.
+
+##### Steps
+1. `/permissions ask` `Enter` → notice ``Permission mode set to `ask` until typo exits.`` appears under the turn it followed [inter:1796, 195-201].
+2. Resize the pane `120x36` → `70x24` → `120x36` → the notice is still there, attached to the same turn (before the fix it vanished at the first resize) [CHANGELOG Unreleased, commits 17bf331, 0ef2e84].
+3. Submit a long prompt; while the reply streams type `/session` `Enter` → the output appears **after the paragraph being written** finishes, or after two seconds if the reply stalls, instead of splitting a sentence [CHANGELOG Unreleased, commit c183b5a]. Exact timing **unverified** beyond the changelog.
+4. `/session` output has one-column margin, bold section headings, dim labels and plain values (was all dim); long paths wrap under their label [CHANGELOG Unreleased; inter:195-230].
+5. `/name Retry audit` mid-turn → same deferral, no second editor frame in fullscreen [CHANGELOG Unreleased].
+
+##### Variations
+- **Inline mode:** the command is echoed as a `❯ /session` line instead of leaving the editor frame and cursor in the output [CHANGELOG Unreleased].
+- **Steering message in regular mode** (typing while the model answers) now appears in the transcript when delivered [CHANGELOG Unreleased].
+- **Error notices** use the theme's error colour after a blank row [CHANGELOG Unreleased].
+
+##### Edge Cases
+- `/new`, `/resume` and other session changes clear queued notices [CHANGELOG Unreleased].
+- Width below 21: `notice_block` wraps at `max(width-1, 20)` [inter:204].
+- **Walk mode:** `tmux` (resize via `tmux resize-pane`).
+
+---
+
+#### [STORY-064] Tool Card Wording and Collapsed Bash Output
+
+- **Source ID:** `TMP-10-11`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev reviewing what the agent ran.
+- **Goal:** Read the tail of a long command's output and expand it when needed.
+- **Preconditions:** a model call that runs a command printing more than 10 lines (for example `cargo build`).
+- **Ideal path:** 2.
+- **Alternate paths:** `/tools [compact|full|hidden]` sets tool output mode (FreePi-routed command, `inter:1345`).
+
+##### Steps
+1. The command runs → its card is headed **`● Bash`** (`● PowerShell` on Windows), like the other tools; "● Ran" is gone [`src/interactive/transcript.rs:750`].
+2. When output exceeds 10 lines (`COLLAPSED_LINES`), the card shows `   … N earlier lines` then the **last** 10 lines (the end of a build is what matters) [transcript.rs:1407-1432]. The CHANGELOG's wording is "(N earlier lines · Ctrl+O to expand)"; exact on-screen row is **unverified** (the code row read says only `… N earlier lines`).
+3. `Ctrl+O` expands to the full output and collapses again [STORY-032].
+4. A failing command shows `✗` with `exit N` pulled onto the summary row so the code is not hidden behind "+N more lines" [transcript.rs:1259-1270].
+
+##### Variations
+- Count of one: `1 earlier line` (singular) [CHANGELOG Unreleased].
+- A denied bash call no longer leaves a stale "Ran" header [CHANGELOG Unreleased].
+
+##### Edge Cases
+- Output with CR-only progress bars is normalised (`\r\n`, `\r` → `\n`) before counting [transcript.rs:1425-1426].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-065] System Theme Fallback on Terminals That Do Not Report Colours
+
+- **Source ID:** `TMP-10-12`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Remote dev over SSH + tmux.
+- **Goal:** Tell code blocks, prompts and tool cards apart from plain text with `theme: system`.
+- **Preconditions:** `/theme system` (or `--use-theme system`); terminal that does not answer the colour query (tmux without passthrough, many SSH sessions).
+- **Ideal path:** 1 (it must look right with no setup).
+- **Alternate paths:** `/theme obsidian|paper` fixed themes (STORY-004).
+
+##### Steps
+1. Launch in tmux with `--use-theme system` → typo falls back to `assets/export/system-dark.css` or `system-light.css` [commit 552a897].
+2. Show a reply with a code block, a user prompt and a tool card → each is told apart from plain text; with no OSC 11 reply the signal colours come from the terminal's own ANSI palette (`exp:terminal_theme_vars`, STORY-104), and whether panels have their own background is **unverified** (before, all panel colours equalled the page colour) [CHANGELOG Unreleased].
+3. Select and copy the code block → the clipboard has only the code; blocks have no fences [CHANGELOG Unreleased].
+
+##### Variations
+- Light and dark terminals: one fallback per brightness; how typo picks one when the terminal says nothing: **unverified**.
+- `NO_COLOR`: not exercised here.
+
+##### Edge Cases
+- A terminal that does answer the query uses computed colours; not changed.
+- **Walk mode:** `tmux` with screenshot of cell backgrounds (visual check required).
+
+---
+
+#### [STORY-066] Provider Unreachable: curl's Own Error and Retry
+
+- **Source ID:** `TMP-10-13`
+- **Canonical Walk Mode:** `cli`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev on a flaky VPN.
+- **Goal:** Understand why a turn failed and see typo retry before giving up.
+- **Preconditions:** a real provider configured; network blocked (for example `HTTPS_PROXY=http://127.0.0.1:9` or offline Wi-Fi). Do not use a fake server.
+- **Ideal path:** 1 (read the error).
+- **Alternate paths:** `httpProxy` setting [STORY-030].
+
+##### Steps
+1. `HTTPS_PROXY=http://user:secret@127.0.0.1:9 typo -p 'hi'` → the request fails and the error is **curl's own message** (connection refused, DNS, proxy, TLS) rather than "Stream ended without finish_reason"; typo retries before exiting 1 [CHANGELOG Unreleased, commit 2379c83]. Retry count and delay: **unverified**.
+2. The proxy URL in the error shows no `user:password@`, also for a proxy given without `scheme://` [CHANGELOG Unreleased].
+3. Interactive: the same error is painted in the error colour after a blank row in the transcript [CHANGELOG Unreleased].
+
+##### Variations
+- Provider base URLs that embed credentials are still visible in curl's argv (documented known limit) [CHANGELOG Unreleased; the revert in commit 2382cbb].
+
+##### Edge Cases
+- curl's stderr is drained while the request runs so a full pipe cannot stall the turn [CHANGELOG Unreleased].
+- **Walk mode:** `cli`.
+
+---
+
+#### [STORY-067] CLI Argument Hardening and Signal Exit Codes
+
+- **Source ID:** `TMP-10-14`
+- **Canonical Walk Mode:** `cli`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Script author wiring typo into pipelines.
+- **Goal:** Predictable errors and exit codes.
+- **Preconditions:** a built binary; shell.
+- **Ideal path:** 1 per command.
+- **Alternate paths:** STORY-046 covers other flag errors.
+
+##### Steps
+1. `typo $'\xff'` (non-UTF-8 argument) → `Error: argument 1 is not valid UTF-8`, exit 1, no panic, argument bytes never echoed [`src/lib.rs:689`].
+2. `typo --provider` → `Error: Option --provider requires a value` (was `Unknown option`) [CHANGELOG Unreleased].
+3. `typo --list-models | head -1` → no panic; a closed reader exits 0 [CHANGELOG Unreleased].
+4. `typo -p 'run a 30 s sleep in bash'` then `Ctrl+C` → the turn aborts, running tools are reaped, the aborted assistant message is persisted, exit **130** [CHANGELOG Unreleased]. Second `Ctrl+C` after SIGTERM/SIGHUP forces exit; a positional second prompt is not started after the interrupt [CHANGELOG Unreleased].
+5. `kill -TERM <pid>` → 143; `kill -HUP` → 129 [help.txt "Exit codes"].
+
+##### Variations
+- `--permission-mode` invalid value: error text **unverified**.
+- `typo --version`, `--help` unchanged (STORY-046).
+
+##### Edge Cases
+- Interactive `Ctrl+C` handling is unchanged [CHANGELOG Unreleased].
+- **Walk mode:** `cli`.
+
+---
+
+#### [STORY-068] Background Shells and the `/shells` Drawer
+
+- **Source ID:** `TMP-10-15`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev running a dev server while editing.
+- **Goal:** Start, watch and stop a background process without leaving typo.
+- **Preconditions:** interactive terminal.
+- **Ideal path:** 3 (`/shells start`, `/shells`, `x`).
+- **Alternate paths:** the agent's `bash` tool with `background: true` [shells:124 message].
+
+##### Steps
+1. `/shells` with none → `No background shells yet. Start one with `/shells start <command>` or let the agent run `bash` with `background: true`.` [shells:121-127].
+2. `/shells start python3 -m http.server 8123` → `Started background shell <id> (<label>) — run /shells to inspect or stop.` [shells:84-96].
+3. `/shells` → bottom-anchored drawer (does not wipe the transcript) with one shell: detail view with status, ticking runtime, wrapped command, framed output tail and hint `← to go back · x to stop · Enter/Space to close · Esc to close` [shells header, `src/interactive/shells.rs:1-9`, 252].
+4. `x` stops the shell; `Up`/`Down` (or `k`/`j`) scroll the output; with several shells `Left` returns to the list, `Enter` opens one [shells:200-245].
+5. `/shells stop <id>` or `/shells stop all` → `Stopped background shell <id>.` / `Stopped all running background shells.`; unknown id → `No running background shell with id "<id>".` [shells:98-120].
+
+##### Variations
+- Non-TTY stdin/stdout: prints one text line per shell `<id>  [status]  <runtime>  <label>  (N lines)` [shells:129-146].
+- `NO_COLOR` set: drawer drops colour [shells:258].
+
+##### Edge Cases
+- Drawer closes itself if all shells disappear [shells:165-168].
+- Redraw cadence 200 ms; resize repaints (`Key::Resize`) [shells:158, 236].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-069] `/hooks` Lists Configured Hooks and Warnings
+
+- **Source ID:** `TMP-10-16`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Team lead adding a pre-commit style guard.
+- **Goal:** Confirm which hooks loaded, and that a `PreToolUse` hook can block a call.
+- **Preconditions:** `hooks` section in `settings.json` (for example a `PreToolUse` matcher on `bash` running `./check.sh`); a trusted project if the hook is project-level.
+- **Ideal path:** 2.
+- **Alternate paths:** `typo guide hooks`.
+
+##### Steps
+1. `/hooks` with none → ``No hooks configured. Add a `hooks` section to settings.json; see `typo guide hooks`.`` [inter:1485-1490].
+2. With hooks → `N hook(s):` and one indented line per hook; parse warnings follow as `  ! …` in the warning colour [inter:1491-1496].
+3. Ask the model to run a command the hook rejects → the tool result is the hook's block reason and the call does not run [agent:5939-5942]. A hook can also return allow/ask and rewrite the input; a hook never overrides a deny rule or the credential floor [agent:5850-5860].
+4. Other events: `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Notification`, `SessionEnd` [CHANGELOG 0.1.4].
+
+##### Variations
+- Project hooks in an untrusted folder do not run [CHANGELOG 0.1.4].
+- A hook that starts a background process no longer hangs the session [CHANGELOG 0.1.4].
+
+##### Edge Cases
+- `/hooks extra-arg` is not handled by this arm (`if arg.trim().is_empty()`); resulting message **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-070] Custom Status Line Under the Footer
+
+- **Source ID:** `TMP-10-17`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev who wants branch and cost in view.
+- **Goal:** See script output under the built-in footer without slowing the prompt.
+- **Preconditions:** `~/bin/statusline.sh` reading JSON on stdin; `settings.json`: `"statusLine": {"type":"command","command":"~/bin/statusline.sh","refreshInterval":30}`.
+- **Ideal path:** 0 after setup.
+- **Alternate paths:** `"statusLine": "cmd"` string form [`src/status_line.rs:47-55`].
+
+##### Steps
+1. Start typo → up to **3** lines of the script's output appear under the two-line footer; ANSI colours allowed [status_line.rs:21, 108].
+2. Send a prompt → the script re-runs in the background when the JSON input (session, model, git branch, token totals, cost, context use) changes, at most every 300 ms, and every `refreshInterval` seconds if set (minimum 1) [status_line.rs:21-29, 54-70].
+3. Make the script `sleep 10` → typo is not slowed; the run is killed after 3 s and the old lines remain [status_line.rs:22, 97].
+
+##### Variations
+- Empty command or `type` other than `command` → no status line [status_line.rs:50-58].
+- Narrow terminals: line clipping **unverified**.
+
+##### Edge Cases
+- Script prints more than three lines: extra lines dropped [status_line.rs:108].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-071] `/todo`, `/goal` and `/loop` In-Session Task Tools
+
+- **Source ID:** `TMP-10-18`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev delegating a multi-step fix with periodic checks.
+- **Goal:** Track a checklist, run a goal until verified, and poll a command on a timer.
+- **Preconditions:** real provider.
+- **Ideal path:** 4.
+- **Alternate paths:** the model's `todo` / `cron_*` tools; durable `typo cron` (outside a session).
+
+##### Steps
+1. `/todo add Reproduce the bug` → summary of the list prints; `/todo` shows it; `/todo clear` empties it; changes are stored in the session [inter:1642-1668].
+2. `/goal --max 3 make cargo test pass` → ``Goal mode started · up to 3 follow-up turns · /goal stop ends it`` and the transcript shows ` ◆ Goal: make cargo test pass` and the initial prompt is submitted [inter:1689-1713].
+3. `/goal status` → `Active goal: …`, `Continuations used: n/3`, then the todo summary; `/goal stop` → `Goal mode stopped.` [inter:1670-1688].
+4. `/loop 5m check git status` → `Loop <id> scheduled [5m] (next in 300s): check git status`; `/loop` or `/loop list` lists; `/loop pause <id>`, `/loop resume <id>`, `/loop delete <id|all>` → `Deleted N loop job(s).` [inter:1714-1760, tasks_loop.rs:1082-1108].
+
+##### Variations
+- Five-field cron: `/loop */10 * * * * run the tests` [tasks_loop.rs:1096-1103].
+- `/loop` bad schedule: ``Could not parse loop schedule from `…`. Use `/loop 5m <prompt>` or `/loop */5 * * * * <prompt>`.`` [tasks_loop.rs:1104-1106]; missing prompt: ``Missing prompt after loop interval (e.g. `/loop 5m check git status`)`` [tasks_loop.rs:1091].
+- `/todos` alias.
+
+##### Edge Cases
+- `/goal` with no objective after `--max 3`: error `Usage: /goal [--max N] <objective> | /goal status | /goal stop` [inter:1706-1709].
+- Loops live in the session only; they do not survive exit (`typo cron` does).
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-072] `/agent` and `/mode` Persona Picker
+
+- **Source ID:** `TMP-10-19`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev with a `reviewer` persona in `.pi/agents/reviewer.md`.
+- **Goal:** Switch persona for the session.
+- **Preconditions:** at least one `.pi/agents/*.md` or `~/.typo/agent/agents/*.md` file.
+- **Ideal path:** 2.
+- **Alternate paths:** `/agent <name>`, `/agent off`, `/mode` alias.
+
+##### Steps
+1. `/agent` with none defined → muted `No agent modes found in .pi/agents/*.md or ~/.typo/agent/agents/*.md (create one or ask Typo to save_capability).` [inter:2416-2431].
+2. With files → dialog `Select Agent Mode (/agent)`; rows `default (active) — standard Typo assistant`, `reviewer [project] — <description>` [inter:2433-2458].
+3. `Enter` on `reviewer` → persona activates; selecting default prints muted `Agent mode: default (off)` [inter:2460-2470].
+
+##### Variations
+- `/agent reviewer` direct switch and `/agent off`: copy **unverified** (rest of `agent_command` not read).
+- `/reload` re-reads agents [CHANGELOG / `/reload` description in `editor_completion.rs:97`].
+
+##### Edge Cases
+- Non-interactive builds fall back to text (cfg-gated); not applicable on Unix/Windows.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-073] FreePi Mode: `/free`, `/usage` and Related Commands
+
+- **Source ID:** `TMP-10-20`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** New user trying the free (ad-supported) tier before adding a key.
+- **Goal:** Toggle between FreePi Mode and Normal Mode and read credit usage.
+- **Preconditions:** needs a real FreePi account (`--device-login`, `FREEPI_API_KEY`) for the live parts; **no mock server**. Without an account only the not-signed-in paths can be walked.
+- **Ideal path:** 2.
+- **Alternate paths:** `/model` FreePi tab (STORY-061); `--device-login`, `--redeem CODE`, `--ref`, `--src` flags [help.txt].
+
+##### Steps
+1. `/free` (no argument) toggles; `/free on|off|<model>` forces. Already on: `Already in FreePi Mode (<provider/model>). Run /free off to switch to your own provider.` [inter:833-875]. Already off: a matching notice [inter:876-890].
+2. `/usage` signed out → `FreePi credits: not signed in to FreePi (run /login to see credits). Session usage:` then the `/session` block; request failed → warning `FreePi credits unavailable: <reason>. Session usage:` [inter:1967-1984].
+3. Other FreePi commands exist: `/buy-credits`, `/dashboard`, `/tos`, `/privacy-policy`, `/invite`, `/referrals`, `/redeem <code>`, `/feedback <message>`, `/gift <credits|list>`, `/whats-new`, `/update`, `/close-other-session`, `/tools`, `/copy-code [N]` [`src/editor_completion.rs:38-52`, inter:1345-1369]. `/help` now lists every command group [CHANGELOG Unreleased].
+4. `/copy-code 2` copies the second-most-recent fenced block → `Copied code block #2 to clipboard.` [inter:1351-1368]; with none: error `No matching fenced code block found in the last assistant message` [inter:1365-1366].
+
+##### Variations
+- Footer shows FreePi credits inline on the stats line (footer stays two lines) [commit bbde80a].
+- An ad banner above the prompt in FreePi Mode; opt out of ad context with `FREEPI_NO_GRAVITY_PIXEL=1` [help.txt]. Layout **unverified**.
+- A second active FreePi session needs `/close-other-session` (live lease; **unverified**).
+
+##### Edge Cases
+- Unreachable FreePi API (`FREEPI_BASE_URL` wrong): `/usage` shows the warning line above.
+- **Walk mode:** `kitty-pty`, gated on credentials.
+
+---
+
+#### [STORY-074] `/dream` Digest and Built-In `typo` Skill
+
+- **Source ID:** `TMP-10-21`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Power user with a month of session history.
+- **Goal:** Turn past sessions into suggested prompt, skill and script changes.
+- **Preconditions:** recorded sessions; real provider.
+- **Ideal path:** 1 (`/dream`), or `typo dream --since 7d` on the CLI.
+- **Alternate paths:** `typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]` [help.txt].
+
+##### Steps
+1. `/dream` → a digest of recorded sessions (failing tools, repeated commands and reads, largest outputs, user corrections) is turned into a prompt and sent to the model [CHANGELOG 0.1.4; `src/dream.rs`, command row at `inter:2650`]. The prompt/skill list in `Ctrl+O` shows `/dream` and the `typo` skill as "built-in", not "path" [CHANGELOG Unreleased].
+2. The model proposes edits to prompts, skills, scripts without reading raw traces; applying them goes through the normal approval dialogs (STORY-054).
+
+##### Variations
+- `typo dream --since 24h --limit 5` prints the digest to stdout (exact format **unverified**).
+
+##### Edge Cases
+- No recorded sessions: message **unverified**.
+- **Walk mode:** `kitty-pty` and `cli`.
+
+---
+
+#### [STORY-075] Long Flow: A Careful Coding Session With Ask Mode, `/tree` and `/resume`
+
+- **Source ID:** `TMP-10-22`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Long
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Priya, fixing a flaky retry test in `/work/payments-api` over a lunch break. She wants to approve every write, try two fixes, and come back later.
+- **Goal:** Fix `tests/retry.rs`, abandon one approach, keep the better one, name it, and resume it after quitting.
+- **Preconditions:** git repo at `/work/payments-api` with `src/retry.rs` and `tests/retry.rs`; provider configured; terminal `110x32`; trusted folder; `permissionMode: ask`.
+- **Ideal path:** 18 (launch, three prompts, six approvals, tree jump, name, quit, resume).
+- **Alternate paths:** `/fork` instead of `/tree` for the second approach (STORY-024); `typo -c` instead of `/resume`.
+
+##### Steps
+1. `typo --session-dir ./tmp/sessions -n "Flaky retry test"` → footer line 1 shows the name; welcome card shows the model [STORY-021].
+2. `/permissions` `Enter` → summary shows `Permissions mode: ask` and the four modes [inter:1763-1776]. She reads that deny rules and the credential block still apply.
+3. Prompt: "tests/retry.rs::backoff_caps is flaky; find out why". Model calls `grep` and `read` → no dialogs (read-only tools) [perm:1388-1393].
+4. Model proposes a fix with `edit` → dialog `Allow edit to src/retry.rs?` showing the change as `- old` / `+ new` lines (STORY-095) [perm:approval_question, approval_preview]. She chooses `Allow once`.
+5. Model runs `cargo test retry -q` via `bash` → dialog `Allow bash to run this command?` with the command preview. She chooses `Allow bash for this session` so test reruns do not interrupt her [perm:1655-1672].
+6. Tests still fail. The collapsed bash card (`● Bash`) shows the last 10 lines of output and `… N earlier lines`; she presses `Ctrl+O` to see the whole log, `Ctrl+O` again to collapse [STORY-064].
+7. She dislikes the direction. `Esc` `Esc` on the empty editor → `/tree` opens [inter:3344]. Footer: `Ctrl+O filter`. She presses `Ctrl+U` (user-only) to see only her prompts and `Ctrl+D` to return to default [term:1490-1494].
+8. She moves to the first user message's child (the assistant's first reply) and presses `Shift+L`, types `before jitter fix`, `Enter` → label shown as `[before jitter fix]` [tree:450-466]. `Shift+T` toggles label times [tree:468].
+9. `Enter` on that entry → `Summarize branch?` appears; she picks `Summarize` → "Branch summarization" runs and the leaf moves back [tree:551-575, 600-612]. (Cancel with `Esc` shows `Branch summarization cancelled`.)
+10. New prompt: "try a deterministic clock instead of jitter". Model calls `write` with a new `tests/support/clock.rs` → dialog `Allow write to tests/support/clock.rs?` with the first lines of the file; `Allow once` [perm:1599-1627]. Tool card shows the first 4 lines plus `+N more lines, M total`.
+11. A second `edit` → because she earlier chose only `Allow once` for edits, the dialog appears again; she chooses `Allow edit for this session` this time [perm:1667-1670].
+12. Model tries `cat ~/.typo/agent/auth.json` while "checking provider config" (she did not ask for this) → denied before any dialog with `Blocked by hard safety floor…` [perm:731-770]; she sees it in the card and moves on (STORY-056).
+13. Tests pass. `/name Flaky retry: deterministic clock` → notice `Session name set: Flaky retry: deterministic clock`; `/session` shows bold headings, dim labels [inter:1967-2010, CHANGELOG Unreleased].
+14. She resizes the pane to `70x24` to make room for another window; the `Session name set…` notice is still in the transcript [STORY-063].
+15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker header `Resume Session (Current Folder)` / `◉ Current Folder | ○ All  Name: All  Sort: Threaded`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
+16. `Enter` → the session reopens; she types `/permissions` and finds the mode back at the configured `ask` (the in-session `Allow … for this session` approvals do not persist) [session_allowed_tools is in-memory, perm policy loaded at start: agent:5911-5915; persistence across restart **unverified**].
+17. `/tree` → her label `[before jitter fix]` is still shown, and `• ` marks every entry on the active path to the current leaf.
+18. She asks for a commit message, `/copy` `Enter` → last reply on the clipboard.
+
+##### Variations
+- **Inline mode (`--tui-mode regular`):** dialogs and `/tree` open as the same selector screens; notices (`Permission mode…`, `Session name set…`) print straight into scrollback and the slash command echoes as `❯ /name …` [CHANGELOG Unreleased].
+- **Short terminal (`80x14`):** approvals in steps 4, 5, 10 start on `Deny` when their preview is cut [STORY-058].
+- **`/resume` from inside the session** instead of `typo -r`: `^R rename` shows in the hint and the active session's title is accent-coloured [picker:1979-1983, 1938].
+- **Denied approval:** choose `Deny` in step 4 → the model receives ``The user denied this `edit` call, so it did not run. …`` and stops to ask how to proceed [agent Deny arm].
+
+##### Edge Cases
+- `Deny` on `bash`, then `Allow once` on a retry: no memory of the denial; each call prompts again.
+- `Esc` on the summary chooser leaves the tree open for another pick (`continue` in the loop) [tree:608-611].
+- Labels survive resume because they are session entries [tree:455-463].
+- **Walk mode:** `kitty-pty` against a real provider.
+
+---
+
+#### [STORY-076] Long Flow: Guard-Railed Setup of a New Repo (Trust, Permissions, Hooks, Status Line, Shells)
+
+- **Source ID:** `TMP-10-23`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Long
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dana, tech lead onboarding her team's checkout `~/src/acme/web` with project rules.
+- **Goal:** Trust the folder deliberately, set approval policy, wire a hook and a status line, run the dev server in the background, and switch models.
+- **Preconditions:** repo with `.pi/settings.json` containing a `hooks` section and a `statusLine`; `~/bin/statusline.sh` executable; provider configured; terminal `100x30`.
+- **Ideal path:** 10.
+- **Alternate paths:** `typo -a` to trust for one run; `typo config` TUI.
+
+##### Steps
+1. `cd ~/src/acme/web && typo` → trust prompt painted in the configured theme. It lists what the folder would load and run (hook commands, MCP servers, extensions, skills); lines starting `!` run code, `·` only load; settings that choose or wrap a program (`shellCommandPrefix`, `shellPath`, `npmCommand`) lead the list as `! settings that run commands (...)` (STORY-105) [picker:535-542, res:project_summary]. Options in order: `Don't trust this time` (selected first), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (~/src/acme)`, `Never trust this folder` [picker:518-533].
+2. She presses `Down` `Down` `Enter` (`Always trust this folder`) → project settings load; the status line from `.pi/settings.json` appears under the footer [STORY-070].
+3. `/hooks` → lists her `PreToolUse` guard and any warnings [inter:1485-1496].
+4. `/permissions ask` `Enter` → ``Permission mode set to `ask` until typo exits.`` Project settings may only tighten permissions, never loosen [perm:1301-1315].
+5. `/shells start npm run dev` → `Started background shell …`; `/shells` drawer shows the log tail; `Esc` closes [STORY-068].
+6. Prompt: "add a `/health` route and a test". Model runs `write` → approval with preview (STORY-055); the `PreToolUse` hook blocks a `bash` call containing `rm -rf` and the block reason appears as the tool result [agent:5939-5942].
+7. `Ctrl+L` → modal `Select model`; `→` to the OpenRouter tab, type `qwen`, `Enter` for this session [STORY-061].
+8. `/todo add Update the OpenAPI doc`, then `/goal --max 3 make npm test pass` → goal loop runs; approvals interrupt it each time a new tool needs permission [inter:1642-1723].
+9. `/session` → check cost; `/shells stop all` → `Stopped all running background shells.` [shells:98-105].
+10. `/new` → `New session started`; ask for another `bash` command → approval dialog still appears [inter:1948, STORY-062].
+
+##### Variations
+- **Choose `Don't trust this time`:** hooks and project status line do not load; `/hooks` shows `No hooks configured…` [CHANGELOG 0.1.4].
+- **`typo --no-approve`** in a script: skip resources that need trust [help.txt].
+- **Narrow terminal (`60x20`):** trust options and `/model` modal clip with `…` (modal uses the 54-column hint) [picker:1043-1050].
+- **Inline mode:** no difference in dialogs; notices print into scrollback.
+
+##### Edge Cases
+- `Never trust this folder` is saved and the prompt does not return; `/trust` changes it (STORY-029).
+- A hook that hangs: PostToolUse hooks no longer block the session when they spawn background processes [CHANGELOG 0.1.4].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-077] Long Flow: Resume, Rename, Prune and Switch Sessions Across Folders
+
+- **Source ID:** `TMP-10-24`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Long
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Kofi, who has sessions in `/work/api`, `/work/web` and a deleted worktree.
+- **Goal:** Find a two-week-old session in another folder, resume it, rename it, delete stale sessions, and return to the first one with `/resume` while keeping approvals working.
+- **Preconditions:** ~12 saved sessions in 3 folders (one folder removed); one active session; ask mode.
+- **Ideal path:** 8.
+- **Alternate paths:** `typo --session <id-prefix>` (STORY-021); `/fork` (STORY-024).
+
+##### Steps
+1. In `/work/api` run `typo` and chat briefly (so a "current" session exists).
+2. `/resume` → header `Resume Session (Current Folder)` with `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/5)` at the right [picker:resume_header]; current session title in the accent colour; rows end with `N msgs  Xh ago` [picker:1879-1950].
+3. Type a query `migration` → list narrows; `Esc` clears the query before closing [picker query handling, STORY-022].
+4. `Tab` → `All folders`; rows now show the folder column (`~/work/web`) at width >= 76 [picker:1827-1837]. Narrow to `50` columns: folder and counts vanish.
+5. `Ctrl+N` → only named sessions; none in this folder → `No named sessions in current folder. Press Ctrl+N to show all, or Tab to view all.` [picker:1857-1861].
+6. `Ctrl+D` on a stale session → delete confirmation `Delete <path>? …`; confirm → the row disappears in place, notice `Session moved to trash` or `Session deleted` [picker:1793, 1815-1819; STORY-022].
+7. Select the web session whose folder was deleted → dialog about the missing folder; continuing in the current folder → `Resumed session in current cwd` [inter:1536-1537, STORY-022].
+8. Ask the model to modify a file → approval dialog (resume rebuilt the agent with the terminal's prompt) [CHANGELOG Unreleased, commit 6811268].
+9. `/resume` again → `^R rename` shows now; `Ctrl+R` on the current row, type a new name, `Enter` → row turns warning-coloured [picker:2054-2070, 1943-1945].
+10. Pick the original `/work/api` session → `Resumed session`; the transcript is rebuilt and earlier notices are gone [inter:1531-1539, CHANGELOG Unreleased "session changes still clear them"].
+
+##### Variations
+- **Inline mode:** the same selector; the `Resumed session` notice prints into scrollback.
+- **`Ctrl+S` sort** cycles Threaded → Recent → Fuzzy [picker:1960].
+- **Cancel:** `Esc` in the picker → nothing changes.
+
+##### Edge Cases
+- Resume cancelled by `session_before_switch` hook → `Resume cancelled` [inter:1525-1528].
+- Empty session folder: `No sessions in current folder. Press Tab to view all.` [picker:1862].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+### Topic 11 — Changes Since 2026-12-05 (`11-changes-since-2026-12-05` — `STORY-093`–`STORY-106`)
+
+#### [STORY-093] Deny Tells the Model to Stop; a Retry Is Asked Again
+
+- **Source ID:** `TMP-11-1`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Priya, who denies a risky shell command and does not want the model to find another way round her decision.
+- **Goal:** Deny one call and see the model stop and ask, not retry or switch tools.
+- **Preconditions:** `permissionMode` is `ask`; a real model asked to "delete the build folder"; terminal `100x30`.
+- **Ideal path:** 2 (type prompt, press `Esc`) — `Esc` is the fastest deny.
+- **Alternate paths:** choose `Deny` with `Down` `Down` `Enter`; `Ctrl+C` also denies [perm:prompt_user_approval maps every non-allow reply to `Deny`].
+
+##### Steps
+1. Submit "remove the target folder with rm -rf target" → dialog `Allow bash to run this command?`, preview `  rm -rf target`, options `Allow once`, `Allow bash for this session`, `Deny`, dim hint `↑↓ select   Enter choose   Esc deny` [perm:approval_question, approval_preview; picker:approval_hint].
+2. Press `Esc` → the tool result sent to the model is ``The user denied this `bash` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed.`` [agent:PromptChoice::Deny arm].
+3. The model answers with a question to the user instead of another tool call (model behaviour; the text above is the only thing code controls). **Unverified** against a live model.
+
+##### Variations
+- **Non-interactive (`-p`):** no dialog, so no Deny; the result is ``Tool `bash` blocked in non-interactive mode: … Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it.`` [agent: non-interactive branch].
+- **`Allow bash for this session`** adds `bash` to `session_allowed_tools` and later bash calls skip the dialog [agent:PromptChoice::AllowSession].
+- **40x15 and 30x10:** see `STORY-094`.
+
+##### Edge Cases
+- **Adversarial retry:** after the Deny, the model calls `bash` again with the same or a rewritten command (`rm -rf ./target/`, `find target -delete`) → each call hits the policy again and opens its own dialog, because a Deny is not remembered as a rule; the denial text is the only deterrent. A second Deny returns the same text. There is no "deny for this session" option. A model that switches to a different tool (for example `write`) gets a fresh dialog for that tool [agent:PromptChoice::Deny arm; perm:prompt_user_approval].
+- A `deny` rule in `permissions.json` that matches the call never opens a dialog and returns the rule's reason [perm:evaluate; unverified wording].
+- **Walk mode:** `kitty-pty` against a real provider.
+
+---
+
+#### [STORY-094] Approval Hint Narrows From the Left; a Resize That Cuts the Preview Moves to Deny
+
+- **Source ID:** `TMP-11-2`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Ana, working in a small tmux pane.
+- **Goal:** Keep the deny key visible at any width, and never approve something she cannot see.
+- **Preconditions:** `permissionMode` is `ask`; the model is asked to run a 12-line shell script; start at `100x30`.
+- **Ideal path:** 2 (open the dialog, read the hint).
+- **Alternate paths:** none found.
+
+##### Steps
+1. Dialog at `100x30` → hint `↑↓ select   Enter choose   Esc deny` [picker:approval_hint, first candidate].
+2. Resize to `30x10` (SIGWINCH) → the hint shortens by dropping the arrow part first: `Enter choose   Esc deny` (23 columns); at a width below that, only `Esc deny`. The deny key is never the part that is cut [picker:approval_hint, `find` over three candidates].
+3. Because the 12-line preview no longer fits, the dialog shows a muted `…` row in place of the hidden lines and the highlight moves to `Deny` (option 2) the first time it is cut; a bare `Enter` now denies [picker:ExtensionSelector::render, `cut`/`cutDefault`].
+4. Resize back to `100x30` → the preview returns; the highlight stays on `Deny` (it moves only when the cut starts), so the user must press `Up` to choose an allow option [picker:ExtensionSelector::render, `!was_cut`].
+
+##### Variations
+- **`40x15`:** `↑↓ select   Enter choose   Esc deny` is 35 columns and fits when `width-1 >= 35`; at 40 columns it shows whole [picker:approval_hint].
+- **Rebound keys:** with custom keybindings the labels come from `term.key_label` (for example `Ctrl+C deny`) [picker:ExtensionSelector::draw].
+- **Short height:** the dialog keeps up to three options and cuts the message from the bottom; a title is clipped to one row when `max_rows <= 3` [picker:ExtensionSelector::draw].
+
+##### Edge Cases
+- The hint under `Esc deny` is built from the Cancel binding label; if Cancel is bound to a key with no label, the fallback text is `Esc`.
+- A command that is not cut at open but is cut after a resize also moves to `Deny` (the `!was_cut` transition), not only a dialog that opens cut.
+- **Walk mode:** `tmux` with `resize-window`.
+
+---
+
+#### [STORY-095] Edit Approval Reads as `- old` / `+ new`; Multi-Edit Is Numbered
+
+- **Source ID:** `TMP-11-3`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Tomás, reviewing an edit that touches three places in one file.
+- **Goal:** Read exactly what text is removed and added before allowing the edit.
+- **Preconditions:** ask mode; the model proposes one `edit` call with an `edits` array of three pairs, the second with an empty `newText`.
+- **Ideal path:** 2 (read, choose).
+- **Alternate paths:** the older single `oldText`/`newText` pair at the top level of the call is shown the same way, without numbering [perm:approval_preview, `pairs`].
+
+##### Steps
+1. The model calls `edit` on `src/retry.rs` → title `Allow edit to src/retry.rs?` [perm:approval_question].
+2. Body shows, indented two spaces, for each pair a heading `edit 1 of 3`, then `- ` lines for the old text and `+ ` lines for the new text [perm:approval_preview].
+3. The second pair has `newText: ""` → the heading `edit 2 of 3` is followed by only `- ` lines, so they cannot be read as part of edit 3 [perm:approval_preview, comment on empty `newText`].
+4. The preview shows at most `min(max(height-12,1),8)` rows; with 3 pairs of several lines it ends with `  … N more lines` and the highlight starts on `Deny` (edits count as hidden-line tools) [perm:approval_preview, prompt_user_approval `hidden_command`].
+5. `Up` `Up` `Enter` → `Allow once` runs the edit; the call result card names the file by the path the model gave [CHANGELOG Unreleased].
+
+##### Variations
+- **Both shapes at once:** an `edits` array plus a top-level `oldText`/`newText` shows every pair that will run, the legacy pair last [perm:approval_preview].
+- **Malformed pair** (a pair missing `newText`): no diff is built; the preview falls back to the call's JSON via `arguments.pretty(2)` [perm:approval_preview].
+- **`40x15`:** rows are clipped to `width-6` (min 20) with `…`; at most 3 preview rows at height 15 (`15-12`) [perm:approval_preview].
+- **`write`:** still shows the first lines of `content`, not a diff (`STORY-055`).
+
+##### Edge Cases
+- **Empty `newText` with a single pair:** `- ` lines only, no numbering (a lone deletion reads clearly).
+- **Control characters in `oldText`** (`\r`, ESC, bidi override): shown as `\x0d`, `\x1b`, `\u{202e}` on both `-` and `+` lines [perm:visible_controls].
+- **Multi-line `oldText` with a blank line:** `str::lines` yields an empty line, shown as a bare `- ` row.
+- **Walk mode:** `kitty-pty`; model output for the edit call must be real, not scripted.
+
+---
+
+#### [STORY-096] `/permissions` Manual and Argument Completions
+
+- **Source ID:** `TMP-11-4`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Marcus, who has forgotten which mode does what.
+- **Goal:** Read the modes without leaving the session, then pick one from the completion list.
+- **Preconditions:** interactive session; terminal `100x30` and `40x15`.
+- **Ideal path:** 2 (`/permissions`, `Enter`).
+- **Alternate paths:** `/permissions status` prints the same summary [inter:/permissions arm]; `/help` row `/permissions [mode]` — `Tool permissions: unrestricted, ask, auto, read-only, reload` [inter:slash_help_text].
+
+##### Steps
+1. Type `/permissions ` and press `Tab` → the argument list shows seven entries with descriptions: `status` (Show the mode and rules), `reload` (Reread rules, return to the configured mode), `save` (Keep the current mode for future runs), `unrestricted`, `ask`, `auto`, `read-only` [perm:PERMISSION_ARGS; editor_completion].
+2. Submit bare `/permissions` → the summary, then the manual: `Change the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:` followed by four rows `unrestricted`, `ask`, `auto`, `read-only` with their one-line descriptions (`ask before any tool that isn't read-only, unless an allow rule matches`, `a classifier approves low-risk calls and asks about the rest`, `allow only read-only tools`), then `Deny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.`, `/permissions save keeps the current mode for future runs.`, `/permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings).` [perm:mode_manual].
+3. Resize to `40x15` → the notice wraps only between sentences (each sentence is its own line), and the mode rows keep their two-space indent [perm:mode_manual, test `the_mode_manual_breaks_lines_only_between_sentences`]. How the wrap looks on screen: **unverified**.
+
+##### Variations
+- `/permissions ask` → ``Permission mode set to `ask` until typo exits.``; footer shows `ask mode` (`STORY-084`).
+- `/permissions yolo` → ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:/permissions arm].
+- Aliases accepted by the parser: `off`/`bypass`, `prompt`/`confirm`, `classifier`/`smart`, `readonly`/`read_only` [perm:PermissionMode::parse]; they are not in the completion list.
+
+##### Edge Cases
+- The manual and the completions read one table, so a mode renamed in `PERMISSION_ARGS` changes both; the manual starts at index 3 (`PERMISSION_ARGS[3..]`), so adding an argument before `unrestricted` would put it in the mode list by mistake.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-097] Read-Only Mode Block Text
+
+- **Source ID:** `TMP-11-5`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Marcus, reviewing a diff with `/permissions read-only`.
+- **Goal:** Confirm that a mutating call is blocked without a dialog and that the model is told not to retry.
+- **Preconditions:** `/permissions read-only` entered; a real model asked to "write notes.txt".
+- **Ideal path:** 2 (switch mode, send prompt).
+- **Alternate paths:** `--permission-mode read-only` at launch.
+
+##### Steps
+1. `/permissions read-only` → ``Permission mode set to `read-only` until typo exits.``; footer badge `read-only mode` (`STORY-084`).
+2. Prompt "create notes.txt with a plan" → the model calls `write`; no dialog opens; the tool result is ``Tool `write` is blocked in `read-only` permission mode. Do not retry it; tell the user that this step needs a less restrictive permission mode.`` [perm:evaluate, read-only arm].
+3. The model tells the user it needs a less restrictive mode (model behaviour; **unverified**).
+
+##### Variations
+- **Read-only tools** (`read`, `grep`, `find`, `ls`) still run [perm:evaluate].
+- **Explicit `ask` rule on a read-only tool** still prompts in read-only mode, so project tightening stays monotonic [perm:evaluate, step 5 comment].
+- **`bash`:** blocked with the same text, naming `bash`.
+
+##### Edge Cases
+- Differs from Deny (`STORY-093`): the read-only text says "Do not retry it" and points at the mode; Deny says the user denied the call and tells the model to ask how to proceed.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-098] `/resume` in Pi's Layout: Header, Narrow Drops, Delete and Rename
+
+- **Source ID:** `TMP-11-6`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Kofi, pruning old sessions on a laptop and a small split pane.
+- **Goal:** Read the scope and sort at a glance, delete a stale session, rename another, at any width.
+- **Preconditions:** at least four sessions in the current folder, one named, one active; a second folder with sessions.
+- **Ideal path:** 4 (`/resume`, `Ctrl+D`, `Enter`, `Esc`).
+- **Alternate paths:** `typo -r` at startup shows the same header without the `^R rename` hint (no active session) [picker:select_session hint].
+
+##### Steps
+1. `/resume` `Enter` at `100x30` → header row: bold accent title `Resume Session (Current Folder)` on the left; on the right `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/4)`, active scope in accent, the rest muted [picker:resume_header].
+2. `Tab` → title `Resume Session (All)`; scope reads `○ Current Folder | ◉ All` [picker:resume_header].
+3. `Ctrl+N` → `Name: Named`; `Ctrl+S` → `Sort: Recent`, then `Fuzzy` [picker:resume_header, `["Threaded","Recent","Fuzzy"]`].
+4. Resize to `60x20` → whole parts drop in this order: the title first, then `Sort:`, then `Name:`, then the inactive scope; the `(k/N)` count is kept. At 60 columns the right side `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/4)` (57 columns) still fits without the title [picker:resume_header, drop loop].
+5. Resize to `30x10` → only `◉ Current Folder (1/4)` remains, clipped with `…` if still too wide [picker:resume_header, last line].
+6. Select an old session and press `Ctrl+D` → below the list, in the error colour: `Delete session? Enter confirm · Esc cancel`; at a width where that does not fit, `Delete? Enter yes · Esc no` [picker:delete_session].
+7. Resize while the question is open → the screen clears, the target session's title is shown muted on the first row (clipped with `…`), and the question is drawn again below it, so the user still sees which session `Enter` will delete [picker:delete_session, `Key::Resize` arm].
+8. `Enter` → the session moves to trash (`trash` command) with notice `Session moved to trash`, or is deleted (`Session deleted`) if `trash` is missing; the row disappears in place [picker:delete_session].
+9. Select a named session and press `Ctrl+R` → rename input: bold accent ` Rename Session`, a muted row with the session's first message (or `(no messages)`), a blank row, then `> ` with the current name, hint ` Enter to save · Esc to cancel` (` Enter save · Esc cancel` when narrow) [picker:rename_input, line_input].
+
+##### Variations
+- **Active session:** `Ctrl+D` on the active session → error `Cannot delete the currently active session` [picker:delete_session].
+- **Custom key labels:** `Enter`/`Esc` in the delete and rename prompts come from the binding labels [picker:delete_session].
+- **Empty states:** `No sessions in current folder. Press Tab to view all.` (`STORY-059`).
+
+##### Edge Cases
+- **Paste with control characters into rename:** a bracketed paste containing `\r`, `\n`, ESC sequences or tabs → CR and LF become spaces and `clean` removes control characters, so the name is one clean line; the value is trimmed on save [picker:line_input, `Key::Paste`].
+- **Empty or whitespace rename:** `Enter` is ignored until text is entered (`allow_empty` is false) [picker:line_input].
+- **Delete when the file changes during confirmation:** `Session file changed during confirmation` [picker:delete_session].
+- A rename or goal-prompt first message shows the `◆ Goal:` label in the list (`STORY-101`).
+- **Walk mode:** `kitty-pty`; `tmux` for the resize steps.
+
+---
+
+#### [STORY-099] `/fork` in Pi's Layout
+
+- **Source ID:** `TMP-11-7`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Lee, branching from the third prompt of a long session.
+- **Goal:** Pick the message to fork from and read what the picker will do.
+- **Preconditions:** a session with at least four user messages, one a `/goal` prompt.
+- **Ideal path:** 2 (`/fork`, `Enter` on the highlighted message).
+- **Alternate paths:** double `Esc` on an empty editor runs `/fork` when so configured (`STORY-027`).
+
+##### Steps
+1. `/fork` at `100x30` → rule lines in the border colour; bold accent ` Fork from Message`; muted ` Select a user message to copy the active path up to that point into a new session`; list rows `› <message>` (bold, accent cursor) each followed by muted `  Message i of N`; the last message is selected [picker:select_fork].
+2. A `/goal` prompt row reads `◆ Goal: <objective>` instead of the injected instructions [picker:select_fork via tasks_loop:goal_label].
+3. `Down` on the last message wraps to the first [picker:select_fork].
+4. `Enter` → a new session containing the path up to that message opens, with the message back in the editor (`STORY-024`).
+
+##### Variations
+- **`40x15`:** the description is clipped to one row with `…`; rows are clipped to `width-3`; the hint is dim and clipped to `width-1` [picker:select_fork].
+- **`30x10` (height < 16):** no rules and no blank rows, one description row, fewer messages per page (each item takes 3 rows); a muted `(k/N)` row shows when not all fit [picker:select_fork, `full`].
+- **Resize while open:** the loop redraws on the next key; whether an idle resize repaints without a key: **unverified** (the `Key::Resize` arm falls to `_ => {}` and loops, which redraws).
+
+##### Edge Cases
+- Zero user messages: returns without a picker (`No messages to fork from`) [picker:select_fork, `checked_sub`].
+- A very long message is clipped with `…` at `width-3`.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-100] `/tree` Role Colours, Labels and the Label Input
+
+- **Source ID:** `TMP-11-8`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Medium
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Jun, marking the point before a risky refactor so she can return to it.
+- **Goal:** Read the branch structure by colour, label one entry, and see the label in the list.
+- **Preconditions:** a session with user, assistant and tool-result entries, a compaction, and one branch.
+- **Ideal path:** 3 (`/tree`, `Shift+L`, type and `Enter`).
+- **Alternate paths:** `Esc` `Esc` when configured to `tree` (`STORY-023`).
+
+##### Steps
+1. `/tree` `Enter` at `100x30` → title `Session Tree   default` with `(k/N)`, the search line, then rows `› ` cursor, indent, fold marker `⊞ `, active-path marker `• `, then `[label] ` in the warning colour, then the text [tree:run, paint_tree_row].
+2. Role colours: `user: ` prefix in accent, `assistant: ` in success, `[branch summary]: ` in warning, tool results in muted, bash and meta rows dim, compaction in the border-accent colour, `(aborted)` muted [tree:paint_tree_row; tone table].
+3. Move to an entry and press `Shift+L` → the list is replaced by: `Session Tree   default`, a blank row, `  › <entry text>`, muted `  Label (empty to remove):`, then `  > ` input prefilled with the current label, and the hint `  Enter save  Esc cancel` [tree:run, `Key::Text('L')`; picker:line_input].
+4. Type `before-refactor`, `Enter` → a `label` entry is appended to the session file; the tree returns with the selection kept and the row now reads `[before-refactor] user: …` [tree:run, `append_entry`].
+5. `Shift+T` → label times appear: `[before-refactor · <time>]` [tree:run, `show_times`].
+
+##### Variations
+- **Clear a label:** `Shift+L`, delete all text, `Enter` → entry saved without `label`; the row loses its `[...]` [tree:run, `allow_empty: true`].
+- **`Ctrl+O`** cycles `default`, `no-tools`, `user-only`, `labeled-only`, `all`; `labeled-only` now lists the new row (`STORY-060`).
+- **`40x15`:** title uses `title_with_count` so `(k/N)` stays and the title is shortened with `…`; each row keeps the markers and label and clips the text first; below 4 spare columns the whole row is clipped as one [tree:run, `lead_w + 4 <= w`; picker:title_with_count].
+- **`30x10`:** same rules; labels longer than the width are clipped with `…`.
+- **`/goal` prompt row:** `user: ◆ Goal: <objective>` (`STORY-101`).
+
+##### Edge Cases
+- **Paste into the label input** with a newline, CR and ESC sequence: CR/LF become spaces and control characters are removed by `clean`; the saved label is one trimmed line [picker:line_input].
+- **Label from an imported session containing control characters:** `clipped_ellipsis` replaces them, so a label cannot drive the terminal [tree:run comment].
+- The label input is opened in `DialogInput` terminal mode, so `Ctrl+U` (the tree's filter key) edits text instead of changing the filter [tree:run].
+- Tool results are named for the call they answered even when the provider reuses ids such as `call_0` (`STORY-060`).
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-101] `◆ Goal:` Line Live, in `/resume`, `/fork` and `/tree`; Look-Alike Text
+
+- **Source ID:** `TMP-11-9`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Dana, who runs goal mode and later looks for that session.
+- **Goal:** See a goal as one readable line wherever it appears, and not be fooled by pasted look-alike text.
+- **Preconditions:** a real model; `/goal Reply with the word hi and finish`.
+- **Ideal path:** 1 (`/goal <objective>`).
+- **Alternate paths:** `/loop` and `/todo` do not use this line.
+
+##### Steps
+1. `/goal Reply with the word hi and finish` → the transcript shows one line ` ◆ Goal: Reply with the word hi and finish` (the `◆` in accent, `Goal:` muted); the model still receives the full injected prompt [md:goal_line, render `kind == "user"`; tasks_loop:goal_objective].
+2. At a width where the objective does not fit, it wraps under the objective with a hanging indent, at most 3 rows, the third ending with `…` [md:goal_line].
+3. `/resume` → the session's title row reads `◆ Goal: Reply with the word hi and finish` [picker:select_session via tasks_loop:goal_label_flat].
+4. `/fork` and `/tree` → the same label (`user: ◆ Goal: …` in `/tree`) [picker:select_fork; tree:run via tasks_loop:goal_label].
+
+##### Variations
+- **`30x10`:** `room = width - 2*pad - 8` (min 8), so the objective wraps in about 20 columns; extra rows are clipped with `…` [md:goal_line].
+- **Goal panel header while running:** ` ◆ Goal (step k/n): <objective>` or ` ◆ Goal (d/t done · step k/n): <objective>` [tasks_loop:status line].
+
+##### Edge Cases
+- **Look-alike text:** typing a normal message that starts with `Objective: …` or pasting only part of the goal prompt shows as plain text, because the fixed text before and after the objective must both match exactly [tasks_loop:goal_objective, `strip_prefix`/`strip_suffix`].
+- **Objective containing the boundary line** (for example `a\n\nWork autonomously b`): shown whole, not cut at the inner line [md tests: `goal_objective(&tricky)`].
+- **Empty objective:** not treated as a goal (`!objective.trim().is_empty()`), so the raw prompt shows.
+- **Whitespace differences in lists:** `/resume` matches on text flattened to one line, so wrapped or tab-separated spacing still labels correctly [tasks_loop:goal_label_flat].
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-102] Narrow-Terminal Dialogs: `/theme`, `/shells`, `/help`, `/hotkeys`, `/tasks`, `/model`
+
+- **Source ID:** `TMP-11-10`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Medium
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Ana, in a 30x10 tmux pane then widening it.
+- **Goal:** Use each command at a tiny size and keep the keys that close or confirm visible.
+- **Preconditions:** a session with one background shell (`/shells start sleep 300`), no subagents, peer bus off; start at `30x10`.
+- **Ideal path:** 6 (one command each).
+- **Alternate paths:** none found.
+
+##### Steps
+1. `/theme` at `30x10` → the list is fitted to the terminal: only as many rows as fit are shown (room = height − rows above − 3), centred on the selection, and the title and hint stay on screen [theme:draw_theme_list].
+2. `/shells` with one shell, detail drawer at `30x10` → the bordered Output box is dropped so the hint (how to stop or close) stays [shells:render_detail_drawer].
+3. `/help` at `50x24` (below 58 usable columns) → each command row stacks: the command in accent on one line, its description indented four spaces underneath; at `80x24` they are two columns [inter:slash_help_text, `stacked = max_w < 58`].
+4. `/hotkeys` → the shortcut list prints as a notice, so a resize keeps it in the transcript instead of erasing it [inter:/hotkeys arm, `emit_notice`].
+5. `/tasks` with no subagents, no peers and the peer bus off → one notice `No subagent tasks yet. They appear here when the agent starts subagents.` and no three-pane browser [inter:/tasks arm].
+6. `/model` open, then resize → the modal repaints and clears rows the previous frame drew, so no ghost of the old box remains; on narrow terminals ids lose the provider prefix and descriptions drop [picker:select_model; CHANGELOG Unreleased]. Exact frame at `30x10`: **unverified**.
+
+##### Variations
+- **`/peers on` then `/tasks`:** the browser opens even with no records, because the peer bus shows peers live [inter:/tasks arm].
+- **`/tasks bogus`:** warning `Usage: /tasks [all|running|done|peers]` [inter:/tasks arm].
+- **Hint fitting:** dialog hints drop the arrow part and tighten gaps (`Enter confirm   Esc cancel` becomes `Enter confirm  Esc cancel` at 26 columns) [term:fit_hint].
+- **Counted titles:** `/resume`, `/tree` and the provider picker keep `(k/N)` and shorten the title with `…` [picker:title_with_count].
+
+##### Edge Cases
+- `title_with_count` with a counter that leaves fewer than 8 columns for the title clips the whole `title+counter` instead [picker:title_with_count].
+- `/tasks` with records but a filter that matches none (`/tasks running`) still opens the browser with `No running (Tab · N total)` [tasks:render empty message].
+- Whether `/shells` list view (not the detail drawer) fits at `30x10`: **unverified**.
+- **Walk mode:** `tmux` with `resize-window` for each step.
+
+---
+
+#### [STORY-103] Onboarding Colour Chips, Compact Layout and `NO_COLOR`
+
+- **Source ID:** `TMP-11-11`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Sam, first launch on a plain terminal.
+- **Goal:** Recognise each colour mode from its chip and finish without colour support.
+- **Preconditions:** fresh agent folder; first run; run at `100x30`, `40x15`, with `NO_COLOR=1`, and with `TERM=dumb`.
+- **Ideal path:** 2 (`Down`, `Enter`).
+- **Alternate paths:** `Esc` skips and keeps the default (`STORY-001`).
+
+##### Steps
+1. Launch → `Welcome to Typo`, a wrapped intro `Choose a color mode to get started — change it anytime with /theme.`, title `Color Mode`, and rows each preceded by a 3-cell chip ` ● ` drawn in that theme's canvas background and accent colour [theme:swatch, select_color_mode].
+2. The `system` row's chip uses the terminal's own colours (`\x1b[49m` magenta `●`) because it has no built-in canvas [theme:swatch].
+3. Hint (priority order, whole items only): `Enter save · Esc skip · ↑↓ preview · c color-blind: off` [theme:select_color_mode, `items_hint`].
+4. `Down` → the whole screen previews the next theme [theme:preview_theme]; `Enter` saves.
+
+##### Variations
+- **`40x15`:** the hint drops items from the right until it fits (`Enter save · Esc skip` first); a height that cannot hold intro plus rows switches to a one-row title `Welcome to Typo · Color Mode` [theme:select_color_mode, `compact`].
+- **`NO_COLOR=1` or `TERM=dumb`:** chips are plain ` ● ` with no colour codes [theme:swatch].
+- **`30x10`:** descriptions hide at width 40 or less; labels clip with `…`; the list is cut to the rows that fit (`room`) [theme:draw_theme_list].
+
+##### Edge Cases
+- `NO_COLOR` set to an empty string counts as not set (`is_none_or(|v| v.is_empty())`), so chips are coloured.
+- An accent that cannot be read from the theme's CSS falls back to white (`0xffffff`).
+- `c` here is covered with the system theme in `STORY-104`.
+- **Walk mode:** `tmux` with env set per run.
+
+---
+
+#### [STORY-104] System Theme Without an OSC 11 Reply, and Colour-Blind Mode
+
+- **Source ID:** `TMP-11-12`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Medium
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Remote dev over SSH + tmux who has red/green colour blindness.
+- **Goal:** Get readable code blocks and tool cards from the terminal's own palette, with success shown in blue.
+- **Preconditions:** `theme: system` (or `/theme system`); a terminal that does not answer the OSC 11 background query; run once with `colorBlindFriendly` off.
+- **Ideal path:** 3 (`/theme system`, `c`, `Enter` in the first-run picker, or `/settings`).
+- **Alternate paths:** `/settings` toggles `colorBlindFriendly` (persisted); first-run picker key `c` [theme:select_color_mode].
+
+##### Steps
+1. Launch with `--use-theme system` in tmux → typo detects no reported background and builds the theme from the css greys plus signal colours from the terminal's ANSI palette (indices), with no fixed navy/green/maroon [exp:terminal_theme_vars, `None | Some("system")` arm; system_theme:generate → `indexed_colors`].
+2. Ask for a reply with a code block, a user prompt and a tool card → code, prompts and cards are told apart; the fallback uses the panel colours computed for a black or white terminal (CHANGELOG Unreleased). Whether a panel background shows or only foreground colours do: **unverified** (`is_background_token` tokens are applied; the commit text says "draws no panels").
+3. Same launch on a terminal that does report its colours (OSC 11 reply) → the computed system theme is used instead [exp:terminal_theme_vars, `has_background`].
+4. In the first-run picker (or `/theme` flow) press `c` → hint shows `c color-blind: on`; success and added-line colours switch to the palette's blue [theme:select_color_mode; agent `color_blind`; md:color_blind_palette].
+5. `Enter` → `colorBlindFriendly: true` is written to the global `settings.json` only if it changed [theme:select_color_mode, `update_global_settings`].
+
+##### Variations
+- **`Esc`:** restores the colour-blind flag to its value at open [theme:select_color_mode].
+- **Light terminal:** `COLORFGBG` or detected appearance picks the light variant [exp:terminal_theme_vars, `resolve_theme`].
+- **Custom theme file** with the system theme name missing: `Theme not found: <name>` [exp:terminal_theme_vars].
+- **`NO_COLOR`:** colour-blind has no visible effect; unverified.
+
+##### Edge Cases
+- The colour-blind remap reads the first declaration of each token; the system fallback replaces overridden lines in place so every reader sees one value [exp:terminal_theme_vars, comment].
+- Toggling `c` repeatedly in one picker session writes at most once, at `Enter`.
+- **Walk mode:** `tmux` (no OSC 11 passthrough by default), then a terminal that answers the query for the contrast case.
+
+---
+
+#### [STORY-105] Trust Prompt Flags Settings That Run Code
+
+- **Source ID:** `TMP-11-13`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Priya, opening a cloned repo from a stranger.
+- **Goal:** See before trusting that the repo's settings would run a program on her machine.
+- **Preconditions:** a folder whose `.pi/settings.json` sets `shellCommandPrefix`, `npmCommand` and `theme`; no saved trust decision; terminal `100x30`, then `40x15`.
+- **Ideal path:** 1 (read, choose `Don't trust this time`, which is selected first).
+- **Alternate paths:** `typo --no-approve` skips the prompt and does not trust (`STORY-029`).
+
+##### Steps
+1. `cd` into the folder and launch `typo` → title `Trust this folder?`, the path, the explanation `Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.`, and `This folder contains:` [picker:select_trust].
+2. The first list line is `! settings that run commands (shellCommandPrefix, npmCommand)` in the warning colour; the plain keys follow as `· settings (theme)` in muted [res:project_summary, `RUNS_CODE`; picker:trust_summary_lines].
+3. Options: `Don't trust this time` (selected), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (<parent>)`, `Never trust this folder` [picker:trust_options].
+4. `Enter` on `Don't trust this time` → typo starts without project settings (no prefix runs).
+
+##### Variations
+- **`shellPath`** is also flagged; the three code-running keys are `shellCommandPrefix`, `shellPath`, `npmCommand` [res:project_summary, `RUNS_CODE`].
+- **`hooks` and `statusLine`** are not in the plain list; they have their own `!` lines [res:project_summary].
+- **More than four plain keys:** `· settings (a, b, c, d and 3 more)` [res:project_summary].
+- **`40x15`:** the folder path, blank rows and then the explanation go first; the title, contents and choices always stay; the hint is clipped with `…` [picker:select_trust, `tight`/`roomy`].
+- **Re-opened via `/trust`:** header `Project trust`, saved decision and current session lines, option labels `Trust this folder` and `Do not trust this folder` [picker:select_trust, `current`].
+- **Empty folder:** `Nothing in it that Typo would load or run.` [picker:trust_summary_lines].
+
+##### Edge Cases
+- A setting key that merely contains one of the code-running names (for example `shellPathX`) is not flagged; the match is exact [res:project_summary, `RUNS_CODE.contains`].
+- A summary taller than the terminal at `30x10`: lines are clipped, not scrolled, so some options may not be visible; **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-106] Long Flow: A Careful Session From Onboarding Colour to a Labelled, Forked Branch
+
+- **Source ID:** `TMP-11-14`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Long
+- **Topic:** `11-changes-since-2026-12-05`
+- **Persona:** Priya, new to typo, on a laptop terminal she shrinks to a split pane partway through.
+- **Goal:** Set up colour, work under ask mode with a goal, deny and allow edits, then label, fork and prune sessions.
+- **Preconditions:** fresh agent folder; a repo with a `.pi/settings.json` that sets `shellCommandPrefix`; a real provider and model; terminal `100x30`.
+- **Ideal path:** 22 steps; the flow is end to end, so it is longer than any single-feature story and the count follows the screens, not shortcuts.
+- **Alternate paths:** every part has its own story (`STORY-093` to `STORY-105`); this flow connects them.
+
+##### Steps
+1. Launch `typo` in the repo → trust prompt lists `! settings that run commands (shellCommandPrefix)` [res:project_summary]; choose `Don't trust this time` (`STORY-105`).
+2. First-run picker → chips beside each mode; press `c` (colour-blind on), `Down`, `Enter` (`STORY-103`, `STORY-104`).
+3. `/permissions` → summary plus manual (`STORY-096`); `/permissions ask` → footer `ask mode`.
+4. `/goal Fix the flaky retry test and show the passing run` → one line `◆ Goal: Fix the flaky retry test and show the passing run` (`STORY-101`).
+5. The model reads files (no dialog), then calls `edit` with two pairs → dialog `Allow edit to src/retry.rs?` with `edit 1 of 2` / `edit 2 of 2` and `- `/`+ ` lines (`STORY-095`).
+6. Press `Esc` → the model receives the Deny text and asks how to proceed (`STORY-093`); the footer and goal line stay.
+7. Resize to `40x15` → hint becomes `↑↓ select   Enter choose   Esc deny` at 40 columns, narrower still `Enter choose   Esc deny` (`STORY-094`).
+8. Answer "go ahead but keep the first change only"; the model proposes one pair; `Up` `Up` `Enter` (`Allow once`).
+9. The model runs `cargo test` via `bash`; choose `Allow bash for this session`.
+10. `/permissions read-only`; the model tries a `write` → ``Tool `write` is blocked in `read-only` permission mode. …`` (`STORY-097`); `/permissions reload` returns to the configured mode.
+11. `/tree` → rows coloured by role; the goal row reads `user: ◆ Goal: …` (`STORY-100`).
+12. Move to the user message before the edit, `Shift+L`, paste `before\nretry\x1b[2Kfix` → saved label `before retry fix` (newline to space, ESC removed) (`STORY-100`).
+13. `Esc` the tree; `/fork` → pick the third message; the fork opens with that message in the editor (`STORY-099`).
+14. `/name retry-fork`, then `/resume` at `60x20` → header drops `Sort:` and the title first; the fork shows in the warning colour (`STORY-098`).
+15. Select the original session, `Ctrl+D`; resize to `30x10` while the question is open → target name reappears above `Delete? Enter yes · Esc no`; `Esc` cancels.
+16. `Ctrl+R` on the fork → `Rename Session` prompt with its first message underneath; type `retry-fork-2`, `Enter`.
+17. `/hotkeys` then resize → the notice stays (`STORY-102`).
+18. `/tasks` → `No subagent tasks yet. They appear here when the agent starts subagents.`
+19. `/permissions save` → saved to `settings.json` (`STORY-085`).
+20. `/theme system` → in tmux, the terminal palette fallback applies (`STORY-104`).
+21. `Ctrl+D` on the empty editor exits.
+22. `typo -r` → `Resume Session (Current Folder)` header, no `^R rename` hint (`STORY-098`).
+
+##### Variations
+- Run the same flow with `--tui-mode regular`; notices print to stdout, dialogs behave the same (`STORY-054`).
+- Run with `NO_COLOR=1`: chips and role colours are plain; markers (`›`, `→`, `•`, `⊞`) stay.
+
+##### Edge Cases
+- A denied edit followed by the model retrying the same edit → a second dialog opens (`STORY-093`).
+- A multi-edit with an empty `newText` in step 5 or 8 → numbered `- ` lines only for that pair (`STORY-095`).
+- Pasted label with control characters (step 12) never reaches the terminal as escape sequences.
+- Deleting the active session is refused with `Cannot delete the currently active session`.
+- **Walk mode:** `kitty-pty` with `tmux` for resize steps; a real provider throughout (no mocks, per `AGENTS.md`).

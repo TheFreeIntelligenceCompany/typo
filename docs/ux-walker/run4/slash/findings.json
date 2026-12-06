@@ -1,0 +1,200 @@
+[
+  {
+    "id": "S4-01",
+    "severity": "medium",
+    "command": "/name",
+    "terminal": "120x36 fullscreen",
+    "description": "After /name <x> or /name with no argument, the old editor frame stays on screen showing the typed command and a cursor, the result line sits between two rules, and a second editor frame with a second cursor is drawn below. It stays until the next redraw.",
+    "expected": "Editor frame is cleared on submit; result appears in the transcript above one editor frame.",
+    "actual": "Two editor frames, two cursors, and stale '/name y' text.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/name1.png"
+    ],
+    "repro": "typo (fullscreen); type /name y; Enter; screenshot"
+  },
+  {
+    "id": "S4-02",
+    "severity": "medium",
+    "command": "/export",
+    "terminal": "120x36 any",
+    "description": "/export with a path that contains a space is split at the first space. '/export ~/r4s/sp ace.html' writes an HTML file named 'sp' (no extension) and ignores the rest without any warning. '/export ~/r4s/with space.html' wrote file 'with'.",
+    "expected": "Whole argument used as the path, or an explicit error about extra words.",
+    "actual": "Wrong file name, success message names the truncated path.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/exp2.png"
+    ],
+    "repro": "With a session that has a message: /export ~/dir/sp ace.html; ls ~/dir"
+  },
+  {
+    "id": "S4-03",
+    "severity": "medium",
+    "command": "/export",
+    "terminal": "120x36 regular",
+    "description": "Error for a missing parent directory is 'No such file or directory (os error 2)' with no path, while the same export to .jsonl silently creates the missing parent directory. A 300-char file name gives 'File name too long (os error 36)', also without the path.",
+    "expected": "Same behaviour for html and jsonl, and errors that name the path that failed.",
+    "actual": "Inconsistent directory creation and error text that does not say what failed.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/exp_err.png"
+    ],
+    "repro": "/export /nonexistent/dir/x.html then /export /nonexistent/dir/x.jsonl"
+  },
+  {
+    "id": "S4-04",
+    "severity": "medium",
+    "command": "/import",
+    "terminal": "120x36 regular",
+    "description": "Importing a file that is not a pi session reports the internal temp file ('.../sessions/--home-user-r4s-w--/.import-<uuid>.tmp') instead of the file the user named, and the path wraps to column 0 mid-uuid.",
+    "expected": "'<user path> is not a valid pi session'.",
+    "actual": "Internal temp path shown; user cannot tell which file failed.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/exp_err.png"
+    ],
+    "repro": "/export ~/x.html; /import ~/x.html; Enter on Yes"
+  },
+  {
+    "id": "S4-05",
+    "severity": "medium",
+    "command": "/import",
+    "terminal": "60x20 fullscreen",
+    "description": "The confirm dialog line 'Replace current session with <path>?' is clipped at the terminal width with no ellipsis, so the path tail and the question mark are lost.",
+    "expected": "Wrap or ellipsize.",
+    "actual": "Line cut mid-path ('.../does/not').",
+    "evidence": [
+      "docs/ux-walker/run4/slash/imp60b.png"
+    ],
+    "repro": "At 60x20: /import /a/very/long/path/that/does/not/exist/anywhere/at/all/file.jsonl"
+  },
+  {
+    "id": "S4-06",
+    "severity": "low",
+    "command": "/import",
+    "terminal": "120x36 fullscreen",
+    "description": "Confirmation (default selection Yes) is shown before the file is checked: /import /nonexistent.jsonl asks 'Replace current session?', and only after Yes reports the error. The path in the dialog is not ~-expanded.",
+    "expected": "Validate the file first; default to No for a replace action.",
+    "actual": "Pointless confirmation, default on the replace action.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/import120.png"
+    ],
+    "repro": "/import /nonexistent.jsonl"
+  },
+  {
+    "id": "S4-07",
+    "severity": "medium",
+    "command": "/setup",
+    "terminal": "60x20 fullscreen",
+    "description": "List rows are clipped with no ellipsis ('...OpenAI/Anth', '...Codex, Gem'); the same rows fit at 120 columns.",
+    "expected": "Ellipsis or wrap at narrow widths.",
+    "actual": "Text cut mid-word.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/setup60.png",
+      "docs/ux-walker/run4/slash/setup120.png"
+    ],
+    "repro": "At 60x20: /setup"
+  },
+  {
+    "id": "S4-08",
+    "severity": "medium",
+    "command": "footer",
+    "terminal": "60x20 fullscreen",
+    "description": "With token stats visible the footer model name on the right is clipped mid-name ('openai/gpt-') with no ellipsis; the stats row is edge to edge.",
+    "expected": "Ellipsis, or drop the stats before clipping the model.",
+    "actual": "Model name cut at 'openai/gpt-'.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/exp60.png"
+    ],
+    "repro": "At 60x20 after one turn, look at the last row"
+  },
+  {
+    "id": "S4-09",
+    "severity": "medium",
+    "command": "/name /compact /reload during a turn",
+    "terminal": "120x36 fullscreen and regular",
+    "description": "Fullscreen: while a reply streams, /name, /compact and /reload take effect (footer shows the name, context shows ?/128k) but their confirmation messages never appear in the transcript; /free's message does. Regular: the output ('Session name set: streamy') is printed in the middle of the streaming reply, at column 0, with no echo of the command.",
+    "expected": "Either queue/refuse commands during a turn with a notice, or show the result after the turn.",
+    "actual": "Silent in fullscreen; text spliced into the reply in regular mode.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/stream1.png",
+      "docs/ux-walker/run4/slash/stream_reg.png"
+    ],
+    "repro": "Send 'Write a 500 word story'; while streaming type /name streamy, Enter"
+  },
+  {
+    "id": "S4-10",
+    "severity": "low",
+    "command": "/compact",
+    "terminal": "120x36 fullscreen",
+    "description": "After /compact on a 3-turn session with keepRecentTokens 50 the message reads 'Compacted 2938 tokens to approximately 3767; the summary did not make the context smaller.' The context gauge then shows '?/128k'.",
+    "expected": "Do not apply a compaction that grows the context, or word the result clearly.",
+    "actual": "Compaction ran and made the context larger.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/compact1.png"
+    ],
+    "repro": "settings {\"compaction\":{\"keepRecentTokens\":50}}; 3 short turns; /compact"
+  },
+  {
+    "id": "S4-11",
+    "severity": "low",
+    "command": "/name /copy /copy-code",
+    "terminal": "120x36 both",
+    "description": "Command output margin is inconsistent: 'Session name set/Session name:' start at column 0 (bright white) while /free, /reload, /logout and errors start at column 1. /copy-code's wrapped error continues at column 0 while other wrapped messages indent 3 spaces.",
+    "expected": "One margin and one continuation indent for all command output.",
+    "actual": "Mixed columns 0 and 1.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/name_reg.png",
+      "docs/ux-walker/run4/slash/name1.png"
+    ],
+    "repro": "/name x then /free in regular mode"
+  },
+  {
+    "id": "S4-12",
+    "severity": "low",
+    "command": "/new /clear /clone",
+    "terminal": "120x36 regular",
+    "description": "Wording differs for equivalent actions: /new 'New session', /clear 'Started new session', /clone 'Cloned to new session' (and 'This session has not been saved yet...' when unsaved).",
+    "expected": "Same wording for /new and /clear.",
+    "actual": "Two messages for the same result.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/name_reg.png"
+    ],
+    "repro": "/new then /clear"
+  },
+  {
+    "id": "S4-13",
+    "severity": "low",
+    "command": "/export",
+    "terminal": "60x20 fullscreen",
+    "description": "Default /export reports only the relative file name (a 60+ char timestamp/UUID name, wrapped across two lines) while an explicit path reports the absolute path.",
+    "expected": "Report the absolute path in both cases.",
+    "actual": "Relative name; user must know cwd.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/exp60.png"
+    ],
+    "repro": "/export with no argument, then /export ~/a.jsonl"
+  },
+  {
+    "id": "S4-14",
+    "severity": "low",
+    "command": "/free",
+    "terminal": "120x36 fullscreen",
+    "description": "With no FreePi login every argument (bogus, a 300-char string, a model id) gives 'FreePi is not signed in', so invalid arguments are never reported until after sign-in.",
+    "expected": "Validate the argument first or say what is accepted.",
+    "actual": "Same message for everything.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/long60.png"
+    ],
+    "repro": "/free bogus"
+  },
+  {
+    "id": "S4-15",
+    "severity": "low",
+    "command": "/dream",
+    "terminal": "120x36 fullscreen",
+    "description": "The /dream prompt hard-codes `typo dream` on PATH; when typo is started by path it fails with exit 127 and the model tells the user 'Typo needs updating'.",
+    "expected": "Use the running executable.",
+    "actual": "Misleading 'needs updating' advice.",
+    "evidence": [
+      "docs/ux-walker/run4/slash/exp2.png"
+    ],
+    "repro": "Run typo by path with typo off PATH, /dream"
+  }
+]

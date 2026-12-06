@@ -18,6 +18,122 @@ struct Row {
     text: String,
     label: String,
     settings: bool,
+    /// Pi's colour role for the row text: user, assistant, tool, bash, custom,
+    /// compaction, summary or meta (getEntryDisplayText).
+    tone: &'static str,
+}
+
+/// Colour a tree row like Pi's tree selector (tree-selector.js:551-708): the cursor,
+/// fold and active-path markers in accent, the label in warning before the text, the
+/// role prefix in its role colour. Segments end by restoring the base foreground (not
+/// a full reset), so the selection background and bold carry across the whole row.
+fn paint_tree_row(
+    cursor: &str,
+    indent: &str,
+    markers: &str,
+    label: &str,
+    tone: &str,
+    text: &str,
+    selected: bool,
+) -> String {
+    let theme = crate::canvas::current();
+    if !theme.styled {
+        return format!("{cursor}{indent}{markers}{label}{text}");
+    }
+    let base = format!(
+        "{}\x1b[22m{}",
+        if theme.fg.is_empty() { "\x1b[39m" } else { theme.fg.as_str() },
+        if selected { "\x1b[1m" } else { "" }
+    );
+    let seg = |color: &str, t: &str| -> String {
+        if t.is_empty() || color.is_empty() { t.to_owned() } else { format!("{color}{t}{base}") }
+    };
+    let (prefix, body) = match tone {
+        "user" | "assistant" | "summary" | "custom" => text
+            .split_once(": ")
+            .map_or(("", text), |(p, b)| (&text[..p.len() + 2], b)),
+        _ => ("", text),
+    };
+    let prefix_color = match tone {
+        "user" | "custom" => theme.accent.as_str(),
+        "assistant" => theme.success.as_str(),
+        "summary" => theme.warning.as_str(),
+        _ => "",
+    };
+    let body = match tone {
+        "tool" => seg(&theme.muted, body),
+        "bash" | "meta" => seg(&theme.dim, body),
+        "compaction" => seg(
+            if theme.border_accent.is_empty() { &theme.accent } else { &theme.border_accent },
+            body,
+        ),
+        "assistant" if body == "(aborted)" => seg(&theme.muted, body),
+        _ => body.to_owned(),
+    };
+    format!(
+        "{}{base}{}{}{}{}{}{body}{}",
+        if selected { theme.selected_bg.as_str() } else { "" },
+        seg(&theme.accent, cursor),
+        seg(&theme.dim, indent),
+        seg(&theme.accent, markers),
+        seg(&theme.warning, label),
+        seg(prefix_color, prefix),
+        theme.reset_to_base()
+    )
+}
+
+/// Pi's `formatToolCall`: a short `[tool: target]` summary of a tool call.
+fn tool_call_label(call: &Value) -> String {
+    let args = &call["arguments"];
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = |key: &str, default: &str| {
+        let p = args[key]
+            .as_str()
+            .or_else(|| args["file_path"].as_str().filter(|_| key == "path"))
+            .unwrap_or(default);
+        // Only at a path boundary: HOME=/home/al must not shorten /home/alice.
+        let home = home.trim_end_matches(['/', '\\']);
+        match p.strip_prefix(home) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
+                format!("~{rest}")
+            }
+            _ => p.to_owned(),
+        }
+    };
+    let name = call["name"].as_str().unwrap_or("tool");
+    match name {
+        "read" => {
+            let mut display = path("path", "");
+            let (offset, limit) = (args["offset"].as_u64(), args["limit"].as_u64());
+            if offset.is_some() || limit.is_some() {
+                let start = offset.unwrap_or(1);
+                display.push_str(&format!(":{start}"));
+                if let Some(limit) = limit {
+                    display.push_str(&format!("-{}", start.saturating_add(limit.max(1) - 1)));
+                }
+            }
+            format!("[read: {display}]")
+        }
+        "write" | "edit" => format!("[{name}: {}]", path("path", "")),
+        "bash" => {
+            let raw = args["command"].as_str().unwrap_or("");
+            let cmd = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = cmd.chars().take(50).collect();
+            let more = if raw.chars().count() > 50 { "..." } else { "" };
+            format!("[bash: {short}{more}]")
+        }
+        "grep" => format!(
+            "[grep: /{}/ in {}]",
+            args["pattern"].as_str().unwrap_or(""),
+            path("path", ".")
+        ),
+        "find" => format!(
+            "[find: {} in {}]",
+            args["pattern"].as_str().unwrap_or(""),
+            path("path", ".")
+        ),
+        _ => format!("[{name}]"),
+    }
 }
 
 fn rows(session: &Session) -> Vec<Row> {
@@ -27,6 +143,37 @@ fn rows(session: &Session) -> Vec<Row> {
         .branch_entries()
         .filter_map(|e| e["id"].as_str())
         .collect();
+    let tool_calls: HashMap<&str, &Value> = entries
+        .iter()
+        .filter(|e| e["type"] == "message" && e["message"]["role"] == "assistant")
+        .flat_map(|e| e["message"]["content"].members())
+        .filter(|part| part["type"] == "toolCall")
+        .filter_map(|part| Some((part["id"].as_str()?, part)))
+        .collect();
+    let by_id: HashMap<&str, &Value> = entries
+        .iter()
+        .filter_map(|e| Some((e["id"].as_str()?, e)))
+        .collect();
+    // Providers may reuse call IDs across turns or branches, so find the call
+    // in the assistant message this result descends from; the global map is
+    // only a fallback for results whose parent chain is broken.
+    let call_for = |entry: &Value, id: &str| -> Option<&Value> {
+        let mut cursor = entry["parentId"].as_str().and_then(|p| by_id.get(p).copied());
+        let mut steps = 0;
+        while let Some(e) = cursor {
+            steps += 1;
+            if steps > entries.len() {
+                break;
+            }
+            if e["type"] == "message" && e["message"]["role"] == "assistant" {
+                return e["message"]["content"]
+                    .members()
+                    .find(|part| part["type"] == "toolCall" && part["id"] == id);
+            }
+            cursor = e["parentId"].as_str().and_then(|p| by_id.get(p).copied());
+        }
+        None
+    };
     let mut forest = crate::session_tree::forest(entries);
     let on_path = |i: &usize| {
         !entries[*i]["id"]
@@ -52,38 +199,94 @@ fn rows(session: &Session) -> Vec<Row> {
             .as_str()
             .and_then(|id| labels[id]["label"].as_str())
             .unwrap_or("");
-        let (role, text) = match kind {
+        let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let field = |name: &str| e[name].as_str().unwrap_or("").to_owned();
+        // Labels follow Pi's tree selector (getEntryDisplayText).
+        let text = match kind {
             "message" => {
                 let msg = &e["message"];
                 let role = msg["role"].as_str().unwrap_or("message");
-                let text = session_message::user_text(msg);
-                if role == "assistant"
-                    && text.trim().is_empty()
-                    && !matches!(msg["stopReason"].as_str(), Some("error" | "aborted"))
-                {
-                    pending.extend(
-                        children
-                            .iter()
-                            .rev()
-                            .map(|&child| (child, child_depth, parent)),
-                    );
-                    continue;
+                let text = flat(&session_message::user_text(msg));
+                match role {
+                    "user" => format!(
+                        "user: {}",
+                        crate::tasks_loop::goal_label(&session_message::user_text(msg)).unwrap_or(text)
+                    ),
+                    "assistant" if !text.is_empty() => format!("assistant: {text}"),
+                    "assistant" if msg["stopReason"] == "aborted" => {
+                        "assistant: (aborted)".into()
+                    }
+                    "assistant" if msg["stopReason"] == "error" => format!(
+                        "assistant: {}",
+                        flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
+                            .chars()
+                            .take(80)
+                            .collect::<String>()
+                    ),
+                    // Tool-call-only turns are structure, not content: hoist their children.
+                    "assistant" => {
+                        pending.extend(
+                            children
+                                .iter()
+                                .rev()
+                                .map(|&child| (child, child_depth, parent)),
+                        );
+                        continue;
+                    }
+                    "toolResult" => msg["toolCallId"]
+                        .as_str()
+                        .and_then(|id| call_for(e, id).or_else(|| tool_calls.get(id).copied()))
+                        .map(tool_call_label)
+                        .unwrap_or_else(|| {
+                            format!("[{}]", msg["toolName"].as_str().unwrap_or("tool"))
+                        }),
+                    "bashExecution" => {
+                        format!("[bash]: {}", flat(msg["command"].as_str().unwrap_or("")))
+                    }
+                    other => format!("[{other}]"),
                 }
-                (role, text)
             }
-            "custom_message" => (
-                e["customType"].as_str().unwrap_or(kind),
-                session_message::user_text(e),
+            "custom_message" => format!(
+                "[{}]: {}",
+                field("customType"),
+                flat(&session_message::user_text(e))
             ),
-            "compaction" | "branch_summary" => {
-                (kind, e["summary"].as_str().unwrap_or("").to_owned())
-            }
-            _ => (kind, String::new()),
+            "compaction" => format!(
+                "[compaction: {}k tokens]",
+                (e["tokensBefore"].as_f64().unwrap_or(0.0) / 1000.0).round()
+            ),
+            "branch_summary" => format!("[branch summary]: {}", flat(&field("summary"))),
+            "model_change" => format!("[model: {}]", field("modelId")),
+            "thinking_level_change" => format!("[thinking: {}]", field("thinkingLevel")),
+            "custom" => format!("[custom: {}]", field("customType")),
+            "context_edit" => format!(
+                "[context {}: {}]",
+                if e["replacement"].is_null() { "omit" } else { "replace" },
+                field("targetId")
+            ),
+            "label" => format!(
+                "[label: {}]",
+                e["label"].as_str().unwrap_or("(cleared)")
+            ),
+            "session_info" => match e["name"].as_str() {
+                Some(name) if !name.is_empty() => format!("[title: {name}]"),
+                _ => "[title: empty]".into(),
+            },
+            other => format!("[{other}]"),
         };
-        let text = format!(
-            "{role}: {}",
-            text.split_whitespace().collect::<Vec<_>>().join(" ")
-        );
+        let tone = match kind {
+            "message" => match e["message"]["role"].as_str() {
+                Some("user") => "user",
+                Some("assistant") => "assistant",
+                Some("toolResult") => "tool",
+                Some("bashExecution") => "bash",
+                _ => "meta",
+            },
+            "custom_message" => "custom",
+            "compaction" => "compaction",
+            "branch_summary" => "summary",
+            _ => "meta",
+        };
         let child_parent = Some(rows.len());
         pending.extend(
             children
@@ -101,6 +304,7 @@ fn rows(session: &Session) -> Vec<Row> {
             entry: i,
             depth,
             text,
+            tone,
             label: label.into(),
             settings: matches!(
                 kind,
@@ -194,6 +398,16 @@ fn select(
             .iter()
             .filter_map(|e| Some((e["id"].as_str()?, e["parentId"].as_str())))
             .collect();
+        // Like Pi: mark every entry on the path to the leaf, so the marker shows
+        // even when the leaf itself (a label, a model change) is filtered out.
+        let mut active_path = HashSet::new();
+        let mut walk = session.leaf_id().as_str();
+        while let Some(id) = walk {
+            if !active_path.insert(id) {
+                break;
+            }
+            walk = parents.get(id).copied().flatten();
+        }
         let mut selected_id = initial_id.as_deref();
         loop {
             let VisibleTree {
@@ -228,8 +442,9 @@ fn select(
                 format!("  ({}/{})", index + 1, visible.len())
             };
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-                &crate::session_picker::clipped_ellipsis(
-                    &format!("Session Tree   {}{counter}", modes[mode]),
+                &crate::session_picker::title_with_count(
+                    &format!("Session Tree   {}", modes[mode]),
+                    &counter,
                     w,
                 ),
             )));
@@ -241,16 +456,15 @@ fn select(
             screen.push_str(&crate::canvas::paint_line(&search_line));
             screen.push_str("\r\n");
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
-                let active = if entries[row.entry]["id"] == *session.leaf_id() {
-                    " *"
-                } else {
-                    ""
-                };
+                let active = entries[row.entry]["id"]
+                    .as_str()
+                    .is_some_and(|id| active_path.contains(id));
+                // Pi's order: cursor, indent, fold, active-path marker, [label], text.
                 let label = if row.label.is_empty() {
                     String::new()
                 } else {
                     format!(
-                        " [{}{}]",
+                        "[{}{}] ",
                         row.label,
                         if show_times && !row.label_time.is_empty() {
                             format!(" · {}", row.label_time)
@@ -259,33 +473,30 @@ fn select(
                         }
                     )
                 };
-                let prefix = format!(
-                    "{}{}{}",
-                    if j == index { "› " } else { "  " },
-                    "  ".repeat(row.depth.min(12)),
-                    if folded.contains(&row.entry) {
-                        "⊞ "
-                    } else {
-                        ""
-                    }
+                let cursor = if j == index { "› " } else { "  " };
+                let indent = "  ".repeat(row.depth.min(12));
+                let markers = format!(
+                    "{}{}",
+                    if folded.contains(&row.entry) { "⊞ " } else { "" },
+                    if active { "• " } else { "" }
                 );
-                let suffix = format!("{label}{active}");
-                let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
-                let suffix_w = unicode_width::UnicodeWidthStr::width(suffix.as_str());
-                let body_budget = w.saturating_sub(prefix_w + suffix_w);
-                let text = if body_budget > 0 {
-                    format!(
-                        "{prefix}{}{suffix}",
-                        crate::session_picker::clipped_ellipsis(&row.text, body_budget)
-                    )
+                let lead_w = unicode_width::UnicodeWidthStr::width(
+                    format!("{cursor}{indent}{markers}{label}").as_str(),
+                );
+                // The text is clipped first; the markers and label stay unless very narrow,
+                // where the whole row is clipped as one (deep indents can exceed the width).
+                // clipped_ellipsis also replaces control characters, so a label from an
+                // imported session cannot drive the terminal.
+                let styled = if lead_w + 4 <= w {
+                    let label = crate::session_picker::clipped_ellipsis(&label, w);
+                    let body = crate::session_picker::clipped_ellipsis(&row.text, w - lead_w);
+                    paint_tree_row(cursor, &indent, &markers, &label, row.tone, &body, j == index)
                 } else {
-                    format!("{prefix}{}{suffix}", row.text)
-                };
-                let clipped_row = crate::session_picker::clipped_ellipsis(&text, w);
-                let styled = if j == index {
-                    crate::canvas::selected_row(&clipped_row)
-                } else {
-                    clipped_row
+                    let all = crate::session_picker::clipped_ellipsis(
+                        &format!("{cursor}{indent}{markers}{label}{}", row.text),
+                        w,
+                    );
+                    paint_tree_row("", "", "", "", "plain", &all, j == index)
                 };
                 screen.push_str(&crate::canvas::paint_line(&styled));
                 screen.push_str("\r\n");
@@ -307,9 +518,14 @@ fn select(
             }
             term.output.write_all(screen.as_bytes())?;
             term.output.flush()?;
-            selected_id = visible
-                .get(index)
-                .and_then(|r| entries[r.entry]["id"].as_str());
+            // Remember the shown row only when it is the selected entry itself.
+            // When a filter hides that entry the cursor falls back to an ancestor
+            // or the first row; keeping the original lets the next Ctrl+O find it.
+            if selected_id.is_none_or(|id| visible_indices.contains_key(id)) {
+                selected_id = visible
+                    .get(index)
+                    .and_then(|r| entries[r.entry]["id"].as_str());
+            }
             match term.key()? {
                 Key::Enter => {
                     if let Some(r) = visible.get(index) {
@@ -323,10 +539,32 @@ fn select(
                 }
                 Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
                 Key::Text('L') => {
+                    // Pi's label input (tree-selector.js:1222-1235): the tree header stays,
+                    // the list is replaced by the target entry and a `> ` input.
+                    let w = term.width.max(20).saturating_sub(1);
+                    let clip = |t: &str| crate::session_picker::clipped_ellipsis(t, w);
+                    let key = |k: Key, d: &str| crate::canvas::dim(&term.key_label(k, d));
+                    let label_hint = format!(
+                        "  {} {}  {} {}",
+                        key(Key::Enter, "Enter"),
+                        crate::canvas::muted("save"),
+                        key(Key::Cancel, "Esc"),
+                        crate::canvas::muted("cancel")
+                    );
                     if let Some(row) = visible.get(index)
-                        && let Some(label) = crate::editor::Editor::read_dialog(
-                            &json::object! {method:"input",title:"Label (empty to remove):",prefill:row.label.as_str()},
-                            Terminal::key,
+                        && let Some(label) = crate::session_picker::line_input(
+                            // Input-mode keys: in the tree, Ctrl+U is the filter key.
+                            &mut Terminal::open(crate::terminal::Mode::DialogInput)?,
+                            &[
+                                crate::canvas::bold_accent(&clip(&format!("Session Tree   {}", modes[mode]))),
+                                String::new(),
+                                clip(&format!("  › {}", row.text)),
+                                crate::canvas::muted(&clip("  Label (empty to remove):")),
+                            ],
+                            "  > ",
+                            &label_hint,
+                            &row.label,
+                            true,
                         )?
                     {
                         let target = entries[row.entry]["id"].clone();
@@ -695,4 +933,56 @@ fn navigate(
     }
     super::emit_notice(agent.settings.fullscreen, "Navigated to selected point");
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_labels_follow_pi_tree_selector() {
+        let mut session = Session::memory(None).unwrap();
+        for entry in [
+            json::object! {"type":"message",message:{role:"user",content:"fix\nthe  bug"}},
+            json::object! {"type":"message",message:{role:"assistant",content:[
+                {"type":"toolCall",id:"c1",name:"read",arguments:{path:"a.txt",offset:1,limit:10}}
+            ]}},
+            json::object! {"type":"message",message:{role:"toolResult",toolCallId:"c1",toolName:"read",content:[]}},
+            json::object! {"type":"message",message:{role:"toolResult",toolCallId:"gone",toolName:"grep",content:[]}},
+            json::object! {"type":"message",message:{role:"bashExecution",command:"echo hi",output:"hi"}},
+            json::object! {"type":"message",message:{role:"assistant",content:[],stopReason:"aborted"}},
+            json::object! {"type":"model_change",provider:"openrouter",modelId:"m1"},
+        ] {
+            session.append_entry(entry).unwrap();
+        }
+        let texts: Vec<_> = rows(&session).into_iter().map(|row| row.text).collect();
+        assert_eq!(
+            texts,
+            [
+                "user: fix the bug",
+                "[read: a.txt:1-10]",
+                "[grep]",
+                "[bash]: echo hi",
+                "assistant: (aborted)",
+                "[model: m1]",
+            ]
+        );
+    }
+
+    #[test]
+    fn reused_tool_call_ids_label_each_result_with_its_own_call() {
+        let mut session = Session::memory(None).unwrap();
+        for path in ["first.txt", "second.txt"] {
+            for entry in [
+                json::object! {"type":"message",message:{role:"assistant",content:[
+                    {"type":"toolCall",id:"call_0",name:"read",arguments:{path:path}}
+                ]}},
+                json::object! {"type":"message",message:{role:"toolResult",toolCallId:"call_0",toolName:"read",content:[]}},
+            ] {
+                session.append_entry(entry).unwrap();
+            }
+        }
+        let texts: Vec<_> = rows(&session).into_iter().map(|row| row.text).collect();
+        assert_eq!(texts, ["[read: first.txt]", "[read: second.txt]"]);
+    }
 }

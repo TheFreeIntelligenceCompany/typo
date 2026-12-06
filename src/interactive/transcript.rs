@@ -206,13 +206,10 @@ fn format_compact_tokens(n: u64) -> String {
 
 fn short_tool_label(name: &str, args: &Value) -> Option<String> {
     let raw = match name {
-        "read" | "write" | "edit" => args["path"].as_str().map(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(p)
-                .to_owned()
-        }),
+        // The path as the model gave it, not the bare file name: with parallel
+        // calls the results arrive after all the headers, and `src/x.rs` vs
+        // `tests/x.rs` is how a result is matched to its call.
+        "read" | "write" | "edit" => args["path"].as_str().map(str::to_owned),
         "grep" => args["pattern"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -719,7 +716,8 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         "read" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let range = match (args["offset"].as_u64(), args["limit"].as_u64()) {
-                (Some(o), Some(l)) => format!(":{o}..{}", o + l),
+                // Inclusive, like Pi's tree label: offset 1 + limit 10 reads lines 1-10.
+                (Some(o), Some(l)) => format!(":{o}-{}", o.saturating_add(l.max(1) - 1)),
                 (Some(o), None) => format!(":{o}+"),
                 (None, Some(l)) => format!(" (first {l} lines)"),
                 _ => String::new(),
@@ -744,21 +742,45 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             } else {
                 first
             };
-            let clip = crate::session_picker::clipped_ellipsis(&detail, max_w.saturating_sub(9));
+            // Named like the other cards ("● Write"): the header shows before the command
+            // runs and stays when it is denied, so a past-tense "Ran" would be wrong.
+            let title = if name == "powershell" { "● PowerShell" } else { "● Bash" };
+            let clip = crate::session_picker::clipped_ellipsis(
+                &detail,
+                max_w.saturating_sub(title.chars().count() + 3),
+            );
             Some(format!(
                 " {} {}",
-                crate::canvas::accent("● Ran"),
+                crate::canvas::accent(title),
                 crate::canvas::muted(&clip)
             ))
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(11));
-            Some(format!(
+            let mut out = vec![format!(
                 " {} {}",
                 crate::canvas::accent("● Write"),
                 crate::canvas::muted(&clip)
-            ))
+            )];
+            // Like Pi, preview what the write creates, not only the file name.
+            const PREVIEW: usize = 4;
+            let content =
+                super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
+            let lines: Vec<&str> = content.trim_end().lines().collect();
+            for line in lines.iter().take(PREVIEW) {
+                let clipped = crate::session_picker::clipped_ellipsis(line, max_w.saturating_sub(5));
+                out.push(format!("     {}", crate::canvas::dim(&clipped)));
+            }
+            if lines.len() > PREVIEW {
+                out.push(crate::canvas::dim(&format!(
+                    "     … (+{} more {}, {} total)",
+                    lines.len() - PREVIEW,
+                    if lines.len() - PREVIEW == 1 { "line" } else { "lines" },
+                    lines.len()
+                )));
+            }
+            Some(out.join("\n"))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
@@ -1264,7 +1286,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 if body_lines.len() > body_limit {
                     let hidden = body_lines.len() - body_limit;
                     out.push(crate::canvas::dim(&format!(
-                        "     … ({hidden} earlier lines · Ctrl+O to expand)"
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
                     )));
                     for line in &body_lines[hidden..] {
                         let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
@@ -1282,20 +1304,29 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓"),
                     crate::canvas::muted(&crate::session_picker::clipped_ellipsis(l, max_w))
                 ));
-                for line in lines.iter().take(preview_n) {
+                // Like Pi: the end of the output is what matters, so show its last lines.
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(crate::canvas::dim(&format!(
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
+                    )));
+                }
+                for line in &lines[hidden..] {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
                     out.push(format!("     {}", crate::canvas::dim(&clipped)));
                 }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
-                }
             } else {
-                for (i, line) in lines.iter().take(preview_n).enumerate() {
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(format!(
+                        "   {} {}",
+                        crate::canvas::success("✓"),
+                        crate::canvas::dim(&format!("… ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }))
+                    ));
+                }
+                for (i, line) in lines[hidden..].iter().enumerate() {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
-                    if i == 0 {
+                    if i == 0 && hidden == 0 {
                         out.push(format!(
                             "   {} {}",
                             crate::canvas::success("✓"),
@@ -1304,12 +1335,6 @@ pub(crate) fn render_bus_tool_result_labeled(
                     } else {
                         out.push(format!("     {}", crate::canvas::dim(&clipped)));
                     }
-                }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
                 }
             }
             Some(out.join("\n"))
@@ -1431,9 +1456,16 @@ fn generic_header(name: &Value, arguments: &Value) -> String {
     };
     let mut detail = String::new();
     for (key, value) in arguments.entries() {
-        let text = value
-            .as_str()
-            .map_or_else(|| value.dump(), |s| s.lines().next().unwrap_or("").to_owned());
+        // One header line: lists and objects as a size, not as raw JSON.
+        let text = if let Some(s) = value.as_str() {
+            s.lines().next().unwrap_or("").to_owned()
+        } else if value.is_array() {
+            format!("[{}]", value.len())
+        } else if value.is_object() {
+            "{…}".to_owned()
+        } else {
+            value.dump()
+        };
         if !detail.is_empty() {
             detail.push_str("  ");
         }
@@ -1791,7 +1823,10 @@ pub(super) fn saved(
                     lines.push(text);
                 }
             }
-            lines.extend(message_status(message).map(|status| markdown.add_margin(&status)));
+            // Pi paints the status in the error colour after a blank row.
+            lines.extend(message_status(message).map(|status| {
+                format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
+            }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
         }
         "toolResult" => {
@@ -2022,8 +2057,9 @@ impl Live {
             writeln!(
                 out,
                 "{}",
-                crate::width::normalize_terminal_text(&self.markdown.add_margin(&format!(
-                    "Error: Retry failed after {attempt} attempts: {detail}"
+                crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
+                    "error",
+                    &format!("Error: Retry failed after {attempt} attempts: {detail}")
                 )))
             )?;
             if self.shown_error.is_none() {
@@ -2084,7 +2120,8 @@ impl Live {
             "message_start" if event["message"]["role"] == "user" => {
                 if !self.seen_user_prompt {
                     self.seen_user_prompt = true;
-                } else if fullscreen {
+                } else {
+                    // Steered messages arrive mid-run; the editor never echoed them.
                     let text = crate::session_message::user_text(&event["message"]);
                     if !text.trim().is_empty() {
                         let rendered = self.markdown.render(
@@ -2093,7 +2130,7 @@ impl Live {
                             "user",
                             false,
                         );
-                        writeln!(out, "\n{}", crate::width::normalize_terminal_text(&rendered))?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&rendered))?;
                     }
                 }
             }
@@ -2206,8 +2243,10 @@ impl Live {
                 if let Some(status) = message_status(message) {
                     writeln!(
                         out,
-                        "{}",
-                        crate::width::normalize_terminal_text(&self.markdown.add_margin(&status))
+                        "\n{}",
+                        crate::width::normalize_terminal_text(
+                            &self.markdown.add_margin(&self.markdown.paint("error", &status))
+                        )
                     )?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
                 }

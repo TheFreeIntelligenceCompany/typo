@@ -349,6 +349,11 @@ pub(crate) fn configure(change: &JsonValue) -> io::Result<()> {
     }
     Ok(())
 }
+/// Replace the indicator's label (e.g. while `/compact` runs) and return the old one.
+pub(crate) fn swap_message(message: &str) -> String {
+    let (lock, _) = &*INDICATOR;
+    std::mem::replace(&mut lock.lock().unwrap().message, message.to_owned())
+}
 pub(crate) fn dialog(open: bool) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();

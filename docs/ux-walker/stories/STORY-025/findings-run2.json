@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F2-025-01",
+    "story_id": "STORY-025",
+    "severity": "medium",
+    "category": "disclosure",
+    "status": "open",
+    "prev_id": "F-STORY-025-01",
+    "description": "No compaction cost notice after /compact (model pricing configured).",
+    "expected": "A 'Compaction ... $X' notice.",
+    "actual": "Only 'Compacted 17876 tokens to approximately 19433'. Footer cost stayed $0.009 (summary call cost may be below display rounding, so cost increase unverified).",
+    "evidence": "screens-run2/compact-2.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-025-02",
+    "story_id": "STORY-025",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-STORY-025-02",
+    "description": "Footer shows '?/128k (auto)' right after /compact.",
+    "expected": "Estimated post-compaction percentage.",
+    "actual": "'?/128k (auto)'",
+    "evidence": "screens-run2/compact-2.txt",
+    "suggested_fix": "Estimate from the summary size."
+  },
+  {
+    "id": "F2-025-03",
+    "story_id": "STORY-025",
+    "severity": "medium",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": null,
+    "description": "Compaction message reports a result larger than the input: 'Compacted 17876 tokens to approximately 19433'.",
+    "expected": "'after' smaller than 'before', or no 'Compacted' wording when nothing was saved.",
+    "actual": "Line says compacted but the number went up (keepRecentTokens set to 2000 in settings; the default 20000 gave 'Nothing to compact (session too small)').",
+    "evidence": "screens-run2/compact-2.txt",
+    "suggested_fix": "Say 'Nothing gained' or compare like-for-like (exclude system prompt) numbers."
+  }
+]

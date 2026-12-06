@@ -1,0 +1,15 @@
+cc: turns 130 cost 3.3826626999999987 dur_ms 527069 is_error False stop completed denials 0
+result: Only `cookiecutter/` files changed, `tests/` untouched, as required.
+
+## Summary
+
+I migrated `cookiecutter/` from `os.path` to `pathlib` across 10 files: `cli.py`, `config.py`, `generate.py`, `hooks.py`, `main.py`, `prompt.py`, `replay.py`, `repository.py`, `vcs.py`, `zipfile.py`. (`find.py` and `utils.py` had no `os.path` usage to begin with.)
+
+Key points:
+- All `os.path.*` calls, `os.path.join/split/splitext/basename/abspath/normpath/exists/isdir/isfile/expanduser/expandvars` etc. were replaced with `Path(...)` equivalents (`.name`, `.stem`, `.suffix`, `.exists()`, `.is_dir()`, `.is_file()`, `.resolve()`, `str(Path(a, b))` for joins).
+- `os.path.expandvars` (no pathlib equivalent) was replaced with a manual `string.Template(...).safe_substitute(os.environ)` implementation in `config.py`.
+- Public functions that are typed/tested to return `str` (e.g. `clone()`, `unzip()`, `determine_repo_dir()`, `get_file_name()`) still return `str`, built via `str(Path(...))`, so return-type compatibility with existing callers is preserved.
+- `os.walk`, `os.sep`, `os.listdir`, `os.environ`, `os.chdir`/`os.getcwd`/`os.chmod`/`os.stat`/`os.remove` were left as-is — these are `os` (not `os.path`) and weren't in scope.
+- Verified `grep -rn "os\.path\|from os import path\|import os\.path" cookiecutter/` now returns nothing.
+
+Testing: full suite run via `PYTHONPATH=. ~/r5/venv/bin/python -m pytest -q -o addopts= -p no:cacheprovider` passes identically to the pre-migration baseline — **379 passed,

@@ -8,6 +8,9 @@ use std::{
 
 const SKILL: &str = include_str!("builtin_skills/typo/SKILL.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
+/// Program text, not secrets: readable by others, writable only by the owner.
+#[cfg(unix)]
+const MODE: u32 = 0o644;
 
 pub(crate) struct Builtin {
     pub skill: PathBuf,
@@ -29,8 +32,23 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
             // Whole-file replacement, so a reader never sees half a file. No `fsync`: these are copies
             // of text inside the program and are rewritten if lost, and a first start writes fourteen.
             let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
-            fs::write(&temporary, text).ok()?;
+            let _ = fs::remove_file(&temporary);
+            let mut options = fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            // An explicit mode, not whatever umask the process started with (0002 gave 0664).
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, MODE);
+            std::io::Write::write_all(&mut options.open(&temporary).ok()?, text.as_bytes()).ok()?;
             fs::rename(&temporary, &path).ok()?;
+        } else {
+            // A copy written by an older version under a loose umask is tightened in place.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o777 != MODE) {
+                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(MODE));
+                }
+            }
         }
     }
     Some(Builtin { skill, dream })
@@ -56,5 +74,34 @@ mod tests {
         assert_eq!(std::fs::metadata(&built.skill).unwrap().modified().unwrap(), before, "an unchanged file is not rewritten");
         assert_ne!(std::fs::read_to_string(dir.join("builtin/skills/typo/guide/hooks.md")).unwrap(), "stale");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Modes come from the code, not the umask: a umask of 0002 once left a guide topic at 0664.
+    #[cfg(unix)]
+    #[test]
+    fn files_are_0644_whatever_the_umask_and_loose_copies_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "TYPO_TEST_BUILTIN_UMASK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            // The umask is per process, so this half runs alone in a child.
+            rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o002));
+            let dir = std::path::PathBuf::from(std::env::var_os("TYPO_TEST_BUILTIN_DIR").unwrap());
+            super::sync(&dir).expect("written");
+            let secrets = dir.join("builtin/skills/typo/guide/secrets.md");
+            assert_eq!(std::fs::metadata(&secrets).unwrap().permissions().mode() & 0o777, 0o644);
+            std::fs::set_permissions(&secrets, std::fs::Permissions::from_mode(0o664)).unwrap();
+            super::sync(&dir).expect("synced again");
+            assert_eq!(std::fs::metadata(&secrets).unwrap().permissions().mode() & 0o777, 0o644);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-builtin-umask-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "builtin_files::tests::files_are_0644_whatever_the_umask_and_loose_copies_are_tightened"])
+            .env(CHILD, "1")
+            .env("TYPO_TEST_BUILTIN_DIR", &dir)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
     }
 }

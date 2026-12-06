@@ -1,0 +1,36 @@
+[1m[38;2;128;0;128mEditing[0m
+  [38;2;128;0;128mEnter[39m                        [38;2;114;114;115mSend message[39m
+  [38;2;128;0;128mShift+Enter/Ctrl+J[39m           [38;2;114;114;115mNew line[39m
+  [38;2;128;0;128mAlt+Enter[39m                    [38;2;114;114;115mSubmit when idle[39m
+  [38;2;128;0;128mAlt+Up[39m                       [38;2;114;114;115mRestore queued messages[39m
+  [38;2;128;0;128mCtrl+W/Alt+Backspace[39m         [38;2;114;114;115mDelete word backwards[39m
+  [38;2;128;0;128mAlt+D/Alt+Delete[39m             [38;2;114;114;115mDelete word forwards[39m
+  [38;2;128;0;128mCtrl+U[39m                       [38;2;114;114;115mDelete to start of line[39m
+  [38;2;128;0;128mCtrl+K[39m                       [38;2;114;114;115mDelete to end of line[39m
+  [38;2;128;0;128mCtrl+Y[39m                       [38;2;114;114;115mPaste the most-recently-deleted text[39m
+  [38;2;128;0;128mAlt+Y[39m                        [38;2;114;114;115mCycle through the deleted text after pasting[39m
+  [38;2;128;0;128mCtrl+-[39m                       [38;2;114;114;115mUndo[39m
+
+[1m[38;2;128;0;128mOther[0m
+  [38;2;128;0;128mCtrl+C[39m                       [38;2;114;114;115mClear editor / press twice to exit[39m
+  [38;2;128;0;128mCtrl+D[39m                       [38;2;114;114;115mExit when editor is empty[39m
+  [38;2;128;0;128mShift+Tab[39m                    [38;2;114;114;115mCycle thinking level[39m
+  [38;2;128;0;128mCtrl+T[39m                       [38;2;114;114;115mToggle thinking block visibility[39m
+  [38;2;128;0;128mCtrl+O[39m                       [38;2;114;114;115mToggle tool output expansion[39m
+  [38;2;128;0;128mCtrl+P[39m                       [38;2;114;114;115mCycle models forward[39m
+  [38;2;128;0;128mCtrl+Shift+P[39m                 [38;2;114;114;115mCycle models backward[39m
+  [38;2;128;0;128mCtrl+L[39m                       [38;2;114;114;115mOpen model selector[39m
+  [38;2;128;0;128mCtrl+G[39m                       [38;2;114;114;115mEdit message in external editor[39m
+  [38;2;128;0;128mCtrl+X[39m                       [38;2;114;114;115mCopy last assistant message[39m
+  [38;2;128;0;128mCtrl+V[39m                       [38;2;114;114;115mPaste image from clipboard[39m
+
+[1m[38;2;128;0;128mPrefixes[0m
+  [38;2;128;0;128m/[39m                            [38;2;114;114;115mSlash commands[39m
+  [38;2;128;0;128m![39m                            [38;2;114;114;115mRun bash command[39m
+  [38;2;128;0;128m!![39m                           [38;2;114;114;115mRun bash command (excluded from context)[39m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [7m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [38;2;114;114;115m~/w[39m
+ [2m↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)[0m[38;2;128;0;128m                                     deepseek/deepseek-r1-0528 • minimal[39m
+

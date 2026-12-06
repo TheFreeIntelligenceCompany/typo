@@ -1,0 +1,36 @@
+ │ Row 3    │ Data 5   │ Data 6   │
+ └──────────┴──────────┴──────────┘
+
+ │ This is a blockquote.
+
+ Here is some inline code and bold text.
+ 73.1 tok/s · ╭ Select model (439) ──────────────────────────────────────────────────────────────────────╮
+  ❯ Do these  │ [ OpenRouter ]  + Add provider                                                           │ dit calc.py
+    to add th │ Search: █                                                                                │
+ ● Read calc. ├──────────────────────────────────────────────────────────────────────────────────────────┤
+   ✓ 2 lines  │ → openrouter/openai/gpt-4o-mini              OpenAI: GPT-4o-mini · default               │
+ ● Ran seq 1  │   openrouter/anthropic/claude-fable-5        Anthropic: Claude Fable 5                   │
+   ✓ 1        │   openrouter/anthropic/claude-fable-5.1      Anthropic: Claude Fable 5.1                 │
+     2        │   openrouter/anthropic/claude-haiku-4.5      Anthropic: Claude Haiku 4.5                 │
+     3        │   openrouter/anthropic/claude-opus-4.1       Anthropic: Claude Opus 4.1                  │
+     4        │   openrouter/anthropic/claude-opus-4.5       Anthropic: Claude Opus 4.5                  │
+     … (+56 m │   openrouter/anthropic/claude-opus-4.6       Anthropic: Claude Opus 4.6                  │
+ ● Edit calc. │   openrouter/anthropic/claude-opus-4.7       Anthropic: Claude Opus 4.7                  │
+   ✓ Edited ( │   openrouter/anthropic/claude-opus-4.8       Anthropic: Claude Opus 4.8                  │
+     +1 # vis │   openrouter/anthropic/claude-opus-5         Anthropic: Claude Opus 5                    │
+      1 def a │   openrouter/anthropic/claude-opus-5.5       Anthropic: Claude Opus 5.5                  │
+      2     r │   openrouter/anthropic/claude-sonnet-4.5     Anthropic: Claude Sonnet 4.5                │
+ ● Write note │   openrouter/anthropic/claude-sonnet-4.6     Anthropic: Claude Sonnet 4.6                │
+   ✓ Successf │   openrouter/anthropic/claude-sonnet-5       Anthropic: Claude Sonnet 5                  │
+ Done.        │   openrouter/anthropic/claude-sonnet-5.5     Anthropic: Claude Sonnet 5.5                │
+ 4.4 tok/s ·  │   openrouter/~anthropic/claude-fable-latest  Anthropic: Claude Fable Latest              │
+              ├──────────────────────────────────────────────────────────────────────────────────────────┤
+ Tool output: │ ←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel                        │
+───────────── ╰──────────────────────────────────────────────────────────────────────────────────────────╯ ─────────────
+ /model
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+

@@ -75,13 +75,18 @@ pub(crate) fn wrap_with_hang(
     for word in text.split_whitespace() {
         let word_w = word.width();
         let budget = if is_first { first_w } else { hang_w };
-        if current_w > 0 && current_w + 1 + word_w > budget {
+        if current_w > 0 && current_w + 1 + word_w > budget && word_w <= budget {
             flush(&mut out, &mut current, &mut current_w, &mut is_first);
         }
         let budget = if is_first { first_w } else { hang_w };
         if word_w > budget {
-            if current_w > 0 {
+            // Start an over-long word (a path, a URL) on the current line and break it
+            // by grapheme, rather than leaving a short label like `File:` alone on a row.
+            if current_w > 0 && current_w + 2 > budget {
                 flush(&mut out, &mut current, &mut current_w, &mut is_first);
+            } else if current_w > 0 {
+                current.push(' ');
+                current_w += 1;
             }
             for g in word.graphemes(true) {
                 let gw = g.width();
@@ -162,20 +167,24 @@ enum Query {
     Words(Vec<(bool, String)>),
 }
 impl Query {
+    /// `re:<pattern>`, case-insensitive; an empty or invalid pattern matches nothing.
+    fn regex(query: &str) -> Option<Self> {
+        let pattern = query.strip_prefix("re:")?.trim();
+        Some(Self::Regex(
+            (!pattern.is_empty())
+                .then(|| {
+                    regex_lite::RegexBuilder::new(pattern)
+                        .case_insensitive(true)
+                        .build()
+                        .ok()
+                })
+                .flatten(),
+        ))
+    }
     fn parse(query: &str) -> Self {
         let query = query.trim();
-        if let Some(pattern) = query.strip_prefix("re:") {
-            let pattern = pattern.trim();
-            return Self::Regex(
-                (!pattern.is_empty())
-                    .then(|| {
-                        regex_lite::RegexBuilder::new(pattern)
-                            .case_insensitive(true)
-                            .build()
-                            .ok()
-                    })
-                    .flatten(),
-            );
+        if let Some(regex) = Self::regex(query) {
+            return regex;
         }
         let query = query.to_lowercase();
         let mut words = Vec::new();
@@ -196,18 +205,8 @@ impl Query {
     /// whitespace and `/` separate tokens, and every token must match.
     fn parse_filter(query: &str) -> Self {
         let query = query.trim();
-        if let Some(pattern) = query.strip_prefix("re:") {
-            let pattern = pattern.trim();
-            return Self::Regex(
-                (!pattern.is_empty())
-                    .then(|| {
-                        regex_lite::RegexBuilder::new(pattern)
-                            .case_insensitive(true)
-                            .build()
-                            .ok()
-                    })
-                    .flatten(),
-            );
+        if let Some(regex) = Self::regex(query) {
+            return regex;
         }
         Self::Words(
             crate::fuzzy::tokens(query)
@@ -311,6 +310,15 @@ pub struct ExtensionSelector {
     displayed_seconds: Option<u64>,
     options: Vec<String>,
     index: usize,
+    /// The last render had to cut the message to fit the terminal.
+    cut: bool,
+    /// When the dialog opened, and whether it has been repainted since: a
+    /// frame the editor was already drawing can land on top of the first paint.
+    opened: std::time::Instant,
+    settled: bool,
+    /// A tool approval: the hint says Esc denies (set by `approval_dialog` only, so
+    /// extension dialogs keep Pi's hint).
+    approval: bool,
 }
 impl ExtensionSelector {
     pub fn open(request: json::JsonValue) -> Result<Self, Error> {
@@ -322,6 +330,10 @@ impl ExtensionSelector {
                 .filter_map(|s| s.as_str().map(str::to_owned))
                 .collect()
         };
+        let initial = request["initialIndex"]
+            .as_usize()
+            .filter(|&i| i < options.len())
+            .unwrap_or(0);
         let mut selector = Self {
             deadline: request["timeout"]
                 .as_u64()
@@ -333,7 +345,11 @@ impl ExtensionSelector {
             term: Terminal::open(crate::terminal::Mode::Selector)?,
             request,
             options,
-            index: 0,
+            index: initial,
+            cut: false,
+            opened: std::time::Instant::now(),
+            settled: false,
+            approval: false,
         };
         selector.render()?;
         Ok(selector)
@@ -348,9 +364,33 @@ impl ExtensionSelector {
         })
     }
     fn render(&mut self) -> Result<(), Error> {
+        let was_cut = self.cut;
+        self.draw()?;
+        // An approval whose preview stops fitting (on open or after a resize)
+        // moves to its safe choice, so Enter never approves an unseen command.
+        if self.cut
+            && !was_cut
+            && let Some(i) = self.request["cutDefault"].as_usize()
+            && i < self.options.len()
+            && self.index != i
+        {
+            self.index = i;
+            self.draw()?;
+        }
+        Ok(())
+    }
+    fn draw(&mut self) -> Result<(), Error> {
         self.displayed_seconds = self.seconds_left();
         let term = &mut self.term;
         write!(term.output, "\x1b[H\x1b[2J")?;
+        let mut rows = 0;
+        // Keep room for up to three options, a blank row and the hint: on a short
+        // terminal the message (an approval preview) is cut, not the choices.
+        let max_rows = term
+            .height
+            .saturating_sub(self.options.len().min(3) + 5)
+            .max(1);
+        let mut cut = false;
         for field in ["title", "message"] {
             if let Some(text) = self.request[field].as_str() {
                 let label = if field == "title"
@@ -360,37 +400,109 @@ impl ExtensionSelector {
                 } else {
                     std::borrow::Cow::Borrowed(text)
                 };
+                // Wrap rather than clip, so a long path or question stays readable.
+                // A line that fits is printed as is: wrapping collapses runs of spaces.
                 for line in label.lines() {
-                    writeln!(term.output, "{}\r", clipped(line, term.width))?;
+                    let line = clean(line);
+                    let wrapped = if line.width() <= term.width {
+                        vec![line]
+                    } else if field == "title"
+                        && self.request["message"].is_string()
+                        && max_rows <= 3
+                    {
+                        // Too short to wrap the question and still show what is
+                        // being asked about (the command): keep the title to one row.
+                        vec![clipped_ellipsis(&line, term.width)]
+                    } else {
+                        wrap_with_hang(&line, "", "", term.width)
+                    };
+                    for row in wrapped {
+                        if field == "message" && rows >= max_rows {
+                            if !cut {
+                                cut = true;
+                                rows += 1;
+                                writeln!(term.output, "{}\r", crate::canvas::muted("…"))?;
+                            }
+                            break;
+                        }
+                        rows += 1;
+                        // Pi: an accent bold title; typo's message line is secondary.
+                        let row = if field == "title" {
+                            crate::canvas::bold_accent(&row)
+                        } else {
+                            crate::canvas::muted(&row)
+                        };
+                        writeln!(term.output, "{row}\r")?;
+                    }
                 }
             }
+        }
+        self.cut = cut;
+        if self.request["message"].is_string() {
+            writeln!(term.output, "\r")?;
+            rows += 1;
         }
         if let Some(description) = self.request["description"].as_str() {
             term.description(description)?;
         }
-        let visible = term.height.saturating_sub(5).max(1);
+        // The question may wrap; the options get what is left of the screen.
+        let visible = term.height.saturating_sub(rows.max(2) + 3).max(1);
         let start = (self.index + 1).saturating_sub(visible);
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
-            let marker = if self.index == i { "→ " } else { "  " };
-            writeln!(
-                term.output,
-                "{marker}{}\r",
-                clipped(option, term.width.saturating_sub(2))
-            )?;
+            let label = clipped_ellipsis(option, term.width.saturating_sub(2));
+            let row = if self.index == i {
+                crate::canvas::accent(&format!("→ {label}"))
+            } else {
+                format!("  {label}")
+            };
+            writeln!(term.output, "{row}\r")?;
         }
-        let hint = term.selection_hint("select", true);
-        write!(term.output, "{hint}")?;
+        let hint = if self.approval {
+            approval_hint(
+                &term.key_label(Key::Up, "↑"),
+                &term.key_label(Key::Down, "↓"),
+                &term.key_label(Key::Enter, "Enter"),
+                &term.key_label(Key::Cancel, "Esc"),
+                term.width.saturating_sub(1),
+            )
+        } else {
+            term.selection_hint("select", true)
+        };
+        let hint = clipped_ellipsis(&hint, term.width.saturating_sub(1));
+        // Dim like every other dialog's hint, so it does not read as a fourth choice.
+        write!(term.output, "{}", crate::canvas::dim(&hint))?;
         term.output.flush()?;
         Ok(())
     }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
         let Some(key) = self.term.poll_key()? else {
-            if self.displayed_seconds != self.seconds_left() {
+            if self.displayed_seconds != self.seconds_left() || self.settle_due() {
                 self.render()?;
             }
             return Ok(None);
         };
         self.handle_key(key)
+    }
+    /// The editor stops drawing within ~20 ms of a dialog opening, but a frame
+    /// already in flight can overwrite the first paint; paint once more after
+    /// that window so the dialog never waits for a key to appear.
+    const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+    fn settle_due(&mut self) -> bool {
+        let due = !self.settled && self.opened.elapsed() >= Self::SETTLE;
+        self.settled |= due;
+        due
+    }
+    /// Block for the next key, repainting once after the settle window.
+    fn next_key(&mut self) -> Result<Key, Error> {
+        if !self.settled {
+            let wait = Self::SETTLE.saturating_sub(self.opened.elapsed());
+            if let Some(key) = self.term.wait_key(wait)? {
+                return Ok(key);
+            }
+            self.settled = true;
+            self.render()?;
+        }
+        Ok(self.term.key()?)
     }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
         let id = self.id().clone();
@@ -420,16 +532,149 @@ impl ExtensionSelector {
 }
 
 pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Error> {
-    let mut selector = ExtensionSelector::open(json::object! {
+    select_dialog_with_message(title, None, options, None, false)
+}
+
+/// The approval dialog's hint: says that Esc denies, and drops whole parts when
+/// narrow (navigation first) so the safe key is never the part cut off.
+pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, width: usize) -> String {
+    let nav = if up == "↑" && down == "↓" { "↑↓".to_owned() } else { format!("{up}/{down}") };
+    [
+        format!("{nav} select   {enter} choose   {cancel} deny"),
+        format!("{enter} choose   {cancel} deny"),
+        format!("{cancel} deny"),
+    ]
+    .into_iter()
+    .find(|hint| hint.width() <= width)
+    .unwrap_or_else(|| format!("{cancel} deny"))
+}
+
+/// A tool approval: `select_dialog_with_message` with the approval hint.
+pub fn approval_dialog(
+    title: &str,
+    message: &str,
+    options: &[&str],
+    cut_default: usize,
+    start_on_cut_default: bool,
+) -> Result<Option<String>, Error> {
+    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, true)
+}
+
+/// A select dialog with a secondary message (a reason or preview) under the title.
+pub fn select_dialog_with_message(
+    title: &str,
+    message: Option<&str>,
+    options: &[&str],
+    cut_default: Option<usize>,
+    start_on_cut_default: bool,
+) -> Result<Option<String>, Error> {
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, false)
+}
+
+fn select_dialog_inner(
+    title: &str,
+    message: Option<&str>,
+    options: &[&str],
+    cut_default: Option<usize>,
+    start_on_cut_default: bool,
+    approval: bool,
+) -> Result<Option<String>, Error> {
+    let mut request = json::object! {
         method: "select",
         title: title,
         options: options.to_vec(),
-    })?;
+    };
+    if let Some(i) = cut_default {
+        request["cutDefault"] = i.into();
+        if start_on_cut_default {
+            request["initialIndex"] = i.into();
+        }
+    }
+    if let Some(message) = message {
+        request["message"] = message.into();
+    }
+    let mut selector = ExtensionSelector::open(request)?;
+    if approval {
+        // `open` already painted with the plain hint; repaint with the approval one.
+        selector.approval = true;
+        selector.render()?;
+    }
     loop {
-        let key = selector.term.key()?;
+        let key = selector.next_key()?;
         if let Some(reply) = selector.handle_key(key)? {
             return Ok(reply["value"].as_str().map(str::to_owned));
         }
+    }
+}
+
+/// Pi's `/resume` header (session-selector.js:108-129): the title on the left; the
+/// `◉`/`○` scope, `Name:` and `Sort:` on the right, plus typo's `(k/N)` count. When
+/// narrow, whole parts drop in this order: title, Sort, Name, the inactive scope.
+fn resume_header(all: bool, sort: &str, named: bool, counter: &str, width: usize) -> String {
+    use crate::canvas::{accent, bold_accent, muted};
+    let title = if all { "Resume Session (All)" } else { "Resume Session (Current Folder)" };
+    let (active, inactive) = if all {
+        (("◉ All", false), ("○ Current Folder | ", true))
+    } else {
+        (("◉ Current Folder", true), (" | ○ All", false))
+    };
+    let name = if named { "Named" } else { "All" };
+    // (plain text, styled text) for each right-hand part, in display order.
+    let parts = |keep_inactive: bool, keep_name: bool, keep_sort: bool| {
+        let mut plain = String::new();
+        let mut styled = String::new();
+        let scope_first = inactive.1;
+        if keep_inactive && scope_first {
+            plain.push_str(inactive.0);
+            styled.push_str(&muted(inactive.0));
+        }
+        plain.push_str(active.0);
+        styled.push_str(&accent(active.0));
+        if keep_inactive && !scope_first {
+            plain.push_str(inactive.0);
+            styled.push_str(&muted(inactive.0));
+        }
+        if keep_name {
+            plain.push_str(&format!("  Name: {name}"));
+            styled.push_str(&format!("  {}{}", muted("Name: "), accent(name)));
+        }
+        if keep_sort {
+            plain.push_str(&format!("  Sort: {sort}"));
+            styled.push_str(&format!("  {}{}", muted("Sort: "), accent(sort)));
+        }
+        if !counter.is_empty() {
+            plain.push_str(&format!(" {counter}"));
+            styled.push_str(&format!(" {}", muted(counter)));
+        }
+        (crate::width::visible_width(&plain), styled)
+    };
+    let title_w = crate::width::visible_width(title);
+    for (keep_title, i, n, s) in [
+        (true, true, true, true),
+        (false, true, true, true),
+        (false, true, true, false),
+        (false, true, false, false),
+        (false, false, false, false),
+    ] {
+        let (right_w, right) = parts(i, n, s);
+        let need = if keep_title { title_w + 1 + right_w } else { right_w };
+        if need <= width {
+            let left = if keep_title { bold_accent(title) } else { String::new() };
+            let used = if keep_title { title_w } else { 0 };
+            return format!("{left}{}{right}", " ".repeat(width - right_w - used));
+        }
+    }
+    clipped_ellipsis(&format!("{} {counter}", active.0), width)
+}
+
+/// A title with a `(k/N)` count: on a narrow terminal the title is shortened
+/// with "…" and the count kept, instead of the terminal wrapping or cutting it.
+pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> String {
+    let counter_w = crate::width::visible_width(counter);
+    if crate::width::visible_width(title) + counter_w <= width || counter_w + 8 > width {
+        clipped_ellipsis(&format!("{title}{counter}"), width)
+    } else {
+        format!("{}{counter}", clipped_ellipsis(title, width - counter_w))
     }
 }
 
@@ -536,16 +781,27 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             }
             // On a short terminal the blank rows and the explanation go first: the title, the
             // contents and the choices matter most.
-            let roomy = term.height >= 3 + 2 + summary.len() + 1 + options.len() + 1 + 2;
+            // The explanation wraps instead of being cut: it is the one sentence
+            // that says what trusting does.
+            let explanation = wrap_with_hang(
+                "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
+                "",
+                "",
+                term.width.saturating_sub(1).max(10),
+            );
+            // The sentence goes before the blank rows do: it needs the path row,
+            // its own rows and the final newline; the blanks need three more.
+            let explain = term.height >= tight + 2 + explanation.len();
+            let roomy = explain && term.height >= tight + 2 + explanation.len() + 3;
             if roomy {
                 push_row(&mut screen, "");
-                push_row(
-                    &mut screen,
-                    &crate::canvas::muted(&clipped_ellipsis(
-                        "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
-                        term.width,
-                    )),
-                );
+            }
+            if explain {
+                for row in &explanation {
+                    push_row(&mut screen, &crate::canvas::muted(row));
+                }
+            }
+            if roomy {
                 push_row(&mut screen, "");
             }
             if term.height >= tight + 1 {
@@ -576,7 +832,10 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         }
         push_row(
             &mut screen,
-            &crate::canvas::dim(&term.selection_hint("save", true)),
+            &crate::canvas::dim(&clipped_ellipsis(
+                &term.selection_hint("save", true),
+                term.width.saturating_sub(1).max(1),
+            )),
         );
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -602,24 +861,76 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         return Ok(None);
     };
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    const DESCRIPTION: &str =
+        "Select a user message to copy the active path up to that point into a new session";
     loop {
-        let count = (term.height.saturating_sub(3) / 3)
+        // Pi's layout (user-message-selector.js:39-104): title, muted description, rules in
+        // the border colour, `› ` accent cursor with bold text, muted "Message i of N".
+        // Short terminals drop the rules and blank rows and keep one description row.
+        let w = term.width.max(20);
+        let full = term.height >= 16;
+        let rule = || match crate::canvas::border_pair() {
+            Some((start, end)) => format!("{start}{}{end}", "─".repeat(w.saturating_sub(1))),
+            None => "─".repeat(w.saturating_sub(1)),
+        };
+        let description: Vec<String> = if full {
+            let mut rows = wrap_with_hang(DESCRIPTION, " ", " ", w.saturating_sub(1));
+            if rows.len() > 2 {
+                let rest = rows[1..].join(" ");
+                rows.truncate(1);
+                rows.push(clipped_ellipsis(&rest, w.saturating_sub(1)));
+            }
+            rows
+        } else {
+            vec![clipped_ellipsis(&format!(" {DESCRIPTION}"), w.saturating_sub(1))]
+        };
+        let mut head: Vec<String> = Vec::new();
+        if full {
+            head.push(String::new());
+        }
+        head.push(crate::canvas::bold_accent(&clipped_ellipsis(" Fork from Message", w.saturating_sub(1))));
+        head.extend(description.iter().map(|row| crate::canvas::muted(row)));
+        if full {
+            head.extend([String::new(), rule(), String::new()]);
+        }
+        // Rows below the list: (scroll position), closing blank + rule, hint.
+        let tail_rows = if full { 4 } else { 2 };
+        let count = (term.height.saturating_sub(head.len() + tail_rows) / 3)
             .clamp(1, 10)
             .min(messages.len());
         let start = selected
             .saturating_sub(count / 2)
             .min(messages.len() - count);
-        let mut screen = String::from("\x1b[H\x1b[2JFork from Message\r\n");
-        for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
-            let mark = if i == selected { "› " } else { "  " };
-            let label = clipped(text.trim(), term.width.saturating_sub(2));
-            screen.push_str(&format!(
-                "{mark}{label}\r\n  Message {} of {}\r\n\r\n",
-                i + 1,
-                messages.len()
-            ));
+        let mut screen = crate::canvas::clear_screen_seq();
+        let mut push_row = |row: &str| {
+            screen.push_str(&crate::canvas::paint_line(row));
+            screen.push_str("\r\n");
+        };
+        for row in &head {
+            push_row(row);
         }
-        screen.push_str(&clipped(&term.selection_hint("fork", true), term.width));
+        for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
+            let label = crate::tasks_loop::goal_label(text).unwrap_or_else(|| text.trim().to_owned());
+            let label = clipped_ellipsis(&label, w.saturating_sub(3));
+            if i == selected {
+                push_row(&format!("{}\x1b[1m{label}\x1b[22m", crate::canvas::accent("› ")));
+            } else {
+                push_row(&format!("  {label}"));
+            }
+            push_row(&crate::canvas::muted(&format!("  Message {} of {}", i + 1, messages.len())));
+            push_row("");
+        }
+        if count < messages.len() {
+            push_row(&crate::canvas::muted(&format!("  ({}/{})", selected + 1, messages.len())));
+        }
+        if full {
+            push_row("");
+            push_row(&rule());
+        }
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped_ellipsis(
+            &term.selection_hint("fork", true),
+            w.saturating_sub(1),
+        ))));
         term.output.write_all(screen.as_bytes())?;
         match term.key()? {
             Key::Up => selected = (selected + messages.len() - 1) % messages.len(),
@@ -675,6 +986,8 @@ pub fn select_model(
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
+    // Rows the last frame drew, so a resize can clear what the new frame does not cover.
+    let mut last_rows: Option<std::ops::Range<usize>> = None;
     loop {
         let filter = Query::parse_filter(&query);
         // When a search query is active, jump to the provider tab containing
@@ -905,11 +1218,47 @@ pub fn select_model(
                 ));
             }
         } else {
+            // Labels are `id  description`: align descriptions in one column across the
+            // visible page (ids capped at 60% of the row) and end overflow with `…`.
+            // The tab already names the provider, so ids drop its `provider/` prefix
+            // (display only; the selected value is unchanged).
+            let tab_prefix = format!("{active_key}/");
+            let split = |label: &str| -> (String, String) {
+                let (id, desc) = match label.split_once("  ") {
+                    Some((id, desc)) => (id, desc.trim_start()),
+                    None => (label, ""),
+                };
+                let id = id.strip_prefix(tab_prefix.as_str()).filter(|s| !s.is_empty()).unwrap_or(id);
+                (id.to_owned(), desc.to_owned())
+            };
+            let natural_id_w = rows
+                .iter()
+                .skip(start)
+                .take(list_h)
+                .map(|&(i, _)| crate::width::visible_width(&split(&items[i].label).0))
+                .max()
+                .unwrap_or(0);
+            // The id is what tells rows apart: when ids and a readable description can't
+            // both fit (narrow terminals), show ids only rather than truncating every id.
+            let show_desc = natural_id_w + 2 + 12 <= inner_w.saturating_sub(2);
+            let id_w = natural_id_w.min((inner_w.saturating_sub(2)) * 3 / 5);
             for row_idx in 0..list_h {
                 let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
                     let is_sel = (start + row_idx) == cursor;
-                    let prefix = if is_sel { "> " } else { "  " };
-                    let text = pad_to(&format!("{prefix}{}", items[i].label), inner_w);
+                    let prefix = if is_sel { "→ " } else { "  " };
+                    let (id, desc) = split(&items[i].label);
+                    let line = if desc.is_empty() || !show_desc {
+                        format!("{prefix}{id}")
+                    } else {
+                        let id = clipped_ellipsis(&id, id_w);
+                        let gap = id_w.saturating_sub(crate::width::visible_width(&id)) + 2;
+                        format!("{prefix}{id}{}{desc}", " ".repeat(gap))
+                    };
+                    let line = clipped_ellipsis(&line, inner_w);
+                    let text = format!(
+                        "{line}{}",
+                        " ".repeat(inner_w.saturating_sub(crate::width::visible_width(&line)))
+                    );
                     if is_sel {
                         crate::canvas::selected_row(&text)
                     } else {
@@ -960,8 +1309,21 @@ pub fn select_model(
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // After a resize the old box can sit on rows the new one does not cover;
+        // clear those, or its corner stays on screen as a ghost.
+        let rows_now = top_row..top_row + modal_h;
+        if let Some(old) = last_rows.replace(rows_now.clone()) {
+            for row in old.filter(|r| !rows_now.contains(r) && *r <= term.height) {
+                frame.push_str(&format!("\x1b[{row};1H\x1b[0m\x1b[2K"));
+            }
+        }
+        // Clear each modal row across the full width, so the editor's rules and the
+        // welcome card's edges underneath never show beside the box as stray `─`/`│`.
         for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+            frame.push_str(&format!(
+                "\x1b[{row};1H\x1b[0m\x1b[2K\x1b[{row};{left_col}H{line}\x1b[0m",
+                row = top_row + i,
+            ));
         }
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()?;
@@ -1188,8 +1550,13 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         let left_col = term.width.saturating_sub(box_w) / 2 + 1;
 
         let mut frame = String::from("\x1b[?25l");
+        // Clear each modal row across the full width, so the editor's rules and the
+        // welcome card's edges underneath never show beside the box as stray `─`/`│`.
         for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!("\x1b[{};{}H\x1b[0m{line}\x1b[0m", top_row + i, left_col));
+            frame.push_str(&format!(
+                "\x1b[{row};1H\x1b[0m\x1b[2K\x1b[{row};{left_col}H{line}\x1b[0m",
+                row = top_row + i,
+            ));
         }
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()?;
@@ -1301,7 +1668,7 @@ pub fn settings_menu(
             .min(term.width.saturating_sub(14).max(12));
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
-            let marker = if cursor == selected { ">" } else { " " };
+            let marker = if cursor == selected { "→" } else { " " };
             let suffix = if matches!(row.choices, SettingChoices::Submenu) {
                 " ›"
             } else {
@@ -1330,7 +1697,7 @@ pub fn settings_menu(
         let desc_line = crate::footer::truncate(description, term.width, "…");
         push_row(&mut screen, &crate::canvas::muted(&desc_line));
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-            &clipped(&term.selection_hint("change", true), term.width),
+            &clipped_ellipsis(&term.selection_hint("change", true), term.width),
         )));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -1481,11 +1848,17 @@ fn select_preference(
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
-        let title_line = if rows.is_empty() {
-            title.to_owned()
-        } else {
-            format!("{title}  ({}/{})", cursor + 1, rows.len())
-        };
+        let counter = if rows.is_empty() { String::new() } else { format!("  ({}/{})", cursor + 1, rows.len()) };
+        // Titles may span lines (e.g. /llama access notes): clip each line, count on the first.
+        let title_line = title
+            .split("\r\n")
+            .enumerate()
+            .map(|(i, line)| {
+                let width = term.width.saturating_sub(1).max(1);
+                if i == 0 { title_with_count(line, &counter, width) } else { clipped_ellipsis(line, width) }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
         push_row(&mut screen, &crate::canvas::bold_accent(&title_line));
         push_row(
             &mut screen,
@@ -1506,8 +1879,8 @@ fn select_preference(
             );
         }
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
-            let label = clipped(&labels[i], term.width.saturating_sub(3));
-            let line = format!("{} {label}", if row == cursor { ">" } else { " " });
+            let label = clipped_ellipsis(&labels[i], term.width.saturating_sub(3));
+            let line = format!("{} {label}", if row == cursor { "→" } else { " " });
             let styled = if row == cursor {
                 crate::canvas::selected_row(&line)
             } else {
@@ -1584,24 +1957,58 @@ fn select_preference(
     }
 }
 
-fn rename_input(term: &mut Terminal, name: &str) -> Result<Option<String>, Error> {
+fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<String>, Error> {
+    // Pi's rename layout (session-selector.js:632-644), plus one muted row naming
+    // the session being renamed (its first message).
+    let context = if first.trim().is_empty() { "(no messages)" } else { first.trim() };
+    let w = term.width.max(20).saturating_sub(1);
+    let head = [
+        crate::canvas::bold_accent(&clipped_ellipsis(" Rename Session", w)),
+        crate::canvas::muted(&clipped_ellipsis(&format!(" {}", clean(context)), w)),
+        String::new(),
+    ];
+    let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
+    let mut hint = format!(" {enter} to save · {esc} to cancel");
+    if hint.width() > w {
+        hint = format!(" {enter} save · {esc} cancel");
+    }
+    line_input(term, &head, "> ", &crate::canvas::muted(&clipped_ellipsis(&hint, w)), name, false)
+}
+
+/// A one-line text input drawn full screen under `head`, with Pi's `> ` prompt and a
+/// hint below. Returns the trimmed value, or `None` on Esc. `allow_empty` lets Enter
+/// return an empty value (e.g. to remove a label).
+pub(crate) fn line_input(
+    term: &mut Terminal,
+    head: &[String],
+    prompt: &str,
+    hint: &str,
+    prefill: &str,
+    allow_empty: bool,
+) -> Result<Option<String>, Error> {
     // Keep the suffix reversed so cursor motion and insertions stay on scalar boundaries.
-    let mut before = clean(name);
+    let mut before = clean(prefill);
     let mut after = String::new();
     loop {
-        let hint = term.selection_hint("save", false);
-        write!(
-            term.output,
-            "\x1b[H\x1b[2JRename Session\r\n{}\x1b[7m{}\x1b[27m{}\r\n{hint}",
+        let mut screen = crate::canvas::clear_screen_seq();
+        let input = format!(
+            "{}{}\x1b[7m{}\x1b[27m{}",
+            crate::canvas::accent(prompt),
             clean(&before),
             after.chars().next_back().unwrap_or(' '),
             after.chars().rev().skip(1).collect::<String>()
-        )?;
+        );
+        for row in head.iter().map(String::as_str).chain([input.as_str(), ""]) {
+            screen.push_str(&crate::canvas::paint_line(row));
+            screen.push_str("\r\n");
+        }
+        screen.push_str(&crate::canvas::paint_line(hint));
+        term.output.write_all(screen.as_bytes())?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => {
                 let value = format!("{before}{}", after.chars().rev().collect::<String>());
-                if !value.trim().is_empty() {
+                if allow_empty || !value.trim().is_empty() {
                     return Ok(Some(value.trim().into()));
                 }
             }
@@ -1624,6 +2031,8 @@ fn rename_input(term: &mut Terminal, name: &str) -> Result<Option<String>, Error
                 after.clear();
             }
             Key::Text(c) => before.push(c),
+            // A pasted name or label is one line; newlines become spaces.
+            Key::Paste => before.push_str(&clean(&term.paste()?.replace(['\r', '\n'], " "))),
             Key::Erase => {
                 before.pop();
             }
@@ -1663,23 +2072,31 @@ fn identity(path: &Path) -> io::Result<(u64, u64)> {
 fn delete_session(
     term: &mut Terminal,
     path: &Path,
+    target: &str,
     active: Option<&Session>,
 ) -> Result<Option<&'static str>, Error> {
     let original = identity(path)?;
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
         return Err("Cannot delete the currently active session".into());
     }
-    let hint = term.selection_hint("confirm", false);
-    let max_path = term
-        .width
-        .saturating_sub(hint.width() + 10)
-        .max(16);
-    let display_path = clipped_middle(&path.to_string_lossy(), max_path);
-    let question = format!("Delete {display_path}? {hint}");
+    // Pi: the selected row shows which session; the line is the question and keys,
+    // in the error colour, shortened with "…" rather than cut mid-word.
+    let confirm = term.key_label(Key::Enter, "Enter").to_owned();
+    let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
+    let room = term.width.saturating_sub(1).max(1);
+    let full = format!("Delete session? {confirm} confirm · {cancel} cancel");
+    // Narrow: keep both keys rather than Pi's wording cut before them.
+    let text = if full.width() <= room { full } else { format!("Delete? {confirm} yes · {cancel} no") };
+    let question = crate::canvas::error(&clipped_ellipsis(&text, room));
     write!(term.output, "\r\n{question}")?;
     loop {
         match term.key()? {
-            Key::Resize => write!(term.output, "\x1b[H\x1b[2J{question}")?,
+            // A resize clears the list, so name the session again above the question.
+            Key::Resize => {
+                let room = term.width.saturating_sub(1).max(1);
+                let name = crate::canvas::muted(&clipped_ellipsis(target, room));
+                write!(term.output, "\x1b[H\x1b[2J{name}\r\n{question}")?
+            }
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => break,
             _ => {}
@@ -1704,6 +2121,50 @@ fn delete_session(
     Ok(Some("Session deleted"))
 }
 
+/// The right-hand column of a `/resume` row: folder (All scope, wide terminals),
+/// message count and age. Empty below 56 columns, where the title needs the room.
+fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usize) -> String {
+    if width < 56 {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    if all && width >= 76 && !item.cwd.is_empty() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let cwd = match item.cwd.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
+            _ => item.cwd.clone(),
+        };
+        parts.push(clipped_middle(&cwd, 24));
+    }
+    let n = item.message_count;
+    parts.push(format!("{n} {}", if n == 1 { "msg" } else { "msgs" }));
+    if item.modified > 0 && now_ms >= item.modified {
+        let secs = (now_ms - item.modified) / 1000;
+        parts.push(if secs < 60 {
+            "just now".to_owned()
+        } else if secs < 3600 {
+            format!("{}m ago", secs / 60)
+        } else if secs < 86_400 {
+            format!("{}h ago", secs / 3600)
+        } else {
+            format!("{}d ago", secs / 86_400)
+        });
+    }
+    parts.join("  ")
+}
+
+/// Pi's empty-state copy for the session selector.
+fn empty_message(all: bool, named: bool, named_key: &str) -> String {
+    match (named, all) {
+        (true, true) => format!("No named sessions found. Press {named_key} to show all."),
+        (true, false) => format!(
+            "No named sessions in current folder. Press {named_key} to show all, or Tab to view all."
+        ),
+        (false, true) => "No sessions found".to_owned(),
+        (false, false) => "No sessions in current folder. Press Tab to view all.".to_owned(),
+    }
+}
+
 pub fn select(
     args: &Args,
     mut active: Option<&mut crate::agent::Agent>,
@@ -1719,10 +2180,12 @@ pub fn select(
         selected = selected.min(list.len().saturating_sub(1));
         let count = term.height.saturating_sub(6).max(1);
         let offset = selected.saturating_sub(count - 1);
-        let scope = if all { "All folders" } else { "Current folder" };
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
-        let named = if filter.named { "Named" } else { "All names" };
         let w = term.width.max(20);
+        let current = active
+            .as_deref()
+            .and_then(|a| a.session.as_ref())
+            .map(|s| s.path.clone());
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -1733,10 +2196,7 @@ pub fn select(
             format!("  ({}/{})", selected + 1, list.len())
         };
         let mut screen = crate::canvas::clear_screen_seq();
-        let header = format!("Select session   {scope}   {order}   {named}{counter}");
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-            &clipped_ellipsis(&header, w),
-        )));
+        screen.push_str(&crate::canvas::paint_line(&resume_header(all, order, filter.named, counter.trim_start(), w.saturating_sub(1))));
         screen.push_str("\r\n");
         let search_line = format!("Search: {}", clipped(&filter.query, w.saturating_sub(9)));
         screen.push_str(&crate::canvas::paint_line(&search_line));
@@ -1748,25 +2208,17 @@ pub fn select(
             } else if !item.name.is_empty() {
                 item.name.clone()
             } else if !item.first.is_empty() {
-                item.first.clone()
+                // `first` is cleaned to one line, so match the goal prompt on that form.
+                crate::tasks_loop::goal_label_flat(&item.first).unwrap_or_else(|| item.first.clone())
             } else {
                 "(no messages)".into()
             };
             let indent = "  ".repeat(depth.min(8));
-            let age = if !filter.paths && w >= 56 && item.modified > 0 && now_ms >= item.modified {
-                let secs = (now_ms - item.modified) / 1000;
-                let tag = if secs < 60 {
-                    "just now".to_owned()
-                } else if secs < 3600 {
-                    format!("{}m ago", secs / 60)
-                } else if secs < 86_400 {
-                    format!("{}h ago", secs / 3600)
-                } else {
-                    format!("{}d ago", secs / 86_400)
-                };
-                format!("  {tag}")
-            } else {
+            let age = if filter.paths {
                 String::new()
+            } else {
+                let meta = row_meta(item, all, now_ms, w);
+                if meta.is_empty() { meta } else { format!("  {meta}") }
             };
             let age_w = age.width();
             let max_title = w.saturating_sub(3 + indent.len() + age_w).max(8);
@@ -1775,7 +2227,7 @@ pub fn select(
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!("{} {indent}{display_title}", if n == selected { ">" } else { " " });
+            let prefix = format!("{} {indent}{display_title}", if n == selected { "›" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix
@@ -1783,19 +2235,40 @@ pub fn select(
                     let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
                     clipped(&format!("{prefix}{pad}{}", age.trim_start()), w)
                 };
-                crate::canvas::selected_row(&plain_sel)
-            } else if age.is_empty() {
-                prefix
+                // Pi keeps the title's colour on the selected row (accent for the
+                // current session, warning for a named one), in bold on the selection bg.
+                let color = if current.as_deref() == Some(item.path.as_path()) {
+                    "accent"
+                } else if !item.name.is_empty() && !filter.paths {
+                    "warning"
+                } else {
+                    ""
+                };
+                let padded = format!("{plain_sel}{}", " ".repeat(w.saturating_sub(plain_sel.width())));
+                crate::canvas::selected_row_colored(&padded, color)
             } else {
-                let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
-                format!("{prefix}{pad}{}", crate::canvas::dim(age.trim_start()))
+                // Pi: the current session's title in the accent colour, named ones in warning.
+                let colored = if current.as_deref() == Some(item.path.as_path()) {
+                    format!("  {indent}{}", crate::canvas::accent(&display_title))
+                } else if !item.name.is_empty() && !filter.paths {
+                    format!("  {indent}{}", crate::canvas::warning(&display_title))
+                } else {
+                    prefix.clone()
+                };
+                if age.is_empty() {
+                    colored
+                } else {
+                    let pad = " ".repeat(w.saturating_sub(prefix.width() + age_w).max(1));
+                    format!("{colored}{pad}{}", crate::canvas::dim(age.trim_start()))
+                }
             };
             screen.push_str(&crate::canvas::paint_line(&styled));
             screen.push_str("\r\n");
         }
         if list.is_empty() {
+            let named_key = term.key_label(Key::Named, "Ctrl+N");
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
-                "No matching sessions",
+                &clipped_ellipsis(&empty_message(all, filter.named, named_key), w),
             )));
             screen.push_str("\r\n");
         }
@@ -1812,9 +2285,10 @@ pub fn select(
             );
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
             screen.push_str("\r\n");
-            let mut line2 = "^D delete".to_owned();
+            // One key notation throughout, like the rest of the hint.
+            let mut line2 = format!("{} delete", term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"));
             if active.is_some() {
-                line2.push_str("   ^R rename");
+                line2.push_str(&format!("   {} rename", term.key_label(Key::Rename, "Ctrl+R")));
             }
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
                 &clipped_ellipsis(&line2, w),
@@ -1826,9 +2300,13 @@ pub fn select(
             );
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
             let line2 = if active.is_some() {
-                format!("{named_key} named  {path_key} path  ^D del  ^R rename")
+                format!(
+                    "{named_key} named  {path_key} path  {} del  {} rename",
+                    term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"),
+                    term.key_label(Key::Rename, "Ctrl+R")
+                )
             } else {
-                format!("{named_key} named  {path_key} path  ^D del")
+                format!("{named_key} named  {path_key} path  {} del", term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"))
             };
             screen.push_str("\r\n");
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
@@ -1868,14 +2346,23 @@ pub fn select(
             Key::DeleteSessionIfQueryEmpty if !filter.query.is_empty() => {}
             Key::Delete | Key::DeleteSessionIfQueryEmpty => {
                 if let Some(&(i, _)) = list.get(selected) {
+                    let target = if !items[i].name.is_empty() {
+                        items[i].name.clone()
+                    } else if !items[i].first.is_empty() {
+                        items[i].first.clone()
+                    } else {
+                        items[i].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    };
                     match delete_session(
                         &mut term,
                         &items[i].path,
+                        &target,
                         active.as_deref().and_then(|a| a.session.as_ref()),
                     ) {
                         Ok(Some(message)) => {
                             status = message.into();
-                            items = scan(args, all)?;
+                            // Drop the row in place; `rows` re-roots any child sessions.
+                            items.remove(i);
                         }
                         Ok(None) => {}
                         Err(e) => status = e.to_string(),
@@ -1885,7 +2372,7 @@ pub fn select(
             Key::Rename => {
                 if let Some(current) = active.as_deref_mut()
                     && let Some(&(i, _)) = list.get(selected)
-                    && let Some(name) = rename_input(&mut term, &items[i].name)?
+                    && let Some(name) = rename_input(&mut term, &items[i].name, &items[i].first)?
                 {
                     let path = &items[i].path;
                     let result = if current
@@ -1954,6 +2441,54 @@ pub fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(cwd: &str, count: usize, modified: u64) -> crate::session_list::Item {
+        crate::session_list::Item {
+            path: PathBuf::from("/s.jsonl"),
+            id: "id".into(),
+            parent: None,
+            cwd: cwd.into(),
+            name: String::new(),
+            first: "hi".into(),
+            search: String::new(),
+            modified,
+            file_modified: modified,
+            message_count: count,
+        }
+    }
+
+    #[test]
+    fn resume_rows_show_count_age_and_folder_like_pi() {
+        let now = 10 * 60_000;
+        let one = item("/work/app", 1, now - 3 * 60_000);
+        assert_eq!(row_meta(&one, false, now, 100), "1 msg  3m ago");
+        let many = item("/work/a-very-long-folder-name/with/many/parts", 12, now);
+        assert_eq!(row_meta(&many, false, now, 100), "12 msgs  just now");
+        let all = row_meta(&many, true, now, 100);
+        assert!(all.ends_with("12 msgs  just now") && all.contains('…'), "{all}");
+        assert!(row_meta(&many, true, now, 60).starts_with("12 msgs"));
+        assert_eq!(row_meta(&many, true, now, 40), "");
+    }
+
+    #[test]
+    fn resume_empty_states_use_pi_copy() {
+        assert_eq!(empty_message(false, false, "Ctrl+N"), "No sessions in current folder. Press Tab to view all.");
+        // empty_message(all, named, key)
+        assert_eq!(empty_message(true, false, "Ctrl+N"), "No sessions found");
+        assert_eq!(empty_message(true, true, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
+        assert!(empty_message(false, true, "Alt+N").contains("Press Alt+N to show all, or Tab"));
+    }
+
+    #[test]
+    fn regex_queries_behave_the_same_in_both_parsers() {
+        for query in [Query::parse("re:al.ha"), Query::parse_filter("re:al.ha")] {
+            assert!(query.score("Alpha work").is_some());
+            assert!(query.score("beta").is_none());
+        }
+        for query in [Query::parse("re:(["), Query::parse_filter("re:")] {
+            assert!(query.score("anything").is_none());
+        }
+    }
 
     #[cfg(windows)]
     #[test]
@@ -2029,6 +2564,7 @@ mod tests {
             search: String::new(),
             modified,
             file_modified: modified,
+            message_count: 0,
         };
         let items = [
             item("child", Some("root"), 10),
@@ -2061,6 +2597,15 @@ mod trust_tests {
     }
 
     #[test]
+    fn approval_hint_keeps_the_deny_key_when_narrow() {
+        let hint = |w| approval_hint("↑", "↓", "Enter", "Esc", w);
+        assert_eq!(hint(99), "↑↓ select   Enter choose   Esc deny");
+        assert_eq!(hint(39), "↑↓ select   Enter choose   Esc deny");
+        assert_eq!(hint(29), "Enter choose   Esc deny");
+        assert_eq!(hint(10), "Esc deny");
+    }
+
+    #[test]
     fn the_summary_names_what_runs_before_what_only_informs() {
         let dir = std::env::temp_dir().join(format!("typo-trust-summary-{}", std::process::id()));
         let project = dir.join(".pi");
@@ -2073,6 +2618,14 @@ mod trust_tests {
         assert!(lines[0].starts_with("! 1 hook command (Stop) that runs"), "{lines:?}");
         assert!(lines[1].starts_with("! 1 extension that runs code"), "{lines:?}");
         assert!(lines[2].starts_with("· 1 skill"), "{lines:?}");
+        std::fs::write(project.join("settings.json"), r#"{"defaultModel":"x","hooks":{}}"#).unwrap();
+        let lines = trust_summary_lines(&dir);
+        assert_eq!(lines.last().map(String::as_str), Some("· settings (defaultModel)"), "{lines:?}");
+        // A setting that wraps every shell command runs code: it leads, it is not hidden.
+        std::fs::write(project.join("settings.json"), r#"{"a":1,"b":2,"c":3,"d":4,"shellCommandPrefix":"x"}"#).unwrap();
+        let lines = trust_summary_lines(&dir);
+        assert!(lines[0].starts_with("! settings that run commands (shellCommandPrefix)"), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("· settings (a, b, c, d)"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
     }

@@ -1,0 +1,54 @@
+[
+ {
+  "id": "F2-001-1",
+  "story_id": "STORY-001",
+  "severity": "low",
+  "category": "visual",
+  "status": "fixed",
+  "prev_id": "F-001-1",
+  "description": "System preview after Paper left stale bg",
+  "expected": "SGR reset before clear",
+  "actual": "Raw output now begins the redraw with ESC[0m ESC[H ESC[2J",
+  "evidence": "screens-run2/ (raw capture checked: ...\\x1b[0m\\x1b[H\\x1b[2J)",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-001-2",
+  "story_id": "STORY-001",
+  "severity": "low",
+  "category": "flow",
+  "status": "fixed",
+  "prev_id": "F-001-2",
+  "description": "Ctrl+D ignored in picker",
+  "expected": "Ctrl+D skips and continues with Obsidian",
+  "actual": "Ctrl+D skipped onboarding, Welcome Card shown, settings.json has no theme key",
+  "evidence": "walk-report-run2.md",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-001-3",
+  "story_id": "STORY-001",
+  "severity": "medium",
+  "category": "layout",
+  "status": "open",
+  "prev_id": "F-001-3",
+  "description": "At 40 cols the subtitle and footer hint are still cut. Subtitle now ends with an ellipsis ('ch\u2026') but the footer shows '\u2191\u2193 preview \u00b7 c color-blind: off \u00b7 Ent\u2026', hiding the Enter/Esc actions, so the user cannot see how to confirm or skip.",
+  "expected": "Compact footer at narrow width that keeps the key actions (e.g. '\u2191\u2193 \u00b7 Enter save \u00b7 Esc skip')",
+  "actual": "Footer truncated before Enter/Esc; sample preview code line also clipped ('item[\"]')",
+  "evidence": "screens-run2/narrow40.txt",
+  "suggested_fix": "Drop the 'c color-blind' segment (or the preview) first when width < 60 so Enter/Esc always fit."
+ },
+ {
+  "id": "F2-001-4",
+  "story_id": "STORY-001",
+  "severity": "suggestion",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": null,
+  "description": "Story text is stale: footer is now '\u2191\u2193 preview \u00b7 c color-blind: off \u00b7 Enter save \u00b7 Esc skip', picker shows a sample transcript, and Esc label no longer says 'keep Obsidian'.",
+  "expected": "Story matches product",
+  "actual": "Product differs from story",
+  "evidence": "screens-run2/narrow40.txt",
+  "suggested_fix": "Update topic 01 story text."
+ }
+]

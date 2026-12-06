@@ -26,6 +26,12 @@ pub(crate) struct Hooks {
     done: Arc<AtomicBool>,
     /// Bytes streamed by the turn that are not yet on screen.
     stream: Arc<Mutex<Vec<u8>>>,
+    /// Command output waiting for the streamed reply to finish a paragraph,
+    /// and when it started waiting.
+    deferred: Arc<Mutex<(Vec<u8>, Option<Instant>)>>,
+    /// Command notices written during the turn, so a fullscreen view can keep them
+    /// when a resize reloads the transcript (the session does not record them).
+    notes: Arc<Mutex<Vec<String>>>,
     /// Ticks the spinner and stream flushes.
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
@@ -44,6 +50,8 @@ impl Hooks {
             shutdown: Arc::default(),
             done: Arc::default(),
             stream: Arc::default(),
+            deferred: Arc::default(),
+            notes: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
@@ -70,8 +78,13 @@ impl Hooks {
     pub(crate) fn needs_redraw(&self) -> bool {
         let streaming = crate::working_indicator::pending_output();
         let now = Instant::now();
+        // Read `deferred` before taking `next_frame`: `write_output` holds
+        // `deferred` while it takes `next_frame`, so the reverse order deadlocks.
+        let overdue = self.deferred.lock().unwrap().1.is_some_and(|since| {
+            since.elapsed() >= std::time::Duration::from_secs(2)
+        });
         let mut next = self.next_frame.lock().unwrap();
-        if streaming || now >= *next {
+        if streaming || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
         }
@@ -174,6 +187,9 @@ impl Hooks {
     }
     /// Streamed bytes that can be written above the frame without splitting a
     /// line, merged from the indicator's queue.
+    pub(crate) fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap())
+    }
     pub(crate) fn take_output(&self, viewport: bool, finish: bool) -> (usize, Vec<u8>) {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
@@ -186,11 +202,29 @@ impl Hooks {
             if !stream.is_empty() && !stream.ends_with(b"\n") {
                 stream.push(b'\n');
             }
-            return (rewind, std::mem::take(&mut *stream));
+            let mut output = std::mem::take(&mut *stream);
+            let mut deferred = self.deferred.lock().unwrap();
+            output.append(&mut deferred.0);
+            deferred.1 = None;
+            return (rewind, output);
         }
         let mut output = Vec::new();
         if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
             output.extend(stream.drain(..=end));
+        }
+        // Hold notices until the reply finishes a paragraph, so they don't split
+        // one; a reply that stalls mid-paragraph shows them after two seconds.
+        let mut deferred = self.deferred.lock().unwrap();
+        if let Some(since) = deferred.1 {
+            if let Some(at) = paragraph_end(&output) {
+                let mut notice = std::mem::take(&mut deferred.0);
+                notice.push(b'\n');
+                output.splice(at..at, notice);
+                deferred.1 = None;
+            } else if since.elapsed() >= std::time::Duration::from_secs(2) {
+                output.append(&mut deferred.0);
+                deferred.1 = None;
+            }
         }
         (rewind, output)
     }
@@ -198,7 +232,8 @@ impl Hooks {
         if crate::working_indicator::pending_output() {
             return true;
         }
-        self.stream().contains(&b'\n')
+        let stream = self.stream();
+        stream.contains(&b'\n') || self.deferred.lock().unwrap().1.is_some()
     }
     /// Publish the live cursor and collect extension draft edits.
     pub(crate) fn sync_draft(&self, before: String, after: String) -> Vec<EditorChange> {
@@ -226,12 +261,20 @@ impl Hooks {
     /// next editor frame flushes complete lines, just like streamed text.
     fn write_output(&self, text: &str) {
         let mut stream = self.stream();
-        if !stream.is_empty() && !stream.ends_with(b"\n") {
-            stream.push(b'\n');
-        }
-        stream.extend_from_slice(text.as_bytes());
+        // A reply is streaming a paragraph; `take_output` adds the notice
+        // after it.
+        let mut deferred = self.deferred.lock().unwrap();
+        let idle = (stream.is_empty() || stream.ends_with(b"\n"))
+            && !crate::working_indicator::pending_output();
+        let target: &mut Vec<u8> = if idle && deferred.1.is_none() {
+            &mut stream
+        } else {
+            deferred.1.get_or_insert_with(Instant::now);
+            &mut deferred.0
+        };
+        target.extend_from_slice(text.as_bytes());
         if !text.ends_with('\n') {
-            stream.push(b'\n');
+            target.push(b'\n');
         }
         *self.next_frame.lock().unwrap() = Instant::now();
     }
@@ -504,7 +547,7 @@ impl LiveTurn {
         });
         let status = active.cache_warming_status(self.cache_mode);
         let selected = active.selected_name();
-        let text = crate::interactive::session_info_text(&crate::interactive::SessionInfo {
+        let text = crate::interactive::session_info_block(&crate::interactive::SessionInfo {
             stats: &stats,
             name: session.name(),
             cache_mode: self.cache_mode,
@@ -522,8 +565,27 @@ impl LiveTurn {
         Ok(())
     }
     fn write(&self, text: &str) {
-        self.hooks.write_output(text);
+        let block = crate::interactive::notice_block(text);
+        self.hooks.notes.lock().unwrap().push(block.trim_end_matches('\n').to_owned());
+        self.hooks.write_output(&block);
     }
+}
+
+/// The byte offset just past the last blank row (ignoring styling) in
+/// flushed rows: where a paragraph ended.
+fn paragraph_end(output: &[u8]) -> Option<usize> {
+    let mut end = None;
+    let mut start = 0;
+    for (i, &byte) in output.iter().enumerate() {
+        if byte == b'\n' {
+            let row = String::from_utf8_lossy(&output[start..i]);
+            if crate::interactive::strip_ansi_and_controls(&row, false).trim().is_empty() {
+                end = Some(i + 1);
+            }
+            start = i + 1;
+        }
+    }
+    end
 }
 
 pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
@@ -947,5 +1009,19 @@ mod progress_rewrite_tests {
         let mut split = b"c\r\x1b[2A\x1b[J\x1b[39mfinal\n".to_vec();
         assert_eq!(apply_progress_rewrites(&mut split), 2);
         assert_eq!(split, b"\x1b[39mfinal\n");
+    }
+}
+
+#[cfg(test)]
+mod paragraph_tests {
+    use super::paragraph_end;
+
+    #[test]
+    fn finds_the_last_blank_row_anywhere_in_a_drain() {
+        assert_eq!(paragraph_end(b"last words.\n\n"), Some(13));
+        assert_eq!(paragraph_end(b"one.\n\x1b[0m  \nnext line\n"), Some(12));
+        assert_eq!(paragraph_end(b"middle of a\nparagraph\n"), None);
+        assert_eq!(paragraph_end(b""), None);
+        assert_eq!(paragraph_end(b"\n"), Some(1));
     }
 }

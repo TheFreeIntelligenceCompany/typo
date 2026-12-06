@@ -1,0 +1,14 @@
+cc: turns 27 cost 0.4854030999999999 dur_ms 107757 is_error False stop completed denials 0
+result: I added `TimedSerializer.refresh(s, max_age=None, salt=None)` in `src/itsdangerous/timed.py`:
+
+- It validates `s` via `self.loads(s, max_age=max_age, salt=salt)` — reusing the exact same verification path as `loads` (salt, `max_age`, fallback signers for key rotation, and the usual `BadSignature`/`BadTimeSignature`/`SignatureExpired` errors).
+- It then re-signs the recovered payload with `self.dumps(value, salt=salt)`, which uses the current (newest) primary key and a fresh timestamp.
+- It coerces the result back to match the input's type (`str` in → `str` out, `bytes` in → `bytes` out), since `dumps` always returns the type dictated by the serializer, not necessarily the caller's input type.
+
+Since `URLSafeTimedSerializer` inherits from `TimedSerializer` and only overrides `load_payload`/`dump_payload` (for base64/zlib), `refresh` works for it unchanged, including zlib compression for large payloads — verified via the existing `value` fixture that includes a 1000-char string.
+
+Tests added to `tests/test_itsdangerous/test_timed.py::TestTimedSerializer` (inherited and parametrized by `tests/test_itsdangerous/test_url_safe.py::TestURLSafeTimedSerializer`, so they also run against the URL-safe serializer with its large/compressed payload fixture):
+- `test_refresh` — new token differs, decodes to same value, timestamp advances.
+- `test_refresh_bytes` — bytes in → bytes out.
+- `test_refresh_salt` — wrong/missing salt fails, correct salt round-trips.
+- `test_refresh_max_age` — expi

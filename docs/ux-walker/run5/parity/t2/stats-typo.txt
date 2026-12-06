@@ -1,0 +1,15 @@
+typo: tool calls 9 {'bash': 7, 'edit': 1, 'read': 1} assistant msgs 9 cost 0.0617
+tool errors: 1
+   ('edit', '{"content": [{"type": "text", "text": "Could not find the exact text in /home/user/r5/t2-typo/src/cachetools/_decorator.py. The old text must match exactly including all whitespace and newlines."}], "')
+abnormal stops: []
+final text: All tests pass.
+
+**Root cause:** In `_ConditionMixin.__call__` and `_ConditionInfoMixin.__call__` (`src/cachetools/_decorator.py`), the thread that finished computing a value called `cond.notify()`, which wakes at most one waiter. With more than two threads blocked on `cond.wait()` for the same key, only one got woken (and it returns, finding the now-cached value), leaving the rest waiting forever with no one left to notify them.
+
+**Fix:** Changed both `cond.notify()` calls to `cond.notify_all()` so all threads waiting on that key wake up, re-check the loop condition, and return the cached value.
+
+Verified:
+- `PYTHONPATH=src ~/r5/venv/bin/python repro.py` now exits 0 with all 6 results `42` and only 1 underlying call.
+- `PYTHONPATH=src ~/r5/venv/bin/python -m pytest tests -q` → 500 passed.
+
+Not verified: I did not run `tox -p auto` (pyright/ruff/docs/doctest/multi-interpreter matrix) as instructed for commands generally, since only pytest/python were available per your instructions; worth running before pushing per `AGENTS.md`.

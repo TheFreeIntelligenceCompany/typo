@@ -68,6 +68,7 @@
   - The trust prompt lists `shellCommandPrefix`, `shellPath` and `npmCommand` among the things that run code.
   - After a Deny, the model is told the call did not run and to stop and ask how to proceed, instead of retrying it or working around it with another tool. `read-only` mode tells it the step needs a less restrictive mode.
   - The approval dialog's hint reads `↑↓ select   Enter choose   Esc deny`, and drops the arrow keys first when narrow so `Esc deny` stays visible. An edit with several replacements numbers them (`edit 1 of 2`).
+  - The approval preview uses the terminal's height instead of stopping at 8 rows, so a longer edit can be read in full in a tall terminal.
   - Bare `/permissions` no longer breaks lines mid-sentence and says correctly that destructive commands are blocked in every mode except `unrestricted`. `/permissions ` completes its arguments.
   - On a short terminal the approval keeps one row for the command by clipping its title.
   - The trust prompt lists a project's plain settings (it said "Nothing in it that Typo would load" while asking for trust). It keeps its explanation at 40x15 by dropping the blank rows first, and its hint no longer wraps mid-word.

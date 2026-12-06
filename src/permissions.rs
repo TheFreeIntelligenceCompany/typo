@@ -1625,7 +1625,9 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
 /// leaves room for the question and the choices.
 fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     let (width, height) = crate::interactive::terminal_dimensions();
-    let max_rows = height.saturating_sub(12).clamp(1, 8);
+    // Grow with the terminal: a cut preview starts on Deny, so a fixed small cap
+    // would make every ordinary edit open on Deny with no way to read the rest.
+    let max_rows = height.saturating_sub(12).max(1);
     let max_w = width.saturating_sub(6).clamp(20, 100);
     let field = match tool_name {
         "bash" => arguments["command"].as_str(),

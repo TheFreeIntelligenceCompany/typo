@@ -78,10 +78,12 @@ impl Hooks {
     pub(crate) fn needs_redraw(&self) -> bool {
         let streaming = crate::working_indicator::pending_output();
         let now = Instant::now();
-        let mut next = self.next_frame.lock().unwrap();
+        // Read `deferred` before taking `next_frame`: `write_output` holds
+        // `deferred` while it takes `next_frame`, so the reverse order deadlocks.
         let overdue = self.deferred.lock().unwrap().1.is_some_and(|since| {
             since.elapsed() >= std::time::Duration::from_secs(2)
         });
+        let mut next = self.next_frame.lock().unwrap();
         if streaming || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;

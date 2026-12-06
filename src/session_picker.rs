@@ -310,6 +310,8 @@ pub struct ExtensionSelector {
     displayed_seconds: Option<u64>,
     options: Vec<String>,
     index: usize,
+    /// The last render had to cut the message to fit the terminal.
+    cut: bool,
 }
 impl ExtensionSelector {
     pub fn open(request: json::JsonValue) -> Result<Self, Error> {
@@ -333,8 +335,18 @@ impl ExtensionSelector {
             request,
             options,
             index: 0,
+            cut: false,
         };
         selector.render()?;
+        // An approval whose preview did not fit starts on its safe choice, so
+        // Enter never approves something the user could not see.
+        if selector.cut
+            && let Some(i) = selector.request["cutDefault"].as_usize()
+            && i < selector.options.len()
+        {
+            selector.index = i;
+            selector.render()?;
+        }
         Ok(selector)
     }
     pub fn id(&self) -> &json::JsonValue {
@@ -397,6 +409,7 @@ impl ExtensionSelector {
                 }
             }
         }
+        self.cut = cut;
         if self.request["message"].is_string() {
             writeln!(term.output, "\r")?;
             rows += 1;
@@ -459,7 +472,7 @@ impl ExtensionSelector {
 }
 
 pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Error> {
-    select_dialog_with_message(title, None, options)
+    select_dialog_with_message(title, None, options, None)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -467,12 +480,16 @@ pub fn select_dialog_with_message(
     title: &str,
     message: Option<&str>,
     options: &[&str],
+    cut_default: Option<usize>,
 ) -> Result<Option<String>, Error> {
     let mut request = json::object! {
         method: "select",
         title: title,
         options: options.to_vec(),
     };
+    if let Some(i) = cut_default {
+        request["cutDefault"] = i.into();
+    }
     if let Some(message) = message {
         request["message"] = message.into();
     }

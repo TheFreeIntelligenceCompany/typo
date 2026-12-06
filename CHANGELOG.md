@@ -44,6 +44,9 @@
 - **Changed:** `/resume` rows show the message count next to the age, and the folder in the All folders view; the current session's title is in the accent colour and named sessions in the warning colour, as in Pi. Empty lists use Pi's hints ("No sessions in current folder. Press Tab to view all."). Deleting a session removes its row in place instead of rescanning every session file.
 - **Changed:** the `/tree` footer names the filter-cycle key ("Ctrl+O filter"), as Pi's tree help does. `/new` and `/clear` share one handler (no behaviour change; an extension can still override `/clear`).
 - **Fixed:** in fullscreen mode, opening a dialog command such as `/model` or `/settings` no longer leaves the submitted command and a second cursor visible under the dialog; the editor is cleared first, as inline mode already did.
+- **Fixed:** a possible freeze during a turn: the redraw check and an extension notification took two locks in opposite orders. They now take them in the same order.
+- **Fixed:** the approval dialog shows the command or file preview before the reason. On a terminal too short to show it, the dialog starts on "Deny", so Enter never approves something you could not see.
+- **Fixed:** `/tree` labels each tool result with the call it answered, even when the provider reuses call IDs such as `call_0`; previously every result showed the last call's arguments.
 
 ## 0.1.4
 

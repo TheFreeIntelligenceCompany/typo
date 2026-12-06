@@ -1602,16 +1602,18 @@ pub(crate) fn prompt_user_approval(
     reason: &str,
 ) -> Result<PromptChoice, Error> {
     let title = approval_question(tool_name, arguments);
-    let mut message = reason.replace('`', "");
-    if let Some(preview) = approval_preview(tool_name, arguments) {
-        message.push_str("\n\n");
-        message.push_str(&preview);
-    }
+    // The preview goes first: a short terminal cuts the message from the
+    // bottom, and the user must always see what they are approving.
+    let reason = reason.replace('`', "");
+    let message = match approval_preview(tool_name, arguments) {
+        Some(preview) => format!("{preview}\n\n{reason}"),
+        None => reason,
+    };
     let opt_once = "Allow once".to_owned();
     let opt_session = format!("Allow {tool_name} for this session");
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
-    match crate::session_picker::select_dialog_with_message(&title, Some(&message), &refs)? {
+    match crate::session_picker::select_dialog_with_message(&title, Some(&message), &refs, Some(2))? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),

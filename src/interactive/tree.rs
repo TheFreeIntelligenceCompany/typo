@@ -88,6 +88,30 @@ fn rows(session: &Session) -> Vec<Row> {
         .filter(|part| part["type"] == "toolCall")
         .filter_map(|part| Some((part["id"].as_str()?, part)))
         .collect();
+    let by_id: HashMap<&str, &Value> = entries
+        .iter()
+        .filter_map(|e| Some((e["id"].as_str()?, e)))
+        .collect();
+    // Providers may reuse call IDs across turns or branches, so find the call
+    // in the assistant message this result descends from; the global map is
+    // only a fallback for results whose parent chain is broken.
+    let call_for = |entry: &Value, id: &str| -> Option<&Value> {
+        let mut cursor = entry["parentId"].as_str().and_then(|p| by_id.get(p).copied());
+        let mut steps = 0;
+        while let Some(e) = cursor {
+            steps += 1;
+            if steps > entries.len() {
+                break;
+            }
+            if e["type"] == "message" && e["message"]["role"] == "assistant" {
+                return e["message"]["content"]
+                    .members()
+                    .find(|part| part["type"] == "toolCall" && part["id"] == id);
+            }
+            cursor = e["parentId"].as_str().and_then(|p| by_id.get(p).copied());
+        }
+        None
+    };
     let mut forest = crate::session_tree::forest(entries);
     let on_path = |i: &usize| {
         !entries[*i]["id"]
@@ -146,8 +170,8 @@ fn rows(session: &Session) -> Vec<Row> {
                     }
                     "toolResult" => msg["toolCallId"]
                         .as_str()
-                        .and_then(|id| tool_calls.get(id))
-                        .map(|call| tool_call_label(call))
+                        .and_then(|id| call_for(e, id).or_else(|| tool_calls.get(id).copied()))
+                        .map(tool_call_label)
                         .unwrap_or_else(|| {
                             format!("[{}]", msg["toolName"].as_str().unwrap_or("tool"))
                         }),
@@ -830,5 +854,22 @@ mod tests {
                 "[model: m1]",
             ]
         );
+    }
+
+    #[test]
+    fn reused_tool_call_ids_label_each_result_with_its_own_call() {
+        let mut session = Session::memory(None).unwrap();
+        for path in ["first.txt", "second.txt"] {
+            for entry in [
+                json::object! {"type":"message",message:{role:"assistant",content:[
+                    {"type":"toolCall",id:"call_0",name:"read",arguments:{path:path}}
+                ]}},
+                json::object! {"type":"message",message:{role:"toolResult",toolCallId:"call_0",toolName:"read",content:[]}},
+            ] {
+                session.append_entry(entry).unwrap();
+            }
+        }
+        let texts: Vec<_> = rows(&session).into_iter().map(|row| row.text).collect();
+        assert_eq!(texts, ["[read: first.txt]", "[read: second.txt]"]);
     }
 }

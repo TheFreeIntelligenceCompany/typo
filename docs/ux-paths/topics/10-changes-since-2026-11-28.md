@@ -118,15 +118,15 @@
 - **Alternate paths:** `/settings` → `permissionMode` (persists) [`src/interactive/settings.rs:31`]; `--permission-mode` (one run).
 
 ##### Steps
-1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the four modes with one-line descriptions: `unrestricted`, `ask`, `auto`, `read-only`, and the lines "In every mode, deny rules and the credential-file block still apply." and "Set permissionMode in /settings to keep a mode. /permissions reload rereads the rules and returns to the configured mode." [inter:1763-1776, perm:1419-1430].
-2. `/permissions read-only` → ``Permission mode set to `read-only` for this session.`` [inter:1794-1797]. Ask the model to write a file → denied ``Tool `write` is blocked in `read-only` permission mode.`` with no dialog [perm:1368-1372].
-3. `/permissions reload` → rereads `permissions.json` and `settings`, returns to the configured mode, keeps `session_allowed_tools`, prints `Reloaded permissions.` plus the summary [inter:1777-1791].
-4. `/permissions yolo` → error ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:1798-1803].
+1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the four modes with one-line descriptions: `unrestricted`, `ask`, `auto`, `read-only`, and the lines "In every mode, deny rules and the credential-file block still apply." and "/permissions save keeps the current mode for future runs. /permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings)." [inter:1763-1776, perm:1419-1430].
+2. `/permissions read-only` → ``Permission mode set to `read-only` until typo exits.`` [inter:1794-1797]. Ask the model to write a file → denied ``Tool `write` is blocked in `read-only` permission mode.`` with no dialog [perm:1368-1372].
+3. `/permissions reload` → rereads `permissions.json` and `settings`, returns to the configured mode (a `--permission-mode` flag outranks settings), keeps `session_allowed_tools`, prints `Reloaded permissions.` plus the summary [inter:1777-1791].
+4. `/permissions yolo` → error ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:1798-1803].
 
 ##### Variations
 - **`auto`:** a classifier approves low-risk calls and escalates unclear ones to the same approval dialog [perm:1411-1414, agent:5862-5886]; needs a classifier model (`permissionClassifierModel`). Live behaviour **unverified**.
 - **Notice after resize / during a turn:** "Permission mode set…" is kept across a terminal resize and returns to the turn it followed [CHANGELOG Unreleased; see STORY-063].
-- **After `/new` or `/clear`:** the mode is a property of the agent, and ask-mode prompting keeps working in the new session [CHANGELOG Unreleased, commit 6811268; see STORY-062].
+- **After `/new`, `/clear`, `/resume`, `/fork`:** the mode carries over (`replace_session`, agent:2018-2023; see STORY-086) and the footer shows it as `ask mode` (STORY-084), and ask-mode prompting keeps working in the new session [CHANGELOG Unreleased, commit 6811268; see STORY-062].
 
 ##### Edge Cases
 - A project `.pi/permissions.json` in a trusted folder can only tighten (stricter mode, extra deny/ask rules) [perm:1301-1315].
@@ -304,7 +304,7 @@
 - **Alternate paths:** `--tui-mode regular` prints notices directly.
 
 ##### Steps
-1. `/permissions ask` `Enter` → notice ``Permission mode set to `ask` for this session.`` appears under the turn it followed [inter:1796, 195-201].
+1. `/permissions ask` `Enter` → notice ``Permission mode set to `ask` until typo exits.`` appears under the turn it followed [inter:1796, 195-201].
 2. Resize the pane `120x36` → `70x24` → `120x36` → the notice is still there, attached to the same turn (before the fix it vanished at the first resize) [CHANGELOG Unreleased, commits 17bf331, 0ef2e84].
 3. Submit a long prompt; while the reply streams type `/session` `Enter` → the output appears **after the paragraph being written** finishes, or after two seconds if the reply stalls, instead of splitting a sentence [CHANGELOG Unreleased, commit c183b5a]. Exact timing **unverified** beyond the changelog.
 4. `/session` output has one-column margin, bold section headings, dim labels and plain values (was all dim); long paths wrap under their label [CHANGELOG Unreleased; inter:195-230].
@@ -657,7 +657,7 @@
 14. She resizes the pane to `70x24` to make room for another window; the `Session name set…` notice is still in the transcript [STORY-063].
 15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker `Select session   Current folder   Threaded   All names`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
 16. `Enter` → the session reopens; she types `/permissions` and finds the mode back at the configured `ask` (the in-session `Allow … for this session` approvals do not persist) [session_allowed_tools is in-memory, perm policy loaded at start: agent:5911-5915; persistence across restart **unverified**].
-17. `/tree` → her label `[before jitter fix]` is still shown, and `*` marks the current leaf.
+17. `/tree` → her label `[before jitter fix]` is still shown, and `• ` marks every entry on the active path to the current leaf.
 18. She asks for a commit message, `/copy` `Enter` → last reply on the clipboard.
 
 ##### Variations
@@ -690,7 +690,7 @@
 1. `cd ~/src/acme/web && typo` → trust prompt painted in the configured theme. It lists what the folder would load and run (hook commands, MCP servers, extensions, skills); lines starting `!` run code, `·` only load [picker:535-542, CHANGELOG 0.1.4]. Options in order: `Don't trust this time` (selected first), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (~/src/acme)`, `Never trust this folder` [picker:518-533].
 2. She presses `Down` `Down` `Enter` (`Always trust this folder`) → project settings load; the status line from `.pi/settings.json` appears under the footer [STORY-070].
 3. `/hooks` → lists her `PreToolUse` guard and any warnings [inter:1485-1496].
-4. `/permissions ask` `Enter` → ``Permission mode set to `ask` for this session.`` Project settings may only tighten permissions, never loosen [perm:1301-1315].
+4. `/permissions ask` `Enter` → ``Permission mode set to `ask` until typo exits.`` Project settings may only tighten permissions, never loosen [perm:1301-1315].
 5. `/shells start npm run dev` → `Started background shell …`; `/shells` drawer shows the log tail; `Esc` closes [STORY-068].
 6. Prompt: "add a `/health` route and a test". Model runs `write` → approval with preview (STORY-055); the `PreToolUse` hook blocks a `bash` call containing `rm -rf` and the block reason appears as the tool result [agent:5939-5942].
 7. `Ctrl+L` → modal `Select model`; `→` to the OpenRouter tab, type `qwen`, `Enter` for this session [STORY-061].
@@ -905,3 +905,266 @@
 ##### Edge Cases
 - The offline message does not say the network is unreachable. The online `/update` was not observed (the session was busy).
 - **Walk mode:** `kitty-pty`.
+
+---
+
+> **Added 2026-12-06 (`STORY-084`–`STORY-092`).** Source key additions: `footer` = `src/footer.rs`, `tasks` = `src/tasks_loop.rs`, `shell` = `src/shell.rs`. Code-reading only; line numbers at `HEAD` of `/Users/dennison/develop/typo-wt-r4`.
+
+#### [STORY-084] Footer Permission-Mode Badge
+
+- **Source ID:** `TMP-10-31`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Marcus, who switches between modes and wants to see the current one without typing `/permissions`.
+- **Goal:** Read the active mode from the footer at any moment.
+- **Preconditions:** interactive session, any terminal at least `80x24`; `permissionMode` unset (unrestricted).
+- **Ideal path:** 2 (`/permissions ask`, glance at footer).
+- **Alternate paths:** `--permission-mode read-only` at launch.
+
+##### Steps
+1. Launch `typo` → footer stats line (line 2) starts with the usual token/cost stats and has no mode text [footer:381-383, test `non_default_permission_mode_leads_the_stats_line` at footer:1055].
+2. `/permissions ask` `Enter` → notice ``Permission mode set to `ask` until typo exits.`` [inter:1820-1824]; the stats line now begins with `ask mode ` in the warning colour, before the stats [footer:534-537].
+3. `/permissions auto`, then `/permissions read-only` → badge reads `auto mode`, then `read-only mode` [footer:381-383, `PermissionMode::as_str`].
+4. `/permissions unrestricted` → the badge disappears (only the non-default modes are shown) [footer:382].
+
+##### Variations
+- `--permission-mode ask` at launch shows the badge from the first frame [agent:1400].
+- Narrow terminal (`40x24`): the badge is first on the line so truncation cuts the stats from the end, never the badge [footer:535 comment].
+
+##### Edge Cases
+- The badge is repainted after `/new`, `/resume` and `/fork` because the mode carries over (STORY-086).
+- Badge position when a background-shell count or custom status line is also present: shells text is added after the badge (footer:538-541); exact ordering on screen **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-085] `/permissions save` Keeps the Mode for Future Runs
+
+- **Source ID:** `TMP-10-32`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Priya, who decided ask mode should be her default everywhere.
+- **Goal:** Persist the current mode without opening `/settings`.
+- **Preconditions:** a writable global `settings.json`; session in `ask` mode (`/permissions ask`).
+- **Ideal path:** 1 (`/permissions save`).
+- **Alternate paths:** `/settings` → `permissionMode` (STORY-057).
+
+##### Steps
+1. `/permissions save` `Enter` → global `settings.json` gets `permissionMode: "ask"` and the notice ``Saved `ask` as permissionMode in settings.json; new typo runs start in it.`` [inter:1801-1812].
+2. Quit and relaunch `typo` → footer shows `ask mode` (STORY-084) and `/permissions` reports `Permissions mode: ask` [inter:1767-1776].
+3. In a folder whose trusted `.pi/settings.json` sets `permissionMode: read-only`, run `/permissions save` while in `ask` → the notice adds a second line ``This project's settings set permissionMode to `read-only`, which wins here.`` [inter:1813-1816].
+4. Launch with `typo --permission-mode auto`, run `/permissions save` (mode is `auto`, so no note) then `/permissions ask`, `/permissions save` → extra line ``This run's --permission-mode `auto` still applies on /permissions reload.`` [inter:1817-1819].
+
+##### Variations
+- `/permissions` status text now ends with "/permissions save keeps the current mode for future runs." [inter:1776].
+
+##### Edge Cases
+- The notes appear only when the competing value differs from the saved mode [inter:1813, 1817].
+- Whether `save` of `unrestricted` writes `"unrestricted"` or removes the key: it writes the string [inter:1803-1805]; a read-only or corrupt `settings.json` error path **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-086] Permission Mode Survives `/new`, `/clear`, `/resume`, `/fork`; `/permissions reload` Honours `--permission-mode`
+
+- **Source ID:** `TMP-10-33`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Lena, who started with `--permission-mode read-only` and switches sessions while reviewing.
+- **Goal:** Never fall back silently to a looser mode when the session changes.
+- **Preconditions:** `typo --permission-mode read-only`, settings `permissionMode: ask`; at least two saved sessions.
+- **Ideal path:** 4.
+- **Alternate paths:** `typo -r` at launch (a new process re-reads the configured mode instead).
+
+##### Steps
+1. `/permissions ask` → badge `ask mode` (STORY-084).
+2. `/new` (or `/clear`) → new session; badge and `/permissions` still say `ask` [agent:2018-2023, inter:1972].
+3. `/resume` and pick another session → still `ask` [inter:1533]. `/fork` and `/clone` → still `ask` [inter:1908, 1931].
+4. `/permissions reload` → returns to the configured mode: the `--permission-mode read-only` flag wins over the `ask` setting, as at startup [inter:1791-1792]; notice `Reloaded permissions.` plus summary.
+
+##### Variations
+- Session-approved tools (`Allow bash for this session`) also survive reload [inter:1785, 1793].
+- `session import` path (`inter:1452`) also uses `replace_session`; mode carry-over there **unverified** in a run.
+
+##### Edge Cases
+- Only the mode carries over; allow/deny rules are reloaded from the new session's folder [agent:2018-2020 comment].
+- A trusted project `permissions.json` in the new folder can still tighten rules (STORY-057).
+- Without the flag, reload returns to the `settings` value, not the in-session mode.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-087] `/tree` Marks the Active Path; `Ctrl+O` Keeps a Hidden Selection
+
+- **Source ID:** `TMP-10-34`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Noor, with a long session whose current leaf is a label or model change.
+- **Goal:** See where she is on the tree and flip filters without losing her place.
+- **Preconditions:** session with two branches, tool calls, a label and a `/model` change after the last message.
+- **Ideal path:** 4.
+- **Alternate paths:** `Esc` `Esc` on an empty editor.
+
+##### Steps
+1. `/tree` `Enter` → every entry on the path from root to the leaf has `• ` before it, not only the leaf; entries on the other branch have none [tree:324-330, 380-382, 27, 406].
+2. The marker still shows on the ancestors when the leaf itself is a label or model change hidden by the filter [tree:322-323 comment].
+3. Move to a tool-result row and press `Ctrl+U` (user-only), which hides it → the cursor falls back to an ancestor or the first row; press `Ctrl+D` (or `Ctrl+O` round to `default`) → the cursor returns to the same tool-result row [tree:446-453].
+4. Press `Ctrl+O` four times → filter cycles `default` → `no-tools` → `user-only` → `labeled-only` → `all`; the original entry is selected again whenever it is visible [tree:444-453].
+
+##### Variations
+- Same behaviour in inline and fullscreen modes (full-screen selector in both).
+
+##### Edge Cases
+- If the remembered entry is hidden in every filter state (cannot happen in `all`), the cursor stays on the fallback row.
+- Typing in `Search:` and clearing it restores the remembered selection: **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-088] `/resume` Header Keeps `(k/N)` on Narrow Terminals
+
+- **Source ID:** `TMP-10-35`
+- **Canonical Walk Mode:** `tmux`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Lena in a 40-column tmux pane.
+- **Goal:** Know which session of how many is selected.
+- **Preconditions:** at least 12 sessions; pane resized to `40x20`, then `80x24`.
+- **Ideal path:** 2.
+- **Alternate paths:** `typo -r`.
+
+##### Steps
+1. At `80x24`, `/resume` `Enter` → header `Select session   Current folder   Threaded   All names  (1/12)` fits in one line [picker:1937-1946].
+2. At `40x20` repeat → the labels are clipped with `…`, the trailing `  (1/12)` stays whole [picker:1941-1946].
+3. Press `Down` three times → the counter becomes `(4/12)` [picker:1938].
+
+##### Variations
+- Pane narrower than counter plus 8 columns: the whole header is clipped as one string, so the counter may be cut [picker:1943-1944].
+
+##### Edge Cases
+- Empty list: no counter (STORY-059 empty-state hints) [picker:1935-1936].
+- **Walk mode:** `tmux` (`tmux resize-pane -x 40 -y 20`).
+
+---
+
+#### [STORY-089] Hidden-Lines Shell Approval Starts on Deny; Dialogs Repaint After 150 ms
+
+- **Source ID:** `TMP-10-36`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Priya, reviewing a long generated shell script.
+- **Goal:** Not approve a command whose later lines she cannot see, and always see the dialog appear.
+- **Preconditions:** ask mode; a model prompt that makes `bash` run a script of at least 15 lines.
+- **Ideal path:** 2.
+- **Alternate paths:** `powershell` tool on Windows (same rule).
+
+##### Steps
+1. The model calls `bash` with a long script → dialog preview ends with `  … N more lines` [perm:1666-1670].
+2. The highlight starts on `Deny` (option index 2), even when the terminal is tall enough that the preview was not cut by the screen [perm:1664-1680, `select_dialog_with_message(..., Some(2), hidden_command)`]. A bare `Enter` denies.
+3. `Up` twice then `Enter` allows once; or deny and re-ask for a shorter command.
+4. Right after the dialog opens, wait 150 ms without pressing a key → the dialog is painted once more, so a frame drawn by the editor just before cannot hide it [picker:462-480, `settle_due`, `next_key`].
+
+##### Variations
+- A short command (no `more lines` row) opens on `Allow once` (STORY-058).
+- Non-shell tools (`edit`, `write`) keep the earlier cut-based default (STORY-058).
+
+##### Edge Cases
+- The check reads the last preview line only: a preview that legitimately ends in `… x more lines` text produced by the command itself is misjudged (conservative, lands on Deny).
+- Whether the 150 ms repaint is visible as a flicker: **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-090] `/goal --max N` Without an Objective; Goal and Todo Panel Header
+
+- **Source ID:** `TMP-10-37`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Dev who mistypes `/goal --max 3` and presses `Enter`.
+- **Goal:** Get a usage message instead of a goal called "--max 3", then read the panel header of a real goal.
+- **Preconditions:** real provider.
+- **Ideal path:** 3.
+- **Alternate paths:** `/goal status`.
+
+##### Steps
+1. `/goal --max 3` `Enter` → error `Usage: /goal [--max N] <objective> | /goal status | /goal stop`; no turn starts [inter:1696-1711].
+2. Same for `/goal --max x fix it` (bad N) → the same usage error [inter:1704-1709].
+3. `/goal --max 3 make cargo test pass` → ``Goal mode started (max 3 verification continuations): …`` and a panel line ` ◆ Goal (step 1/4): make cargo test pass` appears [tasks:311-326].
+4. `/todo add Reproduce the bug` → header becomes ` ◆ Goal (0/1 done · step 1/4): make cargo test pass` and the item is listed below (up to 5 items) [tasks:312-318, 345-353].
+5. `/goal stop` → `Goal mode stopped.`; with only unfinished todos the header is ` ☑ Todos (0/1)` [tasks:337-338].
+
+##### Variations
+- More than 5 todos: header names the current item, ` ☑ Todos (d/t): <icon> <title>`, and no item rows [tasks:340-345].
+
+##### Edge Cases
+- All todos done and no goal: the panel is empty [tasks:301-303].
+- Step counter is `continuations_used + 1` of `max + 1`; panel placement inline vs fullscreen **unverified**.
+- **Walk mode:** `kitty-pty`.
+
+---
+
+#### [STORY-091] Shell Tools Find `typo` Through the End of PATH
+
+- **Source ID:** `TMP-10-38`
+- **Canonical Walk Mode:** `cli`
+- **Type:** Short
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Ravi, running a freshly built binary that is not on his PATH.
+- **Goal:** Let `/dream` and the built-in `typo` skill run `typo …` from the agent's shell.
+- **Preconditions:** `typo` binary in a folder not on `PATH`; no other `typo` on `PATH`.
+- **Ideal path:** 2.
+- **Alternate paths:** none.
+
+##### Steps
+1. Launch the binary by absolute path; ask the model to run `command -v typo` → it prints the binary's own path [shell:652-666].
+2. Install an older `typo` earlier on `PATH` and repeat → the older one is found first, because typo's folder is appended last [shell:654-656 comment].
+3. Ask it to run `echo $PATH` → typo's folder is the last element, and the agent folder's `bin` stays first [shell:652-653].
+
+##### Variations
+- If the folder is already on `PATH`, it is not added twice [shell:659].
+
+##### Edge Cases
+- Windows path separator and `.exe` lookup: **unverified**.
+- Background shells (`/shells`) share this setup: **unverified**.
+- **Walk mode:** `cli`.
+
+---
+
+#### [STORY-092] Long Flow: Tighten, Save and Carry a Permission Mode Through a Session Change
+
+- **Source ID:** `TMP-10-39`
+- **Canonical Walk Mode:** `kitty-pty`
+- **Type:** Long
+- **Topic:** `10-changes-since-2026-11-28`
+- **Persona:** Priya, who just joined a repo that has a project setting `permissionMode: read-only` and wants ask mode day to day.
+- **Goal:** Pick ask mode, see it at all times, keep it across `/new` and `/resume`, save it, and run a goal safely.
+- **Preconditions:** trusted repo `/work/payments-api`; global settings with no `permissionMode`; project `.pi/settings.json` with `permissionMode: read-only`; two saved sessions; terminal `100x30`.
+- **Ideal path:** 16.
+- **Alternate paths:** pass `--permission-mode ask` instead of steps 2-3.
+
+##### Steps
+1. `typo` in the repo → footer begins `read-only mode` (project setting) [STORY-084].
+2. `/permissions ask` → `ask mode` in the footer [STORY-084].
+3. `/permissions save` → saved note plus ``This project's settings set permissionMode to `read-only`, which wins here.`` [STORY-085].
+4. `/new` → still `ask mode` [STORY-086].
+5. `/goal --max 3` `Enter` → usage error, no turn [STORY-090]. Then `/goal --max 3 make cargo test pass`.
+6. Model runs a 20-line `bash` script → dialog opens on `Deny`; she reads the `… N more lines` row, denies, asks for a smaller command [STORY-089].
+7. Model proposes `cargo test -q` → dialog opens on `Allow once`; she picks `Allow bash for this session`.
+8. Model runs `typo cron list` to check jobs → works through the end of PATH [STORY-091] (needs approval first if `bash` is not session-allowed).
+9. `/goal stop`; `/tree` → entries on the active path carry `• `; `Ctrl+U` then `Ctrl+D` returns the cursor to her row [STORY-087]. `Esc`.
+10. Narrow the pane to `40x20`; `/resume` → header keeps `(k/N)` [STORY-088]; pick the other session → `ask mode` still shown [STORY-086].
+11. `/permissions reload` → returns to the project setting `read-only` (no flag), footer `read-only mode` [STORY-086]; `/permissions ask` again.
+
+##### Variations
+- Launch with `--permission-mode ask`: step 11 reload returns to `ask`; step 3's note becomes the flag line [inter:1817-1819].
+- Inline mode: notices print into scrollback.
+
+##### Edge Cases
+- Step 3 wins-here claim: whether the project setting is applied before `/permissions ask` at startup in an untrusted folder **unverified** (untrusted folders ignore project settings).
+- **Walk mode:** `kitty-pty` against a real provider.

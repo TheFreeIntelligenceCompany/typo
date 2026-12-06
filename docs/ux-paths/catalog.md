@@ -4,7 +4,7 @@
 > **Codebase:** `/Users/dennison/develop/pi-port`
 > **Consolidation Phase:** Phase 3 of `/ux-paths`
 > **Inputs Consolidated:** `docs/ux-paths/discovery.md` + 10 topic files (`docs/ux-paths/topics/01-*.md` through `10-*.md`; topic 10 added 2026-12-05 for changes since commit `6f35aaa`)
-> **Total Stories:** **77** (`STORY-001` through `STORY-077`) — **Zero stories dropped; 100% of topic detail preserved in Section 7**. `STORY-054`–`STORY-077` are code-reading only (not yet walked); see `topics/10-changes-since-2026-11-28.md`.
+> **Total Stories:** **92** (`STORY-001` through `STORY-092`) — **Zero stories dropped; 100% of topic detail preserved in Section 7**. `STORY-054`–`STORY-092` are code-reading only (not yet walked); see `topics/10-changes-since-2026-11-28.md`.
 
 ---
 
@@ -14,9 +14,9 @@
 
 | Metric | Breakdown | Count |
 |---|---|---:|
-| **Total Stories** | Consolidated across 10 non-overlapping topics | **77** |
-| **By Length / Scope** | Short / Medium / Long | **27** Short · **27** Medium · **23** Long |
-| **By Canonical Walk Mode** | `kitty-pty` / `tmux` / `cli` / `sdk` | **59** `kitty-pty` · **7** `tmux` · **10** `cli` · **1** `sdk` |
+| **Total Stories** | Consolidated across 10 non-overlapping topics | **92** |
+| **By Length / Scope** | Short / Medium / Long | **41** Short · **27** Medium · **24** Long |
+| **By Canonical Walk Mode** | `kitty-pty` / `tmux` / `cli` / `sdk` | **68** `kitty-pty` · **8** `tmux` · **15** `cli` · **1** `sdk` |
 
 > **Walk Mode Normalization Note:** Each story is assigned a single primary canonical walk mode (`kitty-pty`, `tmux`, `cli`, or `sdk`) for `/ux-walker` dispatch. Of the **40** original `kitty-pty` stories (`STORY-001`–`STORY-053`), **13** are hybrid PTY + CLI journeys (running both interactive PTY steps and companion CLI/JSONL assertions); every story's original detailed walk-mode harness specification is preserved verbatim in Section 7.
 
@@ -33,8 +33,8 @@
 | `07-packages-extensions-skills-and-prompts` | Packages, Extensions, Skills & Prompt Templates | `STORY-037`–`STORY-042` | 6 | 1 | 3 | 2 | 5 | 0 | 1 | 0 |
 | `08-headless-cli-json-rpc-and-sdk` | Headless CLI, JSON Streaming, Duplex RPC & Rust SDK | `STORY-043`–`STORY-047` | 5 | 1 | 2 | 2 | 0 | 0 | 4 | 1 |
 | `09-terminal-compatibility-and-edge-cases` | Cross-Platform Terminals, Kitty/VT100/tmux & Recovery | `STORY-048`–`STORY-053` | 6 | 1 | 2 | 3 | 5 | 1 | 0 | 0 |
-| `10-changes-since-2026-11-28` | Approvals, Credential Floor, `/resume`/`/tree`/`/model` Updates, Shells, Hooks, FreePi & CLI Hardening | `STORY-054`–`STORY-077` | 24 | 16 | 5 | 3 | 19 | 3 | 2 | 0 |
-| **Total** | **All 10 Topics** | **`STORY-001`–`STORY-077`** | **77** | **27** | **27** | **23** | **59** | **7** | **10** | **1** |
+| `10-changes-since-2026-11-28` | Approvals, Credential Floor, `/resume`/`/tree`/`/model` Updates, Shells, Hooks, FreePi & CLI Hardening | `STORY-054`–`STORY-092` | 39 | 30 | 5 | 4 | 28 | 4 | 7 | 0 |
+| **Total** | **All 10 Topics** | **`STORY-001`–`STORY-092`** | **92** | **41** | **27** | **24** | **68** | **8** | **15** | **1** |
 
 ---
 
@@ -119,6 +119,21 @@
 | `STORY-075` | `TMP-10-22` | Long Flow: A Careful Coding Session With Ask Mode, `/tree` and `/resume` | Long | `10-changes-since-2026-11-28` | `kitty-pty` | ask-mode approvals + `/tree` labels/summary + `/name` + `/resume` |
 | `STORY-076` | `TMP-10-23` | Long Flow: Guard-Railed Setup of a New Repo (Trust, Permissions, Hooks, Status Line, Shells) | Long | `10-changes-since-2026-11-28` | `kitty-pty` | trust prompt options, `/hooks`, `/permissions`, `/shells`, `/model`, `/goal` |
 | `STORY-077` | `TMP-10-24` | Long Flow: Resume, Rename, Prune and Switch Sessions Across Folders | Long | `10-changes-since-2026-11-28` | `kitty-pty` | `/resume` scope/named/delete/rename/missing cwd + approvals after resume |
+| `STORY-078` | `TMP-10-25` | Short Flow: Schedule, Inspect and Remove a Cron Job | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-079` | `TMP-10-26` | Short Flow: Create, Fire and Remove a Trigger | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-080` | `TMP-10-27` | Short Flow: Read Built-in Guide Topics | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-081` | `TMP-10-28` | Short Flow: Store, Use and Remove a Secret | Short | `10-changes-since-2026-11-28` | `cli` | see topic 10 |
+| `STORY-082` | `TMP-10-29` | Short Flow: Inspect Peers, Tasks and Speed Mode | Short | `10-changes-since-2026-11-28` | `kitty-pty` | see topic 10 |
+| `STORY-083` | `TMP-10-30` | Short Flow: Check for Updates Without Being Overwritten | Short | `10-changes-since-2026-11-28` | `kitty-pty` | see topic 10 |
+| `STORY-084` | `TMP-10-31` | Footer Permission-Mode Badge | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `ask mode`/`auto mode`/`read-only mode` at start of footer stats line |
+| `STORY-085` | `TMP-10-32` | `/permissions save` Keeps the Mode for Future Runs | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/permissions save`, project-setting and `--permission-mode` notes |
+| `STORY-086` | `TMP-10-33` | Permission Mode Survives `/new`, `/clear`, `/resume`, `/fork`; Reload Honours `--permission-mode` | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `replace_session` mode carry-over, `/permissions reload` |
+| `STORY-087` | `TMP-10-34` | `/tree` Marks the Active Path; `Ctrl+O` Keeps a Hidden Selection | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `• ` active-path marker, filter cycle selection |
+| `STORY-088` | `TMP-10-35` | `/resume` Header Keeps `(k/N)` on Narrow Terminals | Short | `10-changes-since-2026-11-28` | `tmux` | `/resume` header at 40 columns |
+| `STORY-089` | `TMP-10-36` | Hidden-Lines Shell Approval Starts on Deny; Dialogs Repaint After 150 ms | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `hidden_command` Deny default, `settle_due` repaint |
+| `STORY-090` | `TMP-10-37` | `/goal --max N` Without an Objective; Goal and Todo Panel Header | Short | `10-changes-since-2026-11-28` | `kitty-pty` | `/goal --max 3` usage, `◆ Goal (…)` / `☑ Todos (…)` header |
+| `STORY-091` | `TMP-10-38` | Shell Tools Find `typo` Through the End of PATH | Short | `10-changes-since-2026-11-28` | `cli` | typo's own folder appended to PATH |
+| `STORY-092` | `TMP-10-39` | Long Flow: Tighten, Save and Carry a Permission Mode Through a Session Change | Long | `10-changes-since-2026-11-28` | `kitty-pty` | badge + save + `/new`/`/resume` carry-over + Deny-first dialog + `/goal` + `/tree` |
 
 ---
 
@@ -264,15 +279,16 @@ Every feature inventoried in `docs/ux-paths/discovery.md` is mapped below to its
 | Duplex JSONL RPC Protocol (`--mode rpc` — state, prompt, steer, follow_up, abort, bash, export, reset, errors) | Full | `STORY-045` |
 | Embeddable Rust SDK (`AgentBuilder`, `AgentSession`, `CustomTool`, `StreamEvent`, `PromptResponse`, zero-Node) | Full | `STORY-047` |
 
-### 3.7 Changes Since 2026-11-28 (`STORY-054`–`STORY-077`)
+### 3.7 Changes Since 2026-11-28 (`STORY-054`–`STORY-092`)
 
 | Surface | Coverage Status | Verifying Stories |
 |---|---|---|
 | Ask-mode approval dialog (question, preview, 3 options, short-terminal cut default, control-character escaping) | Full (code-read, unwalked) | `STORY-054`, `STORY-055`, `STORY-058`, `STORY-075` |
 | Credential floor (`auth.json`, `secrets.json`, `typo secret get`, recursive shell on agent folder) | Full (code-read, unwalked) | `STORY-056`, `STORY-075` |
-| `/permissions` (status, reload, four modes) and `--permission-mode` | Partial (`auto` classifier unverified) | `STORY-054`, `STORY-057`, `STORY-076` |
-| `/resume` row metadata, empty states, in-place delete | Full | `STORY-059`, `STORY-075`, `STORY-077` |
-| `/tree` filter key (`Ctrl+O`), footer, tool-call labels | Full | `STORY-060`, `STORY-075` |
+| `/permissions` (status, reload, save, four modes), `--permission-mode`, mode carry-over across `/new`/`/clear`/`/resume`/`/fork` | Partial (`auto` classifier unverified) | `STORY-054`, `STORY-057`, `STORY-076`, `STORY-085`, `STORY-086`, `STORY-092` |
+| Footer permission-mode badge (`ask mode`, `auto mode`, `read-only mode`) | Full (code-read, unwalked) | `STORY-084`, `STORY-092` |
+| `/resume` row metadata, empty states, in-place delete, narrow-terminal `(k/N)` header | Full | `STORY-059`, `STORY-075`, `STORY-077`, `STORY-088`, `STORY-092` |
+| `/tree` filter key (`Ctrl+O`), footer, tool-call labels, `• ` active-path marker, hidden-selection memory | Full | `STORY-060`, `STORY-075`, `STORY-087`, `STORY-092` |
 | `/model` provider tabs, `+ Add provider`, FreePi tab | Partial (FreePi tab/consent need live account) | `STORY-061`, `STORY-076` |
 | `/new` = `/clear` notice; approvals after session switch | Full | `STORY-062`, `STORY-077` |
 | Notices surviving resize; mid-turn command output; `/session` styling | Full | `STORY-063`, `STORY-075` |
@@ -283,7 +299,9 @@ Every feature inventoried in `docs/ux-paths/discovery.md` is mapped below to its
 | `/shells` background shells | Full | `STORY-068`, `STORY-076` |
 | Config hooks and `/hooks` | Partial (only `PreToolUse` walked) | `STORY-069`, `STORY-076` |
 | `statusLine` | Full | `STORY-070`, `STORY-076` |
-| `/todo`, `/goal`, `/loop` | Full | `STORY-071`, `STORY-076` |
+| `/todo`, `/goal`, `/loop`, `/goal --max` usage error, goal/todo panel header | Full | `STORY-071`, `STORY-076`, `STORY-090`, `STORY-092` |
+| Shell-command approval with hidden lines starts on Deny; dialog repaint after 150 ms | Full (code-read, unwalked) | `STORY-089`, `STORY-092` |
+| Shell tools append typo's own folder to `PATH` | Partial (Windows unverified) | `STORY-091`, `STORY-092` |
 | `/agent`, `/mode` | Partial (direct `/agent <name>` unverified) | `STORY-072` |
 | FreePi commands (`/free`, `/usage`, `/copy-code`, …) | Partial (live account) | `STORY-061`, `STORY-073` |
 | `/dream`, `typo dream` | Partial | `STORY-074` |
@@ -367,7 +385,7 @@ flowchart LR
     T2 -.-> C2
 ```
 
-**Topic 10 dependencies:** `STORY-054` before `STORY-055`, `STORY-058`, `STORY-075`; `STORY-057` before `STORY-062`; `STORY-059` before `STORY-077`; `STORY-060` before `STORY-075`; `STORY-054`–`STORY-064` before the long flows `STORY-075`–`STORY-077`.
+**Topic 10 dependencies:** `STORY-054` before `STORY-055`, `STORY-058`, `STORY-075`; `STORY-057` before `STORY-062`; `STORY-059` before `STORY-077`; `STORY-060` before `STORY-075`; `STORY-054`–`STORY-064` before the long flows `STORY-075`–`STORY-077`; `STORY-084` before `STORY-085`, `STORY-086`; `STORY-057` before `STORY-085`; `STORY-086` before `STORY-092`; `STORY-084`–`STORY-091` before the long flow `STORY-092`; `STORY-060` before `STORY-087`; `STORY-059` before `STORY-088`; `STORY-058` before `STORY-089`; `STORY-071` before `STORY-090`.
 
 ---
 
@@ -411,7 +429,7 @@ The following overlapping UX entry points are intentional aliases, historical Pi
    - *Current state:* `STORY-037` verifies `./local-pkg` install/list/remove, offline single-package update, and `typo update` conflict validation.
    - *Gap:* Actual remote registry fetches (`npm:@scope/name`, `git:...`) and binary self-replacement (`typo update --self [--force]`) require live network or mock release/registry servers.
 
-5. **Topic 10 stories are unwalked.** `STORY-054`–`STORY-077` come from code reading only; every item marked "unverified" in them needs a real run (exact denied-call card, retry count for transport errors, resize while an approval dialog is open, `/agent <name>`, `/dream` output format, FreePi row copy).
+5. **Topic 10 stories are unwalked.** `STORY-054`–`STORY-092` come from code reading only; every item marked "unverified" in them needs a real run (exact denied-call card, retry count for transport errors, resize while an approval dialog is open, `/agent <name>`, `/dream` output format, FreePi row copy).
 6. **Not covered by any story:** `typo cron` (durable scheduled jobs, `run`, `pause`, `install`, logs) and the agent's `scheduled_job` tool; `typo trigger` HTTP endpoint (bearer/HMAC, `install`/`uninstall`/`status`); `typo secret` vault and `typo guide`; `load_tools` on-demand tool loading; `colorBlindFriendly` (`c` in the first-run picker and `/settings`); theme preview sample in the first-run picker and `/theme`; auto-update channel and `/update`; `--device-login`, `--redeem`, `--ref`, `--src`; `/peers`, `/tasks` three-pane subagent browser, `--subagents`/`--peer-bus`; `/fast` service tiers; ACP server (`typo acp`) approvals; FreePi ad banner and `/buy-credits`, `/invite`, `/gift`.
 7. **Permission `auto` mode** (classifier approval and escalation) needs a configured classifier model and real provider; not walkable offline.
 
@@ -1336,10 +1354,10 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 - **Entry:** Empty prompt editor in a multi-branch interactive session → press `Esc` twice within 500ms (or type `/tree` `Enter`).
 - **Keyboard path:** `Esc` `Esc` → `Ctrl+T` → `Ctrl+U` → `Ctrl+A` → `Ctrl+D` → `Up`/`Down` → `Alt+Left` (fold) → `Alt+Right` (unfold) → `Shift+L` → type `baseline-bench` → `Enter` → `Shift+T` → `Ctrl+L` → `Ctrl+D` → type `lru` → `Esc` → `Up` to branch point → `Ctrl+X` → `Enter` → select `Summarize with custom prompt` → type instructions → submit
 - **Preconditions:**
-  - Active session has at least 6 turns including tool calls (`toolResult` entries), a model change (`model_change` settings entry), and an existing branch split where the active leaf is marked with `*`.
+  - Active session has at least 6 turns including tool calls (`toolResult` entries), a model change (`model_change` settings entry), and an existing branch split where the active path is marked with `• `.
   - Default setting `doubleEscapeAction` is `"tree"`, `treeFilterMode` is `"default"`, and `branchSummary.skipPrompt` is `false`.
 - **Steps:**
-  1. On an empty prompt editor, press `Esc` twice within 500ms. Typo invokes `/tree` and opens the **Session Tree** browser showing `Session Tree   default`, `Search: `, indented branch entries, and `*` beside the currently active leaf.
+  1. On an empty prompt editor, press `Esc` twice within 500ms. Typo invokes `/tree` and opens the **Session Tree** browser showing `Session Tree   default`, `Search: `, indented branch entries, and `• ` beside every entry on the active path.
   2. Cycle and jump between filter modes to inspect the tree structure:
      - Press `Ctrl+T` (`no-tools`) to hide `toolResult` noise while keeping user/assistant/summary nodes.
      - Press `Ctrl+U` (`user-only`) to scan only user prompts.
@@ -2850,15 +2868,15 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 - **Alternate paths:** `/settings` → `permissionMode` (persists) [`src/interactive/settings.rs:31`]; `--permission-mode` (one run).
 
 ##### Steps
-1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the four modes with one-line descriptions: `unrestricted`, `ask`, `auto`, `read-only`, and the lines "In every mode, deny rules and the credential-file block still apply." and "Set permissionMode in /settings to keep a mode. /permissions reload rereads the rules and returns to the configured mode." [inter:1763-1776, perm:1419-1430].
-2. `/permissions read-only` → ``Permission mode set to `read-only` for this session.`` [inter:1794-1797]. Ask the model to write a file → denied ``Tool `write` is blocked in `read-only` permission mode.`` with no dialog [perm:1368-1372].
-3. `/permissions reload` → rereads `permissions.json` and `settings`, returns to the configured mode, keeps `session_allowed_tools`, prints `Reloaded permissions.` plus the summary [inter:1777-1791].
-4. `/permissions yolo` → error ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:1798-1803].
+1. `/permissions` `Enter` (also `/permissions status`) → notice prints the summary (`Permissions mode: ask`, classifier model and threshold, `Rules: N deny, N allow, N ask, N session-approved`) followed by the four modes with one-line descriptions: `unrestricted`, `ask`, `auto`, `read-only`, and the lines "In every mode, deny rules and the credential-file block still apply." and "/permissions save keeps the current mode for future runs. /permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings)." [inter:1763-1776, perm:1419-1430].
+2. `/permissions read-only` → ``Permission mode set to `read-only` until typo exits.`` [inter:1794-1797]. Ask the model to write a file → denied ``Tool `write` is blocked in `read-only` permission mode.`` with no dialog [perm:1368-1372].
+3. `/permissions reload` → rereads `permissions.json` and `settings`, returns to the configured mode (a `--permission-mode` flag outranks settings), keeps `session_allowed_tools`, prints `Reloaded permissions.` plus the summary [inter:1777-1791].
+4. `/permissions yolo` → error ``Unknown /permissions argument `yolo`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`.`` [inter:1798-1803].
 
 ##### Variations
 - **`auto`:** a classifier approves low-risk calls and escalates unclear ones to the same approval dialog [perm:1411-1414, agent:5862-5886]; needs a classifier model (`permissionClassifierModel`). Live behaviour **unverified**.
 - **Notice after resize / during a turn:** "Permission mode set…" is kept across a terminal resize and returns to the turn it followed [CHANGELOG Unreleased; see STORY-063].
-- **After `/new` or `/clear`:** the mode is a property of the agent, and ask-mode prompting keeps working in the new session [CHANGELOG Unreleased, commit 6811268; see STORY-062].
+- **After `/new`, `/clear`, `/resume`, `/fork`:** the mode carries over (`replace_session`, agent:2018-2023; see STORY-086) and the footer shows it as `ask mode` (STORY-084), and ask-mode prompting keeps working in the new session [CHANGELOG Unreleased, commit 6811268; see STORY-062].
 
 ##### Edge Cases
 - A project `.pi/permissions.json` in a trusted folder can only tighten (stricter mode, extra deny/ask rules) [perm:1301-1315].
@@ -3036,7 +3054,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 - **Alternate paths:** `--tui-mode regular` prints notices directly.
 
 ##### Steps
-1. `/permissions ask` `Enter` → notice ``Permission mode set to `ask` for this session.`` appears under the turn it followed [inter:1796, 195-201].
+1. `/permissions ask` `Enter` → notice ``Permission mode set to `ask` until typo exits.`` appears under the turn it followed [inter:1796, 195-201].
 2. Resize the pane `120x36` → `70x24` → `120x36` → the notice is still there, attached to the same turn (before the fix it vanished at the first resize) [CHANGELOG Unreleased, commits 17bf331, 0ef2e84].
 3. Submit a long prompt; while the reply streams type `/session` `Enter` → the output appears **after the paragraph being written** finishes, or after two seconds if the reply stalls, instead of splitting a sentence [CHANGELOG Unreleased, commit c183b5a]. Exact timing **unverified** beyond the changelog.
 4. `/session` output has one-column margin, bold section headings, dim labels and plain values (was all dim); long paths wrap under their label [CHANGELOG Unreleased; inter:195-230].
@@ -3389,7 +3407,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 14. She resizes the pane to `70x24` to make room for another window; the `Session name set…` notice is still in the transcript [STORY-063].
 15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker `Select session   Current folder   Threaded   All names`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
 16. `Enter` → the session reopens; she types `/permissions` and finds the mode back at the configured `ask` (the in-session `Allow … for this session` approvals do not persist) [session_allowed_tools is in-memory, perm policy loaded at start: agent:5911-5915; persistence across restart **unverified**].
-17. `/tree` → her label `[before jitter fix]` is still shown, and `*` marks the current leaf.
+17. `/tree` → her label `[before jitter fix]` is still shown, and `• ` marks every entry on the active path to the current leaf.
 18. She asks for a commit message, `/copy` `Enter` → last reply on the clipboard.
 
 ##### Variations
@@ -3422,7 +3440,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
 1. `cd ~/src/acme/web && typo` → trust prompt painted in the configured theme. It lists what the folder would load and run (hook commands, MCP servers, extensions, skills); lines starting `!` run code, `·` only load [picker:535-542, CHANGELOG 0.1.4]. Options in order: `Don't trust this time` (selected first), `Trust this session only`, `Always trust this folder`, `Trust the parent folder (~/src/acme)`, `Never trust this folder` [picker:518-533].
 2. She presses `Down` `Down` `Enter` (`Always trust this folder`) → project settings load; the status line from `.pi/settings.json` appears under the footer [STORY-070].
 3. `/hooks` → lists her `PreToolUse` guard and any warnings [inter:1485-1496].
-4. `/permissions ask` `Enter` → ``Permission mode set to `ask` for this session.`` Project settings may only tighten permissions, never loosen [perm:1301-1315].
+4. `/permissions ask` `Enter` → ``Permission mode set to `ask` until typo exits.`` Project settings may only tighten permissions, never loosen [perm:1301-1315].
 5. `/shells start npm run dev` → `Started background shell …`; `/shells` drawer shows the log tail; `Esc` closes [STORY-068].
 6. Prompt: "add a `/health` route and a test". Model runs `write` → approval with preview (STORY-055); the `PreToolUse` hook blocks a `bash` call containing `rm -rf` and the block reason appears as the tool result [agent:5939-5942].
 7. `Ctrl+L` → modal `Select model`; `→` to the OpenRouter tab, type `qwen`, `Enter` for this session [STORY-061].

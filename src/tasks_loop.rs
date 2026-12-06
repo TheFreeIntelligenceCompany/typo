@@ -331,7 +331,13 @@ impl TodoList {
                 .iter()
                 .find(|i| i.status == TodoStatus::InProgress)
                 .or_else(|| self.items.iter().find(|i| i.status == TodoStatus::Pending));
-            if let Some(item) = current {
+            if total <= 5 {
+                // The rows below list every item; naming the current one here too
+                // showed a one-item list twice.
+                if total > 0 {
+                    rows.push(format!(" ☑ Todos ({done}/{total})"));
+                }
+            } else if let Some(item) = current {
                 rows.push(format!(
                     " ☑ Todos ({done}/{total}): {} {}",
                     item.status.icon(),
@@ -1110,6 +1116,17 @@ pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_names_each_todo_once() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Reproduce the bug", status: "pending" }] })
+            .unwrap();
+        let rows = list.panel_lines(None);
+        let text = rows.join("\n");
+        assert_eq!(text.matches("Reproduce the bug").count(), 1, "{text}");
+        assert_eq!(rows[0], " ☑ Todos (0/1)");
+    }
 
     #[test]
     fn todo_crud_and_session_restore_roundtrip() {

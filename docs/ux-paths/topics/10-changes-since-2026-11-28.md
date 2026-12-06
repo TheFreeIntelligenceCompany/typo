@@ -208,7 +208,7 @@
 - **Alternate paths:** double `Esc` on an empty editor opens `/tree` [inter:3344, STORY-023].
 
 ##### Steps
-1. `/tree` `Enter` → header `Session Tree   default  (k/N)`, `Search: ` line, branch rows, `*` after the active leaf [tree:358-380, 365].
+1. `/tree` `Enter` → header `Session Tree   default  (k/N)`, `Search: ` line, branch rows, `• ` before every entry on the active path, as in Pi [tree.rs, `active_path`].
 2. Read the two-line footer: `↑↓ select   Enter navigate   Esc cancel` then `Ctrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time   Ctrl+O filter` [term:977-1000].
 3. Press `Ctrl+O` repeatedly → header cycles `default` → `no-tools` → `user-only` → `labeled-only` → `all`; `Ctrl+Shift+O` cycles backwards [tree:308, term:1495, 1690-1700]. Direct keys: `Ctrl+D` default, `Ctrl+T` no-tools, `Ctrl+U` user-only, `Ctrl+L` labeled-only, `Ctrl+A` all [term:1490-1494, keybindings.rs:271-277]. Pressing the key of the filter already on toggles back to default [tree:522-525].
 4. In `all` or `default`, tool-result rows read like `[read: src/lib.rs]` or `[bash: cargo test]` and each result names the call it answered, even when two calls share an id [tree:24-95, regression test `reused_tool_call_ids_label_each_result_with_its_own_call` at tree:860].

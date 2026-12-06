@@ -61,6 +61,7 @@
 - **Fixed (security):** `/new`, `/clear`, `/resume` and `/fork` reset a mode chosen with `/permissions` (for example `ask`) to the configured mode, so tools then ran without approval. The mode now holds until typo exits.
 - **Fixed:** `/hooks` warnings showed a raw colour code (`[38;2;…m`). `/goal --max 3` with no objective started a goal named "--max 3"; it now prints the usage. Shell tools find `typo` (for `/dream` and the typo skill) even when it is not installed on `PATH`: the running binary's folder is added at the end of `PATH`.
 - **Added:** the footer starts with a badge (`ask mode`, `auto mode`, `read-only mode`) whenever the permission mode is not the default, and `/permissions save` writes the current mode to `settings.json` so future runs start in it.
+- **Fixed:** `/tree` marks every entry on the active path with `• ` before its text, as Pi does. The old `*` after the leaf alone disappeared when the leaf was a hidden entry (for example a label). The todo panel no longer names a one-item list twice.
 
 ## 0.1.4
 

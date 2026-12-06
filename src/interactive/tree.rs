@@ -319,6 +319,16 @@ fn select(
             .iter()
             .filter_map(|e| Some((e["id"].as_str()?, e["parentId"].as_str())))
             .collect();
+        // Like Pi: mark every entry on the path to the leaf, so the marker shows
+        // even when the leaf itself (a label, a model change) is filtered out.
+        let mut active_path = HashSet::new();
+        let mut walk = session.leaf_id().as_str();
+        while let Some(id) = walk {
+            if !active_path.insert(id) {
+                break;
+            }
+            walk = parents.get(id).copied().flatten();
+        }
         let mut selected_id = initial_id.as_deref();
         loop {
             let VisibleTree {
@@ -366,11 +376,9 @@ fn select(
             screen.push_str(&crate::canvas::paint_line(&search_line));
             screen.push_str("\r\n");
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
-                let active = if entries[row.entry]["id"] == *session.leaf_id() {
-                    " *"
-                } else {
-                    ""
-                };
+                let active = entries[row.entry]["id"]
+                    .as_str()
+                    .is_some_and(|id| active_path.contains(id));
                 let label = if row.label.is_empty() {
                     String::new()
                 } else {
@@ -394,7 +402,9 @@ fn select(
                         ""
                     }
                 );
-                let suffix = format!("{label}{active}");
+                // Before the text, so clipping a long row never removes it.
+                let prefix = if active { format!("{prefix}• ") } else { prefix };
+                let suffix = label;
                 let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
                 let suffix_w = unicode_width::UnicodeWidthStr::width(suffix.as_str());
                 let body_budget = w.saturating_sub(prefix_w + suffix_w);

@@ -63,6 +63,15 @@
 - **Added:** the footer starts with a badge (`ask mode`, `auto mode`, `read-only mode`) whenever the permission mode is not the default, and `/permissions save` writes the current mode to `settings.json` so future runs start in it.
 - **Fixed:** `/tree` marks every entry on the active path with `• ` before its text, as Pi does. The old `*` after the leaf alone disappeared when the leaf was a hidden entry (for example a label). The todo panel no longer names a one-item list twice.
 - **Fixed:** the `/resume` header keeps its `(k/N)` count on narrow terminals. Cycling `/tree` filters with Ctrl+O returns to the selected entry after a filter that hid it, instead of jumping to the first row.
+- **Fixed (from the 2026-12-06 `/ux-visual` pass):**
+  - An edit approval shows the change as `- old` / `+ new` lines instead of raw JSON.
+  - On a short terminal the approval keeps one row for the command by clipping its title.
+  - The trust prompt lists a project's plain settings (it said "Nothing in it that Typo would load" while asking for trust). It keeps its explanation at 40x15 by dropping the blank rows first, and its hint no longer wraps mid-word.
+  - Selector hints fit narrow terminals: the arrow-key part goes first, so the confirm and cancel keys stay. Selector hints are dim.
+  - The `/resume` delete confirmation reads like Pi's ("Delete session? Enter confirm · Esc cancel", in the error colour, shortened when narrow) instead of printing a clipped file path. Its key notation is consistent (Ctrl+D and Ctrl+R, not ^D and ^R), and message counts no longer include typo's system-prompt record.
+  - `/copy` from the editor no longer leaves a stale editor frame.
+  - `/todo add` prints only the added item.
+  - Tool headers show lists as "N items" instead of JSON.
 
 ## 0.1.4
 

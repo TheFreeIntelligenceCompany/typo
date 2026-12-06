@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, b"\x04")
                 until(b"Enter confirm")
                 os.write(master, b"y\x1b")
-                until(b"^R rename")
+                until(b"Ctrl+R rename")
                 assert (sessions / "Atlas.jsonl").exists()
                 os.write(master, b"\x12")
                 until(b"Enter save")

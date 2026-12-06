@@ -402,6 +402,13 @@ impl ExtensionSelector {
                     let line = clean(line);
                     let wrapped = if line.width() <= term.width {
                         vec![line]
+                    } else if field == "title"
+                        && self.request["message"].is_string()
+                        && max_rows <= 3
+                    {
+                        // Too short to wrap the question and still show what is
+                        // being asked about (the command): keep the title to one row.
+                        vec![clipped_ellipsis(&line, term.width)]
                     } else {
                         wrap_with_hang(&line, "", "", term.width)
                     };
@@ -448,7 +455,8 @@ impl ExtensionSelector {
         }
         let hint = term.selection_hint("select", true);
         let hint = clipped_ellipsis(&hint, term.width.saturating_sub(1));
-        write!(term.output, "{hint}")?;
+        // Dim like every other dialog's hint, so it does not read as a fourth choice.
+        write!(term.output, "{}", crate::canvas::dim(&hint))?;
         term.output.flush()?;
         Ok(())
     }
@@ -647,16 +655,27 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             }
             // On a short terminal the blank rows and the explanation go first: the title, the
             // contents and the choices matter most.
-            let roomy = term.height >= 3 + 2 + summary.len() + 1 + options.len() + 1 + 2;
+            // The explanation wraps instead of being cut: it is the one sentence
+            // that says what trusting does.
+            let explanation = wrap_with_hang(
+                "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
+                "",
+                "",
+                term.width.saturating_sub(1).max(10),
+            );
+            // The sentence goes before the blank rows do: it needs the path row,
+            // its own rows and the final newline; the blanks need three more.
+            let explain = term.height >= tight + 2 + explanation.len();
+            let roomy = explain && term.height >= tight + 2 + explanation.len() + 3;
             if roomy {
                 push_row(&mut screen, "");
-                push_row(
-                    &mut screen,
-                    &crate::canvas::muted(&clipped_ellipsis(
-                        "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
-                        term.width,
-                    )),
-                );
+            }
+            if explain {
+                for row in &explanation {
+                    push_row(&mut screen, &crate::canvas::muted(row));
+                }
+            }
+            if roomy {
                 push_row(&mut screen, "");
             }
             if term.height >= tight + 1 {
@@ -687,7 +706,10 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         }
         push_row(
             &mut screen,
-            &crate::canvas::dim(&term.selection_hint("save", true)),
+            &crate::canvas::dim(&clipped_ellipsis(
+                &term.selection_hint("save", true),
+                term.width.saturating_sub(1).max(1),
+            )),
         );
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -730,7 +752,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
                 messages.len()
             ));
         }
-        screen.push_str(&clipped(&term.selection_hint("fork", true), term.width));
+        screen.push_str(&clipped_ellipsis(&term.selection_hint("fork", true), term.width));
         term.output.write_all(screen.as_bytes())?;
         match term.key()? {
             Key::Up => selected = (selected + messages.len() - 1) % messages.len(),
@@ -1487,7 +1509,7 @@ pub fn settings_menu(
         let desc_line = crate::footer::truncate(description, term.width, "…");
         push_row(&mut screen, &crate::canvas::muted(&desc_line));
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-            &clipped(&term.selection_hint("change", true), term.width),
+            &clipped_ellipsis(&term.selection_hint("change", true), term.width),
         )));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -1826,13 +1848,15 @@ fn delete_session(
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
         return Err("Cannot delete the currently active session".into());
     }
-    let hint = term.selection_hint("confirm", false);
-    let max_path = term
-        .width
-        .saturating_sub(hint.width() + 10)
-        .max(16);
-    let display_path = clipped_middle(&path.to_string_lossy(), max_path);
-    let question = format!("Delete {display_path}? {hint}");
+    // Pi: the selected row shows which session; the line is the question and keys,
+    // in the error colour, shortened with "…" rather than cut mid-word.
+    let confirm = term.key_label(Key::Enter, "Enter").to_owned();
+    let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
+    let room = term.width.saturating_sub(1).max(1);
+    let full = format!("Delete session? {confirm} confirm · {cancel} cancel");
+    // Narrow: keep both keys rather than Pi's wording cut before them.
+    let text = if full.width() <= room { full } else { format!("Delete? {confirm} yes · {cancel} no") };
+    let question = crate::canvas::error(&clipped_ellipsis(&text, room));
     write!(term.output, "\r\n{question}")?;
     loop {
         match term.key()? {
@@ -2024,9 +2048,10 @@ pub fn select(
             );
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
             screen.push_str("\r\n");
-            let mut line2 = "^D delete".to_owned();
+            // One key notation throughout, like the rest of the hint.
+            let mut line2 = format!("{} delete", term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"));
             if active.is_some() {
-                line2.push_str("   ^R rename");
+                line2.push_str(&format!("   {} rename", term.key_label(Key::Rename, "Ctrl+R")));
             }
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
                 &clipped_ellipsis(&line2, w),
@@ -2038,9 +2063,13 @@ pub fn select(
             );
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
             let line2 = if active.is_some() {
-                format!("{named_key} named  {path_key} path  ^D del  ^R rename")
+                format!(
+                    "{named_key} named  {path_key} path  {} del  {} rename",
+                    term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"),
+                    term.key_label(Key::Rename, "Ctrl+R")
+                )
             } else {
-                format!("{named_key} named  {path_key} path  ^D del")
+                format!("{named_key} named  {path_key} path  {} del", term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"))
             };
             screen.push_str("\r\n");
             screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
@@ -2335,6 +2364,9 @@ mod trust_tests {
         assert!(lines[0].starts_with("! 1 hook command (Stop) that runs"), "{lines:?}");
         assert!(lines[1].starts_with("! 1 extension that runs code"), "{lines:?}");
         assert!(lines[2].starts_with("· 1 skill"), "{lines:?}");
+        std::fs::write(project.join("settings.json"), r#"{"defaultModel":"x","hooks":{}}"#).unwrap();
+        let lines = trust_summary_lines(&dir);
+        assert_eq!(lines.last().map(String::as_str), Some("· settings (defaultModel)"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
     }

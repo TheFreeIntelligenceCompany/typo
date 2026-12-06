@@ -1005,7 +1005,7 @@ impl Terminal {
                 self.bindings.label(Key::Sort, "Ctrl+S")
             ));
         }
-        hint
+        fit_hint(&hint, self.width)
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {
@@ -2349,5 +2349,39 @@ mod tests {
             assert!(decode_escape_sequence(b"\x1b[1;1:3A", mode) == Key::Release);
             assert!(decode_escape_sequence(b"\x1b[1;1:3B", mode) == Key::Release);
         }
+    }
+}
+
+/// Fit a hint to a narrow terminal before any caller clips it: drop the
+/// arrow-keys part (obvious in a list) and tighten the gaps, so the confirm
+/// and cancel keys survive instead of being cut mid-word.
+fn fit_hint(hint: &str, width: usize) -> String {
+    let fits = |line: &str| crate::width::visible_width(line) < width.max(1);
+    hint.split("\r\n")
+        .map(|line| {
+            if fits(line) {
+                return line.to_owned();
+            }
+            let mut line = line.to_owned();
+            if let Some((_, rest)) = line.split_once(" select   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
+                line = rest.to_owned();
+            }
+            if !fits(&line) {
+                line = line.replace("   ", " · ");
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
+#[cfg(test)]
+mod fit_hint_tests {
+    #[test]
+    fn narrow_hints_keep_confirm_and_cancel() {
+        let hint = "↑↓ select   Enter confirm   Esc cancel";
+        assert_eq!(super::fit_hint(hint, 80), hint);
+        assert_eq!(super::fit_hint(hint, 30), "Enter confirm   Esc cancel");
+        assert_eq!(super::fit_hint(hint, 24), "Enter confirm · Esc cancel");
     }
 }

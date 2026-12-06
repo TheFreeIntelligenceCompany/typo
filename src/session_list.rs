@@ -68,6 +68,11 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
         if entry["type"] != "message" {
             continue;
         }
+        // Typo's snapshot of the system prompt is not a conversation message;
+        // Pi sessions have no such entry, so counting it read "3 msgs" for one prompt.
+        if entry["message"]["role"] == "system" {
+            continue;
+        }
         item.message_count += 1;
         let m = &entry["message"];
         if !matches!(m["role"].as_str(), Some("user" | "assistant")) || !m.has_key("content") {
@@ -202,7 +207,8 @@ mod count_tests {
             &path,
             concat!(
                 r#"{"type":"session","version":3,"id":"abc","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/w"}"#, "\n",
-                r#"{"type":"message","id":"1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hi","timestamp":1}}"#, "\n",
+                r#"{"type":"message","id":"0","parentId":null,"timestamp":"2026-01-01T00:00:00.500Z","message":{"role":"system","content":"","timestamp":0}}"#, "\n",
+                r#"{"type":"message","id":"1","parentId":"0","timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hi","timestamp":1}}"#, "\n",
                 r#"{"type":"message","id":"2","parentId":"1","timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"yo"}],"timestamp":2}}"#, "\n",
                 r#"{"type":"message","id":"3","parentId":"2","timestamp":"2026-01-01T00:00:03.000Z","message":{"role":"toolResult","toolCallId":"t","toolName":"ls","content":[{"type":"text","text":"a"}],"timestamp":3}}"#, "\n",
             ),

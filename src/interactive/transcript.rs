@@ -1456,9 +1456,16 @@ fn generic_header(name: &Value, arguments: &Value) -> String {
     };
     let mut detail = String::new();
     for (key, value) in arguments.entries() {
-        let text = value
-            .as_str()
-            .map_or_else(|| value.dump(), |s| s.lines().next().unwrap_or("").to_owned());
+        // One header line: lists and objects as a size, not as raw JSON.
+        let text = if let Some(s) = value.as_str() {
+            s.lines().next().unwrap_or("").to_owned()
+        } else if value.is_array() {
+            format!("{} item{}", value.len(), if value.len() == 1 { "" } else { "s" })
+        } else if value.is_object() {
+            "{…}".to_owned()
+        } else {
+            value.dump()
+        };
         if !detail.is_empty() {
             detail.push_str("  ");
         }

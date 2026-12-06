@@ -1272,7 +1272,7 @@ fn select_model(
     Ok(())
 }
 
-fn copy_message(agent: &Agent) -> Result<(), Error> {
+fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
     let session = agent.session.as_ref().ok_or("Missing session")?;
     let mut entries: Vec<_> = session.branch_entries().collect();
     entries.reverse();
@@ -1280,7 +1280,7 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
     let text = crate::session_message::last_assistant_text(messages.iter())
         .ok_or("No agent messages to copy yet.")?;
     crate::clipboard::copy(&text)?;
-    println!("Copied last agent message to clipboard");
+    emit_notice(fullscreen, "Copied last agent message to clipboard");
     Ok(())
 }
 
@@ -1658,13 +1658,16 @@ fn command(
             } else if let Some(title) = trimmed.strip_prefix("add ").map(str::trim).filter(|s| !s.is_empty()) {
                 let (summary, snapshot) = {
                     let mut list = agent.todos.lock().unwrap();
-                    let (summary, _) = list.execute(&json::object! { action: "add", title: title })?;
-                    (summary, list.to_json())
+                    list.execute(&json::object! { action: "add", title: title })?;
+                    // The panel above the editor already lists every item; say only
+                    // what was added (the full list stays one `/todo` away).
+                    let added = list.items.last().map(|i| format!("Added [{}] {}", i.id, i.title));
+                    (added.unwrap_or_default(), list.to_json())
                 };
                 if let Some(session) = agent.session.as_mut() {
                     let _ = session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot);
                 }
-                emit_notice(fullscreen, summary);
+                emit_notice(fullscreen, printable(&summary));
             } else {
                 let summary = agent.todos.lock().unwrap().format_summary();
                 emit_notice(fullscreen, summary);
@@ -1831,7 +1834,7 @@ fn command(
             }
         }
         "/copy" if arg.trim().is_empty() => {
-            copy_message(agent)?;
+            copy_message(agent, fullscreen)?;
         }
         "/reload" if arg.trim().is_empty() => {
             // A newer build on disk replaces the running program, keeping the session.
@@ -3509,8 +3512,10 @@ pub fn run(
                                 editor.set_transcript(viewport_messages(&agent, fullscreen));
                             }
                             crate::terminal::EditorEvent::CopyMessage => {
-                                if let Err(error) = copy_message(&agent) {
-                                    eprintln!("{}", printable(&error.to_string()));
+                                // The editor is live here: report through it, not stdout.
+                                match copy_message(&agent, true) {
+                                    Ok(()) => flush_notices(editor),
+                                    Err(error) => editor.show_status(&printable(&error.to_string())),
                                 }
                             }
                             crate::terminal::EditorEvent::Redraw => {

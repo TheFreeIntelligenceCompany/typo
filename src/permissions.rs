@@ -1605,10 +1605,31 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         "write" => arguments["content"].as_str(),
         _ => None,
     };
-    let text = match field {
-        Some(text) => text.to_owned(),
-        None if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
-        None => return None,
+    // An edit reads as the change it makes, not as JSON with escaped newlines.
+    let pairs: Vec<&Value> = if tool_name == "edit" {
+        if arguments["edits"].is_array() {
+            arguments["edits"].members().collect()
+        } else {
+            vec![arguments]
+        }
+    } else {
+        Vec::new()
+    };
+    let edit_diff = (!pairs.is_empty()
+        && pairs.iter().all(|e| e["oldText"].is_string() && e["newText"].is_string()))
+    .then(|| {
+        let mut lines = Vec::new();
+        for e in &pairs {
+            lines.extend(e["oldText"].as_str().unwrap_or("").lines().map(|l| format!("- {l}")));
+            lines.extend(e["newText"].as_str().unwrap_or("").lines().map(|l| format!("+ {l}")));
+        }
+        lines.join("\n")
+    });
+    let text = match (field, edit_diff) {
+        (Some(text), _) => text.to_owned(),
+        (None, Some(diff)) => diff,
+        (None, None) if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
+        (None, None) => return None,
     };
     let total = text.lines().count();
     let mut preview: Vec<String> = text
@@ -1694,6 +1715,20 @@ pub(crate) fn prompt_user_approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approval_preview_shows_an_edit_as_removed_and_added_lines() {
+        let preview = approval_preview(
+            "edit",
+            &json::object! {path:"a.rs", edits:[{oldText:"let x = 1;", newText:"let x = 2;\nlet y = 3;"}]},
+        )
+        .unwrap();
+        assert!(preview.contains("- let x = 1;"), "{preview}");
+        assert!(preview.contains("+ let x = 2;") && preview.contains("+ let y = 3;"), "{preview}");
+        assert!(!preview.contains("oldText"), "{preview}");
+        let legacy = approval_preview("edit", &json::object! {path:"a.rs", oldText:"a", newText:"b"}).unwrap();
+        assert!(legacy.contains("- a") && legacy.contains("+ b"), "{legacy}");
+    }
+
     #[test]
     fn approval_preview_shows_control_characters() {
         let preview =

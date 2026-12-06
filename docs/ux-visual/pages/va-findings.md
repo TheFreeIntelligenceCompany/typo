@@ -60,3 +60,21 @@ Counts: P0 0, P1 4, P2 10, P3 9.
 - Edit result card with line numbers and +/- lines.
 - Todo panel layout and clipping with "…".
 - Footer stats row and amber `ask mode` badge at 100x30.
+
+## Dispositions (lead, 2026-12-06)
+
+| Id | Disposition |
+|---|---|
+| va-01 | Fixed: an edit approval shows `- old` / `+ new` lines. |
+| va-02 | Fixed: on a short terminal the title is clipped to one row, so the command stays. |
+| va-03 | Open: `/goal stop` still takes effect only after the running turn. |
+| va-04, va-05, va-06 | Fixed: the trust prompt (layout, explanation, and the list of plain settings). |
+| va-07, va-08 | Fixed: colour-mode picker (decision cluster 3). |
+| va-09 | Fixed: one `◆ Goal:` line (decision cluster 4). |
+| va-10 | Fixed: arrays show as `key=[N]`. |
+| va-11 | Fixed: `/todo add` prints only the added item. |
+| va-12 | Fixed: selector hints are dim. |
+| va-13 | Fixed: the system theme uses palette indices when no background is reported (decision 5a). |
+| va-14 | Kept: a tick on the header is impossible once the header is in scrollback (decision 5b). |
+| va-17 | Kept for Pi parity: the footer's right side is cut without "…", as in Pi. |
+| va-15, va-16, va-18 to va-23 | Open: not addressed in this pass. |

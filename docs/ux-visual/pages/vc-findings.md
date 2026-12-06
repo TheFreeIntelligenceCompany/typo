@@ -46,3 +46,17 @@ Counts: P0 0, P1 4, P2 11, P3 3.
 - All five /tree filters (default, no-tools, user-only, labeled-only, all) name themselves in the header and update the count; the label shows as `[mylabel]`.
 - /export wrote a complete HTML file, and its notice shows the absolute path.
 - Fullscreen: PageUp, mouse wheel, End, Ctrl+O, Ctrl+T (with a confirming notice), and Ctrl+Shift+F search with a count and highlighted matches all work; reflow at 40x15 is clean.
+
+## Dispositions (lead, 2026-12-06)
+
+| Id | Disposition |
+|---|---|
+| vc-01 | Fixed: `/copy` from the editor reports through the editor. |
+| vc-02, vc-03 | Fixed: Pi's delete wording in the error colour, with a short form when narrow. |
+| vc-04 | Fixed: the `/fork` hint is clipped with "…". |
+| vc-05 to vc-08 | Fixed: Pi-aligned session views (decision cluster 1). |
+| vc-10 | Fixed: consistent Ctrl+ key notation in the `/resume` hint. |
+| vc-11 | Fixed: the system-prompt record is not counted as a message. |
+| vc-12 | Kept for Pi parity: Pi's `/export` does not expand `~` either. |
+| vc-13 | Partly fixed: the curated themes' scrollbar contrast. Open: the auto-mode timing check. |
+| vc-09, vc-14 to vc-18 | Open: not addressed in this pass. |

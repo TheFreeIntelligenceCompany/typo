@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security:** the provider URL is passed to curl through `--config -` instead of its argv, so a base URL with `user:key@` is not visible to other processes; curl errors hide `user:password@` in a proxy given without `scheme://` too.
 - **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument is not valid UTF-8: …` and exits 1.
 - **Fixed:** `typo --list-models | head` no longer panics on a broken pipe; the listing is written once and a closed reader exits 0.
 - **Fixed:** SIGINT in print (`-p`/`--mode json`) mode now aborts the turn like SIGTERM/SIGHUP — running tools are reaped, the aborted assistant message is persisted, and `typo` exits 130. Interactive Ctrl+C handling is unchanged.

@@ -1610,6 +1610,8 @@ fn post_with_headers<T>(
         None => config_value(&payload),
     };
     config.push_str(&format!("data-binary = {body_argument}\n"));
+    // The URL goes through the config too: a base URL can carry `user:key@` or a key in its query.
+    config.push_str(&format!("url = {}\n", config_value(url)));
     let mut command = crate::process_env::command("curl");
     command.arg("--disable");
     if include_headers {
@@ -1628,7 +1630,6 @@ fn post_with_headers<T>(
             "--fail-with-body",
             "--config",
             "-",
-            url,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1733,11 +1734,13 @@ fn post_with_headers<T>(
 #[cfg(test)]
 mod upstream_tool_choice_tests;
 
-/// curl names the proxy URL in some errors; hide any `user:password@` in it.
+/// curl names the proxy URL in some errors, with or without a `scheme://` and sometimes in
+/// quotes; hide everything before the last `@` of any word, so `user:password@` never shows.
 fn redact_url_credentials(text: &str) -> String {
-    static USERINFO: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@ \t\r\n]+@").unwrap());
-    USERINFO.replace_all(text, "${1}***@").into_owned()
+    static USERINFO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(^|[\s'"(\[=])((?:[A-Za-z][A-Za-z0-9+.-]*://)?)[^\s'"]*@"#).unwrap()
+    });
+    USERINFO.replace_all(text, "${1}${2}***@").into_owned()
 }
 
 #[cfg(test)]
@@ -1770,6 +1773,12 @@ mod transcript_tests {
             super::redact_url_credentials("curl: (5) Could not resolve proxy: http://bob:s3cret@px:8080/"),
             "curl: (5) Could not resolve proxy: http://***@px:8080/"
         );
+        // No scheme, a malformed port, quoted, and a `/` in the password.
+        assert_eq!(
+            super::redact_url_credentials("curl: (5) Unsupported proxy syntax in 'bob:s3/cret@px:99x'"),
+            "curl: (5) Unsupported proxy syntax in '***@px:99x'"
+        );
+        assert_eq!(super::redact_url_credentials("bob:s3cret@px:1"), "***@px:1");
     }
 
     #[test]
@@ -1796,6 +1805,44 @@ mod transcript_tests {
         .to_string();
         assert!(error.contains("curl: (7)"), "{error}");
         assert!(!error.contains("finish_reason"), "{error}");
+    }
+
+    /// A base URL with `user:key@` must reach curl through `--config -`, never its argv.
+    #[cfg(unix)]
+    #[test]
+    fn provider_url_credentials_stay_out_of_curl_argv() {
+        use std::io::{Read, Write};
+        let token = format!("synthkey{}x{}", std::process::id(), crate::session::millis());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let probe = token.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // curl is connected and waiting: look for the token in any process's arguments.
+            let ps = std::process::Command::new("pgrep").args(["-f", &probe]).output().unwrap();
+            let mut request = [0u8; 4096];
+            let n = stream.read(&mut request).unwrap_or(0);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            (ps.stdout, String::from_utf8_lossy(&request[..n]).into_owned())
+        });
+        let connection = crate::connection::Connection::for_upstream_test(
+            object! {provider:"test",id:"m",api:"openai-completions",baseUrl:format!("http://127.0.0.1:{port}")},
+            "off",
+            None,
+        );
+        let _ = post_with_headers(
+            &connection,
+            &format!("http://user:{token}@127.0.0.1:{port}/chat/completions"),
+            &object! {},
+            vec![],
+            false,
+            &Cancellation::default(),
+            |_, _| -> Result<(), Error> { Ok(()) },
+        );
+        let (pids, request) = server.join().unwrap();
+        assert!(pids.is_empty(), "the key is visible in a process argv");
+        assert!(request.starts_with("POST /chat/completions"), "{request}");
+        assert!(request.to_ascii_lowercase().contains("authorization: basic"), "{request}");
     }
 
     #[cfg(unix)]

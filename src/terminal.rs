@@ -2367,7 +2367,8 @@ fn fit_hint(hint: &str, width: usize) -> String {
                 line = rest.to_owned();
             }
             if !fits(&line) {
-                line = line.replace("   ", " · ");
+                // Two spaces instead of three: one column back per gap.
+                line = line.replace("   ", "  ");
             }
             line
         })
@@ -2382,6 +2383,6 @@ mod fit_hint_tests {
         let hint = "↑↓ select   Enter confirm   Esc cancel";
         assert_eq!(super::fit_hint(hint, 80), hint);
         assert_eq!(super::fit_hint(hint, 30), "Enter confirm   Esc cancel");
-        assert_eq!(super::fit_hint(hint, 24), "Enter confirm · Esc cancel");
+        assert_eq!(super::fit_hint(hint, 26), "Enter confirm  Esc cancel");
     }
 }

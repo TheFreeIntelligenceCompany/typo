@@ -2522,7 +2522,11 @@ impl Editor {
                     let edits_queue =
                         matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
                     if !edits_queue
-                        && !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug)
+                        // A copy reports into the live viewport, so its notice survives repaints.
+                        && !matches!(
+                            event,
+                            EditorEvent::RefreshHeader | EditorEvent::Debug | EditorEvent::CopyMessage
+                        )
                     {
                         self.viewport = None;
                     }

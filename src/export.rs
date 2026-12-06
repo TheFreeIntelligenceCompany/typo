@@ -437,15 +437,35 @@ pub(crate) fn terminal_theme_vars(
             // greys for neutral text, but take signal colours from the terminal's own
             // palette (ANSI indices) and draw no panel backgrounds, as Pi's system theme
             // does. Fixed navy/green/maroon ignored the user's palette and read badly.
-            let mut css = theme_vars(theme, colorfgbg, files)?.into_owned();
+            let base = theme_vars(theme, colorfgbg, files)?;
             let appearance = if light {
                 crate::terminal_palette::Appearance::Light
             } else {
                 crate::terminal_palette::Appearance::Dark
             };
             let generated = crate::system_theme::generate(&Default::default(), appearance);
-            for (token, color) in &generated.colors {
-                if !color.is_empty() || crate::system_theme::is_background_token(token) {
+            let overrides: std::collections::HashMap<&str, &str> = generated
+                .colors
+                .iter()
+                .filter(|(token, color)| !color.is_empty() || crate::system_theme::is_background_token(token))
+                .map(|(token, color)| (*token, color.as_str()))
+                .collect();
+            // Replace each overridden line in place, so every reader (including the
+            // colour-blind remap, which takes the first declaration) sees one value.
+            let mut css: String = base
+                .lines()
+                .map(|line| {
+                    let key = line.strip_prefix("--").and_then(|l| l.split_once(':')).map(|(k, _)| k);
+                    match key.and_then(|k| overrides.get_key_value(k)) {
+                        Some((token, color)) => crate::system_theme::css_line(token, color),
+                        None => line.to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            css.push('\n');
+            for (token, color) in &overrides {
+                if !base.contains(&format!("--{token}:")) {
                     css.push_str(&crate::system_theme::css_line(token, color));
                     css.push('\n');
                 }

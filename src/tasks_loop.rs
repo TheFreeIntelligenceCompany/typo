@@ -379,14 +379,31 @@ pub enum GoalDecision {
 
 /// The objective of a `/goal` initial prompt, so the transcript can show it as one line.
 pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
-    let rest = prompt.strip_prefix("[Goal Mode Active]\nObjective: ")?;
-    let objective = rest.split_once("\n\nWork autonomously")?.0;
+    // Only the exact generated text: the fixed text before and after the objective
+    // must both match, so a pasted look-alike or an objective containing the
+    // boundary line is not cut short or hidden.
+    let template = GoalState::new(String::new(), 1).initial_prompt();
+    let (head, tail) = template.split_once("Objective: ")?;
+    let objective = prompt.strip_prefix(head)?.strip_prefix("Objective: ")?.strip_suffix(tail)?;
     (!objective.trim().is_empty()).then_some(objective.trim())
 }
 
 /// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
 pub(crate) fn goal_label(prompt: &str) -> Option<String> {
     goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
+}
+
+/// `goal_label` for text already flattened to one line (session lists).
+pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
+    let template = GoalState::new(String::new(), 1).initial_prompt();
+    let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (head, tail) = template.split_once("Objective: ")?;
+    let (head, tail) = (flatten(head), flatten(tail));
+    let objective = flatten(flat)
+        .strip_prefix(&format!("{head} Objective: "))?
+        .strip_suffix(&format!(" {tail}"))?
+        .to_owned();
+    (!objective.is_empty()).then(|| format!("◆ Goal: {objective}"))
 }
 
 impl GoalState {

@@ -1606,12 +1606,15 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         _ => None,
     };
     // An edit reads as the change it makes, not as JSON with escaped newlines.
+    // Same shapes execution applies (tool_arguments::prepare_edit): the `edits`
+    // array plus a legacy top-level `oldText`/`newText` pair, so no replacement that
+    // will run is left out of what the user approves.
     let pairs: Vec<&Value> = if tool_name == "edit" {
-        if arguments["edits"].is_array() {
-            arguments["edits"].members().collect()
-        } else {
-            vec![arguments]
+        let mut pairs: Vec<&Value> = arguments["edits"].members().collect();
+        if arguments["oldText"].is_string() || arguments["newText"].is_string() {
+            pairs.push(arguments);
         }
+        pairs
     } else {
         Vec::new()
     };
@@ -1683,8 +1686,9 @@ pub(crate) fn prompt_user_approval(
     // bottom, and the user must always see what they are approving.
     let reason = reason.replace('`', "");
     let preview = approval_preview(tool_name, arguments);
-    // A command with hidden lines starts on Deny: any line could change what runs.
-    let hidden_command = matches!(tool_name, "bash" | "powershell")
+    // A command or edit with hidden lines starts on Deny: any hidden line could
+    // change what runs, or hide the replacement text.
+    let hidden_command = matches!(tool_name, "bash" | "powershell" | "edit")
         && preview
             .as_deref()
             .and_then(|p| p.lines().last())
@@ -1725,6 +1729,13 @@ mod tests {
         assert!(preview.contains("- let x = 1;"), "{preview}");
         assert!(preview.contains("+ let x = 2;") && preview.contains("+ let y = 3;"), "{preview}");
         assert!(!preview.contains("oldText"), "{preview}");
+        // Both shapes at once: execution applies both, so the preview shows both.
+        let both = approval_preview(
+            "edit",
+            &json::object! {path:"a.rs", edits:[{oldText:"one", newText:"two"}], oldText:"three", newText:"four"},
+        )
+        .unwrap();
+        assert!(both.contains("- one") && both.contains("+ two") && both.contains("- three") && both.contains("+ four"), "{both}");
         let legacy = approval_preview("edit", &json::object! {path:"a.rs", oldText:"a", newText:"b"}).unwrap();
         assert!(legacy.contains("- a") && legacy.contains("+ b"), "{legacy}");
     }

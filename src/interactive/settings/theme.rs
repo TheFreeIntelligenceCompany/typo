@@ -121,7 +121,8 @@ struct ThemeItem {
 /// A 3-cell chip in the theme's own canvas background and accent, so each mode is
 /// recognisable on any previewed canvas. `system` uses the terminal's own colours.
 fn swatch(agent: &Agent, id: &str) -> String {
-    let styled = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    let styled = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        && std::env::var("TERM").as_deref() != Ok("dumb");
     if !styled {
         return " ● ".into();
     }

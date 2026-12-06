@@ -483,14 +483,21 @@ fn select(
                 let lead_w = unicode_width::UnicodeWidthStr::width(
                     format!("{cursor}{indent}{markers}{label}").as_str(),
                 );
-                // The text is clipped first; the markers and label stay unless very narrow.
-                let (label, body) = if lead_w + 4 <= w {
-                    (label, crate::session_picker::clipped_ellipsis(&row.text, w - lead_w))
+                // The text is clipped first; the markers and label stay unless very narrow,
+                // where the whole row is clipped as one (deep indents can exceed the width).
+                // clipped_ellipsis also replaces control characters, so a label from an
+                // imported session cannot drive the terminal.
+                let styled = if lead_w + 4 <= w {
+                    let label = crate::session_picker::clipped_ellipsis(&label, w);
+                    let body = crate::session_picker::clipped_ellipsis(&row.text, w - lead_w);
+                    paint_tree_row(cursor, &indent, &markers, &label, row.tone, &body, j == index)
                 } else {
-                    let all = crate::session_picker::clipped_ellipsis(&format!("{label}{}", row.text), w.saturating_sub(lead_w - unicode_width::UnicodeWidthStr::width(label.as_str())).max(1));
-                    (String::new(), all)
+                    let all = crate::session_picker::clipped_ellipsis(
+                        &format!("{cursor}{indent}{markers}{label}{}", row.text),
+                        w,
+                    );
+                    paint_tree_row("", "", "", "", "plain", &all, j == index)
                 };
-                let styled = paint_tree_row(cursor, &indent, &markers, &label, row.tone, &body, j == index);
                 screen.push_str(&crate::canvas::paint_line(&styled));
                 screen.push_str("\r\n");
             }

@@ -1976,6 +1976,8 @@ pub(crate) fn line_input(
                 after.clear();
             }
             Key::Text(c) => before.push(c),
+            // A pasted name or label is one line; newlines become spaces.
+            Key::Paste => before.push_str(&clean(&term.paste()?.replace(['\r', '\n'], " "))),
             Key::Erase => {
                 before.pop();
             }
@@ -2015,6 +2017,7 @@ fn identity(path: &Path) -> io::Result<(u64, u64)> {
 fn delete_session(
     term: &mut Terminal,
     path: &Path,
+    target: &str,
     active: Option<&Session>,
 ) -> Result<Option<&'static str>, Error> {
     let original = identity(path)?;
@@ -2033,7 +2036,12 @@ fn delete_session(
     write!(term.output, "\r\n{question}")?;
     loop {
         match term.key()? {
-            Key::Resize => write!(term.output, "\x1b[H\x1b[2J{question}")?,
+            // A resize clears the list, so name the session again above the question.
+            Key::Resize => {
+                let room = term.width.saturating_sub(1).max(1);
+                let name = crate::canvas::muted(&clipped_ellipsis(target, room));
+                write!(term.output, "\x1b[H\x1b[2J{name}\r\n{question}")?
+            }
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => break,
             _ => {}
@@ -2145,7 +2153,8 @@ pub fn select(
             } else if !item.name.is_empty() {
                 item.name.clone()
             } else if !item.first.is_empty() {
-                item.first.clone()
+                // `first` is cleaned to one line, so match the goal prompt on that form.
+                crate::tasks_loop::goal_label_flat(&item.first).unwrap_or_else(|| item.first.clone())
             } else {
                 "(no messages)".into()
             };
@@ -2282,9 +2291,17 @@ pub fn select(
             Key::DeleteSessionIfQueryEmpty if !filter.query.is_empty() => {}
             Key::Delete | Key::DeleteSessionIfQueryEmpty => {
                 if let Some(&(i, _)) = list.get(selected) {
+                    let target = if !items[i].name.is_empty() {
+                        items[i].name.clone()
+                    } else if !items[i].first.is_empty() {
+                        items[i].first.clone()
+                    } else {
+                        items[i].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    };
                     match delete_session(
                         &mut term,
                         &items[i].path,
+                        &target,
                         active.as_deref().and_then(|a| a.session.as_ref()),
                     ) {
                         Ok(Some(message)) => {
@@ -2540,6 +2557,11 @@ mod trust_tests {
         std::fs::write(project.join("settings.json"), r#"{"defaultModel":"x","hooks":{}}"#).unwrap();
         let lines = trust_summary_lines(&dir);
         assert_eq!(lines.last().map(String::as_str), Some("· settings (defaultModel)"), "{lines:?}");
+        // A setting that wraps every shell command runs code: it leads, it is not hidden.
+        std::fs::write(project.join("settings.json"), r#"{"a":1,"b":2,"c":3,"d":4,"shellCommandPrefix":"x"}"#).unwrap();
+        let lines = trust_summary_lines(&dir);
+        assert!(lines[0].starts_with("! settings that run commands (shellCommandPrefix)"), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("· settings (a, b, c, d)"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
     }

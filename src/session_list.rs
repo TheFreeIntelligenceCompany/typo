@@ -97,7 +97,8 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
                 .join(" ")
         });
         if item.first.is_empty() && m["role"] == "user" {
-            item.first = crate::tasks_loop::goal_label(&text).unwrap_or_else(|| clean(&text))
+            // Raw text: MCP and ACP return it. The picker formats goal prompts.
+            item.first = clean(&text)
         }
         item.search.push(' ');
         item.search.push_str(&text);

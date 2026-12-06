@@ -1486,6 +1486,17 @@ mod tests {
         assert_eq!(out.trim_end(), " ◆ Goal: Reply with the word hi and finish");
         let narrow = md.render(&prompt, 30, "user", false);
         assert_eq!(narrow.trim_end(), " ◆ Goal: Reply with the word\n         hi and finish");
+        // A look-alike with other text after the instructions is shown as typed.
+        let pasted = format!("{prompt}\n\nAlso, here is my real question.");
+        assert!(md.render(&pasted, 100, "user", false).contains("real question"));
+        // An objective that contains the boundary line is kept whole.
+        let tricky = crate::tasks_loop::GoalState::new("a\n\nWork autonomously b".into(), 3).initial_prompt();
+        assert_eq!(crate::tasks_loop::goal_objective(&tricky), Some("a\n\nWork autonomously b"));
+        // /resume sees the flattened first message.
+        assert_eq!(
+            crate::tasks_loop::goal_label_flat(&crate::session_list::clean(&prompt)).as_deref(),
+            Some("◆ Goal: Reply with the word hi and finish")
+        );
         // Ordinary prompts are untouched.
         assert!(md.render("[Goal Mode Active] is a phrase", 80, "user", false).contains('❯'));
     }

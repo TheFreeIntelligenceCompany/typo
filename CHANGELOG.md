@@ -64,7 +64,8 @@
 - **Fixed:** `/tree` marks every entry on the active path with `• ` before its text, as Pi does. The old `*` after the leaf alone disappeared when the leaf was a hidden entry (for example a label). The todo panel no longer names a one-item list twice.
 - **Fixed:** the `/resume` header keeps its `(k/N)` count on narrow terminals. Cycling `/tree` filters with Ctrl+O returns to the selected entry after a filter that hid it, instead of jumping to the first row.
 - **Fixed (from the 2026-12-06 `/ux-visual` pass):**
-  - An edit approval shows the change as `- old` / `+ new` lines instead of raw JSON.
+  - An edit approval shows the change as `- old` / `+ new` lines instead of raw JSON, including a legacy top-level `oldText`/`newText` pair sent alongside `edits` (both run). An edit whose preview is cut starts on Deny, like a cut command.
+  - The trust prompt lists `shellCommandPrefix`, `shellPath` and `npmCommand` among the things that run code.
   - On a short terminal the approval keeps one row for the command by clipping its title.
   - The trust prompt lists a project's plain settings (it said "Nothing in it that Typo would load" while asking for trust). It keeps its explanation at 40x15 by dropping the blank rows first, and its hint no longer wraps mid-word.
   - Selector hints fit narrow terminals: the arrow-key part goes first, so the confirm and cancel keys stay. Selector hints are dim.

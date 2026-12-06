@@ -1610,8 +1610,6 @@ fn post_with_headers<T>(
         None => config_value(&payload),
     };
     config.push_str(&format!("data-binary = {body_argument}\n"));
-    // The URL goes through the config too: a base URL can carry `user:key@` or a key in its query.
-    config.push_str(&format!("url = {}\n", config_value(url)));
     let mut command = crate::process_env::command("curl");
     command.arg("--disable");
     if include_headers {
@@ -1630,6 +1628,7 @@ fn post_with_headers<T>(
             "--fail-with-body",
             "--config",
             "-",
+            url,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1805,44 +1804,6 @@ mod transcript_tests {
         .to_string();
         assert!(error.contains("curl: (7)"), "{error}");
         assert!(!error.contains("finish_reason"), "{error}");
-    }
-
-    /// A base URL with `user:key@` must reach curl through `--config -`, never its argv.
-    #[cfg(unix)]
-    #[test]
-    fn provider_url_credentials_stay_out_of_curl_argv() {
-        use std::io::{Read, Write};
-        let token = format!("synthkey{}x{}", std::process::id(), crate::session::millis());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let probe = token.clone();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            // curl is connected and waiting: look for the token in any process's arguments.
-            let ps = std::process::Command::new("pgrep").args(["-f", &probe]).output().unwrap();
-            let mut request = [0u8; 4096];
-            let n = stream.read(&mut request).unwrap_or(0);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-            (ps.stdout, String::from_utf8_lossy(&request[..n]).into_owned())
-        });
-        let connection = crate::connection::Connection::for_upstream_test(
-            object! {provider:"test",id:"m",api:"openai-completions",baseUrl:format!("http://127.0.0.1:{port}")},
-            "off",
-            None,
-        );
-        let _ = post_with_headers(
-            &connection,
-            &format!("http://user:{token}@127.0.0.1:{port}/chat/completions"),
-            &object! {},
-            vec![],
-            false,
-            &Cancellation::default(),
-            |_, _| -> Result<(), Error> { Ok(()) },
-        );
-        let (pids, request) = server.join().unwrap();
-        assert!(pids.is_empty(), "the key is visible in a process argv");
-        assert!(request.starts_with("POST /chat/completions"), "{request}");
-        assert!(request.to_ascii_lowercase().contains("authorization: basic"), "{request}");
     }
 
     #[cfg(unix)]

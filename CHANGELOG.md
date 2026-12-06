@@ -81,6 +81,7 @@
   - The obsidian, ember, nord and paper scrollbars have readable contrast.
   - Session views follow Pi's look: `/resume` shows `◉ Current Folder | ○ All  Name: All  Sort: Threaded` (dropping whole parts when narrow, never the active scope or the count) and keeps a named or current session's colour on the selected row; `/fork` has Pi's description line, rules and colours, with a compact layout for short terminals; the rename input shows which session it renames; the `/tree` label input keeps the tree header and shows the target entry; `/tree` rows use Pi's role colours (`user:` accent, `assistant:` success, tools muted, settings dim) with the label before the text.
   - Goal sessions are listed as `◆ Goal: <objective>` in `/resume`, `/fork` and `/tree`.
+  - The first-run color-mode picker shows each mode as a chip in that mode's own background and accent (they were all white), keeps its hint items whole in priority order (Enter save, Esc skip, ↑↓ preview, color-blind toggle), wraps its intro, and uses a one-row title on short terminals.
 
 ## 0.1.4
 

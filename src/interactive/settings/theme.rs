@@ -114,6 +114,33 @@ struct ThemeItem {
     value: String,
     label: String,
     description: Option<String>,
+    /// A 3-cell colour chip drawn before the label (onboarding only).
+    swatch: Option<String>,
+}
+
+/// A 3-cell chip in the theme's own canvas background and accent, so each mode is
+/// recognisable on any previewed canvas. `system` uses the terminal's own colours.
+fn swatch(agent: &Agent, id: &str) -> String {
+    let styled = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    if !styled {
+        return " ● ".into();
+    }
+    let Some((bg, _)) = crate::canvas::builtin_canvas_rgb(id) else {
+        return "\x1b[49m\x1b[35m ● \x1b[0m".into();
+    };
+    let accent = crate::export::theme_vars(Some(id), None, &agent.settings.theme_files)
+        .ok()
+        .and_then(|css| {
+            css.lines().find_map(|line| {
+                let hex = line.strip_prefix("--accent:")?.trim().trim_end_matches(';').trim().strip_prefix('#')?;
+                u32::from_str_radix(hex, 16).ok()
+            })
+        })
+        .unwrap_or(0xffffff);
+    format!(
+        "\x1b[48;2;{};{};{}m\x1b[38;2;{};{};{}m ● \x1b[0m",
+        bg[0], bg[1], bg[2], accent >> 16, (accent >> 8) & 255, accent & 255
+    )
 }
 
 fn theme_items(available: &[String], current: &str) -> Vec<ThemeItem> {
@@ -123,6 +150,7 @@ fn theme_items(available: &[String], current: &str) -> Vec<ThemeItem> {
             value: name.clone(),
             label: format!("{}{name}", if name == current { "✓ " } else { "  " }),
             description: builtin_description(name).map(str::to_owned),
+            swatch: None,
         })
         .collect()
 }
@@ -140,11 +168,13 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
                 }
             ),
             description: Some("Theme created from your terminal's colors".into()),
+            swatch: None,
         },
         ThemeItem {
             value: "/".into(),
             label: "  automatic".into(),
             description: Some("Use separate themes for light and dark terminal appearance".into()),
+            swatch: None,
         },
     ];
     items.extend(
@@ -156,6 +186,7 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
                 value: name.clone(),
                 label: format!("{}{name}", if name == &state.single { "✓ " } else { "  " }),
                 description: builtin_description(name).map(str::to_owned),
+                swatch: None,
             }),
     );
     items
@@ -242,7 +273,8 @@ fn draw_theme_list(
     for (index, item) in items.iter().enumerate().skip(start).take(visible) {
         let marker = if index == selected { "→ " } else { "  " };
         let selected_row = index == selected;
-        let max_content = term.width.saturating_sub(4);
+        let chip = item.swatch.as_deref().unwrap_or("");
+        let max_content = term.width.saturating_sub(if chip.is_empty() { 4 } else { 8 });
         let mut line = format!("{marker}{}", clipped(&item.label, max_content));
         let column = label_width.min(max_content);
         let description_width = max_content.saturating_sub(column);
@@ -264,10 +296,13 @@ fn draw_theme_list(
                 line.push_str(&md.paint("muted", &detail));
             }
         }
+        let rest = line.strip_prefix(marker).unwrap_or(&line);
+        let chip = if chip.is_empty() { String::new() } else { format!("{chip} ") };
+        // The chip carries its own colours; the selection style resumes after it.
         let painted = if selected_row {
-            crate::canvas::selected_row(&line)
+            format!("{}{chip}{}", crate::canvas::selected_row(marker), crate::canvas::selected_row(rest))
         } else {
-            line
+            format!("{marker}{chip}{rest}")
         };
         push_row(&mut screen, &painted);
     }
@@ -657,8 +692,9 @@ pub(super) fn onboarding_picker(
         .filter(|(id, _, _)| available.iter().any(|name| name == id))
         .map(|(id, name, desc)| ThemeItem {
             value: (*id).to_owned(),
-            label: format!("● {name}"),
+            label: (*name).to_owned(),
             description: Some((*desc).to_owned()),
+            swatch: Some(swatch(agent, id)),
         })
         .collect();
     if items.is_empty() {
@@ -668,23 +704,43 @@ pub(super) fn onboarding_picker(
     let mut selected = 0usize;
     let color_blind_at_start = agent.settings.color_blind;
     preview_theme(agent, &items[selected].value, &available);
-    let header = [
-        "Welcome to Typo",
-        "Choose a color mode to get started — change it anytime with /theme.",
-        "",
-    ];
     loop {
-        let hint = format!(
-            "  ↑↓ preview · c color-blind: {} · {} save · {} skip",
-            if agent.settings.color_blind { "on" } else { "off" },
-            term.key_label(Key::Enter, "Enter"),
-            term.key_label(Key::Cancel, "Esc")
+        // Hint items in priority order; only whole items that fit are shown.
+        let items_hint = [
+            format!("{} save", term.key_label(Key::Enter, "Enter")),
+            format!("{} skip", term.key_label(Key::Cancel, "Esc")),
+            "↑↓ preview".to_owned(),
+            format!("c color-blind: {}", if agent.settings.color_blind { "on" } else { "off" }),
+        ];
+        let mut hint = String::from(" ");
+        for (n, item) in items_hint.iter().enumerate() {
+            let piece = if n == 0 { format!(" {item}") } else { format!(" · {item}") };
+            if unicode_width::UnicodeWidthStr::width(format!("{hint}{piece}").as_str()) > term.width.saturating_sub(1) {
+                break;
+            }
+            hint.push_str(&piece);
+        }
+        // The intro wraps rather than being cut; a short terminal gets a one-row title.
+        let intro = crate::session_picker::wrap_with_hang(
+            "Choose a color mode to get started — change it anytime with /theme.",
+            "",
+            "",
+            term.width.saturating_sub(1).max(20),
         );
+        let mut header: Vec<&str> = vec!["Welcome to Typo"];
+        header.extend(intro.iter().map(String::as_str));
+        header.push("");
+        let compact = term.height < header.len() + 2 + items.len() + 2;
+        let (header, title): (&[&str], &str) = if compact {
+            (&[], "Welcome to Typo · Color Mode")
+        } else {
+            (&header, "Color Mode")
+        };
         draw_theme_list(
             agent,
             &mut term,
-            &header,
-            "Color Mode",
+            header,
+            title,
             "",
             &items,
             selected,

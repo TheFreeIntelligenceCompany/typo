@@ -750,7 +750,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             push_row(&mut screen, &crate::canvas::bold_accent("Project trust"));
             push_row(
                 &mut screen,
-                &crate::canvas::muted(&clipped(&cwd.to_string_lossy(), term.width)),
+                &crate::canvas::muted(&tail_ellipsis(&clean(&cwd.to_string_lossy()), term.width.saturating_sub(1))),
             );
             push_row(
                 &mut screen,
@@ -1898,9 +1898,9 @@ fn select_preference(
             };
             push_row(&mut screen, &crate::canvas::muted(empty));
         }
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped(
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped_ellipsis(
             &term.selection_hint("select", true),
-            term.width,
+            term.width.saturating_sub(1),
         ))));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -1978,6 +1978,25 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
 /// A one-line text input drawn full screen under `head`, with Pi's `> ` prompt and a
 /// hint below. Returns the trimmed value, or `None` on Esc. `allow_empty` lets Enter
 /// return an empty value (e.g. to remove a label).
+/// `text` if it fits in `width` cells, else "…" and as much of its end as fits:
+/// for a path or a cursor line, the end is the part that matters.
+pub(crate) fn tail_ellipsis(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut tail = Vec::new();
+    let mut cells = 1;
+    for ch in text.chars().rev() {
+        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if cells + cw > width {
+            break;
+        }
+        cells += cw;
+        tail.push(ch);
+    }
+    format!("…{}", tail.into_iter().rev().collect::<String>())
+}
+
 /// A `line_input` head row: its plain text and the style to paint it with. Rows are
 /// clipped at the current width on every draw, so a resize never leaves them cut
 /// without "…".
@@ -2001,14 +2020,25 @@ pub(crate) fn line_input(
     let mut after = String::new();
     loop {
         let mut screen = crate::canvas::clear_screen_seq();
+        let w = term.width.max(20).saturating_sub(1);
+        // Scroll horizontally so the cursor stays on screen: when the text before the
+        // cursor is wider than the room, show its tail after "…".
+        let room = w.saturating_sub(prompt.width() + 1).max(4);
+        let shown_before = tail_ellipsis(&clean(&before), room);
+        let after_text: String = after.chars().rev().skip(1).collect();
+        let after_room = room.saturating_sub(shown_before.width());
+        let after_shown = if after_text.width() > after_room {
+            clipped_ellipsis(&after_text, after_room)
+        } else {
+            after_text
+        };
         let input = format!(
             "{}{}\x1b[7m{}\x1b[27m{}",
             crate::canvas::accent(prompt),
-            clean(&before),
+            shown_before,
             after.chars().next_back().unwrap_or(' '),
-            after.chars().rev().skip(1).collect::<String>()
+            after_shown
         );
-        let w = term.width.max(20).saturating_sub(1);
         let head: Vec<String> = head.iter().map(|(style, text)| style(&clipped_ellipsis(text, w))).collect();
         for row in head.iter().map(String::as_str).chain([input.as_str(), ""]) {
             screen.push_str(&crate::canvas::paint_line(row));
@@ -2606,6 +2636,13 @@ mod trust_tests {
         assert!(!first.last().unwrap().1, "never trust is last");
         let again = trust_options(cwd, Some(true));
         assert!(again.iter().all(|o| o.0.is_some()), "{again:?}");
+    }
+
+    #[test]
+    fn tail_ellipsis_keeps_the_end() {
+        assert_eq!(tail_ellipsis("/a/b", 10), "/a/b");
+        assert_eq!(tail_ellipsis("/private/var/folders/proj", 10), "…ders/proj");
+        assert_eq!(tail_ellipsis("/private/var/folders/proj", 10).width(), 10);
     }
 
     #[test]

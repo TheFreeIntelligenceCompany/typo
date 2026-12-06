@@ -19,5 +19,8 @@ Live walks of STORY-054 to 077 in the boat.dev sandbox (walkers `wa` and `wb`). 
 | wb todo panel shows the item twice | Fixed: the panel header shows only the count when the list rows follow. Checked live. |
 | wb `/shells` notice "clipped" at 40x15 | Not a bug: the notice wraps, and the `/shells` panel opened next covers its last row. |
 | wb `/whats-new` v0.6.28 | Not a bug: it shows the FreePi service release notes and their version. |
-| wa-9 to wa-12, rest of wb-5 (low) | Logged and not fixed in this round: the `/tree` `*` clipped on long rows, the `/resume` header count at width 50, the `/model` hint at height 8, the Ctrl+O filter resetting the cursor, `/new` clearing session approvals (intended: approvals belong to a session), the todo list shown twice, Esc in the `/resume` search, the `/resume` folder column, the `/agent` indicator, the `/shells` notice at 40x15, the `/whats-new` version and the footer at 30x10. |
+| wa-9 `/resume` header loses its count at width 50 | Fixed: the labels are clipped, and the `(k/N)` count stays. Checked live. |
+| wa-11 Ctrl+O in `/tree` resets the cursor | Fixed: a filter that hides the selected entry no longer forgets it, so the next filter returns to it. Checked live across all five filters. |
+| wb Esc in the `/resume` search; folder column | Pi parity: Pi's selector cancels on Esc and right-aligns the metadata the same way. |
+| wa-10, wa-12, rest of wb-5 (low) | Logged and not fixed in this round: the `/tree` `*` clipped on long rows, the `/resume` header count at width 50, the `/model` hint at height 8, the Ctrl+O filter resetting the cursor, `/new` clearing session approvals (intended: approvals belong to a session), the todo list shown twice, Esc in the `/resume` search, the `/resume` folder column, the `/agent` indicator, the `/shells` notice at 40x15, the `/whats-new` version and the footer at 30x10. |
 | STORY-073 FreePi signed-in paths | Not walked: needs a FreePi account. |

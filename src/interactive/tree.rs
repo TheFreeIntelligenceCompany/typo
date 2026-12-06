@@ -442,9 +442,14 @@ fn select(
             }
             term.output.write_all(screen.as_bytes())?;
             term.output.flush()?;
-            selected_id = visible
-                .get(index)
-                .and_then(|r| entries[r.entry]["id"].as_str());
+            // Remember the shown row only when it is the selected entry itself.
+            // When a filter hides that entry the cursor falls back to an ancestor
+            // or the first row; keeping the original lets the next Ctrl+O find it.
+            if selected_id.is_none_or(|id| visible_indices.contains_key(id)) {
+                selected_id = visible
+                    .get(index)
+                    .and_then(|r| entries[r.entry]["id"].as_str());
+            }
             match term.key()? {
                 Key::Enter => {
                     if let Some(r) = visible.get(index) {

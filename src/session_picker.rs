@@ -1938,10 +1938,15 @@ pub fn select(
             format!("  ({}/{})", selected + 1, list.len())
         };
         let mut screen = crate::canvas::clear_screen_seq();
-        let header = format!("Select session   {scope}   {order}   {named}{counter}");
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-            &clipped_ellipsis(&header, w),
-        )));
+        // On a narrow terminal clip the labels, not the (k/N) count.
+        let labels = format!("Select session   {scope}   {order}   {named}");
+        let counter_w = crate::width::visible_width(&counter);
+        let header = if crate::width::visible_width(&labels) + counter_w <= w || counter_w + 8 > w {
+            clipped_ellipsis(&format!("{labels}{counter}"), w)
+        } else {
+            format!("{}{counter}", clipped_ellipsis(&labels, w - counter_w))
+        };
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(&header)));
         screen.push_str("\r\n");
         let search_line = format!("Search: {}", clipped(&filter.query, w.saturating_sub(9)));
         screen.push_str(&crate::canvas::paint_line(&search_line));

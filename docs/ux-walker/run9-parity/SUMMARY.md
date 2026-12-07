@@ -45,6 +45,20 @@ The same t1 task ran three more times, with this line in the agent folder's `APP
 
 Without the line typo failed both runs (0 of 2), and with it typo passed all three (3 of 3). This points to the system prompt as the cause of the t1 miss, not typo's tools or agent loop. Even with the extra turns, it stayed cheaper than Claude Code's $0.32. The owner decided to keep the default prompt identical to Pi's, so the line stays opt-in.
 
+## Re-run with the new default prompt (freepi c41a65a, 2026-12-07)
+
+After PR #13 shipped the three rules by default, typo ran all five tasks again. The build was `freepi` at c41a65a, with no `APPEND_SYSTEM.md`.
+
+| Task | Hidden check | Repo tests | Time / cost | Before the rules |
+|---|---|---|---|---|
+| t1 jmespath bug hunt | 7 of 7 pass | 996 pass | 69 s / $0.12 | fail (6 of 7) |
+| t2 go-cache race | pass (`-race`) | pass | 78 s / $0.19 | pass, 67 s / $0.17 |
+| t3 semver Ord/Eq | 4 of 4 pass | pass | 115 s / $0.19 | pass, 67 s / $0.12 |
+| t4 commander.js option | 10 of 10 pass, typings compile | 1447 pass | 183 s / $0.44 | pass, 191 s / $0.68 |
+| t5 jmespath refactor | 8 of 8 pass | 1003 pass | 73 s / $0.19 | pass, 65 s / $0.16 |
+
+**Typo now passes 5 of 5, the same as Claude Code, with no regressions.** Its total for the five tasks was $1.13, against Claude Code's $2.33. t2, t3 and t5 cost a few cents more than before, and t4 cost less. As before, each task ran once.
+
 ## Caveats
 
 - Each task ran once per tool, so one failure in 10 runs is not a failure rate. All tasks still took under 4 minutes, so they were not hard for this model.

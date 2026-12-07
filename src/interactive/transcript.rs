@@ -1926,6 +1926,13 @@ pub(super) fn saved(
     }
 }
 
+/// Whether the editor applies turn output to its viewport, which keeps every row. The
+/// editor sets it each time it drains turn output; the render thread reads it.
+// ponytail: a viewport can appear or vanish between a paint and the next drain, so one
+// rewrite may use the stale value; a shared per-turn handle would remove that.
+pub(crate) static VIEWPORT_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 // A later delimiter can change text the terminal has already displayed.
 #[derive(Default)]
 struct StreamText {
@@ -1974,10 +1981,16 @@ impl StreamText {
                 .filter(|&c| c == b'\n')
                 .count();
             let replacement = &next[common_rows..];
-            // Old rows may have scrolled off-screen while a long block streamed.
+            // Old rows may have scrolled off-screen while a long block streamed. The
+            // fullscreen viewport keeps every row, so it can rewrite all of them; a
+            // width change re-wraps old rows, so capping there leaves stale rows.
             let (rows_up, replacement) = {
                 let height = super::terminal_dimensions().1;
-                let reachable = rows_up.min(height - 1);
+                let reachable = if VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                    rows_up
+                } else {
+                    rows_up.min(height - 1)
+                };
                 let skip = rows_up - reachable;
                 let start = if skip == 0 {
                     0
@@ -2728,6 +2741,32 @@ mod renderer_text_tests {
             .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("OUT   A ໍາ"), "{output:?}");
+    }
+
+    /// A width change re-wraps rows already shown. In the viewport every changed row
+    /// must be rewritten, even when there are more of them than terminal rows.
+    #[test]
+    fn viewport_rewrite_is_not_capped_at_the_terminal_height() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let rows = super::super::terminal_dimensions().1 + 20;
+        let paint = |viewport| {
+            super::VIEWPORT_ACTIVE.store(viewport, Relaxed);
+            let mut stream = StreamText {
+                // One-cell lines cannot wrap at any width.
+                source: vec!["a"; rows].join("\n\n"),
+                displayed: "z\n".repeat(rows),
+                ..StreamText::default()
+            };
+            let mut output = Vec::new();
+            stream
+                .paint(&Markdown::default(), &mut output, false)
+                .unwrap();
+            super::VIEWPORT_ACTIVE.store(false, Relaxed);
+            String::from_utf8(output).unwrap()
+        };
+        let up = format!("\x1b[{rows}A");
+        assert!(paint(true).contains(&up));
+        assert!(!paint(false).contains(&up));
     }
 
     #[test]

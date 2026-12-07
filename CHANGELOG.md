@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.5
 
 - **Changed:** the default system prompt adds three rules after Pi 1.0.0's: fix the same bug in related and sibling code, make user-facing messages actionable, and claim only what was verified in the final message. In the same-model comparisons with Claude Code, the first and third took the jmespath bug hunt from 0 of 2 passes to 3 of 3, and the second raised the error-message rubric score from 31.5 to 34.75 of 40 (`docs/ux-walker/run9-parity/SUMMARY.md`). This is a deliberate difference from Pi's prompt; `SYSTEM.md` still replaces the whole default.
 - **Fixed:** a `/goal` that finishes and verifies its work on its last allowed follow-up turn says "Goal complete" instead of "stopped after N follow-up turns". `/goal clear` typed during a run ends the goal at once ("Goal cleared · the current turn finishes first") instead of waiting until the goal finished. `/goal clear` with no goal says "No active goal.", starting a goal while one is active says "Replaced the previous goal: …", and `/goal --max 0` is a usage error.

@@ -1,0 +1,67 @@
+[
+ {
+  "id": "F2-014-001",
+  "story_id": "STORY-014",
+  "severity": "high",
+  "category": "error-handling",
+  "status": "unverified",
+  "prev_id": "F-STORY-014-001",
+  "description": "rg/fd download notices overwrite fullscreen UI",
+  "expected": "No raw stdout over the TUI",
+  "actual": "Fresh agent dir with PATH=/usr/bin:/bin: rg and fd downloaded to agent/bin, no notice seen in captures taken 1.5 s after launch",
+  "evidence": "screens-run2 not saved; ls agent2/bin => fd rg",
+  "suggested_fix": "Confirm by capturing at 0-1 s after launch on a slow network"
+ },
+ {
+  "id": "F2-014-002",
+  "story_id": "STORY-014",
+  "severity": "high",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": "F-STORY-014-002",
+  "description": "Ctrl+C to clear a draft arms the exit timer; second Ctrl+C within 500 ms quits",
+  "expected": "Clearing a draft then pressing Ctrl+C quickly should not exit",
+  "actual": "Typing a draft then Ctrl+C, Ctrl+C 250 ms apart exited typo (tmux session ended). Reproduced a second time accidentally (Ctrl+U, Ctrl+K, Ctrl+C, Down, Ctrl+C).",
+  "evidence": "tmux: \"no server running\" immediately after second Ctrl+C",
+  "suggested_fix": "Do not arm the exit timer when the first Ctrl+C cleared a draft"
+ },
+ {
+  "id": "F2-014-003",
+  "story_id": "STORY-014",
+  "severity": "medium",
+  "category": "disclosure",
+  "status": "open",
+  "prev_id": "F-STORY-014-003",
+  "description": "No hint after first Ctrl+C on empty editor",
+  "expected": "Show \"Press Ctrl+C again to exit\"",
+  "actual": "Pane unchanged 0.8 s after Ctrl+C",
+  "evidence": "editor box and footer identical before/after",
+  "suggested_fix": "Add a transient hint line"
+ },
+ {
+  "id": "F2-014-004",
+  "story_id": "STORY-014",
+  "severity": "medium",
+  "category": "layout",
+  "status": "open",
+  "prev_id": "F-STORY-014-004",
+  "description": "Transient /copy output pads blank rows and clips Welcome Card top",
+  "expected": "Card stays intact; echo box follows content",
+  "actual": "--no-skills, 120x36: rows 11-26 blank, card rows 1-2 (border, title) clipped, echo box at rows 27-31",
+  "evidence": "screens-run2/copy-noskills.txt",
+  "suggested_fix": "Do not bottom-anchor transient echo when content fits"
+ },
+ {
+  "id": "F2-014-005",
+  "story_id": "STORY-014",
+  "severity": "low",
+  "category": "consistency",
+  "status": "fixed",
+  "prev_id": "F-STORY-014-005",
+  "description": "Footer provider prefix",
+  "expected": "(provider) model on line 2",
+  "actual": "Line 2 reads \"(openrouter) openai/gpt-4o-mini\"",
+  "evidence": "footer in all captures",
+  "suggested_fix": ""
+ }
+]

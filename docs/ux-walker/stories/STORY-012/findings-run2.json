@@ -1,0 +1,67 @@
+[
+  {
+    "id": "F2-012-01",
+    "story_id": "STORY-012",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "fixed",
+    "prev_id": "F-STORY-012-01",
+    "description": "Login/logout messages erased",
+    "expected": "Messages persist",
+    "actual": "'Removed stored API key for OpenRouter. Environment variables and models.json config are unchanged.' stays after logout",
+    "evidence": "pane",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-012-02",
+    "story_id": "STORY-012",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": "F-STORY-012-02",
+    "description": "/logout of the active provider leaves the session fully authenticated",
+    "expected": "Active connection updated or warning shown",
+    "actual": "auth.json became {} but Welcome Card and footer still show openrouter/openai/gpt-4o-mini, and a following prompt ('hello') was answered normally with the removed key",
+    "evidence": "pane after /logout + hello",
+    "suggested_fix": "Drop the in-memory key and show 'no credentials' state, or tell user it stays active until restart"
+  },
+  {
+    "id": "F2-012-03",
+    "story_id": "STORY-012",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-STORY-012-03",
+    "description": "Thinking off after interactive selection vs medium on relaunch",
+    "expected": "Same level",
+    "actual": "Reproduced via /model switch (see F2-011-03); /login not walked",
+    "evidence": "footer",
+    "suggested_fix": "same as 011-03"
+  },
+  {
+    "id": "F2-012-04",
+    "story_id": "STORY-012",
+    "severity": "low",
+    "category": "layout",
+    "status": "unverified",
+    "prev_id": "F-STORY-012-04",
+    "description": "Corrupt auth.json error scrolls Welcome Card",
+    "expected": "",
+    "actual": "not walked",
+    "evidence": "",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-012-05",
+    "story_id": "STORY-012",
+    "severity": "medium",
+    "category": "happy-path",
+    "status": "unverified",
+    "prev_id": null,
+    "description": "OAuth, Bedrock, Vertex, Cloudflare and llama.cpp login flows",
+    "expected": "",
+    "actual": "not walked: needs OAuth accounts/cloud credentials",
+    "evidence": "",
+    "suggested_fix": ""
+  }
+]

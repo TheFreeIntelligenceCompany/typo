@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert b"Threaded   All names" in until(path_hint)
             if cancel:
                 os.write(master, b"\x1b[B")
-                selected = next(row for row in until(path_hint).splitlines() if row.startswith(b"> "))
+                selected = next(row for row in until(path_hint).splitlines() if row.startswith("› ".encode()))
                 os.write(master, b"\x17")
                 assert selected in until(path_hint)
                 os.write(master, b"A")
@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"Zephyr" in until(path_hint)
                 os.write(master, "Ω".encode())
                 filtered = until(path_hint)
-                assert b"> Zephyr" in filtered and b"Atlas" not in filtered
+                assert "› Zephyr".encode() in filtered and b"Atlas" not in filtered
                 os.write(master, b"\r")
                 missing = until(b"Enter select")
                 assert b"cwd from session file does not exist" in missing and "→ Continue".encode() in missing, missing
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, b"\x12")
                 until(b"Enter save")
                 os.write(master, b"\x15Renamed Atlas\r")
-                until(b"> Renamed Atlas")
+                until("› Renamed Atlas".encode())
                 atlas = sessions / "Atlas.jsonl"
                 record = json.loads(atlas.read_text().splitlines()[-1])
                 assert record["name"] == "Renamed Atlas" and record["parentId"] == "b", record
@@ -148,13 +148,13 @@ with tempfile.TemporaryDirectory() as temp:
                 assert not atlas.exists() and atlas.with_suffix(".jsonl.trashed").exists()
                 # The only remaining session is active and lives outside the current folder.
                 os.write(master, b"\t")
-                until(b"> Zephyr")
+                until("› Zephyr".encode())
                 os.write(master, b"\x04")
                 until(b"Cannot delete the currently active session")
                 os.write(master, b"\x12")
                 until(b"Enter save")
                 os.write(master, "\x15Active Ω\r".encode())
-                until("> Active Ω".encode())
+                until("› Active Ω".encode())
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master, b"/name\r")
@@ -164,20 +164,20 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"fixture/test-one" in screen and b"fixture/test-two" in screen, screen
                 os.write(master, b"\x1b[B")
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen, screen
+                assert "→ fixture/test-two".encode() in screen, screen
                 # A five-row window fits a single model. The filtered selection survives
                 # both shrinking and expanding the selector without any keystrokes.
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 48, 0, 0))
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen and b"fixture/test-one" not in screen, screen
+                assert "→ fixture/test-two".encode() in screen and b"fixture/test-one" not in screen, screen
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen and b"fixture/test-one" in screen, screen
+                assert "→ fixture/test-two".encode() in screen and b"fixture/test-one" in screen, screen
                 os.write(master, b"\r")
                 until(b"Model: test-two")
                 os.write(master, b"/model\r")
                 screen = until(b"Esc cancel")
-                assert b"> fixture/test-two" in screen, screen
+                assert "→ fixture/test-two".encode() in screen, screen
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 project = root / "restored-project"

@@ -193,12 +193,34 @@ thread_local! {
 /// `editor.show_status(...)` *after* redrawing the fullscreen transcript,
 /// preventing repaints from wiping confirmation banners.
 pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
-    let text = text.into();
+    let text = notice_block(&text.into());
     if fullscreen {
         PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
     } else {
         println!("{text}");
     }
+}
+
+/// Give command output the transcript's one-column margin and wrap long plain lines
+/// (paths, ids) instead of letting the terminal edge cut them off. Lines that are
+/// already indented keep their indent; continuation rows hang two columns deeper.
+pub(crate) fn notice_block(text: &str) -> String {
+    let width = terminal_width().saturating_sub(1).max(20);
+    text.split('\n')
+        .flat_map(|line| {
+            if line.is_empty() {
+                return vec![String::new()];
+            }
+            let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
+            let first = if lead.is_empty() { " " } else { lead };
+            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width {
+                return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
+            }
+            let hang = format!("{first}  ");
+            crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), first, &hang, width)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(any(unix, windows))]
@@ -1240,12 +1262,18 @@ fn copy_message(agent: &Agent) -> Result<(), Error> {
 
 const RELOADED: &str = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
 
-/// The reload notice, preceded by any `-e` path that has since disappeared.
+/// The reload notice, preceded by any `-e` path that has since disappeared and,
+/// like Pi, any models.json error (so a broken file is never reported as reloaded).
 fn reload_notice(agent: &Agent) -> String {
+    let models_error = crate::resources::agent_dir()
+        .and_then(|dir| crate::resources::config(&dir, "models.json"))
+        .err()
+        .map(|error| format!("models.json error: {error}\n"));
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
+        .chain(models_error)
         .chain([RELOADED.to_owned()])
         .collect()
 }
@@ -1751,17 +1779,7 @@ fn command(
                 return Ok(true);
             }
             agent.reload(args, sink)?;
-            if let Err(error) = crate::resources::config(&crate::resources::agent_dir()?, "models.json") {
-                if fullscreen {
-                    emit_notice(
-                        true,
-                        crate::canvas::error(&format!("models.json error: {error}")),
-                    );
-                } else {
-                    eprintln!("models.json error: {error}");
-                }
-            }
-            // Fullscreen prints the notice into the transcript, after the chat is
+            // Fullscreen prints the notice (including any models.json error) into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
                 println!(" {}", reload_notice(agent));
@@ -1769,7 +1787,17 @@ fn command(
         }
         "/compact" => {
             sink.set_terminal_progress(true)?;
+            // Summarizing can take a while; show it like a turn's working line.
+            #[cfg(any(unix, windows))]
+            let label = crate::working_indicator::swap_message("Compacting context");
+            #[cfg(any(unix, windows))]
+            crate::working_indicator::active(true)?;
             let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
+            #[cfg(any(unix, windows))]
+            {
+                crate::working_indicator::active(false)?;
+                crate::working_indicator::swap_message(&label);
+            }
             sink.set_terminal_progress(false)?;
             if let Err(failure) = &compacted {
                 agent.session_event_result(
@@ -1778,9 +1806,14 @@ fn command(
                 )?;
             }
             let result = compacted?;
-            println!(
-                "Compacted {} tokens to approximately {}",
-                result["tokensBefore"], result["estimatedTokensAfter"]
+            let (before, after) = (&result["tokensBefore"], &result["estimatedTokensAfter"]);
+            emit_notice(
+                fullscreen,
+                if after.as_f64() >= before.as_f64() && before.as_f64().is_some() {
+                    format!("Compacted {before} tokens to approximately {after}; the summary did not make the context smaller.")
+                } else {
+                    format!("Compacted {before} tokens to approximately {after}")
+                },
             );
             agent.show_compaction_cost(&result, sink)?;
         }
@@ -1925,10 +1958,22 @@ fn command(
             println!("Session name set: {}", printable(&name));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
-            if name == "/usage"
-                && let Ok(Some(freepi_usage)) = crate::freepi::commands::live_usage_report()
-            {
-                emit_notice(fullscreen, freepi_usage);
+            if name == "/usage" {
+                // Say why credits are missing instead of silently showing only /session.
+                match crate::freepi::commands::live_usage_report() {
+                    Ok(Some(freepi_usage)) => emit_notice(fullscreen, freepi_usage),
+                    Ok(None) => emit_notice(
+                        fullscreen,
+                        "FreePi credits: not signed in to FreePi (run /login to see credits). Session usage:",
+                    ),
+                    Err(e) => emit_notice(
+                        fullscreen,
+                        crate::canvas::warning(&format!(
+                            "FreePi credits unavailable: {}. Session usage:",
+                            printable(&e.to_string())
+                        )),
+                    ),
+                }
             }
             let session = agent.session.as_ref().ok_or("Missing session")?;
             let file = session.path.to_string_lossy();
@@ -1948,8 +1993,8 @@ fn command(
                 .connection
                 .as_ref()
                 .map(|c| format!("{}/{}", c.provider, c.model));
-            print!(
-                "{}",
+            emit_notice(
+                fullscreen,
                 session_info_text(&SessionInfo {
                     stats: &stats,
                     name: session.name(),
@@ -2586,16 +2631,22 @@ fn slash_help_text() -> String {
     row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
     row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
-    row(&mut out, "/fast [off|fast|ultrafast]", "Toggle Codex/Anthropic fast or priority speed tier");
+    row(&mut out, "/fast [tier]", "Codex/Anthropic speed tier: off, fast, ultrafast, priority, flex");
     section(&mut out, "Tools, Shortcuts & Utilities");
     row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
     row(&mut out, "/mcp, /reload, /hooks", "Manage MCP servers, reload settings, or list configured hooks");
     row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
+    row(&mut out, "/goal, /loop, /todo", "Verified completion loop, scheduled prompts, task checklist");
+    row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
+    row(&mut out, "/agent, /mode", "Switch the agent persona");
+    row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
+    row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
     row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
     row(&mut out, "/usage, /buy-credits", "Credits, top-up packs, /dashboard, /redeem, /invite, /referrals");
+    row(&mut out, "/whats-new, /gift", "FreePi release notes, gift codes, /close-other-session");
     row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
     out.trim_end().to_owned()
 }
@@ -3115,7 +3166,8 @@ pub fn run(
     #[cfg(unix)]
     let signal_cancel = std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone()));
     #[cfg(unix)]
-    let _signal_handle = crate::terminal::install_signal_handler(signal_cancel.clone())?;
+    let _signal_handle =
+        crate::terminal::install_signal_handler(signal_cancel.clone(), false)?;
     agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
@@ -3730,12 +3782,17 @@ pub fn run(
                                     | "/bug"
                                     | "/llama"
                             );
-                            if fullscreen && had_overlay {
-                                let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                            let message = printable(&e.to_string());
+                            if fullscreen {
+                                if had_overlay {
+                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                }
                                 flush_notices(&mut editor);
-                                editor.show_status(&crate::canvas::error(&printable(&e.to_string())));
+                                // A bare eprintln lands inside the editor frame in fullscreen.
+                                editor.show_status(&crate::canvas::error(&message));
                             } else {
-                                eprintln!("{}", printable(&e.to_string()));
+                                // Margin only: the terminal wraps, and errors must stay copyable whole.
+                                eprintln!("{}", crate::canvas::error(&format!(" {}", message.replace('\n', "\n "))));
                             }
                         }
                         #[cfg(not(any(unix, windows)))]
@@ -4072,5 +4129,43 @@ mod codemode_tests {
         let event = json::object! {"type":"tool_execution_end",toolName:"codemode",result:{content:[{"type":"text",text:"Script completed\nWall time 0.2 seconds\nOutput:\n"},{"type":"text",text:"returned"}]}};
         render(&event, &mut out).unwrap();
         assert_eq!(out, b"returned\n");
+    }
+}
+
+#[cfg(test)]
+mod help_layout_tests {
+    use super::*;
+
+    /// Command output gets a one-column margin and long paths wrap under their label
+    /// instead of running past the terminal edge.
+    #[test]
+    fn notice_block_indents_and_wraps_long_paths() {
+        let width = terminal_width();
+        let path = format!("/{}", "segment/".repeat(width / 4));
+        let block = notice_block(&format!("Session Info\n\nFile: {path}\n  Cached: 1"));
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines[0], " Session Info");
+        assert_eq!(lines[1], "");
+        assert!(lines[2].starts_with(" File: /segment/"), "{lines:?}");
+        assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
+        assert_eq!(*lines.last().unwrap(), "  Cached: 1");
+        assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
+    }
+
+    /// Every `/help` row starts its description in the same column.
+    #[test]
+    fn help_descriptions_share_one_column() {
+        let text = strip_ansi_and_controls(&slash_help_text(), true);
+        let starts: std::collections::BTreeSet<usize> = text
+            .lines()
+            .filter(|line| line.starts_with("  ") && line.trim_start().starts_with(['/', '@']))
+            .filter_map(|line| {
+                // The description starts after the first run of 2+ spaces that follows the command.
+                let body = &line[2..];
+                let gap = body.find("  ")?;
+                Some(2 + gap + body[gap..].len() - body[gap..].trim_start().len())
+            })
+            .collect();
+        assert_eq!(starts.len(), 1, "description columns differ: {starts:?}\n{text}");
     }
 }

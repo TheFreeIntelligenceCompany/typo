@@ -1,5 +1,26 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument is not valid UTF-8: …` and exits 1.
+- **Fixed:** `typo --list-models | head` no longer panics on a broken pipe; the listing is written once and a closed reader exits 0.
+- **Fixed:** SIGINT in print (`-p`/`--mode json`) mode now aborts the turn like SIGTERM/SIGHUP — running tools are reaped, the aborted assistant message is persisted, and `typo` exits 130. Interactive Ctrl+C handling is unchanged.
+- **Fixed:** a built-in value flag at the end of the command line (e.g. `typo --provider`) reports `Error: Option --provider requires a value` instead of `Unknown option`.
+- **Security:** automation output is no longer world-readable: `automation/` and `automation/runs/<key>/` are created 0700 and run logs, `tick.log` and `trigger.log` 0600, and folders or logs left readable by older versions are tightened on next use.
+- **Fixed:** `typo trigger add` on an existing name no longer silently rotates its bearer token. It keeps the stored credentials (and says so) unless `--token-secret` or `--hmac-secret` is passed.
+- **Security:** the built-in `grep` never returns lines from `auth.json` or `secrets.json`, whatever folder it searches. Permission path rules follow dangling symlinks to the file a write would create, match the literal working directory (glob characters in it are escaped), require both the lexical and resolved path to match an `allow` rule, and check the spelling `read` actually opens. The shell credential check keeps quoted names whole, resolves `..` after a symlink the way the kernel does, and has a per-command work limit.
+- **Fixed:** `ls *.json` from the home folder and `ls -r` inside the agent folder are no longer refused as credential access.
+- **Fixed:** a SIGINT after SIGTERM/SIGHUP no longer force-exits print mode; only a second Ctrl+C does.
+- **Fixed:** `/model` aligns descriptions in one column, ends overflowing rows with `…`, shows full model ids without descriptions on narrow terminals, and no longer draws its border against the welcome card's border.
+- **Fixed:** `/mcp` with no servers now shows "No MCP servers configured…" in fullscreen instead of nothing.
+- **Fixed:** in `--tui-mode regular`, a message typed while the model is answering (steering) now appears in the transcript when it is delivered.
+- **Fixed:** Ctrl+O lists typo's own `/dream` prompt and `typo` skill under "built-in" instead of "path".
+- **Fixed:** command output (`/session`, `/permissions`, notices) has the transcript's one-column margin in both modes, and long paths wrap under their label instead of running off the edge. In regular mode slash commands echo as a `❯` line instead of leaving the editor frame and cursor behind.
+- **Fixed:** print mode no longer starts the next positional prompt after Ctrl+C/SIGTERM, an interrupted `session_start` hook still runs shutdown and exits 130, and two Ctrl+C presses force an exit even after SIGTERM.
+- **Fixed:** `/compact` shows "Compacting context" on the working line while it summarizes, and says so when the summary did not make the context smaller. Command errors in fullscreen appear as a status line instead of inside the editor frame.
+- **Fixed:** `/usage` says when FreePi credits are unavailable (not signed in, or the request failed) instead of silently showing only session usage. `/help` now lists `/goal`, `/loop`, `/todo`, `/permissions`, `/agent`, `/mode`, `/dream`, `/reload-app`, `/whats-new`, `/gift` and `/close-other-session`.
+- **Changed:** selected rows use Pi's markers: `→` in `/model`, `/settings` and `/provider`, `›` in `/resume` (was `>`). `/fork` ends long messages with `…`.
+
 ## 0.1.4
 
 - **Added:** a built-in `typo` skill that shows the agent how to use, configure and extend Typo (changing settings, choosing between a setting, MCP server, skill, hook, schedule or extension, the secrets rule). Its guide topics, including the new `settings` topic, are written beside it so the agent reads text for the running version.
@@ -18,6 +39,8 @@
 - **Changed:** the folder-trust prompt lists what the folder would load and run (hook commands, MCP servers, extensions, skills, and so on), starts on "Don't trust this time" instead of "Trust", and offers "Trust this session only" and "Always trust this folder" separately.
 - **Changed:** the first-run color mode picker and `/theme` show a sample of the interface in the previewed theme, when the terminal is tall enough.
 - **Security:** direct access to `auth.json` and `secrets.json` is refused in every permission mode, `unrestricted` included, for `read`, `write`, `edit` and `grep` (by real path, so symlinks and a custom `TYPO_AGENT_DIR` do not hide them) and for shell commands that name them or a glob for them. Vault values that appear in any tool's output are replaced by `[secret NAME]` before the model sees them.
+- **Security:** the shell check that protects `auth.json` and `secrets.json` now resolves what a command would open instead of looking for the agent folder's name: relative paths (`cat ../agent/secrets.json`), paths after `cd`, symlinks to the files, globs and `{a,b}` lists, recursive tools on the agent folder, and names built from variables next to it (`cat agent/${f}.json`) are refused in every mode. The shell check remains best effort and is documented as such.
+- **Security:** `path` rules in `permissions.json` match the resolved path. A `deny` or `ask` rule now also covers `./x`, `d/../x`, `//`-doubled paths and symlinks, resolved against the session's working folder; an `allow` rule no longer covers paths containing `..` or symlinks that lead outside it. `command` rules are documented as plain globs that are not a security boundary.
 - **Security:** a session can no longer rewrite, resume or run a scheduled job that runs with more freedom than the session itself.
 - **Fixed:** `PostToolUse` hooks did not run when the model made two or more tool calls in one turn. A hook that started a background process no longer hangs the session or the status line, and absurdly large hook timeouts no longer panic.
 - **Fixed:** the trigger server could be held open by clients that send a request slowly; each request now has an overall deadline, and a panic can no longer leak a connection slot.

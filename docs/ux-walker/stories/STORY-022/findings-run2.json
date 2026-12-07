@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F2-022-01",
+    "story_id": "STORY-022",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-022-01",
+    "description": "Ctrl+P paths now middle-ellipsized, .jsonl name visible",
+    "expected": "",
+    "actual": "Ctrl+P paths now middle-ellipsized, .jsonl name visible",
+    "evidence": "screens-run2/ctrlp.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-022-02",
+    "story_id": "STORY-022",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-022-02",
+    "description": "Ctrl+D confirm keeps filename and ?",
+    "expected": "",
+    "actual": "Ctrl+D confirm keeps filename and ?",
+    "evidence": "screens-run2/ctrld.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-022-03",
+    "story_id": "STORY-022",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-022-03",
+    "description": "Resume (incl. missing-cwd Yes) redraws bottom-pinned",
+    "expected": "",
+    "actual": "Resume (incl. missing-cwd Yes) redraws bottom-pinned",
+    "evidence": "screens-run2/missing-cwd-resumed.txt",
+    "suggested_fix": ""
+  }
+]

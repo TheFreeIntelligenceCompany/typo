@@ -845,6 +845,17 @@ impl Editor {
                 return frame.clear(&mut self.term.output);
             }
         }
+        // Other slash commands echo as a `❯` line like prompts, instead of leaving the
+        // editor frame (and its cursor block) behind in scrollback.
+        if let Some(markdown) = &self.markdown
+            && source.starts_with('/')
+            && !self.term.is_fullscreen()
+        {
+            let rendered =
+                markdown.render(source.trim(), crate::interactive::terminal_width(), "user", false);
+            frame.clear(&mut self.term.output)?;
+            return writeln!(self.term.output, "{rendered}");
+        }
         frame.finish(&mut self.term.output)
     }
 
@@ -1168,7 +1179,12 @@ impl Editor {
         let indented = styled
             .split('\n')
             .map(|line| {
-                if line.is_empty() || line.starts_with(' ') {
+                // `paint` wraps the whole text, so the first line may open with an escape.
+                let mut visible = line;
+                while let Some(rest) = visible.strip_prefix("\x1b[") {
+                    visible = rest.split_once('m').map_or("", |(_, after)| after);
+                }
+                if line.is_empty() || visible.starts_with(' ') {
                     line.to_owned()
                 } else {
                     format!(" {line}")

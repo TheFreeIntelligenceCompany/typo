@@ -388,6 +388,8 @@ pub fn goal_end_notice(goal: &GoalState, capped: bool) -> String {
 pub enum GoalDecision {
     Continue(String),
     Complete,
+    /// Work remains, but the follow-up turn limit is used up.
+    Capped,
 }
 
 /// The objective of a `/goal` initial prompt, so the transcript can show it as one line.
@@ -419,6 +421,11 @@ pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
     (!objective.is_empty()).then(|| format!("◆ Goal: {objective}"))
 }
 
+/// `/goal clear` and its aliases, any case, surrounding spaces ignored.
+pub fn is_goal_clear(arg: &str) -> bool {
+    matches!(arg.trim().to_ascii_lowercase().as_str(), "clear" | "stop" | "off" | "cancel")
+}
+
 impl GoalState {
     pub fn new(objective: String, max_continuations: usize) -> Self {
         Self {
@@ -439,16 +446,30 @@ impl GoalState {
     /// Decide whether the harness should inject another continuation turn before
     /// letting the `/goal` run settle.
     pub fn evaluate_before_settle(&mut self, todos: &TodoList) -> GoalDecision {
-        if self.continuations_used >= self.max_continuations {
-            return GoalDecision::Complete;
+        let asked = self.verification_requested;
+        match self.next_step(todos) {
+            GoalDecision::Continue(_) if self.continuations_used >= self.max_continuations => {
+                // Only a nudge that was sent counts as asked.
+                self.verification_requested = asked;
+                GoalDecision::Capped
+            }
+            GoalDecision::Continue(nudge) => {
+                self.continuations_used += 1;
+                GoalDecision::Continue(nudge)
+            }
+            done => done,
         }
+    }
+
+    /// What the goal needs next, before the turn limit is applied. Nudges number
+    /// themselves as the next continuation.
+    fn next_step(&mut self, todos: &TodoList) -> GoalDecision {
         let unfinished: Vec<&TodoItem> = todos
             .items
             .iter()
             .filter(|i| matches!(i.status, TodoStatus::Pending | TodoStatus::InProgress))
             .collect();
         if !unfinished.is_empty() {
-            self.continuations_used += 1;
             let list = unfinished
                 .iter()
                 .map(|i| format!("- [{}] ({}) {}", i.id, i.status.as_str(), i.title))
@@ -456,7 +477,7 @@ impl GoalState {
                 .join("\n");
             return GoalDecision::Continue(format!(
                 "Goal mode check ({}/{}): the following tasks are still incomplete:\n{list}\n\nContinue working through them, verify each result, and update the `todo` tool (`status: \"done\", verified: true, note: \"...\"`) before concluding.",
-                self.continuations_used, self.max_continuations
+                self.continuations_used + 1, self.max_continuations
             ));
         }
 
@@ -467,11 +488,10 @@ impl GoalState {
             .collect();
         if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty()) {
             self.verification_requested = true;
-            self.continuations_used += 1;
             if todos.items.is_empty() {
                 return GoalDecision::Continue(format!(
                     "Goal mode verification ({}/{}): no tasks were tracked in `todo` yet for \"{}\". Confirm all requirements are satisfied with concrete checks, record them via `todo`, or summarize your verified result.",
-                    self.continuations_used, self.max_continuations, self.objective
+                    self.continuations_used + 1, self.max_continuations, self.objective
                 ));
             }
             let list = unverified
@@ -481,7 +501,7 @@ impl GoalState {
                 .join("\n");
             return GoalDecision::Continue(format!(
                 "Goal mode final verification ({}/{}): please double-check and verify these completed tasks before stopping:\n{list}\n\nRun any remaining checks/tests, then mark each verified via `todo(action: \"update\", id: \"...\", verified: true, note: \"...\")` and give your final summary.",
-                self.continuations_used, self.max_continuations
+                self.continuations_used + 1, self.max_continuations
             ));
         }
 
@@ -1213,6 +1233,37 @@ mod tests {
     }
 
     #[test]
+    fn goal_finished_on_its_last_turn_is_complete_not_capped() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "in_progress" }] })
+            .unwrap();
+        let mut goal = GoalState::new("Hello".into(), 1);
+        // The one follow-up turn is spent on unfinished work...
+        assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+        // ...and the model finishes and verifies everything in it.
+        list.execute(&object! { action: "update", id: "t1", status: "done", verified: true, note: "cat ok" })
+            .unwrap();
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Complete);
+        // Work still open when the limit is used up is Capped.
+        let mut open = TodoList::default();
+        open.execute(&object! { action: "set", items: [{ title: "Never done", status: "pending" }] })
+            .unwrap();
+        let mut capped = GoalState::new("Hello".into(), 1);
+        assert!(matches!(capped.evaluate_before_settle(&open), GoalDecision::Continue(_)));
+        assert_eq!(capped.evaluate_before_settle(&open), GoalDecision::Capped);
+        // Done but never verified when the limit runs out is Capped, not Complete.
+        let mut unverified = TodoList::default();
+        unverified
+            .execute(&object! { action: "set", items: [{ title: "Half done", status: "in_progress" }] })
+            .unwrap();
+        let mut late = GoalState::new("Hello".into(), 1);
+        assert!(matches!(late.evaluate_before_settle(&unverified), GoalDecision::Continue(_)));
+        unverified.execute(&object! { action: "update", id: "t1", status: "done" }).unwrap();
+        assert_eq!(late.evaluate_before_settle(&unverified), GoalDecision::Capped);
+        assert!(is_goal_clear(" CLEAR ") && is_goal_clear("stop") && !is_goal_clear("clear the cache"));
+    }
+
+    #[test]
     fn goal_end_notice_says_done_or_out_of_turns() {
         let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false };
         assert_eq!(goal_end_notice(&goal, false), "Goal complete: Ship feature");
@@ -1233,7 +1284,7 @@ mod tests {
         // 1) Incomplete task triggers continuation
         match goal.evaluate_before_settle(&list) {
             GoalDecision::Continue(msg) => assert!(msg.contains("Ship feature"), "{msg}"),
-            GoalDecision::Complete => panic!("should continue while task is in_progress"),
+            other => panic!("should continue while task is in_progress: {other:?}"),
         }
 
         // 2) Done but unverified triggers verification pass
@@ -1241,7 +1292,7 @@ mod tests {
             .unwrap();
         match goal.evaluate_before_settle(&list) {
             GoalDecision::Continue(msg) => assert!(msg.contains("verify"), "{msg}"),
-            GoalDecision::Complete => panic!("should require verification pass"),
+            other => panic!("should require verification pass: {other:?}"),
         }
 
         // 3) Verified task allows clean settlement

@@ -1942,6 +1942,7 @@ impl StreamText {
         markdown: &super::markdown::Markdown,
         out: &mut impl Write,
         streaming: bool,
+        viewport: bool,
     ) -> io::Result<()> {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
@@ -1974,10 +1975,16 @@ impl StreamText {
                 .filter(|&c| c == b'\n')
                 .count();
             let replacement = &next[common_rows..];
-            // Old rows may have scrolled off-screen while a long block streamed.
+            // Old rows may have scrolled off-screen while a long block streamed. The
+            // fullscreen viewport keeps every row, so it can rewrite all of them; a
+            // width change re-wraps old rows, so capping there leaves stale rows.
             let (rows_up, replacement) = {
                 let height = super::terminal_dimensions().1;
-                let reachable = rows_up.min(height - 1);
+                let reachable = if viewport {
+                    rows_up
+                } else {
+                    rows_up.min(height - 1)
+                };
                 let skip = rows_up - reachable;
                 let start = if skip == 0 {
                     0
@@ -2043,7 +2050,7 @@ impl Live {
         ) || (kind == "extension_ui_request" && event["method"] == "notify"))
             && !self.stream.source.is_empty()
         {
-            self.stream.paint(&self.markdown, &mut out, false)?;
+            self.stream.paint(&self.markdown, &mut out, false, fullscreen)?;
             writeln!(out)?;
             self.stream = StreamText::default();
             self.last = None;
@@ -2150,7 +2157,7 @@ impl Live {
                     let first = self.seen.insert(index);
                     let previous = self.last.replace((index, thinking));
                     if previous.is_some_and(|(i, _)| i != index) {
-                        self.stream.paint(&self.markdown, &mut out, false)?;
+                        self.stream.paint(&self.markdown, &mut out, false, fullscreen)?;
                         self.stream = StreamText::default();
                     }
                     let continuation = thinking
@@ -2174,7 +2181,7 @@ impl Live {
                             .painted_at
                             .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(32))
                         {
-                            self.stream.paint(&self.markdown, &mut out, true)?;
+                            self.stream.paint(&self.markdown, &mut out, true, fullscreen)?;
                         }
                     } else if first && !continuation {
                         write!(
@@ -2201,7 +2208,7 @@ impl Live {
             }
             "message_end" if event["message"]["role"] == "assistant" => {
                 let message = &event["message"];
-                self.stream.paint(&self.markdown, &mut out, false)?;
+                self.stream.paint(&self.markdown, &mut out, false, fullscreen)?;
                 self.stream = StreamText::default();
                 if self.last.take().is_some() {
                     writeln!(out)?;
@@ -2724,10 +2731,35 @@ mod renderer_text_tests {
         };
         let mut output = Vec::new();
         stream
-            .paint(&Markdown::default(), &mut output, false)
+            .paint(&Markdown::default(), &mut output, false, false)
             .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("OUT   A ໍາ"), "{output:?}");
+    }
+
+    /// A width change re-wraps rows already shown. In the viewport every changed row
+    /// must be rewritten, even when there are more of them than terminal rows.
+    #[test]
+    fn viewport_rewrite_is_not_capped_at_the_terminal_height() {
+        let rows = super::super::terminal_dimensions().1 + 20;
+        let paint = |viewport| {
+            let mut stream = StreamText {
+                source: (0..rows).map(|i| format!("item {i}")).collect::<Vec<_>>().join("\n\n"),
+                displayed: (0..rows).map(|i| format!("stale {i}\n")).collect(),
+                ..StreamText::default()
+            };
+            let mut output = Vec::new();
+            stream
+                .paint(&Markdown::default(), &mut output, false, viewport)
+                .unwrap();
+            String::from_utf8(output).unwrap()
+        };
+        let viewport = paint(true);
+        assert!(viewport.contains(&format!("\x1b[{rows}A")), "{viewport:?}");
+        assert!(viewport.contains("item 0"), "{viewport:?}");
+        let inline = paint(false);
+        assert!(!inline.contains(&format!("\x1b[{rows}A")), "{inline:?}");
+        assert!(!inline.contains("item 0"), "{inline:?}");
     }
 
     #[test]

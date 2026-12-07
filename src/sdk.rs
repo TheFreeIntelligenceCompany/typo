@@ -394,6 +394,7 @@ impl AgentBuilder {
                 }
             }
             agent.set_inherited_custom_provider(
+                custom.id,
                 custom.base_url,
                 custom.api,
                 custom.api_key,

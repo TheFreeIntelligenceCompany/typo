@@ -224,7 +224,8 @@ pub struct Agent {
     extensions: crate::extensions::Extensions,
     native_tools: Vec<crate::sdk::CustomTool>,
     pub(crate) subagents: std::sync::Arc<crate::subagent::SubagentManager>,
-    inherited_custom_provider: Option<(String, String, String)>,
+    /// `(provider, base_url, api, key)`: the key belongs to that provider only.
+    inherited_custom_provider: Option<(String, String, String, String)>,
     configured_tools: Vec<String>,
     definitions: Value,
     prepared_loadout: Value,
@@ -1026,6 +1027,31 @@ fn take_preflight_input(sink: &Events) -> Option<crate::rpc::PreflightInput> {
     turns.lock().unwrap().as_mut()?.pop_front()
 }
 
+/// The custom endpoint `(base_url, api)` and API key a subagent of `provider`
+/// inherits. Each key is bound to the provider it was given for, so a key
+/// never follows a later switch to another provider (for example `/login` to
+/// FreePi after `--api-key` for Anthropic).
+fn inherited_credentials(
+    provider: &str,
+    custom: Option<&(String, String, String, String)>,
+    runtime_key: Option<&(String, String)>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    match custom {
+        Some((p, base_url, api, key)) if p == provider => (
+            Some(base_url.clone()),
+            Some(api.clone()),
+            Some(key.clone()),
+        ),
+        _ => (
+            None,
+            None,
+            runtime_key
+                .filter(|(p, _)| p == provider)
+                .map(|(_, key)| key.clone()),
+        ),
+    }
+}
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1096,7 +1122,7 @@ impl Agent {
                 }]
             };
             resources.register_inline_provider(&provider_id, config);
-            Some((base_url, api, key))
+            Some((provider_id, base_url, api, key))
         } else {
             None
         };
@@ -1595,11 +1621,12 @@ impl Agent {
 
     pub(crate) fn set_inherited_custom_provider(
         &mut self,
+        provider: String,
         base_url: String,
         api: String,
         api_key: String,
     ) {
-        self.inherited_custom_provider = Some((base_url, api, api_key));
+        self.inherited_custom_provider = Some((provider, base_url, api, api_key));
     }
 
     pub(crate) fn replace_subagent_manager(
@@ -1656,20 +1683,15 @@ impl Agent {
 
     fn inherited_provider(&self) -> Result<crate::subagent::InheritedProvider, Error> {
         let conn = self.selected()?;
-        let (custom_base_url, custom_api, custom_key) = match &self.inherited_custom_provider {
-            Some((u, a, k)) => (Some(u.clone()), Some(a.clone()), Some(k.clone())),
-            None => (None, None, None),
-        };
-        let api_key = custom_key
-            .or_else(|| self.args.api_key.clone())
-            .or_else(|| {
-                self.prompt_resources
-                    .providers
-                    .runtime_key
-                    .as_ref()
-                    .filter(|pair| pair.0 == conn.provider)
-                    .map(|pair| pair.1.clone())
-            });
+        // A key is only ever inherited for the provider it was given for: after
+        // `/model` or `/login` switches provider, the old key must not follow.
+        // `--api-key` reaches this through `runtime_key`, which is bound to its
+        // provider at startup.
+        let (custom_base_url, custom_api, api_key) = inherited_credentials(
+            &conn.provider,
+            self.inherited_custom_provider.as_ref(),
+            self.prompt_resources.providers.runtime_key.as_deref(),
+        );
         let custom_providers = self.prompt_resources.providers.custom_names();
         let mut known_providers: Vec<String> = crate::provider_names::PROVIDERS
             .iter()
@@ -2058,8 +2080,9 @@ impl Agent {
             previous.as_ref().map(|s| (&s.global, &s.project)),
         )?;
         resources.runtime_key = self.prompt_resources.providers.runtime_key.clone();
-        if let Some((base_url, api, key)) = &self.inherited_custom_provider
+        if let Some((provider, base_url, api, key)) = &self.inherited_custom_provider
             && let Some(conn) = &self.connection
+            && conn.provider == *provider
         {
             let config = object! {
                 baseUrl: base_url.as_str(),
@@ -9617,5 +9640,38 @@ mod result_hook_tests {
         let patch = json::object! {isError: true};
         let chained = Agent::apply_result_hook(result, &patch);
         assert_eq!(chained["structuredContent"]["keep"], true);
+    }
+}
+
+#[cfg(test)]
+mod inherited_credentials_tests {
+    use super::*;
+
+    #[test]
+    fn keys_only_follow_the_provider_they_were_given_for() {
+        let runtime = ("anthropic".to_owned(), "sk-ant-runtime".to_owned());
+        assert_eq!(
+            inherited_credentials("anthropic", None, Some(&runtime)).2.as_deref(),
+            Some("sk-ant-runtime")
+        );
+        // After `/login` or `/model` switches to FreePi, the Anthropic key stays behind.
+        assert_eq!(
+            inherited_credentials("free-pi", None, Some(&runtime)),
+            (None, None, None)
+        );
+        let custom = (
+            "local".to_owned(),
+            "http://127.0.0.1:1".to_owned(),
+            "openai-completions".to_owned(),
+            "custom-key".to_owned(),
+        );
+        assert_eq!(
+            inherited_credentials("local", Some(&custom), None).2.as_deref(),
+            Some("custom-key")
+        );
+        assert_eq!(
+            inherited_credentials("free-pi", Some(&custom), Some(&runtime)),
+            (None, None, None)
+        );
     }
 }

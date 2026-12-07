@@ -134,6 +134,71 @@ pub fn open_browser(url: &str) -> bool {
     res.is_ok()
 }
 
+/// Characters a server-supplied URL or code must not carry to the terminal:
+/// controls (escape sequences), whitespace, and Unicode bidi/format marks that
+/// can make displayed text differ from what is opened or typed.
+fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || c.is_whitespace()
+        || matches!(
+            c,
+            '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+        )
+}
+
+fn sanitized(text: &str) -> String {
+    text.chars().filter(|&c| !is_unsafe_char(c)).collect()
+}
+
+/// An http(s) URL with a non-empty host, no userinfo (`user@host`) and no
+/// unsafe characters. Only such a URL is linked or opened in a browser.
+fn is_safe_link(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = if authority.starts_with('[') {
+        authority
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    !url.chars().any(is_unsafe_char) && !authority.contains('@') && !host.is_empty()
+}
+
+/// Print a sign-in URL and code so they can be selected and copied. The URL
+/// is validated once: a safe URL is also an OSC 8 link on a terminal and is
+/// opened in the browser; any other URL prints as sanitised plain text with
+/// a warning and is never opened. Returns whether the browser was opened.
+fn print_sign_in(
+    out: &mut impl Write,
+    heading: &str,
+    url: &str,
+    code: &str,
+) -> io::Result<bool> {
+    let safe = is_safe_link(url);
+    writeln!(out, "\n{heading}")?;
+    if safe && io::stderr().is_terminal() {
+        writeln!(out, "  URL:  {}", crate::terminal_image::hyperlink(url, url))?;
+    } else {
+        writeln!(out, "  URL:  {}", sanitized(url))?;
+    }
+    if !safe {
+        writeln!(
+            out,
+            "  Warning: the server sent a sign-in URL that is not a plain http(s) link, so Typo will not open it. Check it carefully before visiting."
+        )?;
+    }
+    let code = sanitized(code);
+    if !code.is_empty() {
+        writeln!(out, "  Code: {code}")?;
+    }
+    Ok(safe && open_browser(url))
+}
+
 /// Run the FreePi browser "Connect this terminal" login flow.
 pub fn run_connect_login(
     agent_dir: &Path,
@@ -149,12 +214,12 @@ pub fn run_connect_login(
     )?;
 
     let mut stderr = io::stderr();
-    writeln!(stderr, "\nConnect this terminal to FreePi:")?;
-    writeln!(stderr, "  URL:  {}", started.connect_url)?;
-    if !started.confirm_code.is_empty() {
-        writeln!(stderr, "  Code: {}", started.confirm_code)?;
-    }
-    if open_browser(&started.connect_url) {
+    if print_sign_in(
+        &mut stderr,
+        "Connect this terminal to FreePi:",
+        &started.connect_url,
+        &started.confirm_code,
+    )? {
         writeln!(stderr, "Opened browser. Waiting for approval...")?;
     } else {
         writeln!(stderr, "Open the URL above in your browser to sign in...")?;
@@ -228,10 +293,12 @@ pub fn run_device_login(
         .as_deref()
         .unwrap_or(&flow.verification_uri);
     let mut stderr = io::stderr();
-    writeln!(stderr, "\nSign in to FreePi with GitHub:")?;
-    writeln!(stderr, "  URL:  {browser_url}")?;
-    writeln!(stderr, "  Code: {}", flow.user_code)?;
-    if open_browser(browser_url) {
+    if print_sign_in(
+        &mut stderr,
+        "Sign in to FreePi with GitHub:",
+        browser_url,
+        &flow.user_code,
+    )? {
         writeln!(stderr, "Opened browser. Waiting for GitHub authorization...")?;
     } else {
         writeln!(stderr, "Open the URL above and enter the code to sign in...")?;
@@ -399,6 +466,44 @@ pub fn run_logout(agent_dir: &Path) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_http_urls_become_links() {
+        assert!(is_safe_link("https://freepi.ai/connect#t=abc"));
+        assert!(is_safe_link("http://localhost:8080/device?x=1"));
+        assert!(is_safe_link("https://[::1]:8443/device"));
+        assert!(!is_safe_link("javascript:alert(1)"));
+        assert!(!is_safe_link("file:///etc/passwd"));
+        assert!(!is_safe_link("https://evil.example/\x1b]8;;https://x\x1b\\"));
+        assert!(!is_safe_link("https://freepi.ai/\x07"));
+        assert!(!is_safe_link("https://freepi.ai/a b"));
+        assert!(!is_safe_link("https://freepi.ai/\u{202E}gpj.exe"));
+        assert!(!is_safe_link("https://freepi.ai\u{2066}/x"));
+        assert!(!is_safe_link("https://freepi.ai/\u{200F}"));
+        assert!(!is_safe_link("https://freepi.ai/\u{061C}"));
+        assert!(!is_safe_link("https://freepi.ai@evil.example/connect"));
+        assert!(!is_safe_link("https://user:pw@freepi.ai/"));
+        assert!(!is_safe_link("https:///path"));
+        assert!(!is_safe_link("https://:443/path"));
+    }
+
+    #[test]
+    fn unsafe_sign_in_urls_and_codes_print_as_plain_sanitised_text() {
+        let mut out = Vec::new();
+        let opened = print_sign_in(
+            &mut out,
+            "Sign in:",
+            "https://freepi.ai@evil.example/\x1b[31m\u{202E}x",
+            "AB\x1b[2J\u{202E}C D",
+        )
+        .unwrap();
+        assert!(!opened);
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("  URL:  https://freepi.ai@evil.example/[31mx\n"), "{out:?}");
+        assert!(out.contains("Warning:"), "{out:?}");
+        assert!(out.contains("  Code: AB[2JCD\n"), "{out:?}");
+        assert!(!out.contains('\x1b') && !out.contains('\u{202E}'), "{out:?}");
+    }
 
     #[test]
     fn semver_comparison_and_version_gate() {

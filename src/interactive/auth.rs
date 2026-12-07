@@ -251,6 +251,118 @@ fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Run the FreePi sign-in in a dialog shown on the terminal's normal screen
+/// with mouse reporting off, so the printed URL and code can be selected and
+/// copied. Input stays raw: Esc or Ctrl+C (also kitty-encoded, and on
+/// Windows) cancels the consent prompt and the wait for approval as keys,
+/// never as a signal that could end Typo.
+fn freepi_login(dir: &std::path::Path, device_login: bool) -> Result<String, Error> {
+    let mut term = Terminal::open(Mode::DialogInput)?;
+    term.on_main_screen(|term| {
+        if !crate::freepi::credentials::has_current_consent_receipt(dir) {
+            if !freepi_consent(term)? {
+                return Err("FreePi consent declined.".into());
+            }
+            crate::freepi::credentials::save_consent_receipt(
+                dir,
+                crate::freepi::CONSENT_VERSION,
+            )?;
+        }
+        crate::freepi::auth::run_login(dir, device_login, || {
+            matches!(
+                term.poll_key(),
+                Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
+            )
+        })
+    })?
+}
+
+/// The FreePi consent prompt, read as raw keys: `y` or `yes` and Enter accepts.
+fn freepi_consent(term: &mut Terminal) -> Result<bool, Error> {
+    write!(term.output, "\r\n{}\r\n", crate::freepi::auth::CONSENT_TEXT.replace('\n', "\r\n"))?;
+    let mut answer = String::new();
+    loop {
+        write!(term.output, "\r\x1b[2KAccept? [y/N] {answer}")?;
+        term.output.flush()?;
+        match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof => answer.clear(),
+            Key::Enter => {}
+            Key::Text(ch) if !ch.is_control() => {
+                answer.push(ch);
+                continue;
+            }
+            Key::Erase => {
+                answer.pop();
+                continue;
+            }
+            _ => continue,
+        }
+        write!(term.output, "\r\n")?;
+        return Ok(crate::freepi::auth::parse_consent_answer(&answer));
+    }
+}
+
+/// Whether a successful login to `provider` should also select its model.
+/// Pi parity: only when no model was active. FreePi additionally takes over
+/// from a non-FreePi model that was picked automatically (a saved default or
+/// an env key such as a stale `ANTHROPIC_API_KEY`), so that model cannot keep
+/// every request failing after `/login`. A model chosen explicitly on the
+/// command line (`explicit`: `--model`, `--provider` or `--models`) stays.
+fn switch_after_login(provider: &str, current: Option<&str>, explicit: bool) -> bool {
+    match current {
+        None => true,
+        Some(current) => {
+            !explicit
+                && crate::freepi::is_freepi_provider(provider)
+                && !crate::freepi::is_freepi_provider(current)
+        }
+    }
+}
+
+/// Whether switching to `provider` after a login must first ask the FreePi
+/// privacy question (send this conversation, start fresh, or cancel): when
+/// leaving another provider's model, or when a resumed session already holds
+/// conversation history even though no model connection is active.
+fn needs_privacy_choice(provider: &str, current: Option<&str>, has_history: bool) -> bool {
+    crate::freepi::is_freepi_provider(provider) && (current.is_some() || has_history)
+}
+
+/// The model to select after logging in to `provider`: its default model, or
+/// for FreePi the first available FreePi model while the catalog refreshes.
+/// `scope` is the explicit `--models` scope; when set, only models inside it
+/// are eligible. `Err` is the reason no model could be selected.
+fn login_model<'a>(
+    provider: &str,
+    available: &'a [Value],
+    scope: Option<&[Value]>,
+) -> Result<&'a Value, String> {
+    let in_scope = |m: &&Value| {
+        scope.is_none_or(|scope| {
+            scope
+                .iter()
+                .any(|s| s["provider"] == m["provider"] && s["id"] == m["id"])
+        })
+    };
+    let ours = || {
+        available
+            .iter()
+            .filter(|m| m["provider"] == provider)
+            .filter(in_scope)
+    };
+    let default = catalog::default_model(provider);
+    default
+        .and_then(|default| ours().find(|m| m["id"] == default))
+        .or_else(|| {
+            crate::freepi::is_freepi_provider(provider)
+                .then(|| ours().next())
+                .flatten()
+        })
+        .ok_or_else(|| match default {
+            Some(default) => format!("its default model \"{default}\" is not available"),
+            None => format!("no default model is configured for provider \"{provider}\""),
+        })
+}
+
 pub(super) fn login(
     agent: &mut Agent,
     args: &Args,
@@ -338,7 +450,7 @@ pub(super) fn login(
                         Ok(())
                     })?
             } else if p.id == "free-pi" {
-                let token = crate::freepi::auth::run_login(&dir, args.device_login, || false)?;
+                let token = freepi_login(&dir, args.device_login)?;
                 Some(object! {"type": "api_key", "key": token})
             } else if p.id == "anthropic" {
                 crate::anthropic_oauth::login()?
@@ -391,37 +503,53 @@ pub(super) fn login(
     if provider.id == crate::llama::ID && !resources::offline(args.offline) {
         crate::llama::refresh_stored(&agent.prompt_resources.providers)?;
     }
-    let was_unknown = agent.connection.is_none();
+    let current = agent.connection.as_ref().map(|c| c.provider.clone());
     refresh_current(agent, &provider.id)?;
     let mut selected = None;
     let mut guidance = None;
-    if was_unknown {
-        if let Some(default) = catalog::default_model(&provider.id) {
-            let available = catalog::available(&agent.prompt_resources.providers)?;
-            if let Some(model) = available
-                .iter()
-                .find(|m| m["provider"] == provider.id.as_str() && m["id"] == default)
-            {
-                for event in agent.switch_model(model, None, "set")? {
-                    agent.session_event(event, sink)?;
+    let explicit = args.model.is_some() || args.provider.is_some() || !args.models.is_empty();
+    if switch_after_login(&provider.id, current.as_deref(), explicit) {
+        let available = catalog::available(&agent.prompt_resources.providers)?;
+        let scope: Option<Vec<Value>> = (!args.models.is_empty())
+            .then(|| agent.scope.iter().map(|s| s.model.clone()).collect());
+        match login_model(&provider.id, &available, scope.as_deref()) {
+            Ok(model) => {
+                let id = model["id"].as_str().unwrap_or_default().to_owned();
+                // Leaving a private provider for FreePi asks the same privacy
+                // question as `/model` and `/free`. Cancelling keeps the old
+                // model and defaults; the login itself still succeeded.
+                let fullscreen = agent.settings.fullscreen;
+                let has_history = agent
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.transcript.is_empty());
+                let switched = if needs_privacy_choice(&provider.id, current.as_deref(), has_history) {
+                    super::confirm_and_switch_to_freepi(
+                        agent,
+                        args,
+                        fullscreen,
+                        model,
+                        sink,
+                    )?
+                } else {
+                    for event in agent.switch_model(model, None, "set")? {
+                        agent.session_event(event, sink)?;
+                    }
+                    true
+                };
+                if switched {
+                    let settings = resources::update_global_settings(|s| {
+                        s["defaultProvider"] = provider.id.as_str().into();
+                        s["defaultModel"] = id.as_str().into();
+                        Ok(())
+                    })?;
+                    agent
+                        .extension_commands()
+                        .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+                    selected = Some(id);
                 }
-                let settings = resources::update_global_settings(|s| {
-                    s["defaultProvider"] = provider.id.as_str().into();
-                    s["defaultModel"] = default.into();
-                    Ok(())
-                })?;
-                agent
-                    .extension_commands()
-                    .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
-                selected = Some(default);
-            } else {
-                guidance = Some(format!("its default model \"{default}\" is not available"));
             }
-        } else {
-            guidance = Some(format!(
-                "no default model is configured for provider \"{}\"",
-                provider.id
-            ));
+            Err(reason) => guidance = Some(reason),
         }
     }
     let selection = selected
@@ -444,8 +572,13 @@ pub(super) fn login(
         super::emit_notice(
             agent.settings.fullscreen,
             format!(
-                "{success} {}, but {reason}. Use /model to select a model.",
-                provider.name
+                "{success} {}, but {reason}. Use /model to select a {}model.",
+                provider.name,
+                if crate::freepi::is_freepi_provider(&provider.id) {
+                    "FreePi "
+                } else {
+                    ""
+                }
             ),
         );
     }
@@ -512,4 +645,68 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(provider: &str, id: &str) -> Value {
+        object! {provider: provider, id: id}
+    }
+
+    #[test]
+    fn freepi_login_replaces_a_non_freepi_model() {
+        assert!(switch_after_login("free-pi", Some("anthropic"), false));
+        assert!(switch_after_login("free-pi", None, false));
+        assert!(!switch_after_login("free-pi", Some("free-pi"), false));
+        assert!(!switch_after_login("free-pi", Some("free-pi-defense"), false));
+        // Pi parity: other providers only select a model when none was active.
+        assert!(!switch_after_login("anthropic", Some("openai"), false));
+        assert!(switch_after_login("anthropic", None, false));
+        // A model chosen with --model/--provider/--models is never overridden.
+        assert!(!switch_after_login("free-pi", Some("anthropic"), true));
+        assert!(switch_after_login("free-pi", None, true));
+    }
+
+    #[test]
+    fn privacy_choice_follows_history_not_only_the_connection() {
+        assert!(needs_privacy_choice("free-pi", Some("anthropic"), false));
+        // A resumed conversation with no active model still holds history.
+        assert!(needs_privacy_choice("free-pi", None, true));
+        assert!(!needs_privacy_choice("free-pi", None, false));
+        assert!(!needs_privacy_choice("anthropic", None, true));
+    }
+
+    #[test]
+    fn login_model_prefers_the_default_then_any_freepi_model() {
+        let default = crate::freepi::DEFAULT_MODEL_ID;
+        let available = [
+            model("anthropic", "claude-opus-4-8"),
+            model("free-pi", "other/model"),
+            model("free-pi", default),
+        ];
+        assert_eq!(login_model("free-pi", &available, None).unwrap()["id"], default);
+        let refreshing = [model("anthropic", "claude-opus-4-8"), model("free-pi", "other/model")];
+        assert_eq!(
+            login_model("free-pi", &refreshing, None).unwrap()["id"],
+            "other/model"
+        );
+        let none = [model("anthropic", "claude-opus-4-8")];
+        assert!(login_model("free-pi", &none, None).is_err());
+        // FreePi Defense has no built-in default; its first model is used.
+        let defense = [model("anthropic", "claude-opus-4-8"), model("free-pi-defense", "d/1")];
+        assert_eq!(login_model("free-pi-defense", &defense, None).unwrap()["id"], "d/1");
+        // An explicit --models scope limits the choice to models inside it.
+        let scope = [model("free-pi", "other/model")];
+        assert_eq!(
+            login_model("free-pi", &available, Some(&scope)).unwrap()["id"],
+            "other/model"
+        );
+        let anthropic_only = [model("anthropic", "claude-opus-4-8")];
+        assert!(login_model("free-pi", &available, Some(&anthropic_only)).is_err());
+        // Other providers still require their own default model.
+        let openai = [model("openai", "gpt-4o")];
+        assert!(login_model("openai", &openai, None).is_err());
+    }
 }

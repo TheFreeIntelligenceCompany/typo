@@ -398,7 +398,17 @@ pub fn startup_default(
     let selected = provider
         .zip(id)
         .and_then(find)
-        .or_else(|| DEFAULT_MODELS.iter().copied().find_map(find))
+        .or_else(|| {
+            DEFAULT_MODELS.iter().copied().find_map(|(provider, id)| {
+                // A FreePi user whose cached catalog lacks the built-in
+                // default still starts on FreePi, not on an env-key provider.
+                find((provider, id)).or_else(|| {
+                    (provider == crate::freepi::PROVIDER_ID)
+                        .then(|| models.iter().find(|m| m["provider"] == provider))
+                        .flatten()
+                })
+            })
+        })
         .or_else(|| models.first())?;
     Some((selected["provider"].to_string(), selected["id"].to_string()))
 }
@@ -1690,6 +1700,24 @@ pub fn exact_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_prefers_freepi_over_env_providers_even_without_its_default_model() {
+        let anthropic = object! {provider:"anthropic",id:"claude-opus-4-8"};
+        let with_default = [
+            anthropic.clone(),
+            object! {provider:"free-pi",id:crate::freepi::DEFAULT_MODEL_ID},
+        ];
+        assert_eq!(
+            startup_default(&with_default, None, None),
+            Some(("free-pi".into(), crate::freepi::DEFAULT_MODEL_ID.into()))
+        );
+        let other = [anthropic, object! {provider:"free-pi",id:"other/model"}];
+        assert_eq!(
+            startup_default(&other, None, None),
+            Some(("free-pi".into(), "other/model".into()))
+        );
+    }
 
     #[test]
     fn qualified_model_references_take_precedence_over_unqualified_model_ids() {

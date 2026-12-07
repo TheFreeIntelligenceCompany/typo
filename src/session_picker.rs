@@ -717,6 +717,16 @@ pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
     items.into_iter().map(|(runs, text)| format!("{} {text}", if runs { "!" } else { "·" })).collect()
 }
 
+/// Keeps `summary` within `budget` rows by dropping plain lines from the end. Lines marked `!` run
+/// code and are why the prompt exists, so they stay even when they do not fit.
+fn fit_summary(mut summary: Vec<String>, budget: usize) -> Vec<String> {
+    while summary.len() > budget.max(1) {
+        let Some(plain) = summary.iter().rposition(|l| !l.starts_with('!')) else { break };
+        summary.remove(plain);
+    }
+    summary
+}
+
 pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, Error> {
     let cwd = cwd.canonicalize()?;
     let cwd = cwd.as_path();
@@ -764,7 +774,8 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 &crate::canvas::dim(&format!("Current session: {}", label(current))),
             );
         } else {
-            let summary = trust_summary_lines(cwd);
+            // The title, the choices and the hint come first; what is left holds the summary.
+            let summary = fit_summary(trust_summary_lines(cwd), term.height.saturating_sub(1 + options.len() + 1));
             // Title, "contains", the summary, the choices and the hint always fit; the folder path
             // and the blank and explanation rows are given up first on a short terminal.
             let tight = 1 + 1 + summary.len() + options.len() + 1;
@@ -830,6 +841,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             };
             push_row(&mut screen, &styled);
         }
+        // No newline after the last row: it would scroll the title off a short terminal.
         push_row(
             &mut screen,
             &crate::canvas::dim(&clipped_ellipsis(
@@ -837,6 +849,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 term.width.saturating_sub(1).max(1),
             )),
         );
+        screen.truncate(screen.len() - 2);
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         match term.key()? {
@@ -1957,6 +1970,11 @@ fn select_preference(
     }
 }
 
+/// A session's first message as the list row shows it: a `/goal` wrapper becomes `◆ Goal: <objective>`.
+fn first_label(first: &str) -> String {
+    crate::tasks_loop::goal_label_flat(first).unwrap_or_else(|| first.to_owned())
+}
+
 fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<String>, Error> {
     // Pi's rename layout (session-selector.js:632-644), plus one muted row naming
     // the session being renamed (its first message).
@@ -2125,20 +2143,22 @@ fn delete_session(
     // in the error colour, shortened with "…" rather than cut mid-word.
     let confirm = term.key_label(Key::Enter, "Enter").to_owned();
     let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    let room = term.width.saturating_sub(1).max(1);
-    let full = format!("Delete session? {confirm} confirm · {cancel} cancel");
-    // Narrow: keep both keys rather than Pi's wording cut before them.
-    let text = if full.width() <= room { full } else { format!("Delete? {confirm} yes · {cancel} no") };
-    let question = crate::canvas::error(&clipped_ellipsis(&text, room));
-    write!(term.output, "\r\n{question}")?;
+    // Drawn from scratch at the current width, on open and on every resize, so no old text is left.
+    let draw = |term: &mut Terminal| -> Result<(), Error> {
+        let room = term.width.saturating_sub(1).max(1);
+        let full = format!("Delete session? {confirm} confirm · {cancel} cancel");
+        // Narrow: keep both keys rather than Pi's wording cut before them.
+        let text = if full.width() <= room { full } else { format!("Delete? {confirm} yes · {cancel} no") };
+        let name = crate::canvas::muted(&clipped_ellipsis(target, room));
+        let question = crate::canvas::error(&clipped_ellipsis(&text, room));
+        write!(term.output, "\x1b[H\x1b[2J{name}\r\n{question}")?;
+        term.output.flush()?;
+        Ok(())
+    };
+    draw(term)?;
     loop {
         match term.key()? {
-            // A resize clears the list, so name the session again above the question.
-            Key::Resize => {
-                let room = term.width.saturating_sub(1).max(1);
-                let name = crate::canvas::muted(&clipped_ellipsis(target, room));
-                write!(term.output, "\x1b[H\x1b[2J{name}\r\n{question}")?
-            }
+            Key::Resize => draw(term)?,
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => break,
             _ => {}
@@ -2391,7 +2411,7 @@ pub fn select(
                     let target = if !items[i].name.is_empty() {
                         items[i].name.clone()
                     } else if !items[i].first.is_empty() {
-                        items[i].first.clone()
+                        first_label(&items[i].first)
                     } else {
                         items[i].path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
                     };
@@ -2414,7 +2434,7 @@ pub fn select(
             Key::Rename => {
                 if let Some(current) = active.as_deref_mut()
                     && let Some(&(i, _)) = list.get(selected)
-                    && let Some(name) = rename_input(&mut term, &items[i].name, &items[i].first)?
+                    && let Some(name) = rename_input(&mut term, &items[i].name, &first_label(&items[i].first))?
                 {
                     let path = &items[i].path;
                     let result = if current
@@ -2652,6 +2672,34 @@ mod trust_tests {
         assert_eq!(hint(39), "↑↓ select   Enter choose   Esc deny");
         assert_eq!(hint(29), "Enter choose   Esc deny");
         assert_eq!(hint(10), "Esc deny");
+    }
+
+    #[test]
+    fn a_short_terminal_drops_plain_summary_lines_before_warnings() {
+        let lines = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let all = lines(&["! 1 hook", "! settings that run commands (shellPath)", "· 1 skill", "· settings (theme)"]);
+        assert_eq!(fit_summary(all.clone(), 3), lines(&["! 1 hook", "! settings that run commands (shellPath)", "· 1 skill"]));
+        assert_eq!(fit_summary(all.clone(), 0), lines(&["! 1 hook", "! settings that run commands (shellPath)"]));
+        assert_eq!(fit_summary(lines(&["· a", "! b"]), 1), lines(&["! b"]));
+        assert_eq!(fit_summary(all.clone(), 9), all);
+    }
+
+    #[test]
+    fn goal_wrapper_text_shows_as_the_goal_label() {
+        let prompt = crate::tasks_loop::GoalState::new("ship it".into(), 1).initial_prompt();
+        let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(first_label(&flat), "◆ Goal: ship it");
+        assert_eq!(first_label("hello"), "hello");
+    }
+
+    #[test]
+    fn invalid_project_settings_are_reported_not_called_harmless() {
+        let dir = std::env::temp_dir().join(format!("typo-trust-invalid-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".pi")).unwrap();
+        std::fs::write(dir.join(".pi/settings.json"), "{ not json").unwrap();
+        let lines = trust_summary_lines(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lines, ["! .pi/settings.json is not valid JSON — Typo will not load it; fix it or delete it"]);
     }
 
     #[test]

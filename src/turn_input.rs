@@ -947,6 +947,18 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             break;
                         }
+                        // `/goal clear` must stop the goal now, not after the queued
+                        // goal turns finish.
+                        if text.strip_prefix("/goal ").is_some_and(crate::tasks_loop::is_goal_clear) {
+                            live.write(if editor.clear_goal() {
+                                "Goal cleared · the current turn finishes first"
+                            } else {
+                                "No active goal."
+                            });
+                            editor.add_history(&text);
+                            hooks.clear_draft();
+                            continue;
+                        }
                         if live.local(&text) {
                             editor.add_history(&text);
                             hooks.clear_draft();

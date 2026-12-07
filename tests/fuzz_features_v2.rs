@@ -344,7 +344,7 @@ fn fuzz_todo_crud_unique_ids_and_goal_convergence() {
                         "GoalState failed to terminate within bounded continuations"
                     );
                 }
-                GoalDecision::Complete => break,
+                GoalDecision::Complete | GoalDecision::Capped => break,
             }
         }
         assert!(steps <= goal.max_continuations);

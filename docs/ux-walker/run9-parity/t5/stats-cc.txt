@@ -1,0 +1,14 @@
+cc: turns 28 cost 0.4625729000000001 dur_ms 89473 is_error False stop completed denials 0
+result: All requirements satisfied.
+
+I created `jmespath/jtypes.py` centralizing the type/truthiness/equality logic:
+- `TYPES_MAP` / `REVERSE_TYPES_MAP` (moved verbatim from `functions.py`)
+- `type_name(value)`, `is_number`, `is_comparable`, `is_false`, `is_true`, `equals` (with `_is_special_number_case` moved alongside `equals`)
+
+Updated `jmespath/functions.py` and `jmespath/visitor.py` to import `jtypes` and delegate to it, removing the old `TYPES_MAP`, `REVERSE_TYPES_MAP`, `_convert_to_jmespath_type`, `_is_actual_number`, `_is_comparable`, `_equals`, `_is_special_number_case`, `_is_false`, `_is_true` definitions. Every call that passed `type(x).__name__` into the old conversion helper now calls `jtypes.type_name(x)` directly on the value. `Functions._func_type` was left untouched as instructed.
+
+Added `tests/test_jtypes.py` covering `type_name`, `is_number`, `is_comparable`, `is_false`/`is_true`, and `equals` (including the 0/1-vs-bool special case).
+
+Ran `PYTHONPATH=. ~/parity2/venv/bin/python -m pytest -q tests`: 1020 passed, 1 skipped (pre-existing skip, unrelated). `grep` confirms no remaining references to the old names outside `jtypes.py`, and `jtypes.py` only imports `numbers` and `jmespath.compat` (no import of `functions`/`visitor`).
+
+Not independently verified beyond the test run: I didn't check the published PyPI docs/CHANGELOG for mentions of these internal names, but since they were all prefixed with `_` or module-internal (except `TYPES_MAP`/`REVERSE_TYPES_MAP`, whic

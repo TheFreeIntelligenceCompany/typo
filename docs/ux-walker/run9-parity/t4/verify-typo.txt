@@ -1,0 +1,31 @@
+--- repo tests (node --test)
+ℹ tests 1445
+ℹ pass 1445
+ℹ fail 0
+--- repo type checks (check:type)
+
+
+> commander@15.1.0 check:type:ts
+> tsd && tsc -p tsconfig.ts.json
+
+exit=0
+--- hidden runtime tests
+ℹ tests 10
+ℹ pass 10
+ℹ fail 0
+--- hidden typings test
+tsc exit=0
+--- docs touched
+ CHANGELOG.md |  6 ++++++
+ Readme.md    | 19 +++++++++++++++++++
+ 2 files changed, 25 insertions(+)
+--- diffstat
+ CHANGELOG.md                    |   6 ++
+ Readme.md                       |  19 +++++
+ lib/command.js                  |  13 +++
+ lib/help.js                     |   3 +
+ lib/option.js                   |  21 +++++
+ tests/option.deprecated.test.js | 184 ++++++++++++++++++++++++++++++++++++++++
+ typings/index.d.ts              |  15 ++++
+ typings/index.test-d.ts         |   6 ++
+ 8 files changed, 267 insertions(+)

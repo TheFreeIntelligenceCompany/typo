@@ -1362,11 +1362,16 @@ fn command(
         "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref())?,
         "/export" => {
             let path = path_argument(arg);
-            let file = if let Some(path) = path.filter(|p| p.ends_with(".jsonl")) {
-                crate::export::jsonl(agent.session.as_ref().ok_or("Missing session")?, path)?
+            let exported = if let Some(path) = path.filter(|p| p.ends_with(".jsonl")) {
+                crate::export::jsonl(agent.session.as_ref().ok_or("Missing session")?, path)
             } else {
-                agent.export_html(path, args.use_theme.as_deref())?
+                agent.export_html(path, args.use_theme.as_deref())
             };
+            // OS errors ("No such file or directory") don't say which path failed.
+            let file = exported.map_err(|e| match path {
+                Some(path) => format!("Could not export to {}: {e}", printable(path)),
+                None => format!("Could not export: {e}"),
+            })?;
             emit_notice(
                 fullscreen,
                 format!("Session exported to: {}", printable(&file.to_string_lossy())),
@@ -1376,6 +1381,11 @@ fn command(
             let input = path_argument(arg)
                 .filter(|path| !path.is_empty())
                 .ok_or("Usage: /import <path.jsonl>")?;
+            // Check the file before asking to replace the session with it.
+            let resolved = crate::export::resolve(input)?;
+            if !resolved.exists() {
+                return Err(format!("Cannot import {}: no such file", printable(input)).into());
+            }
             let message = format!("Replace current session with {input}?");
             #[cfg(any(unix, windows))]
             let confirmed = crate::session_picker::select_dialog(
@@ -1397,7 +1407,7 @@ fn command(
                 None => Session::directory(args, &cwd.to_string_lossy())?,
             };
             let Some(session) = Session::import(
-                &crate::export::resolve(input)?,
+                &resolved,
                 &directory,
                 |target| {
                     Ok(
@@ -1405,7 +1415,8 @@ fn command(
                             != true,
                     )
                 },
-            )?
+            )
+            .map_err(|e| format!("Cannot import {}: {e}", printable(input)))?
             else {
                 emit_notice(fullscreen, "Import cancelled");
                 return Ok(true);
@@ -1943,9 +1954,9 @@ fn command(
         }
         "/name" | "/rename" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
-                println!("Session name: {}", printable(name));
+                emit_notice(fullscreen, format!("Session name: {}", printable(name)));
             } else {
-                println!("Usage: /name <name>");
+                emit_notice(fullscreen, "Usage: /name <name>");
             }
         }
         "/name" | "/rename" => {
@@ -1955,7 +1966,7 @@ fn command(
                 json::object! {"type":"session_info_changed",name:name.as_str()},
                 sink,
             )?;
-            println!("Session name set: {}", printable(&name));
+            emit_notice(fullscreen, format!("Session name set: {}", printable(&name)));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
             if name == "/usage" {

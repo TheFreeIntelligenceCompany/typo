@@ -356,6 +356,7 @@ impl ExtensionSelector {
         self.displayed_seconds = self.seconds_left();
         let term = &mut self.term;
         write!(term.output, "\x1b[H\x1b[2J")?;
+        let mut rows = 0;
         for field in ["title", "message"] {
             if let Some(text) = self.request[field].as_str() {
                 let label = if field == "title"
@@ -365,22 +366,34 @@ impl ExtensionSelector {
                 } else {
                     std::borrow::Cow::Borrowed(text)
                 };
+                // Wrap rather than clip, so a long path or question stays readable.
+                // A line that fits is printed as is: wrapping collapses runs of spaces.
                 for line in label.lines() {
-                    writeln!(term.output, "{}\r", clipped(line, term.width))?;
+                    let line = clean(line);
+                    let wrapped = if line.width() <= term.width {
+                        vec![line]
+                    } else {
+                        wrap_with_hang(&line, "", "", term.width)
+                    };
+                    rows += wrapped.len();
+                    for row in wrapped {
+                        writeln!(term.output, "{row}\r")?;
+                    }
                 }
             }
         }
         if let Some(description) = self.request["description"].as_str() {
             term.description(description)?;
         }
-        let visible = term.height.saturating_sub(5).max(1);
+        // The question may wrap; the options get what is left of the screen.
+        let visible = term.height.saturating_sub(rows.max(2) + 3).max(1);
         let start = (self.index + 1).saturating_sub(visible);
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
             let marker = if self.index == i { "→ " } else { "  " };
             writeln!(
                 term.output,
                 "{marker}{}\r",
-                clipped(option, term.width.saturating_sub(2))
+                clipped_ellipsis(option, term.width.saturating_sub(2))
             )?;
         }
         let hint = term.selection_hint("select", true);
@@ -1558,7 +1571,7 @@ fn select_preference(
             );
         }
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
-            let label = clipped(&labels[i], term.width.saturating_sub(3));
+            let label = clipped_ellipsis(&labels[i], term.width.saturating_sub(3));
             let line = format!("{} {label}", if row == cursor { "→" } else { " " });
             let styled = if row == cursor {
                 crate::canvas::selected_row(&line)

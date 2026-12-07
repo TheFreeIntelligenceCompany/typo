@@ -20,6 +20,10 @@
 - **Fixed:** `/compact` shows "Compacting context" on the working line while it summarizes, and says so when the summary did not make the context smaller. Command errors in fullscreen appear as a status line instead of inside the editor frame.
 - **Fixed:** `/usage` says when FreePi credits are unavailable (not signed in, or the request failed) instead of silently showing only session usage. `/help` now lists `/goal`, `/loop`, `/todo`, `/permissions`, `/agent`, `/mode`, `/dream`, `/reload-app`, `/whats-new`, `/gift` and `/close-other-session`.
 - **Changed:** selected rows use Pi's markers: `→` in `/model`, `/settings` and `/provider`, `›` in `/resume` (was `>`). `/fork` ends long messages with `…`.
+- **Fixed:** a command run while a reply streams (`/name`, `/session`) no longer splits the reply mid-sentence; its output appears after the paragraph being written (or after two seconds if the reply stalls).
+- **Fixed:** `/name` output has the transcript margin and no longer leaves a second editor frame in fullscreen.
+- **Fixed:** `/export` errors name the path that failed; `/import` checks the file exists before asking to replace the session, and errors name the user's file instead of an internal temp file.
+- **Fixed:** dialog questions wrap instead of being cut off on narrow terminals; long `/setup` and dialog rows end with `…`.
 
 ## 0.1.4
 

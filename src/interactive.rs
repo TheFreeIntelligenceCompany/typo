@@ -2839,7 +2839,7 @@ fn builtin_header(agent: &Agent) -> String {
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
+fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
     agent
         .extension_commands()
         .terminal_header()

@@ -773,10 +773,17 @@ impl Terminal {
             let parent = rustix::termios::tcgetattr(&self.file)?;
             let alternate =
                 MODES.with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
+            // A fullscreen editor underneath keeps mouse reporting and
+            // no-autowrap on; turn both off so the foreground output wraps and
+            // the terminal's native text selection works.
+            let fullscreen = MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor));
             #[cfg(unix)]
             Self::restore_input(&self.file, &_original)?;
             let result = (|| -> Result<T, Error> {
                 write!(self.output, "\x1b[?2004l")?;
+                if fullscreen {
+                    write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+                }
                 if alternate {
                     write!(self.output, "\x1b[?1049l")?;
                 }
@@ -787,6 +794,9 @@ impl Terminal {
             Self::restore_input(&self.file, &parent)?;
             if alternate {
                 write!(self.output, "\x1b[?1049h")?;
+            }
+            if fullscreen {
+                write!(self.output, "\x1b[?7l{}", mouse_enable_sequence())?;
             }
             result?
         } else {
@@ -2123,6 +2133,37 @@ mod tests {
         let leave = written.find("\x1b[?1049l").expect("alternate screen left");
         assert!(disable < leave, "{written:?}");
         assert!(written.contains("\x1b[?1000l"), "{written:?}");
+    }
+
+    #[test]
+    fn foreground_from_a_dialog_over_fullscreen_turns_mouse_reporting_off() {
+        let directory = std::env::temp_dir().join(format!(
+            "pi-foreground-mouse-{}",
+            crate::session::uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let editor_path = directory.join("editor");
+        let dialog_path = directory.join("dialog");
+        let (_editor, _editor_master) =
+            pty_terminal_output(Mode::FullscreenEditor, editor_path.to_str().unwrap());
+        let (mut dialog, _dialog_master) =
+            pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
+        let during = dialog
+            .foreground(|| std::fs::read(&dialog_path).unwrap().len())
+            .expect("foreground");
+        drop(dialog);
+        let written = std::fs::read(&dialog_path).unwrap();
+        std::fs::remove_dir_all(&directory).ok();
+        let (before, after) = written.split_at(during);
+        let (before, after) = (
+            String::from_utf8_lossy(before),
+            String::from_utf8_lossy(after),
+        );
+        assert!(before.contains(MOUSE_DISABLE), "{before:?}");
+        assert!(before.contains("\x1b[?7h"), "{before:?}");
+        assert!(before.contains("\x1b[?1049l"), "{before:?}");
+        assert!(after.contains(mouse_enable_sequence()), "{after:?}");
+        assert!(after.contains("\x1b[?7l"), "{after:?}");
     }
 
     #[test]

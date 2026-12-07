@@ -134,6 +134,16 @@ pub fn open_browser(url: &str) -> bool {
     res.is_ok()
 }
 
+/// The sign-in URL as visible text that is also an OSC 8 hyperlink on a
+/// terminal, so it can be clicked as well as selected and copied.
+fn linked_url(url: &str) -> String {
+    if io::stderr().is_terminal() {
+        crate::terminal_image::hyperlink(url, url)
+    } else {
+        url.to_owned()
+    }
+}
+
 /// Run the FreePi browser "Connect this terminal" login flow.
 pub fn run_connect_login(
     agent_dir: &Path,
@@ -150,7 +160,7 @@ pub fn run_connect_login(
 
     let mut stderr = io::stderr();
     writeln!(stderr, "\nConnect this terminal to FreePi:")?;
-    writeln!(stderr, "  URL:  {}", started.connect_url)?;
+    writeln!(stderr, "  URL:  {}", linked_url(&started.connect_url))?;
     if !started.confirm_code.is_empty() {
         writeln!(stderr, "  Code: {}", started.confirm_code)?;
     }
@@ -229,7 +239,7 @@ pub fn run_device_login(
         .unwrap_or(&flow.verification_uri);
     let mut stderr = io::stderr();
     writeln!(stderr, "\nSign in to FreePi with GitHub:")?;
-    writeln!(stderr, "  URL:  {browser_url}")?;
+    writeln!(stderr, "  URL:  {}", linked_url(browser_url))?;
     writeln!(stderr, "  Code: {}", flow.user_code)?;
     if open_browser(browser_url) {
         writeln!(stderr, "Opened browser. Waiting for GitHub authorization...")?;

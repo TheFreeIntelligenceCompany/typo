@@ -87,6 +87,8 @@ typo auth check --provider openai --json
 
 For interactive subscription/OAuth sign-in (Anthropic, OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`.
 
+In the FreePi edition, `/login` → FreePi prints a sign-in URL and code on the normal screen with mouse reporting off, so you can select and copy them (the URL is also a clickable link); Ctrl+C cancels the wait. After signing in, Typo switches to FreePi's default model and saves it as `defaultProvider`/`defaultModel` if the active model belonged to another provider (for example one picked up from a stale `ANTHROPIC_API_KEY`). Other providers only select a model at `/login` when none was active.
+
 For custom OpenAI-compatible servers (vLLM, llama.cpp, Ollama, Morph, LiteLLM, etc.), see [Configuration Reference](CONFIGURATION.md#custom-providers-modelsjson).
 
 ## 3. Running Typo

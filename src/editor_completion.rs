@@ -40,7 +40,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
-    ("goal", "[--max N] <objective>|status|stop — Run a verified completion loop"),
+    ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),
     ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
     ("permissions", "[status|reload|save|unrestricted|ask|auto|read-only] — View, switch, or save the tool permission mode"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),

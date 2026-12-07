@@ -7209,22 +7209,20 @@ impl Agent {
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
         let result = self.submit_prompt((prompt, images), "interactive", true, sink);
-        // Also covers failures before inference starts (e.g. no API key for /goal's prompt).
-        self.end_goal_unless_finished(result.is_err(), sink)?;
+        self.note_goal_still_active(result.is_err(), sink)?;
         let text = result?;
         self.run_triggered_messages(sink)?;
         Ok(text)
     }
 
-    /// A cancelled or failed prompt ends goal mode, so the next unrelated prompt does
-    /// not resume the old goal. Esc during a retry wait surfaces as an error, so one
-    /// message covers both.
-    fn end_goal_unless_finished(&mut self, failed: bool, sink: &Events) -> Result<(), Error> {
-        if (sink.cancel.aborted() || failed) && self.goal.lock().unwrap().take().is_some() {
+    /// Esc or an error stops the turn, not the goal: only `/goal clear`, completion or
+    /// the turn cap end it. Say so, since the next prompt carries on with the goal.
+    fn note_goal_still_active(&mut self, failed: bool, sink: &Events) -> Result<(), Error> {
+        if (sink.cancel.aborted() || failed) && self.goal.lock().unwrap().is_some() {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
             sink.notice(&crate::interactive::notice_text(
                 &markdown,
-                "Goal mode ended: the turn was cancelled or failed.",
+                "Goal still active · /goal clear ends it",
             ))?;
         }
         Ok(())
@@ -8706,7 +8704,6 @@ impl Agent {
             }
             result = self.run_turns(None, before_start, sink, pending);
         }
-        self.end_goal_unless_finished(result.is_err(), sink)?;
         if sink.print_run.rejected() {
             return result;
         }
@@ -9407,15 +9404,10 @@ impl Agent {
                 }
                 // Say when a goal ends, so the user is not left waiting for more turns.
                 let mut goal_ended = None;
-                if sink.cancel.aborted() || stop == "error" {
-                    if self.goal.lock().unwrap().take().is_some() {
-                        goal_ended = Some(if stop == "error" {
-                            "Goal mode ended: the turn stopped on an error.".to_owned()
-                        } else {
-                            "Goal mode ended: the turn was cancelled.".to_owned()
-                        });
-                    }
-                } else if pending.is_empty() && !requested && inbox_arrived == 0 {
+                // A cancelled or failed turn keeps the goal (Agent::prompt says so).
+                if !sink.cancel.aborted() && stop != "error"
+                    && pending.is_empty() && !requested && inbox_arrived == 0
+                {
                     let decision = {
                         let mut goal_guard = self.goal.lock().unwrap();
                         if let Some(goal) = goal_guard.as_mut() {

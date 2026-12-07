@@ -1702,9 +1702,9 @@ fn command(
                     ),
                 };
                 emit_notice(fullscreen, msg);
-            } else if matches!(trimmed.to_ascii_lowercase().as_str(), "stop" | "off" | "cancel") {
+            } else if matches!(trimmed.to_ascii_lowercase().as_str(), "clear" | "stop" | "off" | "cancel") {
                 *agent.goal.lock().unwrap() = None;
-                emit_notice(fullscreen, "Goal mode stopped.");
+                emit_notice(fullscreen, "Goal cleared.");
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
                 let mut objective = trimmed;
@@ -1722,7 +1722,7 @@ fn command(
                     }
                 }
                 if objective.is_empty() {
-                    return Err("Usage: /goal [--max N] <objective> | /goal status | /goal stop".into());
+                    return Err("Usage: /goal [--max N] <objective> | /goal status | /goal clear".into());
                 }
                 let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
                 let prompt = state.initial_prompt();
@@ -1730,7 +1730,7 @@ fn command(
                 agent.pending_goal_prompt = Some(prompt);
                 emit_notice(
                     fullscreen,
-                    format!("Goal mode started · up to {max_cont} follow-up turns · /goal stop ends it"),
+                    format!("Goal mode started · up to {max_cont} follow-up turns · /goal clear ends it"),
                 );
             }
         }

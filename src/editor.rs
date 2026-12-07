@@ -1108,6 +1108,8 @@ impl Editor {
         turn: &crate::turn_input::Hooks,
         finish: bool,
     ) -> std::io::Result<()> {
+        crate::interactive::transcript::VIEWPORT_ACTIVE
+            .store(self.viewport.is_some(), std::sync::atomic::Ordering::Relaxed);
         let (rewind, output) = turn.take_output(self.viewport.is_some(), finish);
         if rewind > 0
             && let Some(viewport) = &mut self.viewport

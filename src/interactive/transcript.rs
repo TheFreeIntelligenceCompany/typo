@@ -1926,6 +1926,13 @@ pub(super) fn saved(
     }
 }
 
+/// Whether the editor applies turn output to its viewport, which keeps every row. The
+/// editor sets it each time it drains turn output; the render thread reads it.
+// ponytail: a viewport can appear or vanish between a paint and the next drain, so one
+// rewrite may use the stale value; a shared per-turn handle would remove that.
+pub(crate) static VIEWPORT_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 // A later delimiter can change text the terminal has already displayed.
 #[derive(Default)]
 struct StreamText {
@@ -1942,7 +1949,6 @@ impl StreamText {
         markdown: &super::markdown::Markdown,
         out: &mut impl Write,
         streaming: bool,
-        viewport: bool,
     ) -> io::Result<()> {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
@@ -1980,7 +1986,7 @@ impl StreamText {
             // width change re-wraps old rows, so capping there leaves stale rows.
             let (rows_up, replacement) = {
                 let height = super::terminal_dimensions().1;
-                let reachable = if viewport {
+                let reachable = if VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
                     rows_up
                 } else {
                     rows_up.min(height - 1)
@@ -2050,7 +2056,7 @@ impl Live {
         ) || (kind == "extension_ui_request" && event["method"] == "notify"))
             && !self.stream.source.is_empty()
         {
-            self.stream.paint(&self.markdown, &mut out, false, fullscreen)?;
+            self.stream.paint(&self.markdown, &mut out, false)?;
             writeln!(out)?;
             self.stream = StreamText::default();
             self.last = None;
@@ -2157,7 +2163,7 @@ impl Live {
                     let first = self.seen.insert(index);
                     let previous = self.last.replace((index, thinking));
                     if previous.is_some_and(|(i, _)| i != index) {
-                        self.stream.paint(&self.markdown, &mut out, false, fullscreen)?;
+                        self.stream.paint(&self.markdown, &mut out, false)?;
                         self.stream = StreamText::default();
                     }
                     let continuation = thinking
@@ -2181,7 +2187,7 @@ impl Live {
                             .painted_at
                             .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(32))
                         {
-                            self.stream.paint(&self.markdown, &mut out, true, fullscreen)?;
+                            self.stream.paint(&self.markdown, &mut out, true)?;
                         }
                     } else if first && !continuation {
                         write!(
@@ -2208,7 +2214,7 @@ impl Live {
             }
             "message_end" if event["message"]["role"] == "assistant" => {
                 let message = &event["message"];
-                self.stream.paint(&self.markdown, &mut out, false, fullscreen)?;
+                self.stream.paint(&self.markdown, &mut out, false)?;
                 self.stream = StreamText::default();
                 if self.last.take().is_some() {
                     writeln!(out)?;
@@ -2731,7 +2737,7 @@ mod renderer_text_tests {
         };
         let mut output = Vec::new();
         stream
-            .paint(&Markdown::default(), &mut output, false, false)
+            .paint(&Markdown::default(), &mut output, false)
             .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("OUT   A ໍາ"), "{output:?}");
@@ -2741,25 +2747,26 @@ mod renderer_text_tests {
     /// must be rewritten, even when there are more of them than terminal rows.
     #[test]
     fn viewport_rewrite_is_not_capped_at_the_terminal_height() {
+        use std::sync::atomic::Ordering::Relaxed;
         let rows = super::super::terminal_dimensions().1 + 20;
         let paint = |viewport| {
+            super::VIEWPORT_ACTIVE.store(viewport, Relaxed);
             let mut stream = StreamText {
-                source: (0..rows).map(|i| format!("item {i}")).collect::<Vec<_>>().join("\n\n"),
-                displayed: (0..rows).map(|i| format!("stale {i}\n")).collect(),
+                // One-cell lines cannot wrap at any width.
+                source: vec!["a"; rows].join("\n\n"),
+                displayed: "z\n".repeat(rows),
                 ..StreamText::default()
             };
             let mut output = Vec::new();
             stream
-                .paint(&Markdown::default(), &mut output, false, viewport)
+                .paint(&Markdown::default(), &mut output, false)
                 .unwrap();
+            super::VIEWPORT_ACTIVE.store(false, Relaxed);
             String::from_utf8(output).unwrap()
         };
-        let viewport = paint(true);
-        assert!(viewport.contains(&format!("\x1b[{rows}A")), "{viewport:?}");
-        assert!(viewport.contains("item 0"), "{viewport:?}");
-        let inline = paint(false);
-        assert!(!inline.contains(&format!("\x1b[{rows}A")), "{inline:?}");
-        assert!(!inline.contains("item 0"), "{inline:?}");
+        let up = format!("\x1b[{rows}A");
+        assert!(paint(true).contains(&up));
+        assert!(!paint(false).contains(&up));
     }
 
     #[test]

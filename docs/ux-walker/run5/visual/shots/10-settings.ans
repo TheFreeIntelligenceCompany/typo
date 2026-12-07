@@ -1,0 +1,36 @@
+[1m[38;2;128;0;128mSettings  (1/40)[0m
+[38;2;114;114;115mSearch: [39m
+[1m[38;2;128;0;128m[48;2;0;0;0m→ Auto-compact                   true[0m
+  Color-blind friendly colors    [38;2;128;0;128mfalse[39m
+  Auto-resize images             [38;2;128;0;128mtrue[39m
+  Block images                   [38;2;128;0;128mfalse[39m
+  Skill commands                 [38;2;128;0;128mtrue[39m
+  Show hardware cursor           [38;2;128;0;128mfalse[39m
+  Editor padding                 [38;2;128;0;128m1[39m
+  Output padding                 [38;2;128;0;128m1[39m
+  Autocomplete max items         [38;2;128;0;128m5[39m
+  Clear on shrink                [38;2;128;0;128mfalse[39m
+  Terminal progress              [38;2;128;0;128mfalse[39m
+  Steering mode                  [38;2;128;0;128mone-at-a-time[39m
+  Follow-up mode                 [38;2;128;0;128mone-at-a-time[39m
+  Transport                      [38;2;128;0;128mauto[39m
+  HTTP idle timeout              [38;2;128;0;128m5 min[39m
+  Cache warming                  [38;2;128;0;128mstreaming[39m
+  Hide thinking                  [38;2;128;0;128mfalse[39m
+  Cache miss notices             [38;2;128;0;128mfalse[39m
+  Collapse changelog             [38;2;128;0;128mfalse[39m
+  Quiet startup                  [38;2;128;0;128mfalse[39m
+  Install telemetry              [38;2;128;0;128mtrue[39m
+  Default project trust          [38;2;128;0;128mAsk[39m
+  Double-escape action           [38;2;128;0;128mtree[39m
+  Tree filter mode               [38;2;128;0;128mdefault[39m
+[38;2;114;114;115mAutomatically compact context when it gets too large[39m
+[38;2;114;114;115m↑↓ select   Enter change   Esc cancel[39m
+
+
+
+
+
+
+
+

@@ -1043,6 +1043,7 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut out = Vec::new();
+    let plain_settings = read("settings.json").unwrap_or_else(Value::new_object);
     if let Some(settings) = read("settings.json") {
         let mut commands = 0;
         let mut events = Vec::new();
@@ -1087,6 +1088,25 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
         if project.join(name).exists() {
             out.push((false, format!("{name} (changes the system prompt)")));
         }
+    }
+    // Plain settings also apply once trusted; without this line the prompt said
+    // "Nothing in it that Typo would load" while asking for trust.
+    // Settings that choose or wrap a program run code, so they lead with the other
+    // code-running items instead of hiding in the plain list.
+    const RUNS_CODE: [&str; 3] = ["shellCommandPrefix", "shellPath", "npmCommand"];
+    let code: Vec<&str> = plain_settings.entries().map(|(k, _)| k).filter(|k| RUNS_CODE.contains(k)).collect();
+    if !code.is_empty() {
+        out.insert(0, (true, format!("settings that run commands ({})", code.join(", "))));
+    }
+    let keys: Vec<&str> = plain_settings
+        .entries()
+        .map(|(k, _)| k)
+        .filter(|k| !matches!(*k, "hooks" | "statusLine") && !RUNS_CODE.contains(k))
+        .collect();
+    if !keys.is_empty() {
+        let shown = keys.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+        let more = if keys.len() > 4 { format!(" and {} more", keys.len() - 4) } else { String::new() };
+        out.push((false, format!("settings ({shown}{more})")));
     }
     out
 }

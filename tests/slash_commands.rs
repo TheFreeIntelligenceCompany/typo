@@ -332,7 +332,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"No matching models")
         buf.clear()
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clears search
-        wait_for(b"my-proxy/proxy-m2")
+        wait_for(b"proxy-m2")  # the [ my-proxy ] tab drops the provider prefix
         os.write(m, b"\x1b[27;1:1u")  # Esc
 
         # /trust save redraws Welcome Card cleanly + shows confirmation

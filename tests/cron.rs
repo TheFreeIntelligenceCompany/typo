@@ -166,3 +166,20 @@ fn a_run_that_overstays_its_timeout_is_stopped_and_an_overlapping_one_is_skipped
     assert!(!job["last"]["status"].as_str().is_some_and(|s| s.starts_with("skipped")), "{jobs:#}");
     let _ = first.join();
 }
+
+#[test]
+fn a_duplicate_or_empty_name_is_refused() {
+    let env = Env::new("dupname");
+    let first = env.out(&["add", "1h", "first job", "--name", "j1"]);
+    let id = first.split_whitespace().nth(1).unwrap();
+    let second = env.typo(&["add", "2h", "second job", "--name", "j1"]);
+    assert!(!second.status.success());
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(stderr.contains("j1") && stderr.contains(id), "{stderr}");
+    assert!(env.out(&["show", "j1"]).contains("first job"), "the name still picks out one job");
+    // The default name is the prompt's first words, so the same prompt twice collides too.
+    env.out(&["add", "1h", "check the build"]);
+    assert!(!env.typo(&["add", "5m", "check the build"]).status.success());
+    let empty = env.typo(&["add", "1h", "x", "--name", ""]);
+    assert!(!empty.status.success() && String::from_utf8_lossy(&empty.stderr).contains("--name is empty"));
+}

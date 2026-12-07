@@ -1,0 +1,36 @@
+
+ │ This is a blockquote.
+
+ Here is some inline code and bold text.
+ 73.1 tok/s · 2.4s · 2026-12-05 18:21:11
+  ❯ Do these steps with tools, one tool per step, then say done: 1) read calc.py 2) run bash: seq 1 60 3) edit calc.py
+    to add th ╭ Select model (0) ────────────────────────────────────────────────────────────────────────╮
+ ● Read calc. │ [ OpenRouter ]  + Add provider                                                           │
+   ✓ 2 lines  │ Search: openrouter/nonexistent/fake-model-xyz█                                           │
+ ● Ran seq 1  ├──────────────────────────────────────────────────────────────────────────────────────────┤
+   ✓ 1        │   No matching models in this provider tab (←→ switch tabs)                               │
+     2        │                                                                                          │
+     3        │                                                                                          │
+     4        │                                                                                          │
+     … (+56 m │                                                                                          │
+ ● Edit calc. │                                                                                          │
+   ✓ Edited ( │                                                                                          │
+     +1 # vis │                                                                                          │
+      1 def a │                                                                                          │
+      2     r │                                                                                          │
+ ● Write note │                                                                                          │
+   ✓ Successf │                                                                                          │
+ Done.        │                                                                                          │
+ 4.4 tok/s ·  │                                                                                          │
+  ❯ In two se │                                                                                          │
+ We are not u │                                                                                          │
+              ├──────────────────────────────────────────────────────────────────────────────────────────┤
+ Sunlight get │ ←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel                        │ other colors
+ because it h ╰──────────────────────────────────────────────────────────────────────────────────────────╯  daytime.
+ 12.0 tok/s · 5.5s · 2026-12-05 18:23:49
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ /model openrouter/nonexistent/fake-model-xyz
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+

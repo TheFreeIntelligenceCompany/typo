@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument is not valid UTF-8: …` and exits 1.
+- **Fixed:** `typo trigger rm` also deletes the bearer token `typo trigger add` generated (`TYPO_TRIGGER_<NAME>_TOKEN`) and says so; a secret named with `--token-secret` stays. `typo trigger add --token-secret NAME` (or `--hmac-secret`) refuses a secret that is not in the vault or the environment, instead of saving a trigger that rejects every request.
+- **Fixed:** `typo cron add` (and the `scheduled_job` tool) refuses a job name already in use, naming the existing job's id, so `cron show <name>` always finds one job. An explicit `--name ""` is an error; leaving `--name` out names the job after the prompt's first four words.
+- **Fixed:** `/update` and `typo update --self` say the update server could not be reached (with curl's error) instead of "response has no version", name a proxy or rate-limit answer, and skip a development build with a message saying so.
+- **Fixed:** built-in skill and guide files under `builtin/` are written 0644 whatever the umask (one was seen at 0664), and older loose copies are tightened.
+
+- **Security:** curl errors hide `user:password@` in a proxy given without `scheme://` too. (Known limit: a provider base URL that embeds credentials is still passed in curl's argv; keys in headers already go through stdin.)
+- **Security:** the credential floor covers both `~/.typo/agent` and `~/.pi/agent` whichever is active (the built-in `grep` could return the other folder's `auth.json`), catches NTFS hard links to credential files on Windows, checks the file `read` actually opened (a symlink swapped in after approval is refused), and refuses a recursive shell tool on a folder above the agent folder (`grep -r x ~`, `tar czf x.tgz ..`). Glob expansion in the shell check reads a folder as a stream and charges its work limit per 256 entries, so a huge folder cannot exhaust memory.
+- **Fixed:** a non-UTF-8 command-line argument no longer panics; `typo` prints `Error: argument N is not valid UTF-8` (by position, so part of an `--api-key` value or terminal control characters are never echoed) and exits 1.
 - **Fixed:** `typo --list-models | head` no longer panics on a broken pipe; the listing is written once and a closed reader exits 0.
 - **Fixed:** SIGINT in print (`-p`/`--mode json`) mode now aborts the turn like SIGTERM/SIGHUP — running tools are reaped, the aborted assistant message is persisted, and `typo` exits 130. Interactive Ctrl+C handling is unchanged.
 - **Fixed:** a built-in value flag at the end of the command line (e.g. `typo --provider`) reports `Error: Option --provider requires a value` instead of `Unknown option`.
@@ -24,6 +31,69 @@
 - **Fixed:** `/name` output has the transcript margin and no longer leaves a second editor frame in fullscreen.
 - **Fixed:** `/export` errors name the path that failed; `/import` checks the file exists before asking to replace the session, and errors name the user's file instead of an internal temp file.
 - **Fixed:** dialog questions wrap instead of being cut off on narrow terminals; long `/setup` and dialog rows end with `…`.
+- **Changed:** `/new` and `/clear` both report "New session started", as Pi does.
+- **Changed:** bare `/permissions` lists the four modes with what each does, and how to keep one; `/help` describes `/usage` as credits and session cost.
+- **Fixed:** error, abort and truncation notes in the transcript use the theme's error colour after a blank row, as Pi does (they printed as plain text).
+- **Fixed:** a request that cannot reach the provider (connection refused, DNS, proxy, TLS) reports curl's own error and is retried, instead of "Stream ended without finish_reason".
+- **Changed:** the approval prompt in `ask` mode asks a plain question ("Allow write to notes.txt?"), shows the reason on its own line and previews the command or the first lines a write creates; dialog titles and the selected option use the accent colour, as in Pi.
+- **Changed:** a blank row separates each user prompt from the turn before it, like Pi's padded user message.
+- **Changed:** a collapsed bash result shows the last lines of output under an "… (N earlier lines · Ctrl+O to expand)" row, as Pi does, instead of the first lines.
+- **Security:** the approval prompt shows control characters in a command or path as `\xNN`, so a carriage return or escape sequence cannot make the prompt display a different command from the one that runs.
+- **Changed:** the write tool card previews the first 4 lines of the file it creates, with a "+N more lines, M total" row, as Pi does.
+- **Security:** curl transport errors hide `user:password@` in proxy URLs; curl's stderr is drained while the request runs so a full pipe cannot stall it; the approval prompt falls back to the call's arguments for tools other than bash and write, escapes bidirectional-text controls, and sizes its preview to the terminal so the question stays on screen.
+- **Changed:** `/session` shows bold section headings, dim labels and plain values, as Pi does; it was all dim.
+- **Fixed:** command notices (for example "Permission mode set to ask") no longer disappear when the terminal is resized; they return to the turn they followed, including notices issued while a turn runs. `/new`, `/resume` and other session changes still clear them.
+- **Fixed:** after `/new`, `/clear`, `/resume`, `/fork` or `/clone`, `ask` mode blocked every tool as "non-interactive" instead of showing the approval prompt. The new session now keeps the terminal's approval prompt, fullscreen setting and update fingerprint.
+- **Fixed:** "1 earlier line" / "+1 more line" grammar in tool cards, and a double blank row after `/session`.
+- **Changed:** the bash tool card is headed "● Bash" (or "● PowerShell") like the other cards; "● Ran" showed before the command ran and stayed when it was denied.
+- **Fixed:** on a short terminal, dialogs shorten their message (an approval preview) to keep up to three options on screen, and the key hint is clipped with an ellipsis instead of being cut mid-word.
+- **Changed:** the `/model` picker drops the `provider/` prefix from ids on a provider tab (the tab names it), so names and the "· default" marker fit at 80 columns. Picker and dialog modals clear their rows across the full width, so the editor's rules no longer show beside the box.
+- **Changed:** `/resume` rows show the message count next to the age, and the folder in the All folders view; the current session's title is in the accent colour and named sessions in the warning colour, as in Pi. Empty lists use Pi's hints ("No sessions in current folder. Press Tab to view all."). Deleting a session removes its row in place instead of rescanning every session file.
+- **Changed:** the `/tree` footer names the filter-cycle key ("Ctrl+O filter"), as Pi's tree help does. `/new` and `/clear` share one handler (no behaviour change; an extension can still override `/clear`).
+- **Fixed:** in fullscreen mode, opening a dialog command such as `/model` or `/settings` no longer leaves the submitted command and a second cursor visible under the dialog; the editor is cleared first, as inline mode already did.
+- **Fixed:** a possible freeze during a turn: the redraw check and an extension notification took two locks in opposite orders. They now take them in the same order.
+- **Fixed:** the approval dialog shows the command or file preview before the reason. When the terminal is too short to show it, on open or after a resize, the dialog moves to "Deny", so Enter never approves something you could not see.
+- **Fixed:** `/tree` labels each tool result with the call it answered, even when the provider reuses call IDs such as `call_0`; previously every result showed the last call's arguments.
+- **Fixed:** under the system theme on a terminal that does not report its colours (tmux, many SSH sessions), code blocks, user prompts and tool cards had a background identical to the terminal's (pure black or white), so code looked like prose. The fallback themes now use the panel colours the system theme computes for a black or white terminal. Code blocks still have no fences, so copying gives only the code.
+- **Fixed (security):** `/permissions reload` dropped a `--permission-mode` given on the command line and fell back to the settings mode (for example from `ask` to `unrestricted`). The flag now outranks settings on reload, as it does at startup.
+- **Fixed:** an approval dialog opened right after parallel tool calls could stay hidden behind the last editor frame until a key was pressed. The dialog now repaints once shortly after it opens.
+- **Changed:** an approval for a shell command whose preview hides some lines starts on "Deny", like a dialog cut by a short terminal. Tool results name the file by the path the model gave (`src/retry.rs`, not `retry.rs`), so results from parallel calls can be matched to their calls.
+- **Fixed (security):** `/new`, `/clear`, `/resume` and `/fork` reset a mode chosen with `/permissions` (for example `ask`) to the configured mode, so tools then ran without approval. The mode now holds until typo exits.
+- **Fixed:** `/hooks` warnings showed a raw colour code (`[38;2;…m`). `/goal --max 3` with no objective started a goal named "--max 3"; it now prints the usage. Shell tools find `typo` (for `/dream` and the typo skill) even when it is not installed on `PATH`: the running binary's folder is added at the end of `PATH`.
+- **Added:** the footer starts with a badge (`ask mode`, `auto mode`, `read-only mode`) whenever the permission mode is not the default, and `/permissions save` writes the current mode to `settings.json` so future runs start in it.
+- **Fixed:** `/tree` marks every entry on the active path with `• ` before its text, as Pi does. The old `*` after the leaf alone disappeared when the leaf was a hidden entry (for example a label). The todo panel no longer names a one-item list twice.
+- **Fixed:** the `/resume` header keeps its `(k/N)` count on narrow terminals. Cycling `/tree` filters with Ctrl+O returns to the selected entry after a filter that hid it, instead of jumping to the first row.
+- **Fixed (from the 2026-12-06 `/ux-visual` pass):**
+  - An edit approval shows the change as `- old` / `+ new` lines instead of raw JSON, including a legacy top-level `oldText`/`newText` pair sent alongside `edits` (both run). An edit whose preview is cut starts on Deny, like a cut command.
+  - The trust prompt lists `shellCommandPrefix`, `shellPath` and `npmCommand` among the things that run code.
+  - After a Deny, the model is told the call did not run and to stop and ask how to proceed, instead of retrying it or working around it with another tool. `read-only` mode tells it the step needs a less restrictive mode.
+  - The approval dialog's hint reads `↑↓ select   Enter choose   Esc deny`, and drops the arrow keys first when narrow so `Esc deny` stays visible. An edit with several replacements numbers them (`edit 1 of 2`).
+  - After a resize, the rename and `/tree` label inputs re-clip their top rows with "…" at the new width, and `/shells` no longer leaves rows of the old drawer above the new one.
+  - The rename and `/tree` label inputs scroll so the cursor stays visible in long text, the `/trust` folder path keeps its end after "…", and the `/thinking` and `/model` hints end in "…" when cut.
+  - In fullscreen, notices printed by commands (`/permissions`, `/help`, `/hotkeys`) stay on screen after a dialog such as `/tasks`, `/thinking` or `/shells` closes. Commands that switch the session or branch (`/resume`, `/tree`, `/fork`, `/clone`, `/import`) and `/trust` still start from a fresh transcript.
+  - Skipping the first-run colour picker with Esc saves the default (obsidian), so the picker no longer returns on every launch. Ctrl+C still saves nothing.
+  - Goal mode says when a goal ends: `Goal complete: <objective>`, that it stopped at its follow-up turn limit, or that the turn was cancelled or hit an error. Before, it ended silently.
+  - The approval preview uses the terminal's height instead of stopping at 8 rows, so a longer edit can be read in full in a tall terminal.
+  - Bare `/permissions` no longer breaks lines mid-sentence and says correctly that destructive commands are blocked in every mode except `unrestricted`. `/permissions ` completes its arguments.
+  - On a short terminal the approval keeps one row for the command by clipping its title.
+  - The trust prompt lists a project's plain settings (it said "Nothing in it that Typo would load" while asking for trust). It keeps its explanation at 40x15 by dropping the blank rows first, and its hint no longer wraps mid-word.
+  - Selector hints fit narrow terminals: the arrow-key part goes first, so the confirm and cancel keys stay. Selector hints are dim.
+  - The `/resume` delete confirmation reads like Pi's ("Delete session? Enter confirm · Esc cancel", in the error colour, shortened when narrow) instead of printing a clipped file path. Its key notation is consistent (Ctrl+D and Ctrl+R, not ^D and ^R), and message counts no longer include typo's system-prompt record.
+  - `/copy` from the editor no longer leaves a stale editor frame.
+  - `/todo add` prints only the added item.
+  - Tool headers show lists as a count (`items=[2]`) instead of JSON.
+  - `/hotkeys` output now survives a terminal resize, like other command output.
+  - Dialogs fit small terminals: `/theme` sizes its list to the screen, `/shells` drops its output box before its hint, a `/model` dialog no longer leaves a ghost corner after a resize, and titles with a `(k/N)` count shorten the title and keep the count.
+  - `/tasks` with no subagent tasks and the peer bus off prints one line instead of three empty panes (with the peer bus on it still opens, since peers appear live).
+  - `/help` on a terminal under 60 columns stacks each command above its description instead of interleaving two columns.
+  - The slash popup lists Pi's own commands before FreePi account commands on equal matches (`/re` → rename, resume, reload before referrals).
+  - The custom-provider wizard shows a cursor and an "e.g." placeholder, says "Enter next" until the last step, and no longer saves the made-up `https://api.example.com/v1` when the URL is left blank.
+  - `/goal` shows one `◆ Goal: <objective>` line instead of the nine-line instruction block (the model still receives the full text); the start notice is shorter.
+  - The `system` theme in a terminal that does not report its background (tmux, SSH) uses the terminal's own palette for links, code and diffs, like Pi, instead of fixed navy, green and maroon, and draws no code band.
+  - The obsidian, ember, nord and paper scrollbars have readable contrast.
+  - Session views follow Pi's look: `/resume` shows `◉ Current Folder | ○ All  Name: All  Sort: Threaded` (dropping whole parts when narrow, never the active scope or the count) and keeps a named or current session's colour on the selected row; `/fork` has Pi's description line, rules and colours, with a compact layout for short terminals; the rename input shows which session it renames; the `/tree` label input keeps the tree header and shows the target entry; `/tree` rows use Pi's role colours (`user:` accent, `assistant:` success, tools muted, settings dim) with the label before the text.
+  - Goal sessions are listed as `◆ Goal: <objective>` in `/resume`, `/fork` and `/tree`.
+  - The first-run color-mode picker shows each mode as a chip in that mode's own background and accent (they were all white), keeps its hint items whole in priority order (Enter save, Esc skip, ↑↓ preview, color-blind toggle), wraps its intro, and uses a one-row title on short terminals.
 
 ## 0.1.4
 

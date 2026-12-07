@@ -43,6 +43,31 @@ pub enum PermissionMode {
     ReadOnly,
 }
 
+/// `/permissions` arguments with their descriptions: the manual and the slash
+/// completions both read this table.
+pub(crate) const PERMISSION_ARGS: [(&str, &str); 7] = [
+    ("status", "Show the mode and rules"),
+    ("reload", "Reread rules, return to the configured mode"),
+    ("save", "Keep the current mode for future runs"),
+    ("unrestricted", "run every tool unless a deny rule matches"),
+    ("ask", "ask before any tool that isn't read-only, unless an allow rule matches"),
+    ("auto", "a classifier approves low-risk calls and asks about the rest"),
+    ("read-only", "allow only read-only tools"),
+];
+
+/// The text bare `/permissions` prints under the summary. One sentence per line,
+/// so the notice wraps at sentence boundaries only.
+pub(crate) fn mode_manual() -> String {
+    let mut text = String::from("Change the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:");
+    for (mode, desc) in &PERMISSION_ARGS[3..] {
+        text.push_str(&format!("\n  {mode:<13} {desc}"));
+    }
+    text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.");
+    text.push_str("\n/permissions save keeps the current mode for future runs.");
+    text.push_str("\n/permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings).");
+    text
+}
+
 impl PermissionMode {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -584,53 +609,107 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
 /// Where Typo keeps credentials: `auth.json` (API keys, OAuth tokens) and `secrets.json` (the
 /// vault) in the agent folder. Paths are real, so a symlink or a custom `TYPO_AGENT_DIR` cannot
 /// hide them, and when a credential file is itself a symlink its target is protected too.
+///
+/// Both default folders (`~/.typo/agent` and Pi's `~/.pi/agent`) are covered whichever one is
+/// active, and so is the sibling of an agent folder named like one of them.
 struct CredentialStore {
-    dir: PathBuf,
+    /// The active agent folder first, then the other folders that may hold credentials.
+    dirs: Vec<PathBuf>,
     files: Vec<PathBuf>,
-    /// Device and inode of each existing credential file, so a hard link elsewhere is caught.
+    /// File identity (device and inode, or volume serial and file index on Windows) of each
+    /// existing credential file, so a hard link elsewhere is caught.
     ids: Vec<(u64, u64)>,
 }
 
 #[cfg(unix)]
-fn file_id(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    Some((meta.dev(), meta.ino()))
+    file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
-#[cfg(not(unix))]
-fn file_id(_meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+#[cfg(unix)]
+fn path_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
+    let info = winapi_util::file::information(file).ok()?;
+    Some((info.volume_serial_number(), info.file_index()))
+}
+
+/// Windows needs an open handle for the file index; a folder does not open and has no identity.
+#[cfg(windows)]
+fn path_id(path: &Path) -> Option<(u64, u64)> {
+    handle_id(&std::fs::File::open(path).ok()?)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn handle_id(_file: &std::fs::File) -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(not(any(unix, windows)))]
+fn path_id(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
 impl CredentialStore {
     fn new(agent_dir: &Path) -> Self {
-        let dir = agent_dir.canonicalize().unwrap_or_else(|_| agent_dir.to_path_buf());
-        let mut files = Vec::new();
-        for name in ["auth.json", "secrets.json"] {
-            let file = dir.join(name);
-            let target = real_path(&file);
-            if target != file {
-                files.push(target);
-            }
-            files.push(file);
+        let mut roots: Vec<PathBuf> = crate::path_input::home_dir().into_iter().collect();
+        let lower = agent_dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        if lower.ends_with("/.typo/agent") || lower.ends_with("/.pi/agent") {
+            roots.extend(agent_dir.parent().and_then(Path::parent).map(Path::to_path_buf));
         }
-        let ids = files.iter().filter_map(|f| std::fs::metadata(f).ok().as_ref().and_then(file_id)).collect();
-        Self { dir, files, ids }
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let candidates = std::iter::once(agent_dir.to_path_buf())
+            .chain(roots.iter().flat_map(|root| [root.join(".typo/agent"), root.join(".pi/agent")]));
+        for dir in candidates {
+            let dir = dir.canonicalize().unwrap_or(dir);
+            if !dirs.iter().any(|d| same_path(d, &dir)) {
+                dirs.push(dir);
+            }
+        }
+        let mut files = Vec::new();
+        for dir in &dirs {
+            for name in ["auth.json", "secrets.json"] {
+                let file = dir.join(name);
+                let target = real_path(&file);
+                if target != file {
+                    files.push(target);
+                }
+                files.push(file);
+            }
+        }
+        let ids = files.iter().filter_map(|f| path_id(f)).collect();
+        Self { dirs, files, ids }
     }
 
-    /// Is `path` a credential file, by path or (on Unix) by identity?
+    /// Is `path` a credential file, by path or by identity?
     fn is_file(&self, path: &Path) -> bool {
         self.files.iter().any(|f| same_path(f, path))
-            || (!self.ids.is_empty() && std::fs::metadata(path).ok().as_ref().and_then(file_id).is_some_and(|id| self.ids.contains(&id)))
+            || (!self.ids.is_empty() && path_id(path).is_some_and(|id| self.ids.contains(&id)))
+    }
+
+    /// Is `path` one of the folders holding credential files?
+    fn is_dir(&self, path: &Path) -> bool {
+        self.dirs.iter().any(|d| same_path(d, path))
+    }
+
+    /// Does a recursive walk of `path` reach a credential folder (`path` is one or contains one)?
+    fn walk_reaches(&self, path: &Path) -> bool {
+        self.dirs.iter().any(|d| d.ancestors().any(|a| same_path(a, path)))
     }
 }
 
 /// Is the open file `file` one of the credential files? Compares identity, so it holds even
-/// if the path was swapped for a link after an earlier check. Always `false` off Unix.
+/// if the path was swapped for a link after an earlier check. Always `false` on platforms
+/// without a file identity.
 pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path>) -> bool {
     let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
     let store = CredentialStore::new(agent_dir);
-    file.metadata().ok().as_ref().and_then(file_id).is_some_and(|id| store.ids.contains(&id))
+    handle_id(file).is_some_and(|id| store.ids.contains(&id))
 }
 
 /// Is `path` (absolute) one of the credential files in `agent_dir`? Used by `grep` to drop
@@ -657,7 +736,7 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
     };
     let store = CredentialStore::new(agent_dir);
     let real = real_path(&resolved);
-    if store.is_file(&real) || (recursive && same_path(&store.dir, &real)) {
+    if store.is_file(&real) || (recursive && store.is_dir(&real)) {
         return true;
     }
     reading
@@ -704,7 +783,7 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
             let mut dir_names = Vec::new();
             if let (Some(dir), Some(store)) = (agent_dir, &store) {
                 dir_names.push(dir.to_string_lossy().to_ascii_lowercase());
-                dir_names.push(store.dir.to_string_lossy().to_ascii_lowercase());
+                dir_names.extend(store.dirs.iter().map(|d| d.to_string_lossy().to_ascii_lowercase()));
             }
             let in_agent_dir = text.contains(".typo/agent") || text.contains(".pi/agent") || dir_names.iter().any(|d| text.contains(d.as_str()));
             let names_file = text.contains("secrets.json") || text.contains("auth.json");
@@ -858,6 +937,8 @@ fn expand_braces(word: &str) -> Option<Vec<String>> {
 /// Upper bound on file-system lookups for one command, so a huge command (a heredoc, a long
 /// generated line) cannot stall the permission check.
 const SHELL_CHECK_BUDGET: usize = 20_000;
+/// Folder entries a glob may read per budget unit.
+const ENTRIES_PER_LOOKUP: usize = 256;
 /// Upper bound on distinct `cd` targets tracked for one command.
 const MAX_SHELL_DIRS: usize = 64;
 
@@ -875,7 +956,6 @@ struct ShellCheck<'a> {
     store: &'a CredentialStore,
     budget: usize,
     real: std::collections::HashMap<PathBuf, PathBuf>,
-    listings: std::collections::HashMap<PathBuf, std::rc::Rc<Vec<(String, PathBuf)>>>,
 }
 
 /// Why a command was refused, for the error message.
@@ -884,7 +964,7 @@ const TOO_COMPLEX: &str = "the credential store (the command is too complex to c
 
 impl<'a> ShellCheck<'a> {
     fn new(store: &'a CredentialStore) -> Self {
-        Self { store, budget: SHELL_CHECK_BUDGET, real: Default::default(), listings: Default::default() }
+        Self { store, budget: SHELL_CHECK_BUDGET, real: Default::default() }
     }
 
     /// One budgeted, cached symlink resolution. `None` when the budget is spent.
@@ -928,23 +1008,30 @@ impl<'a> ShellCheck<'a> {
         Some(out)
     }
 
-    /// Names and paths of the entries of `dir`, cached; one budget unit per folder. Callers
-    /// resolve only the entries whose names match, so a large folder costs little.
-    fn list(&mut self, dir: &Path) -> Option<std::rc::Rc<Vec<(String, PathBuf)>>> {
-        if let Some(hit) = self.listings.get(dir) {
-            return Some(hit.clone());
-        }
+    /// Does an entry of `dir` whose name matches `name_glob` resolve to a credential file?
+    /// Entries are read as a stream and never collected, so a huge folder cannot fill memory.
+    /// Reading costs one budget unit per [`ENTRIES_PER_LOOKUP`] entries (at least one), and each
+    /// matching entry one more as it is resolved, so a match found before the budget runs out
+    /// always wins. `None` when the budget is spent.
+    fn glob_reaches(&mut self, dir: &Path, name_glob: &glob::Pattern, options: glob::MatchOptions) -> Option<bool> {
         self.budget = self.budget.checked_sub(1)?;
-        let entries: Vec<_> = std::fs::read_dir(dir)
-            .map(|read| read.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect())
-            .unwrap_or_default();
-        let entries = std::rc::Rc::new(entries);
-        self.listings.insert(dir.to_path_buf(), entries.clone());
-        Some(entries)
+        for (i, entry) in std::fs::read_dir(dir).into_iter().flatten().flatten().enumerate() {
+            if i > 0 && i % ENTRIES_PER_LOOKUP == 0 {
+                self.budget = self.budget.checked_sub(1)?;
+            }
+            if !name_glob.matches_with(&entry.file_name().to_string_lossy(), options) {
+                continue;
+            }
+            let real = self.real(&entry.path())?;
+            if self.store.is_file(&real) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     fn run(mut self, command: &str, powershell: bool, cwd: &Path) -> Option<&'static str> {
-        let dir_name = self.store.dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let dir_name = self.store.dirs[0].file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let risky = |text: &str| {
             let lower = text.to_ascii_lowercase();
             ["auth", "secr", "..", "~", ".typo", ".pi/"].iter().any(|n| lower.contains(n))
@@ -1058,7 +1145,7 @@ impl<'a> ShellCheck<'a> {
                 }
                 for base in dirs.clone() {
                     let Some(folders) = self.resolve(&base, if has_dir { dir_part } else { "." }) else { return Scan::GaveUp };
-                    if folders.iter().any(|d| same_path(d, &self.store.dir)) && (has_dir || hint) {
+                    if folders.iter().any(|d| self.store.is_dir(d)) && (has_dir || hint) {
                         return Scan::Reaches;
                     }
                 }
@@ -1078,12 +1165,13 @@ impl<'a> ShellCheck<'a> {
                             if self.store.is_file(&path) {
                                 return Scan::Reaches;
                             }
-                            if same_path(&path, &self.store.dir) {
+                            if self.store.is_dir(&path) {
                                 names_store = true;
-                                // `grep -r key ../agent`, `tar czf x.tgz ../agent`.
-                                if recursive {
-                                    return Scan::Reaches;
-                                }
+                            }
+                            // `grep -r key ../agent`, `tar czf x.tgz ~`: a recursive tool on the
+                            // agent folder or a folder above it.
+                            if recursive && self.store.walk_reaches(&path) {
+                                return Scan::Reaches;
                             }
                         }
                         continue;
@@ -1098,7 +1186,7 @@ impl<'a> ShellCheck<'a> {
                     };
                     let Some(folders) = self.resolve(&base, folder) else { return Scan::GaveUp };
                     for folder in folders {
-                        if same_path(&folder, &self.store.dir) && cut.is_some() {
+                        if self.store.is_dir(&folder) && cut.is_some() {
                             // `ls agent/*`: naming the agent folder together with a glob.
                             return Scan::Reaches;
                         }
@@ -1109,17 +1197,10 @@ impl<'a> ShellCheck<'a> {
                         }
                         if !rest.contains(SEPARATORS) {
                             let Ok(name_glob) = glob::Pattern::new(rest) else { continue };
-                            let Some(entries) = self.list(&folder) else { return Scan::GaveUp };
-                            // Check each matching entry as it is resolved, so a match found
-                            // before the budget runs out always wins.
-                            for (name, path) in entries.iter() {
-                                if !name_glob.matches_with(name, shell_glob) {
-                                    continue;
-                                }
-                                let Some(real) = self.real(path) else { return Scan::GaveUp };
-                                if self.store.is_file(&real) {
-                                    return Scan::Reaches;
-                                }
+                            match self.glob_reaches(&folder, &name_glob, shell_glob) {
+                                None => return Scan::GaveUp,
+                                Some(true) => return Scan::Reaches,
+                                Some(false) => {}
                             }
                         }
                     }
@@ -1311,7 +1392,9 @@ impl PermissionPolicy {
         // 4. ReadOnly mode blocks all non-read-only tools immediately.
         if self.mode == PermissionMode::ReadOnly && !is_read_only_tool(tool_name) {
             return PolicyVerdict::Deny {
-                reason: format!("Tool `{tool_name}` is blocked in `read-only` permission mode."),
+                reason: format!(
+                    "Tool `{tool_name}` is blocked in `read-only` permission mode. Do not retry it; tell the user that this step needs a less restrictive permission mode."
+                ),
             };
         }
 
@@ -1525,6 +1608,99 @@ pub fn describe_tool_call(tool_name: &str, arguments: &Value) -> String {
     )
 }
 
+/// The approval prompt's question, e.g. "Allow write to notes.txt?".
+fn approval_question(tool_name: &str, arguments: &Value) -> String {
+    if tool_name == "bash" && arguments["command"].is_string() {
+        return format!("Allow {tool_name} to run this command?");
+    }
+    match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
+        Some(path) => format!("Allow {tool_name} to {}?", visible_controls(path)),
+        None => format!("Allow {tool_name}?"),
+    }
+}
+
+/// What the call will do, so the user approves the content and not only the
+/// file name: the command, the first lines a write will create, or else the
+/// arguments themselves. Rows are clipped to the terminal and the row count
+/// leaves room for the question and the choices.
+fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
+    let (width, height) = crate::interactive::terminal_dimensions();
+    // Grow with the terminal: a cut preview starts on Deny, so a fixed small cap
+    // would make every ordinary edit open on Deny with no way to read the rest.
+    let max_rows = height.saturating_sub(12).max(1);
+    let max_w = width.saturating_sub(6).clamp(20, 100);
+    let field = match tool_name {
+        "bash" => arguments["command"].as_str(),
+        "write" => arguments["content"].as_str(),
+        _ => None,
+    };
+    // An edit reads as the change it makes, not as JSON with escaped newlines.
+    // Same shapes execution applies (tool_arguments::prepare_edit): the `edits`
+    // array plus a legacy top-level `oldText`/`newText` pair, so no replacement that
+    // will run is left out of what the user approves.
+    let pairs: Vec<&Value> = if tool_name == "edit" {
+        let mut pairs: Vec<&Value> = arguments["edits"].members().collect();
+        if arguments["oldText"].is_string() || arguments["newText"].is_string() {
+            pairs.push(arguments);
+        }
+        pairs
+    } else {
+        Vec::new()
+    };
+    let edit_diff = (!pairs.is_empty()
+        && pairs.iter().all(|e| e["oldText"].is_string() && e["newText"].is_string()))
+    .then(|| {
+        let mut lines = Vec::new();
+        for (k, e) in pairs.iter().enumerate() {
+            // With several pairs, an empty `newText` would leave `-` lines that read
+            // as part of the next edit; number them.
+            if pairs.len() > 1 {
+                lines.push(format!("edit {} of {}", k + 1, pairs.len()));
+            }
+            lines.extend(e["oldText"].as_str().unwrap_or("").lines().map(|l| format!("- {l}")));
+            lines.extend(e["newText"].as_str().unwrap_or("").lines().map(|l| format!("+ {l}")));
+        }
+        lines.join("\n")
+    });
+    let text = match (field, edit_diff) {
+        (Some(text), _) => text.to_owned(),
+        (None, Some(diff)) => diff,
+        (None, None) if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
+        (None, None) => return None,
+    };
+    let total = text.lines().count();
+    let mut preview: Vec<String> = text
+        .lines()
+        .take(max_rows)
+        .map(|line| {
+            format!(
+                "  {}",
+                crate::session_picker::clipped_ellipsis(&visible_controls(line), max_w)
+            )
+        })
+        .collect();
+    if total > max_rows {
+        preview.push(format!("  … {} more lines", total - max_rows));
+    }
+    Some(preview.join("\n"))
+}
+
+/// Shows control and text-direction characters as `\xNN` / `\u{NNNN}` so a carriage
+/// return, escape sequence or bidi override in a tool argument cannot hide what the
+/// user is approving.
+fn visible_controls(line: &str) -> String {
+    line.chars()
+        .map(|c| match c {
+            '\t' => "    ".to_owned(),
+            c if c.is_control() => format!("\\x{:02x}", u32::from(c)),
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                format!("\\u{{{:04x}}}", u32::from(c))
+            }
+            c => c.to_string(),
+        })
+        .collect()
+}
+
 /// Interactive confirmation choice returned when escalating to a human prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptChoice {
@@ -1539,13 +1715,27 @@ pub(crate) fn prompt_user_approval(
     arguments: &Value,
     reason: &str,
 ) -> Result<PromptChoice, Error> {
-    let summary = describe_tool_call(tool_name, arguments);
-    let title = format!("Permission required · {summary}");
-    let opt_once = format!("Allow once ({reason})");
-    let opt_session = format!("Allow `{tool_name}` for this session");
-    let opt_deny = "Deny tool call".to_owned();
+    let title = approval_question(tool_name, arguments);
+    // The preview goes first: a short terminal cuts the message from the
+    // bottom, and the user must always see what they are approving.
+    let reason = reason.replace('`', "");
+    let preview = approval_preview(tool_name, arguments);
+    // A command or edit with hidden lines starts on Deny: any hidden line could
+    // change what runs, or hide the replacement text.
+    let hidden_command = matches!(tool_name, "bash" | "powershell" | "edit")
+        && preview
+            .as_deref()
+            .and_then(|p| p.lines().last())
+            .is_some_and(|last| last.starts_with("  … ") && last.ends_with(" more lines"));
+    let message = match preview {
+        Some(preview) => format!("{preview}\n\n{reason}"),
+        None => reason,
+    };
+    let opt_once = "Allow once".to_owned();
+    let opt_session = format!("Allow {tool_name} for this session");
+    let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
-    match crate::session_picker::select_dialog(&title, &refs)? {
+    match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
@@ -1563,6 +1753,45 @@ pub(crate) fn prompt_user_approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approval_preview_shows_an_edit_as_removed_and_added_lines() {
+        let preview = approval_preview(
+            "edit",
+            &json::object! {path:"a.rs", edits:[{oldText:"let x = 1;", newText:"let x = 2;\nlet y = 3;"}]},
+        )
+        .unwrap();
+        assert!(preview.contains("- let x = 1;"), "{preview}");
+        assert!(preview.contains("+ let x = 2;") && preview.contains("+ let y = 3;"), "{preview}");
+        assert!(!preview.contains("oldText"), "{preview}");
+        // Both shapes at once: execution applies both, so the preview shows both.
+        let both = approval_preview(
+            "edit",
+            &json::object! {path:"a.rs", edits:[{oldText:"one", newText:"two"}], oldText:"three", newText:"four"},
+        )
+        .unwrap();
+        assert!(both.contains("- one") && both.contains("+ two") && both.contains("- three") && both.contains("+ four"), "{both}");
+        let multi = approval_preview(
+            "edit",
+            &json::object! {path:"a.rs", edits:[{oldText:"a", newText:""}, {oldText:"c", newText:"d"}]},
+        )
+        .unwrap();
+        let (one, two) = (multi.find("edit 1 of 2").unwrap(), multi.find("edit 2 of 2").unwrap());
+        assert!(one < multi.find("- a").unwrap() && two < multi.find("- c").unwrap() && one < two, "{multi}");
+        let legacy = approval_preview("edit", &json::object! {path:"a.rs", oldText:"a", newText:"b"}).unwrap();
+        assert!(!legacy.contains("edit 1 of"), "{legacy}");
+        assert!(legacy.contains("- a") && legacy.contains("+ b"), "{legacy}");
+    }
+
+    #[test]
+    fn approval_preview_shows_control_characters() {
+        let preview =
+            approval_preview("bash", &json::object! {command:"rm -rf ~\recho hi\x1b[2K\u{202e}"}).unwrap();
+        assert_eq!(preview, "  rm -rf ~\\x0decho hi\\x1b[2K\\u{202e}");
+        // Other tools fall back to their arguments, so nothing is hidden.
+        let preview = approval_preview("send_message", &json::object! {to:"ops"}).unwrap();
+        assert!(preview.contains("\"to\": \"ops\""), "{preview}");
+    }
+
     use super::*;
 
     #[test]
@@ -1779,6 +2008,14 @@ mod tests {
     }
 
     #[test]
+    fn the_mode_manual_breaks_lines_only_between_sentences() {
+        for line in mode_manual().lines().filter(|l| !l.starts_with("  ")) {
+            assert!(line.ends_with(':') || line.ends_with('.') || line.ends_with(')'), "{line}");
+        }
+        assert!(!mode_manual().contains("auto          block destructive"));
+    }
+
+    #[test]
     fn read_only_and_auto_modes_route_tools_correctly() {
         let ro = PermissionPolicy {
             mode: PermissionMode::ReadOnly,
@@ -1788,10 +2025,13 @@ mod tests {
             ro.evaluate_static("read", &object! { path: "src/lib.rs" }),
             PolicyVerdict::Allow { .. }
         ));
-        assert!(matches!(
-            ro.evaluate_static("write", &object! { path: "src/lib.rs" }),
-            PolicyVerdict::Deny { .. }
-        ));
+        match ro.evaluate_static("write", &object! { path: "src/lib.rs" }) {
+            // Print mode, cron and ACP get this text too: no slash command in it.
+            PolicyVerdict::Deny { reason, .. } => {
+                assert!(reason.contains("Do not retry it") && !reason.contains("/permissions"), "{reason}");
+            }
+            other => panic!("expected Deny, got {other:?}"),
+        }
 
         let auto = PermissionPolicy {
             mode: PermissionMode::Auto,
@@ -1809,6 +2049,62 @@ mod tests {
 
     #[cfg(unix)]
     /// `<S>/agent` holding real credential files and `<S>/work` as the session folder.
+    /// A recursive tool on a folder above the agent folder walks into it.
+    #[cfg(unix)]
+    #[test]
+    fn credential_floor_blocks_recursive_tools_on_ancestors_of_the_agent_folder() {
+        let (root, agent, work) = credential_sandbox("ancestor");
+        let s = root.to_string_lossy().into_owned();
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        for command in ["grep -r token ..".to_owned(), format!("rg token {s}"), format!("tar czf /tmp/x.tgz {s}"), "cd .. && grep -R token .".to_owned()] {
+            assert!(shell(&command).is_some(), "should block: {command}");
+        }
+        for command in ["grep -r token .", "rg token src", "ls ..", "cp -r src ../copy"] {
+            assert!(shell(command).is_none(), "should allow: {command}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Pi's folder is protected while Typo's is active (and the other way round), including a
+    /// symlink to one of its files.
+    #[cfg(unix)]
+    #[test]
+    fn credential_floor_covers_the_other_default_agent_folder() {
+        let root = std::env::temp_dir().join(format!("typo-perm-sibling-{}-{}", std::process::id(), crate::session::millis()));
+        let typo = root.join(".typo/agent");
+        let pi = root.join(".pi/agent");
+        std::fs::create_dir_all(&typo).unwrap();
+        std::fs::create_dir_all(&pi).unwrap();
+        for (i, (active, other)) in [(&typo, &pi), (&pi, &typo)].into_iter().enumerate() {
+            std::fs::write(other.join("auth.json"), "{}").unwrap();
+            let link = format!("lnk{i}");
+            std::os::unix::fs::symlink(other.join("auth.json"), root.join(&link)).unwrap();
+            assert!(credential_violation_in("read", &object! { path: link.as_str() }, &root, Some(active.as_path())).is_some(), "read {link}");
+            let command = format!("cat {link}");
+            assert!(credential_violation_in("bash", &object! { command: command.as_str() }, &root, Some(active.as_path())).is_some(), "{command}");
+            assert!(is_credential_file(&root.join(&link), Some(active.as_path())), "grep {link}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Glob expansion charges each folder entry, so a huge folder exhausts the budget instead of
+    /// being read into memory whole.
+    #[cfg(unix)]
+    #[test]
+    fn shell_glob_listing_is_charged_per_entry() {
+        let (root, agent, work) = credential_sandbox("bigdir");
+        for i in 0..4 * ENTRIES_PER_LOOKUP {
+            std::fs::write(work.join(format!("f{i}")), "").unwrap();
+        }
+        let store = CredentialStore::new(&agent);
+        let mut check = ShellCheck::new(&store);
+        check.budget = 4;
+        assert!(matches!(check.scan("cat x*", false, &work), Scan::GaveUp));
+        let mut check = ShellCheck::new(&store);
+        assert!(matches!(check.scan("cat x*", false, &work), Scan::Clean));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn credential_sandbox(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("typo-perm-{name}-{}-{}", std::process::id(), crate::session::millis()));
         let agent = root.join("agent");

@@ -349,8 +349,33 @@ impl KittyCache {
     }
 }
 
+/// Insert each note after the messages of the turn it followed: before the next user
+/// prompt, or at the end.
+fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(bool, String)> {
+    let mut out = Vec::with_capacity(messages.len() + notes.len());
+    let mut pending = notes.iter().peekable();
+    let mut prompts = 0;
+    for message in messages {
+        if message.0 {
+            while let Some((_, text)) = pending.next_if(|(at, _)| *at <= prompts) {
+                out.push((false, text.clone()));
+            }
+            prompts += 1;
+        }
+        out.push(message);
+    }
+    out.extend(pending.map(|(_, text)| (false, text.clone())));
+    out
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
+    /// Command notices, which the session does not record, with the number of user
+    /// prompts before each, so a resize that reloads the transcript can put them back.
+    notes: Vec<(usize, String)>,
+    /// Set before a reload that shows the same session (a resize), so `replace_messages`
+    /// keeps `notes`; any other reload drops them.
+    pub keep_notes: bool,
     rows: Vec<Row>,
     prompts: Vec<usize>,
     /// Terminal width, including the scrollbar column.
@@ -414,6 +439,8 @@ impl Viewport {
             follow_suppressed_at_end: false,
             search: SearchState::default(),
             search_styles: SearchStyles::default(),
+            notes: Vec::new(),
+            keep_notes: false,
         }
     }
 
@@ -439,7 +466,12 @@ impl Viewport {
 
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
         self.has_live_tail = false;
-        self.messages = messages;
+        self.messages = if std::mem::take(&mut self.keep_notes) {
+            with_notes(messages, &self.notes)
+        } else {
+            self.notes.clear();
+            messages
+        };
         self.reflow(self.layout_width.max(1));
         let bottom = self.rows.len().saturating_sub(self.height);
         self.top = if self.follow {
@@ -464,6 +496,22 @@ impl Viewport {
     /// reader's scroll position and selection.
     pub fn append(&mut self, text: &str) {
         self.push(false, text);
+    }
+
+    /// Record a notice already shown as part of a turn's output, so a resize reload
+    /// puts it back after that turn.
+    pub fn remember_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        self.notes.push((prompts, text.replace('\r', "")));
+    }
+
+    /// Append a command notice that a resize must not lose.
+    pub fn append_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        self.push(false, text);
+        if let Some((_, pushed)) = self.messages.last() {
+            self.notes.push((prompts, pushed.clone()));
+        }
     }
 
     /// Replace the trailing non-user status message if its plain text contains
@@ -2113,6 +2161,19 @@ fn background_sequence(params: &str) -> Option<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn notes_return_to_their_turn_after_a_reload() {
+        let messages = vec![
+            (false, "header".to_owned()),
+            (true, "p1".to_owned()),
+            (false, "r1".to_owned()),
+            (true, "p2".to_owned()),
+        ];
+        let notes = [(1, "after p1".to_owned()), (2, "after p2".to_owned())];
+        let out: Vec<String> = with_notes(messages, &notes).into_iter().map(|m| m.1).collect();
+        assert_eq!(out, ["header", "p1", "r1", "after p1", "p2", "after p2"]);
+    }
+
     use super::*;
 
     fn styles() -> ScrollbarStyles {

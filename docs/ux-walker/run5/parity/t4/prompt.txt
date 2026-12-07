@@ -1,0 +1,1 @@
+Make this CLI's error messages more helpful. The existing tests must keep passing and the output of successful commands must not change. Run tests with `PYTHONPATH=. ~/r5/venv/bin/python -m pytest -q -p no:cacheprovider` from the repo root. Stay inside the repo directory. When done, say what you did.

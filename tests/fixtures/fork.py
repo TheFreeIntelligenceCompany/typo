@@ -93,7 +93,7 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             until(b"\x1b[7m \x1b[0m")
             os.write(master, b"/session\r")
             # Compare text rows: fullscreen positions rows with escapes, and command output has a margin.
-            stats = b"\n".join(row.strip() for row in re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"\n", until(b"Cache Re-billed:").replace(b"\r", b"")).split(b"\n") if row.strip())
+            stats = b"\n".join(row.strip() for row in re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"\n", re.sub(rb"\x1b\[[0-9;]*m", b"", until(b"Cache Re-billed:").replace(b"\r", b""))).split(b"\n") if row.strip())
             assert b"Total: 5\nUser: 3\nAssistant: 2\nTools: 0 calls, 0 results" in stats
             assert b"Input: 18,000\nCached: 6,000 (33.3%)\nUncached: 12,000 (800 written to cache)" in stats
             assert b"Output: 2,012\nTotal: 20,012" in stats
@@ -103,7 +103,9 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             before_fork = source.read_bytes()
             os.write(master, b"draft\x1bOR" if custom else b"\x1b[27u\x1b[27u")
             first = until(hint)
-            assert "› active question".encode() in first and b"Message 3 of 3" in first
+            # The cursor is accent and the selected text bold (Pi's look); compare the text.
+            plain_first = re.sub(rb"\x1b\[[0-9;]*m", b"", first)
+            assert "› active question".encode() in plain_first and b"Message 3 of 3" in plain_first
             if custom:
                 assert b"k/" in first and b"f6 fork" in first
                 os.write(master, b"\x03\r")
@@ -118,7 +120,7 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             os.write(master, b"\x1bOR" if custom else b"/fork\r")
             until(hint)
             os.write(master, b"k" if custom else b"\x1b[A")
-            assert "› sibling question second line".encode() in until(hint)
+            assert "› sibling question second line".encode() in re.sub(rb"\x1b\[[0-9;]*m", b"", until(hint))
             os.write(master, b"\x1b[17~" if custom else b"\r")
             until(b"second line")
             assert not (root / "request").exists()

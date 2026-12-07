@@ -335,24 +335,22 @@ pub(crate) fn latest_version() -> Result<String, Error> {
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| LATEST_RELEASE.to_owned());
+    latest_version_from(&url)
+}
+
+/// The host of `url` alone, so a message never repeats a path, query or userinfo it may carry.
+fn host_of(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "the update server".to_owned())
+}
+
+fn latest_version_from(url: &str) -> Result<String, Error> {
     let mut last_error = None;
     for attempt in 0..3 {
-        match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
-            Ok(body) => {
-                let body = std::str::from_utf8(&body)
-                    .map_err(|_| "The latest typo version response is not UTF-8")?;
-                let payload = json::parse(body)?;
-                let version = payload["version"]
-                    .as_str()
-                    .or_else(|| payload["tag_name"].as_str()?.strip_prefix('v'))
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .ok_or("The latest typo version response has no version")?;
-                Version::parse(version).map_err(|error| {
-                    format!("Invalid managed release version {version:?}: {error}")
-                })?;
-                return Ok(version.to_owned());
-            }
+        match fetch_limited(url, MAX_MANIFEST_BYTES, "application/json") {
+            Ok(body) => return parse_latest(&body, &host_of(url)),
             Err(error) => {
                 last_error = Some(error);
                 if attempt < 2 {
@@ -362,10 +360,33 @@ pub(crate) fn latest_version() -> Result<String, Error> {
         }
     }
     Err(format!(
-        "Could not determine the latest typo version: {}",
+        "Could not reach the update server ({}): {}",
+        host_of(url),
         last_error.unwrap_or_else(|| "unknown error".into())
     )
     .into())
+}
+
+/// The version in a latest-release answer. A body without one usually comes from something in
+/// the way (a proxy, a captive portal, a rate limit), so the message says what answered instead.
+fn parse_latest(body: &[u8], host: &str) -> Result<String, Error> {
+    let unusable = |detail: &str| format!("The update server ({host}) did not send a release version{detail}. It may be blocked or offline.");
+    let payload = std::str::from_utf8(body)
+        .ok()
+        .and_then(|body| json::parse(body).ok())
+        .ok_or_else(|| unusable(""))?;
+    let Some(version) = payload["version"]
+        .as_str()
+        .or_else(|| payload["tag_name"].as_str()?.strip_prefix('v'))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        let detail = payload["message"].as_str().map(|m| format!(" (it said: {})", m.chars().take(200).collect::<String>())).unwrap_or_default();
+        return Err(unusable(&detail).into());
+    };
+    Version::parse(version)
+        .map_err(|error| format!("Invalid managed release version {version:?}: {error}"))?;
+    Ok(version.to_owned())
 }
 
 pub(crate) fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
@@ -998,6 +1019,18 @@ mod tests {
             release_base("1.2.3", Some("https://example.test/artifacts/")).unwrap(),
             "https://example.test/artifacts/1.2.3"
         );
+    }
+
+    #[test]
+    fn an_unreachable_or_unhelpful_update_server_is_named_without_credentials() {
+        // Port 1 on loopback refuses the connection: real curl, no network needed.
+        let error = latest_version_from("http://user:pw@127.0.0.1:1/latest?token=t").unwrap_err().to_string();
+        assert!(error.starts_with("Could not reach the update server (127.0.0.1): curl: ("), "{error}");
+        assert!(!error.contains("pw") && !error.contains("token=t"), "{error}");
+        let error = parse_latest(br#"{"message":"API rate limit exceeded"}"#, "api.github.com").unwrap_err().to_string();
+        assert!(error.contains("api.github.com") && error.contains("API rate limit exceeded") && !error.contains("has no version"), "{error}");
+        assert!(parse_latest(b"<html>sign in</html>", "h").unwrap_err().to_string().contains("did not send a release version"));
+        assert_eq!(parse_latest(br#"{"tag_name":"v1.2.3"}"#, "h").unwrap(), "1.2.3");
     }
 
     #[test]

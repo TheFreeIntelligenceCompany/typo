@@ -29,6 +29,9 @@ pub(crate) struct Hooks {
     /// Command output waiting for the streamed reply to finish a paragraph,
     /// and when it started waiting.
     deferred: Arc<Mutex<(Vec<u8>, Option<Instant>)>>,
+    /// Command notices written during the turn, so a fullscreen view can keep them
+    /// when a resize reloads the transcript (the session does not record them).
+    notes: Arc<Mutex<Vec<String>>>,
     /// Ticks the spinner and stream flushes.
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
@@ -48,6 +51,7 @@ impl Hooks {
             done: Arc::default(),
             stream: Arc::default(),
             deferred: Arc::default(),
+            notes: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
@@ -74,10 +78,12 @@ impl Hooks {
     pub(crate) fn needs_redraw(&self) -> bool {
         let streaming = crate::working_indicator::pending_output();
         let now = Instant::now();
-        let mut next = self.next_frame.lock().unwrap();
+        // Read `deferred` before taking `next_frame`: `write_output` holds
+        // `deferred` while it takes `next_frame`, so the reverse order deadlocks.
         let overdue = self.deferred.lock().unwrap().1.is_some_and(|since| {
             since.elapsed() >= std::time::Duration::from_secs(2)
         });
+        let mut next = self.next_frame.lock().unwrap();
         if streaming || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
@@ -181,6 +187,9 @@ impl Hooks {
     }
     /// Streamed bytes that can be written above the frame without splitting a
     /// line, merged from the indicator's queue.
+    pub(crate) fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap())
+    }
     pub(crate) fn take_output(&self, viewport: bool, finish: bool) -> (usize, Vec<u8>) {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
@@ -538,7 +547,7 @@ impl LiveTurn {
         });
         let status = active.cache_warming_status(self.cache_mode);
         let selected = active.selected_name();
-        let text = crate::interactive::session_info_text(&crate::interactive::SessionInfo {
+        let text = crate::interactive::session_info_block(&crate::interactive::SessionInfo {
             stats: &stats,
             name: session.name(),
             cache_mode: self.cache_mode,
@@ -549,14 +558,16 @@ impl LiveTurn {
         });
         drop(session);
         drop(active);
-        self.write(&crate::interactive::notice_block(&text));
+        self.write(&text);
     }
     fn rename(&self, name: &str) -> Result<(), Error> {
         self.active.lock().unwrap().rename(name)?;
         Ok(())
     }
     fn write(&self, text: &str) {
-        self.hooks.write_output(&crate::interactive::notice_block(text));
+        let block = crate::interactive::notice_block(text);
+        self.hooks.notes.lock().unwrap().push(block.trim_end_matches('\n').to_owned());
+        self.hooks.write_output(&block);
     }
 }
 

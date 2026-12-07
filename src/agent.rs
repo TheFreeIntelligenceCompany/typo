@@ -2009,7 +2009,22 @@ impl Agent {
         self.session_event(shutdown, sink)?;
         self.publish_cache_warms(sink)?;
         let expanded = self.settings.transcript_display.lock().unwrap().expanded;
+        // The host installs these once at startup; the next session is loaded fresh and
+        // would otherwise lose them (ask mode then blocked every tool after /new).
+        let interactive = self.interactive_prompt_available;
+        let prompter = self.permission_prompter.take();
+        let fingerprint = self.binary_fingerprint.take();
+        let fullscreen = self.settings.fullscreen;
+        // A mode chosen with /permissions (e.g. ask) holds for the whole run: a
+        // fresh session silently falling back to unrestricted would run tools the
+        // user asked to approve. Rules still come from the new session's folder.
+        let mode = self.permissions.mode;
         *self = next;
+        self.permissions.mode = mode;
+        self.interactive_prompt_available = interactive;
+        self.permission_prompter = prompter;
+        self.binary_fingerprint = fingerprint;
+        self.settings.fullscreen = fullscreen;
         self.set_tools_expanded(expanded)?;
         self.session_event(start, sink)
     }
@@ -5904,8 +5919,10 @@ impl Agent {
                     .insert(tool_name.to_owned());
                 Ok(None)
             }
+            // Tell the model what a Deny means: retrying, or reaching the same goal
+            // through another tool, would get around the user's decision.
             PromptChoice::Deny => Ok(Some(format!(
-                "Tool `{tool_name}` denied by user ({escalation_reason})."
+                "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed."
             ))),
         }
     }
@@ -9370,15 +9387,25 @@ impl Agent {
                         content: "The previous response reached its token limit during reasoning. Continue the original request from the current workspace. Use a tool for the next concrete step or give your answer now."
                     })));
                 }
+                // Say when a goal ends, so the user is not left waiting for more turns.
+                let mut goal_ended = None;
                 if sink.cancel.aborted() || stop == "error" {
-                    *self.goal.lock().unwrap() = None;
+                    if self.goal.lock().unwrap().take().is_some() {
+                        goal_ended = Some(if stop == "error" {
+                            "Goal mode ended: the turn stopped on an error.".to_owned()
+                        } else {
+                            "Goal mode ended: the turn was cancelled.".to_owned()
+                        });
+                    }
                 } else if pending.is_empty() && !requested && inbox_arrived == 0 {
                     let decision = {
                         let mut goal_guard = self.goal.lock().unwrap();
                         if let Some(goal) = goal_guard.as_mut() {
                             let todos = self.todos.lock().unwrap();
+                            let capped = goal.continuations_used >= goal.max_continuations;
                             let d = goal.evaluate_before_settle(&todos);
                             if d == crate::tasks_loop::GoalDecision::Complete {
+                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped));
                                 *goal_guard = None;
                             }
                             Some(d)
@@ -9393,6 +9420,10 @@ impl Agent {
                             content: nudge.as_str()
                         })));
                     }
+                }
+                if let Some(text) = goal_ended {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                    sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
                 }
                 if pending.is_empty() && !requested && inbox_arrived == 0 {
                     self.end_agent_run(new_messages, false, sink)?;

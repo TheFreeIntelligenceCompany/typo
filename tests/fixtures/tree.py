@@ -1,6 +1,7 @@
 """Navigate between sibling branches without forking a new session file."""
 from pty_helpers import drain_wait
 
+import re
 import json
 import os
 from pathlib import Path
@@ -85,11 +86,15 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         send(b"\x1b[27u\x1b[27u")
         first = wait(b"Enter navigate   Esc cancel")
         assert first.index(b"current branch") < first.index(b"old sibling")
+        # Like Pi's tree help, the footer names the filter-cycle key.
+        assert b"Ctrl+O filter" in wait(b"Ctrl+O filter"), first
         send(b"\x1bOd")
         wait(b"Enter navigate   Esc cancel")
         send(b"\x1b[1;3D")
         folded = wait(b"Enter navigate   Esc cancel")
-        assert "⊞ user: current branch".encode() in folded and b"current result" not in folded
+        # Markers and role prefixes are coloured (Pi's tree look); compare the text.
+        plain_folded = re.sub(rb"\x1b\[[0-9;]*m", b"", folded)
+        assert "⊞ • user: current branch".encode() in plain_folded and b"current result" not in folded
         send(b"\x1bOc")
         assert b"current result" in wait(b"Enter navigate   Esc cancel")
         send(b"\x15")

@@ -818,10 +818,11 @@ impl Editor {
             frame.clear(&mut self.term.output)?;
             return writeln!(self.term.output, "{rendered}");
         }
-        // In regular (inline) mode, clear the editor frame before opening an
-        // interactive overlay slash command so closing the overlay does not leave
-        // a stale bordered `/settings` box behind in terminal scrollback.
-        if !self.term.is_fullscreen() {
+        // Clear the editor frame before opening an interactive overlay slash
+        // command. Inline, closing the overlay would otherwise leave a stale
+        // bordered `/settings` box in scrollback; fullscreen, the submitted
+        // `/model` text and its cursor would stay visible under the dialog.
+        {
             let cmd = source.trim().split_whitespace().next().unwrap_or("");
             if matches!(
                 cmd,
@@ -1110,6 +1111,9 @@ impl Editor {
         }
         self.write_turn_output(&output)?;
         if let Some(viewport) = &mut self.viewport {
+            for note in turn.take_notes() {
+                viewport.remember_note(&note);
+            }
             if finish {
                 if viewport.clear_live_tail() {
                     self.viewport_pending = true;
@@ -1192,7 +1196,7 @@ impl Editor {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        viewport.append(&format!("\n{indented}\n"));
+        viewport.append_note(&format!("\n{indented}\n"));
         self.viewport_pending = true;
     }
 
@@ -1782,6 +1786,14 @@ impl Editor {
         self.viewport_pending = self.term.is_fullscreen();
     }
 
+    /// `redraw_transcript` for the same session and branch (after a dialog closed):
+    /// command notices shown before it stay on screen.
+    pub fn redraw_transcript_keeping_notes(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.keep_notes = true;
+        }
+        self.redraw_transcript(messages)
+    }
     pub fn redraw_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
         self.term.refresh_dimensions();
         self.widgets.suggestions.clear();
@@ -1842,8 +1854,8 @@ impl Editor {
     pub fn set_border_color(&mut self, color: Option<(String, String)>) {
         self.border_color = color;
     }
-    pub fn print_hotkeys(&self) {
-        self.term.print_hotkeys();
+    pub fn hotkeys_text(&self) -> String {
+        self.term.hotkeys_text()
     }
     pub fn reload_bindings(&mut self) {
         self.term.reload_bindings();
@@ -2518,7 +2530,11 @@ impl Editor {
                     let edits_queue =
                         matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
                     if !edits_queue
-                        && !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug)
+                        // A copy reports into the live viewport, so its notice survives repaints.
+                        && !matches!(
+                            event,
+                            EditorEvent::RefreshHeader | EditorEvent::Debug | EditorEvent::CopyMessage
+                        )
                     {
                         self.viewport = None;
                     }
@@ -2596,13 +2612,18 @@ impl Editor {
                     action = previous;
                 }
                 Key::Resize => {
-                    if self.viewport.is_some() {
+                    if let Some(viewport) = &mut self.viewport {
+                        // Same session at a new width: keep command notices.
+                        viewport.keep_notes = true;
                         on_event(
                             self,
                             EditorEvent::LoadTranscript,
                             pastes.expand(&before),
                             pastes.expand(&after),
                         )?;
+                        if let Some(viewport) = &mut self.viewport {
+                            viewport.keep_notes = false;
+                        }
                     }
                     if let Some(host) = &self.widget_host {
                         host.resize_widgets(self.term.width, self.term.height)?;

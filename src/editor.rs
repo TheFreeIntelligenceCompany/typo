@@ -2612,7 +2612,7 @@ impl Editor {
                             .as_ref()
                             .and_then(|c| c.lock().unwrap().pop_due(crate::session::millis()))
                     {
-                        let submitted = format!("[loop {id}] {prompt}");
+                        let submitted = crate::tasks_loop::loop_tick_prompt(&id, &prompt);
                         self.finish_prompt(&frame, &submitted)?;
                         return Ok(Some(submitted));
                     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** denying a tool approval (or a hot-reload approval) during `/goal` stops the automatic goal follow-ups, like Esc: the goal stays active, Typo says "Goal still active · /goal clear ends it", and the next message you send continues the goal (a subagent report or a `/loop` tick does not). Work that is already done and verified still completes the goal. Before, goal mode kept sending follow-up turns (8 in one walk) in which the model only asked what to do.
 - **Fixed:** the trust prompt keeps its `!` warning lines and choices on a very short terminal (22x8): plain `·` lines are dropped first, and no newline after the hint scrolls the title away. When `.pi/settings.json` is not valid JSON the prompt says so (`! .pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it`) instead of "Nothing in it that Typo would load or run". In the session picker, Rename and Ctrl+D delete name a `/goal` session as `◆ Goal: <objective>`, as the list row does, and the delete prompt is redrawn at the current width on open and on resize.
 
 ## 0.1.5

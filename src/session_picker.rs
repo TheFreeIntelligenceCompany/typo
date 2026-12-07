@@ -2143,22 +2143,25 @@ fn delete_session(
     // in the error colour, shortened with "…" rather than cut mid-word.
     let confirm = term.key_label(Key::Enter, "Enter").to_owned();
     let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    // Drawn from scratch at the current width, on open and on every resize, so no old text is left.
-    let draw = |term: &mut Terminal| -> Result<(), Error> {
+    // The question is fitted to the width at the time it is drawn, so a resize never
+    // leaves text sized for the old width.
+    let question = |term: &Terminal| {
         let room = term.width.saturating_sub(1).max(1);
         let full = format!("Delete session? {confirm} confirm · {cancel} cancel");
         // Narrow: keep both keys rather than Pi's wording cut before them.
         let text = if full.width() <= room { full } else { format!("Delete? {confirm} yes · {cancel} no") };
-        let name = crate::canvas::muted(&clipped_ellipsis(target, room));
-        let question = crate::canvas::error(&clipped_ellipsis(&text, room));
-        write!(term.output, "\x1b[H\x1b[2J{name}\r\n{question}")?;
-        term.output.flush()?;
-        Ok(())
+        crate::canvas::error(&clipped_ellipsis(&text, room))
     };
-    draw(term)?;
+    // On open the question goes below the list, which still shows the session.
+    write!(term.output, "\r\n{}", question(term))?;
     loop {
         match term.key()? {
-            Key::Resize => draw(term)?,
+            // A resize clears the list, so name the session again above the question.
+            Key::Resize => {
+                let room = term.width.saturating_sub(1).max(1);
+                let name = crate::canvas::muted(&clipped_ellipsis(target, room));
+                write!(term.output, "\x1b[H\x1b[2J{name}\r\n{}", question(term))?
+            }
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => break,
             _ => {}

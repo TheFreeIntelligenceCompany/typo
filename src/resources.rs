@@ -1043,15 +1043,12 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut out = Vec::new();
-    // Same reading as `config`: a BOM is skipped and an empty file is an empty object. A file that
-    // does not parse is skipped at load time (see `read_runtime_settings`), so say so.
-    let settings_text = fs::read(project.join("settings.json")).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-    let settings_text = settings_text.as_deref().map(|t| t.trim_start_matches('\u{feff}'));
-    let parsed = settings_text.map(|t| if t.is_empty() { Ok(Value::new_object()) } else { json::parse(t) });
-    if matches!(parsed, Some(Err(_))) {
-        out.push((true, ".pi/settings.json is not valid JSON — Typo will not load it; fix it or delete it".to_owned()));
-    }
-    let plain_settings = parsed.and_then(Result::ok).unwrap_or_else(Value::new_object);
+    // Read exactly as the loader does. A file it rejects is skipped at load time (see
+    // `read_runtime_settings`), so say so instead of calling it harmless.
+    let plain_settings = config(&project, "settings.json").unwrap_or_else(|_| {
+        out.push((true, ".pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it".to_owned()));
+        Value::new_object()
+    });
     {
         let settings = &plain_settings;
         let mut commands = 0;

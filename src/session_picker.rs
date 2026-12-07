@@ -756,6 +756,8 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
+        // How many choices are listed (a window around the selection) and whether the hint fits.
+        let (mut shown, mut hint) = (options.len(), true);
         if let Some(current) = current {
             push_row(&mut screen, &crate::canvas::bold_accent("Project trust"));
             push_row(
@@ -774,17 +776,27 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 &crate::canvas::dim(&format!("Current session: {}", label(current))),
             );
         } else {
-            // The title, the choices and the hint come first; what is left holds the summary.
-            let summary = fit_summary(trust_summary_lines(cwd), term.height.saturating_sub(1 + options.len() + 1));
-            // Title, "contains", the summary, the choices and the hint always fit; the folder path
-            // and the blank and explanation rows are given up first on a short terminal.
-            let tight = 1 + 1 + summary.len() + options.len() + 1;
-            push_row(
-                &mut screen,
-                &crate::canvas::bold_accent("Trust this folder?"),
-            );
-            // One more row is lost to the newline after the last one.
-            if term.height >= tight + 2 {
+            // Never draw more rows than the terminal has, or the top scrolls away. Warnings (`!`)
+            // are why the prompt exists: the choices shrink to a window around the selection,
+            // then the hint and the title go, before a warning is hidden.
+            let height = term.height.max(1);
+            let all = trust_summary_lines(cwd);
+            let warnings = all.iter().filter(|l| l.starts_with('!')).count();
+            shown = options.len().min(height.saturating_sub(warnings + 2)).max(1);
+            let mut summary = fit_summary(all, height.saturating_sub(shown + 2));
+            summary.truncate(height.saturating_sub(shown));
+            hint = height > summary.len() + shown;
+            let title = height > summary.len() + shown + 1;
+            // Title, "contains", the summary, the choices and the hint; the folder path and the
+            // blank and explanation rows are given up first on a short terminal.
+            let tight = 1 + 1 + summary.len() + shown + 1;
+            if title {
+                push_row(
+                    &mut screen,
+                    &crate::canvas::bold_accent("Trust this folder?"),
+                );
+            }
+            if term.height >= tight + 1 {
                 push_row(
                     &mut screen,
                     &crate::canvas::muted(&clipped_ellipsis(&cwd.to_string_lossy(), term.width)),
@@ -800,10 +812,10 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 "",
                 term.width.saturating_sub(1).max(10),
             );
-            // The sentence goes before the blank rows do: it needs the path row,
-            // its own rows and the final newline; the blanks need three more.
-            let explain = term.height >= tight + 2 + explanation.len();
-            let roomy = explain && term.height >= tight + 2 + explanation.len() + 3;
+            // The sentence goes before the blank rows do: it needs the path row and
+            // its own rows; the blanks need three more.
+            let explain = term.height >= tight + 1 + explanation.len();
+            let roomy = explain && term.height >= tight + 1 + explanation.len() + 3;
             if roomy {
                 push_row(&mut screen, "");
             }
@@ -815,7 +827,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             if roomy {
                 push_row(&mut screen, "");
             }
-            if term.height >= tight + 1 {
+            if term.height >= tight {
                 push_row(&mut screen, &crate::canvas::bold_accent("This folder contains:"));
             }
             for line in summary {
@@ -827,7 +839,8 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 push_row(&mut screen, "");
             }
         }
-        for (i, (_, _, option)) in options.iter().enumerate() {
+        let first = (selected + 1).saturating_sub(shown);
+        for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(shown) {
             let cursor = if i == selected { "→" } else { " " };
             let marker = if Some(i) == initial { "✓" } else { " " };
             let row = format!(
@@ -841,14 +854,16 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             };
             push_row(&mut screen, &styled);
         }
+        if hint {
+            push_row(
+                &mut screen,
+                &crate::canvas::dim(&clipped_ellipsis(
+                    &term.selection_hint("save", true),
+                    term.width.saturating_sub(1).max(1),
+                )),
+            );
+        }
         // No newline after the last row: it would scroll the title off a short terminal.
-        push_row(
-            &mut screen,
-            &crate::canvas::dim(&clipped_ellipsis(
-                &term.selection_hint("save", true),
-                term.width.saturating_sub(1).max(1),
-            )),
-        );
         screen.truncate(screen.len() - 2);
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
@@ -2702,7 +2717,7 @@ mod trust_tests {
         std::fs::write(dir.join(".pi/settings.json"), "{ not json").unwrap();
         let lines = trust_summary_lines(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(lines, ["! .pi/settings.json is not valid JSON — Typo will not load it; fix it or delete it"]);
+        assert_eq!(lines, ["! .pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it"]);
     }
 
     #[test]

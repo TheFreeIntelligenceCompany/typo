@@ -415,9 +415,18 @@ mod tests {
         let rules = sections["rules"].as_str().unwrap();
         let pi_last = rules.find("Show file paths clearly").unwrap();
         let host = include_str!("extensions/host.cjs");
+        let (mut in_rules, mut in_host) = (pi_last, 0);
         for rule in TYPO_RULES {
-            assert!(rules.find(rule).unwrap() > pi_last, "{rule}");
-            assert!(host.contains(&format!("\"{rule}\"")), "host.cjs must mirror: {rule}");
+            // Each rule once, after Pi's, in the declared order in both builders.
+            assert_eq!(rules.matches(rule).count(), 1, "{rule}");
+            let at = rules.find(rule).unwrap();
+            assert!(at > in_rules, "out of order: {rule}");
+            in_rules = at;
+            let quoted = format!("\"{rule}\"");
+            assert_eq!(host.matches(&quoted).count(), 1, "host.cjs must mirror once: {rule}");
+            let at = host.find(&quoted).unwrap();
+            assert!(at > in_host, "host.cjs out of order: {rule}");
+            in_host = at;
         }
     }
 

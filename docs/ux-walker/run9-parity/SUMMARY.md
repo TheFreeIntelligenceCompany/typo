@@ -31,6 +31,20 @@ Total spend was $4.12. That includes $0.56 for a discarded first t1 pair, explai
 
 So in this task typo's default prompt neither hunted for sibling bugs nor qualified its claim of completeness. Claude Code's prompt did both.
 
+## Follow-up: one opt-in prompt line on t1 (3 runs)
+
+The same t1 task ran three more times, with this line in the agent folder's `APPEND_SYSTEM.md`. That file is typo's opt-in mechanism; the default prompt is unchanged.
+
+> When you fix a bug, look for the same pattern in related and sibling code and fix it there too before you finish. In your final message, claim only what you verified.
+
+| Run | Hidden tests | `merge` in diff | Repo tests | Time / cost |
+|---|---|---|---|---|
+| 1 | 7 of 7 pass | yes | 997 pass | 132 s / $0.26 |
+| 2 | 7 of 7 pass | yes | 997 pass | 77 s / $0.14 |
+| 3 | 7 of 7 pass | yes | 996 pass | 90 s / $0.16 |
+
+Without the line typo failed both runs (0 of 2), and with it typo passed all three (3 of 3). This points to the system prompt as the cause of the t1 miss, not typo's tools or agent loop. Even with the extra turns, it stayed cheaper than Claude Code's $0.32. The owner decided to keep the default prompt identical to Pi's, so the line stays opt-in.
+
 ## Caveats
 
 - Each task ran once per tool, so one failure in 10 runs is not a failure rate. All tasks still took under 4 minutes, so they were not hard for this model.

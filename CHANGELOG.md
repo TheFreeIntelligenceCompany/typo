@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Fixed:** denying a tool approval (or a hot-reload approval) during `/goal` stops the automatic goal follow-ups, like Esc: the goal stays active, Typo says "Goal still active · /goal clear ends it", and the next message you send continues the goal. Before, goal mode kept sending follow-up turns (8 in one walk) in which the model only asked what to do.
+- **Fixed:** denying a tool approval (or a hot-reload approval) during `/goal` stops the automatic goal follow-ups, like Esc: the goal stays active, Typo says "Goal still active · /goal clear ends it", and the next message you send continues the goal (a subagent report or a `/loop` tick does not). Work that is already done and verified still completes the goal. Before, goal mode kept sending follow-up turns (8 in one walk) in which the model only asked what to do.
 
 ## 0.1.5
 

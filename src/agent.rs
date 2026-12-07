@@ -6484,7 +6484,10 @@ impl Agent {
         match input {
             crate::rpc::TurnInput::User((text, images)) => {
                 // The user's next message lifts a Deny's pause on goal follow-ups.
-                if let Some(goal) = self.goal.lock().unwrap().as_mut() {
+                // Subagent reports call `user` directly, so they keep the pause.
+                if crate::tasks_loop::lifts_goal_pause(&text)
+                    && let Some(goal) = self.goal.lock().unwrap().as_mut()
+                {
                     goal.user_stopped = false;
                 }
                 self.user(text, images, sink, new_messages)
@@ -7201,12 +7204,9 @@ impl Agent {
                 "type": "agent_message",
                 "message": rec.to_json(),
             })?;
-            let formatted = env.format_for_llm();
-            self.append_turn_input(
-                crate::rpc::TurnInput::User((formatted, Vec::new())),
-                sink,
-                new_messages,
-            )?;
+            // Not `append_turn_input`: a report is not the user replying, so it must
+            // not lift a Deny's pause on goal follow-ups.
+            self.user(env.format_for_llm(), Vec::new(), sink, new_messages)?;
         }
         Ok(count)
     }

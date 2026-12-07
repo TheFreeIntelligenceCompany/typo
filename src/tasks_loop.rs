@@ -426,6 +426,18 @@ pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
     (!objective.is_empty()).then(|| format!("◆ Goal: {objective}"))
 }
 
+/// The prompt a due `/loop` job submits. It is not the user replying.
+pub(crate) fn loop_tick_prompt(id: &str, prompt: &str) -> String {
+    format!("[loop {id}] {prompt}")
+}
+
+/// Whether a prompt is the user's own reply, which lifts a Deny's pause on goal
+/// follow-ups. A `/loop` tick is not.
+// ponytail: matches the `[loop ` prefix, so a typed message starting that way keeps the pause.
+pub(crate) fn lifts_goal_pause(text: &str) -> bool {
+    !text.starts_with("[loop ")
+}
+
 /// `/goal clear` and its aliases, any case, surrounding spaces ignored.
 pub fn is_goal_clear(arg: &str) -> bool {
     matches!(arg.trim().to_ascii_lowercase().as_str(), "clear" | "stop" | "off" | "cancel")
@@ -452,11 +464,13 @@ impl GoalState {
     /// Decide whether the harness should inject another continuation turn before
     /// letting the `/goal` run settle.
     pub fn evaluate_before_settle(&mut self, todos: &TodoList) -> GoalDecision {
-        if self.user_stopped {
-            return GoalDecision::Paused;
-        }
         let asked = self.verification_requested;
         match self.next_step(todos) {
+            // A Deny holds back follow-ups, but finished work still completes.
+            GoalDecision::Continue(_) if self.user_stopped => {
+                self.verification_requested = asked;
+                GoalDecision::Paused
+            }
             GoalDecision::Continue(_) if self.continuations_used >= self.max_continuations => {
                 // Only a nudge that was sent counts as asked.
                 self.verification_requested = asked;
@@ -1255,6 +1269,22 @@ mod tests {
         // The user's next message lifts the pause.
         goal.user_stopped = false;
         assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+    }
+
+    #[test]
+    fn denied_approval_does_not_block_a_verified_goal_from_completing() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "done", verified: true, note: "cat ok" }] })
+            .unwrap();
+        let mut goal = GoalState::new("Hello".into(), 8);
+        goal.user_stopped = true;
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Complete);
+    }
+
+    #[test]
+    fn only_the_users_own_prompt_lifts_a_goal_pause() {
+        assert!(lifts_goal_pause("ok go ahead"));
+        assert!(!lifts_goal_pause(&loop_tick_prompt("3", "check the build")));
     }
 
     #[test]

@@ -446,8 +446,11 @@ impl GoalState {
     /// Decide whether the harness should inject another continuation turn before
     /// letting the `/goal` run settle.
     pub fn evaluate_before_settle(&mut self, todos: &TodoList) -> GoalDecision {
+        let asked = self.verification_requested;
         match self.next_step(todos) {
             GoalDecision::Continue(_) if self.continuations_used >= self.max_continuations => {
+                // Only a nudge that was sent counts as asked.
+                self.verification_requested = asked;
                 GoalDecision::Capped
             }
             GoalDecision::Continue(nudge) => {
@@ -483,9 +486,7 @@ impl GoalState {
             .iter()
             .filter(|i| i.status == TodoStatus::Done && !i.verified)
             .collect();
-        if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty())
-            && self.continuations_used < self.max_continuations
-        {
+        if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty()) {
             self.verification_requested = true;
             if todos.items.is_empty() {
                 return GoalDecision::Continue(format!(
@@ -1250,6 +1251,15 @@ mod tests {
         let mut capped = GoalState::new("Hello".into(), 1);
         assert!(matches!(capped.evaluate_before_settle(&open), GoalDecision::Continue(_)));
         assert_eq!(capped.evaluate_before_settle(&open), GoalDecision::Capped);
+        // Done but never verified when the limit runs out is Capped, not Complete.
+        let mut unverified = TodoList::default();
+        unverified
+            .execute(&object! { action: "set", items: [{ title: "Half done", status: "in_progress" }] })
+            .unwrap();
+        let mut late = GoalState::new("Hello".into(), 1);
+        assert!(matches!(late.evaluate_before_settle(&unverified), GoalDecision::Continue(_)));
+        unverified.execute(&object! { action: "update", id: "t1", status: "done" }).unwrap();
+        assert_eq!(late.evaluate_before_settle(&unverified), GoalDecision::Capped);
         assert!(is_goal_clear(" CLEAR ") && is_goal_clear("stop") && !is_goal_clear("clear the cache"));
     }
 

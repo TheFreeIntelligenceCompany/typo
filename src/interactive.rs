@@ -1686,8 +1686,9 @@ fn command(
         "/goal" => {
             let trimmed = arg.trim();
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
-                let g = agent.goal.lock().unwrap();
+                // Lock order everywhere: todos, then goal (the editor draws both).
                 let todos = agent.todos.lock().unwrap();
+                let g = agent.goal.lock().unwrap();
                 let msg = match g.as_ref() {
                     Some(state) => format!(
                         "Active goal: {}\nContinuations used: {}/{}\n{}",

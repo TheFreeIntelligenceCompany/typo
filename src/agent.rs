@@ -9404,14 +9404,16 @@ impl Agent {
                 }
                 // Say when a goal ends, so the user is not left waiting for more turns.
                 let mut goal_ended = None;
+                let mut goal_nudge = false;
                 // A cancelled or failed turn keeps the goal (Agent::prompt says so).
                 if !sink.cancel.aborted() && stop != "error"
                     && pending.is_empty() && !requested && inbox_arrived == 0
                 {
                     let decision = {
+                        // Lock order everywhere: todos, then goal (the editor draws both).
+                        let todos = self.todos.lock().unwrap();
                         let mut goal_guard = self.goal.lock().unwrap();
                         if let Some(goal) = goal_guard.as_mut() {
-                            let todos = self.todos.lock().unwrap();
                             let d = goal.evaluate_before_settle(&todos);
                             let capped = d == crate::tasks_loop::GoalDecision::Capped;
                             if capped || d == crate::tasks_loop::GoalDecision::Complete {
@@ -9424,6 +9426,7 @@ impl Agent {
                         }
                     };
                     if let Some(crate::tasks_loop::GoalDecision::Continue(nudge)) = decision {
+                        goal_nudge = true;
                         pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
                             customType: "goal-continuation",
                             display: false,
@@ -9441,8 +9444,18 @@ impl Agent {
                     return Ok(final_text);
                 }
                 self.compact_before_next_turn(sink)?;
+                // `/goal clear` may have landed during compaction: drop the stale nudge.
+                if goal_nudge && self.goal.lock().unwrap().is_none() {
+                    pending.clear();
+                }
                 if pending.is_empty() {
                     pending = sink.dequeue(false)?;
+                }
+                // Only the dropped nudge was driving this turn: settle instead.
+                if goal_nudge && pending.is_empty() {
+                    self.end_agent_run(new_messages, false, sink)?;
+                    self.check_threshold(sink, true)?;
+                    return Ok(final_text);
                 }
                 self.start_turn(&mut turn_index, sink)?;
                 for input in pending {

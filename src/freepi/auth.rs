@@ -136,12 +136,20 @@ pub fn open_browser(url: &str) -> bool {
 
 /// The sign-in URL as visible text that is also an OSC 8 hyperlink on a
 /// terminal, so it can be clicked as well as selected and copied.
+/// Only an http(s) URL without control characters becomes a link; anything
+/// else (the device flow's server-supplied URL included) prints as plain text.
 fn linked_url(url: &str) -> String {
-    if io::stderr().is_terminal() {
+    if io::stderr().is_terminal() && is_safe_link(url) {
         crate::terminal_image::hyperlink(url, url)
     } else {
-        url.to_owned()
+        // Control characters could smuggle escape sequences to the terminal.
+        url.chars().filter(|c| !c.is_control()).collect()
     }
+}
+
+fn is_safe_link(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(char::is_control)
 }
 
 /// Run the FreePi browser "Connect this terminal" login flow.
@@ -409,6 +417,18 @@ pub fn run_logout(agent_dir: &Path) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_http_urls_become_links() {
+        assert!(is_safe_link("https://freepi.ai/connect#t=abc"));
+        assert!(is_safe_link("http://localhost:8080/device"));
+        assert!(!is_safe_link("javascript:alert(1)"));
+        assert!(!is_safe_link("file:///etc/passwd"));
+        assert!(!is_safe_link("https://evil.example/\x1b]8;;https://x\x1b\\"));
+        assert!(!is_safe_link("https://freepi.ai/\x07"));
+        // An unsafe URL prints as plain text with its control characters removed.
+        assert_eq!(linked_url("https://a.example/\x1b[31mx"), "https://a.example/[31mx");
+    }
 
     #[test]
     fn semver_comparison_and_version_gate() {

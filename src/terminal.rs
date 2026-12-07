@@ -766,46 +766,83 @@ impl Terminal {
         #[cfg(windows)]
         let foreground_input = crate::windows_console::RawInput::foreground()?;
         let original = ORIGINAL_INPUT.with_borrow(Clone::clone);
-        let result = if let Some(_original) = original {
+        let (result, restored) = if let Some(_original) = original {
             // A dialog can sit on top of another raw terminal. Restore the
             // original input and screen while the foreground process owns them.
             #[cfg(unix)]
-            let parent = rustix::termios::tcgetattr(&self.file)?;
-            let alternate =
-                MODES.with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
-            // A fullscreen editor underneath keeps mouse reporting and
-            // no-autowrap on; turn both off so the foreground output wraps and
-            // the terminal's native text selection works.
-            let fullscreen = MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor));
-            #[cfg(unix)]
-            Self::restore_input(&self.file, &_original)?;
-            let result = (|| -> Result<T, Error> {
-                write!(self.output, "\x1b[?2004l")?;
-                if fullscreen {
-                    write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+            let prepared = rustix::termios::tcgetattr(&self.file)
+                .map_err(Error::from)
+                .and_then(|parent| Self::restore_input(&self.file, &_original).map(|()| parent));
+            #[cfg(not(unix))]
+            let prepared: Result<(), Error> = Ok(());
+            match prepared {
+                Err(error) => (Err(error), Ok(())),
+                Ok(_parent) => {
+                    let alternate = MODES
+                        .with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
+                    let result = (|| -> Result<T, Error> {
+                        write!(self.output, "\x1b[?2004l")?;
+                        if alternate {
+                            write!(self.output, "\x1b[?1049l")?;
+                        }
+                        self.output.flush()?;
+                        Ok(run())
+                    })();
+                    // Attempt every restore step even if one fails, then
+                    // report the first error, so a failure never leaves the
+                    // parent half-restored.
+                    #[cfg(unix)]
+                    let input = Self::restore_input(&self.file, &_parent);
+                    #[cfg(not(unix))]
+                    let input: Result<(), Error> = Ok(());
+                    let screen = if alternate {
+                        write!(self.output, "\x1b[?1049h").map_err(Error::from)
+                    } else {
+                        Ok(())
+                    };
+                    (result, input.and(screen))
                 }
-                if alternate {
-                    write!(self.output, "\x1b[?1049l")?;
-                }
-                self.output.flush()?;
-                Ok(run())
-            })();
-            #[cfg(unix)]
-            Self::restore_input(&self.file, &parent)?;
-            if alternate {
-                write!(self.output, "\x1b[?1049h")?;
             }
-            if fullscreen {
-                write!(self.output, "\x1b[?7l{}", mouse_enable_sequence())?;
-            }
-            result?
         } else {
-            self.output.flush()?;
-            run()
+            let flushed = self.output.flush();
+            (Ok(run()), flushed.map_err(Error::from))
         };
         #[cfg(windows)]
         drop(foreground_input);
-        self.enter()?;
+        let entered = self.enter();
+        let result = result?;
+        restored?;
+        entered?;
+        Ok(result)
+    }
+    /// Run `run` with this dialog's output on the terminal's normal screen,
+    /// mouse reporting off and autowrap on, so printed text such as a sign-in
+    /// URL wraps and can be selected and copied natively. Input stays raw, so
+    /// `run` can still poll for Esc and Ctrl+C (including kitty-encoded keys).
+    pub(crate) fn on_main_screen<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
+        let (alternate, fullscreen) = MODES.with_borrow(|modes| {
+            (
+                modes.iter().any(|&mode| mode != Mode::InlineEditor),
+                modes.contains(&Mode::FullscreenEditor),
+            )
+        });
+        let mut leave = String::new();
+        let mut back = String::new();
+        if fullscreen {
+            leave.push_str(MOUSE_DISABLE);
+            leave.push_str("\x1b[?7h");
+            back.push_str("\x1b[?7l");
+            back.push_str(mouse_enable_sequence());
+        }
+        if alternate {
+            leave.push_str("\x1b[?1049l");
+            back.insert_str(0, "\x1b[?1049h");
+        }
+        self.output.write_all(leave.as_bytes())?;
+        self.output.flush()?;
+        let result = run(self);
+        self.output.write_all(back.as_bytes())?;
+        self.output.flush()?;
         Ok(result)
     }
     pub fn key(&mut self) -> Result<Key, Error> {
@@ -2136,9 +2173,9 @@ mod tests {
     }
 
     #[test]
-    fn foreground_from_a_dialog_over_fullscreen_turns_mouse_reporting_off() {
+    fn main_screen_dialog_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
         let directory = std::env::temp_dir().join(format!(
-            "pi-foreground-mouse-{}",
+            "pi-main-screen-mouse-{}",
             crate::session::uuid().unwrap()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -2149,19 +2186,20 @@ mod tests {
         let (mut dialog, _dialog_master) =
             pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
         let during = dialog
-            .foreground(|| std::fs::read(&dialog_path).unwrap().len())
-            .expect("foreground");
-        drop(dialog);
+            .on_main_screen(|_| std::fs::read(&dialog_path).unwrap().len())
+            .expect("main screen");
         let written = std::fs::read(&dialog_path).unwrap();
+        drop(dialog);
         std::fs::remove_dir_all(&directory).ok();
         let (before, after) = written.split_at(during);
         let (before, after) = (
             String::from_utf8_lossy(before),
             String::from_utf8_lossy(after),
         );
-        assert!(before.contains(MOUSE_DISABLE), "{before:?}");
-        assert!(before.contains("\x1b[?7h"), "{before:?}");
-        assert!(before.contains("\x1b[?1049l"), "{before:?}");
+        let disabled = before.rfind(MOUSE_DISABLE).expect("mouse disabled");
+        assert!(before[disabled..].contains("\x1b[?7h"), "{before:?}");
+        assert!(before[disabled..].contains("\x1b[?1049l"), "{before:?}");
+        assert!(after.contains("\x1b[?1049h"), "{after:?}");
         assert!(after.contains(mouse_enable_sequence()), "{after:?}");
         assert!(after.contains("\x1b[?7l"), "{after:?}");
     }

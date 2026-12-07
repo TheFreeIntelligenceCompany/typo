@@ -7208,9 +7208,26 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
-        let text = self.submit_prompt((prompt, images), "interactive", true, sink)?;
+        let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+        // Also covers failures before inference starts (e.g. no API key for /goal's prompt).
+        self.end_goal_unless_finished(result.is_err(), sink)?;
+        let text = result?;
         self.run_triggered_messages(sink)?;
         Ok(text)
+    }
+
+    /// A cancelled or failed prompt ends goal mode, so the next unrelated prompt does
+    /// not resume the old goal. Esc during a retry wait surfaces as an error, so one
+    /// message covers both.
+    fn end_goal_unless_finished(&mut self, failed: bool, sink: &Events) -> Result<(), Error> {
+        if (sink.cancel.aborted() || failed) && self.goal.lock().unwrap().take().is_some() {
+            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+            sink.notice(&crate::interactive::notice_text(
+                &markdown,
+                "Goal mode ended: the turn was cancelled or failed.",
+            ))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn run_started_input(
@@ -8689,17 +8706,7 @@ impl Agent {
             }
             result = self.run_turns(None, before_start, sink, pending);
         }
-        // Every way a prompt can be cancelled or fail ends goal mode here, so the next
-        // unrelated prompt does not resume the old goal.
-        if (sink.cancel.aborted() || result.is_err()) && self.goal.lock().unwrap().take().is_some() {
-            let text = if sink.cancel.aborted() {
-                "Goal mode ended: the turn was cancelled."
-            } else {
-                "Goal mode ended: the turn stopped on an error."
-            };
-            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
-            sink.notice(&crate::interactive::notice_text(&markdown, text))?;
-        }
+        self.end_goal_unless_finished(result.is_err(), sink)?;
         if sink.print_run.rejected() {
             return result;
         }

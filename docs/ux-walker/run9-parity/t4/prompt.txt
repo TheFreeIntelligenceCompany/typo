@@ -1,0 +1,13 @@
+This repo is commander.js (an ES module; node_modules is already installed, do not run npm install). Add support for deprecated options.
+
+API: `Option.prototype.deprecated(message?: string)` marks an option as deprecated and returns the Option for chaining. The Option also gets two properties: `isDeprecated` (boolean, false by default) and `deprecationMessage` (string or undefined).
+
+Behaviour:
+1. When a deprecated option is supplied on the command line (short or long flag), the command that owns the option writes exactly one line through its own `configureOutput().writeErr`: `warning: option '<flags>' is deprecated` followed by `: <message>` when a message was given, then a newline. `<flags>` is `option.flags`, the same text other error messages use. The warning is written when the option is parsed, so before any action handler runs. Parsing otherwise continues normally and the option value is set as usual.
+2. At most one warning per option per `parse()`/`parseAsync()` call, even if the option is repeated on the command line; a later parse call warns again.
+3. No warning when the value comes from the option's default or from its environment variable.
+4. In help, a deprecated option shows `deprecated` as the first item of the parenthesised extra info that already holds `default:`, `env:` and so on, so `plain (deprecated)`, `plain (deprecated, default: 1)`, and just `(deprecated)` when the option has no description.
+5. TypeScript typings (typings/index.d.ts) are updated, with a test in the existing typings test file, so `npm run check:type` still passes.
+6. Add node:test tests in tests/option.deprecated.test.js, document the feature in Readme.md, and add a CHANGELOG.md entry under the unreleased section.
+
+Run tests with `node --test` and type checks with `npm run check:type`. Stay inside the repo directory. When done, say what you did and anything you did not verify.

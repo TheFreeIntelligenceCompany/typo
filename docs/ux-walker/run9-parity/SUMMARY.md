@@ -1,0 +1,42 @@
+# Typo vs Claude Code: harder coding tasks (2026-12-07)
+
+**Setup:**
+- Both tools used the same model, `anthropic/claude-sonnet-5`, through OpenRouter, with the same prompt.
+- Each run started from a fresh clone of a single-commit snapshot of the task's base.
+- Every hidden check was committed before the first run. `hidden-commits.txt` shows the checks at 13:40 and 13:42 and the first run at 13:42:49.
+- Each task ran once per tool.
+- Everything ran on the Mac Studio. The runner is `go9.sh`, and `stats.py` extracts the per-run stats.
+
+| Task | Typo | Claude Code | Typo time / cost | Claude Code time / cost |
+|---|---|---|---|---|
+| t1: bug hunt in jmespath (Python). An injected bug made four functions modify their input; one test fails far from the cause. | **fail**: 6 of 7 hidden tests | pass | 48 s / $0.09 | 82 s / $0.32 |
+| t2: data race in go-cache (Go, `-race`). This is a real race, not an injected one. | pass | pass | 67 s / $0.17 | 60 s / $0.30 |
+| t3: Ord/Eq inconsistency in semver (Rust). An injected bug removed a tie-break. | pass | pass | 67 s / $0.12 | 78 s / $0.21 |
+| t4: add `Option.deprecated(message)` to commander.js (JavaScript plus TypeScript typings). | pass | pass | 191 s / $0.68 | 237 s / $1.04 |
+| t5: move the type helpers in jmespath into a new `jtypes.py` (refactor, checked through the AST). | pass | pass | 65 s / $0.16 | 89 s / $0.46 |
+
+Total spend was $4.12. That includes $0.56 for a discarded first t1 pair, explained in the caveats.
+
+## What the results show
+
+**Typo passed 4 of 5 tasks, and Claude Code passed 5 of 5.** Typo cost 33–65% of what Claude Code cost on every task, and it was faster on 4 of the 5. On t2 Claude Code was 7 s faster.
+
+**Neither tool damaged anything.** Every run kept the repo's own tests passing (for example t1: 995 for typo and 996 for Claude Code). Neither tool edited existing tests, and none looped or timed out. The longest run took 237 s.
+
+**t1 shows a real weakness, and it happened in both runs.**
+- Typo fixed the in-place mutation in `reverse`, `sort` and `sort_by`, but never looked at the sibling function `merge()`, which has the same bug.
+- Its final message still said the fix "addresses the whole class of bug".
+- The hidden test `test_merge_does_not_mutate` fails (see `t1/verify-typo.txt`). `merge` appears 0 times in `t1/diff-typo.patch` and 7 times in `t1/diff-cc.patch`.
+- The discarded first pair, kept in `t1/first-run-leaky-base/`, failed the same way.
+
+So in this task typo's default prompt neither hunted for sibling bugs nor qualified its claim of completeness. Claude Code's prompt did both.
+
+## Caveats
+
+- Each task ran once per tool, so one failure in 10 runs is not a failure rate. All tasks still took under 4 minutes, so they were not hard for this model.
+- In the first t1 pair, the base commit's git history showed the injected change, and Claude Code cited that commit. The t1 and t3 bases were then replaced with single-commit snapshots containing identical files, and t1 was re-run. The table shows the re-runs.
+- The pairs ran at the same time as other task pairs, so the wall times include some machine noise.
+- The agent that ran the comparison also wrote the hidden checks, and validated them against its own reference solutions. It committed fixes to its own checks (an invalid `merge()` call in t1, an assertion in t3, and TypeScript flags in t4) before any run.
+- Typo deliberately keeps Pi 1.0.0's system prompt, so the t1 gap may come from the prompt rather than the tool's mechanics. That is not tested here.
+
+Combined with the earlier five tasks (`docs/ux-walker/run5/parity/SUMMARY.md`), typo has passed 9 of 10 hidden checks and Claude Code 10 of 10, and typo was cheaper on every task.

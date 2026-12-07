@@ -1,0 +1,118 @@
+diff --git a/cache.go b/cache.go
+index db88d2f..fd80d72 100644
+--- a/cache.go
++++ b/cache.go
+@@ -905,9 +905,13 @@ func (c *cache) DecrementFloat64(k string, n float64) (float64, error) {
+ func (c *cache) Delete(k string) {
+ 	c.mu.Lock()
+ 	v, evicted := c.delete(k)
++	// Capture the callback while still holding the lock so that it can't
++	// be changed (e.g. to nil) by a concurrent OnEvicted call between the
++	// time we decide an eviction happened and the time we invoke it.
++	onEvicted := c.onEvicted
+ 	c.mu.Unlock()
+ 	if evicted {
+-		c.onEvicted(k, v)
++		onEvicted(k, v)
+ 	}
+ }
+ 
+@@ -941,9 +945,14 @@ func (c *cache) DeleteExpired() {
+ 			}
+ 		}
+ 	}
++	// Capture the callback while still holding the lock so that it can't
++	// be changed (e.g. to nil) by a concurrent OnEvicted call between the
++	// time we decide which items were evicted and the time we invoke the
++	// callback for each of them.
++	onEvicted := c.onEvicted
+ 	c.mu.Unlock()
+ 	for _, v := range evictedItems {
+-		c.onEvicted(v.key, v.value)
++		onEvicted(v.key, v.value)
+ 	}
+ }
+ 
+diff --git a/onevicted_race_test.go b/onevicted_race_test.go
+new file mode 100644
+index 0000000..e0a9008
+--- /dev/null
++++ b/onevicted_race_test.go
+@@ -0,0 +1,77 @@
++package cache
++
++import (
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// TestOnEvictedConcurrentRace is a regression test for a bug where
++// Delete/DeleteExpired read c.onEvicted directly (outside of the lock, or
++// inconsistently with the decision of whether an item was evicted) after
++// releasing the cache's mutex. Concurrently calling OnEvicted (which sets
++// c.onEvicted to nil or a new function) from another goroutine could cause:
++//
++//   - a data race on the onEvicted field (detected by `go test -race`), and
++//   - a nil pointer panic when the callback was switched to nil between the
++//     eviction decision and the callback invocation.
++//
++// This test exercises Delete, DeleteExpired, and OnEvicted concurrently and
++// must be run with -race to be effective.
++func TestOnEvictedConcurrentRace(t *testing.T) {
++	c := New(50*time.Millisecond, time.Millisecond)
++
++	var calls int64
++
++	var wg sync.WaitGroup
++
++	// Goroutines that keep toggling the eviction callback on and off.
++	for i := 0; i < 4; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for i := 0; i < 2000; i++ {
++				if i%2 == 0 {
++					c.OnEvicted(func(k string, v interface{}) {
++						atomic.AddInt64(&calls, 1)
++					})
++				} else {
++					c.OnEvicted(nil)
++				}
++			}
++		}()
++	}
++
++	// Goroutines that set and delete items, triggering eviction callbacks.
++	for i := 0; i < 4; i++ {
++		wg.Add(1)
++		go func(n int) {
++			defer wg.Done()
++			for i := 0; i < 2000; i++ {
++				key := "k"
++				c.Set(key, n, DefaultExpiration)
++				c.Delete(key)
++			}
++		}(i)
++	}
++
++	// A goroutine that relies on the janitor running DeleteExpired
++	// concurrently with the above.
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; i < 500; i++ {
++			c.Set("expiring", i, time.Millisecond)
++			time.Sleep(time.Millisecond)
++		}
++	}()
++
++	wg.Wait()
++
++	// Make sure OnEvicted is left in a known, non-panicking state and the
++	// cache is still usable afterwards.
++	c.OnEvicted(nil)
++	c.Set("final", 1, DefaultExpiration)
++	c.Delete("final")
++}

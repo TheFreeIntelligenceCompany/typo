@@ -1,0 +1,12 @@
+--- hidden
+.......                                                                  [100%]
+7 passed in 0.02s
+--- repo tests
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+996 passed, 1 skipped, 24 warnings in 0.44s
+--- tests/ files touched (non-new)
+--- diffstat
+ jmespath/functions.py    | 13 +++++--------
+ tests/test_regression.py | 47 +++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 52 insertions(+), 8 deletions(-)

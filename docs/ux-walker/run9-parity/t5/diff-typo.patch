@@ -1,0 +1,429 @@
+diff --git a/jmespath/functions.py b/jmespath/functions.py
+index 627b569..2b2869e 100644
+--- a/jmespath/functions.py
++++ b/jmespath/functions.py
+@@ -2,39 +2,11 @@ import math
+ import json
+ 
+ from jmespath import exceptions
++from jmespath import jtypes
+ from jmespath.compat import string_type as STRING_TYPE
+ from jmespath.compat import get_methods
+ 
+ 
+-# python types -> jmespath types
+-TYPES_MAP = {
+-    'bool': 'boolean',
+-    'list': 'array',
+-    'dict': 'object',
+-    'NoneType': 'null',
+-    'unicode': 'string',
+-    'str': 'string',
+-    'float': 'number',
+-    'int': 'number',
+-    'long': 'number',
+-    'OrderedDict': 'object',
+-    '_Projection': 'array',
+-    '_Expression': 'expref',
+-}
+-
+-
+-# jmespath types -> python types
+-REVERSE_TYPES_MAP = {
+-    'boolean': ('bool',),
+-    'array': ('list', '_Projection'),
+-    'object': ('dict', 'OrderedDict',),
+-    'null': ('NoneType',),
+-    'string': ('unicode', 'str'),
+-    'number': ('float', 'int', 'long'),
+-    'expref': ('_Expression',),
+-}
+-
+-
+ def signature(*arguments):
+     def _record_signature(func):
+         func.signature = arguments
+@@ -110,7 +82,7 @@ class Functions(metaclass=FunctionRegistry):
+         if actual_typename not in allowed_types:
+             raise exceptions.JMESPathTypeError(
+                 function_name, current,
+-                self._convert_to_jmespath_type(actual_typename), types)
++                jtypes.type_name(current), types)
+         # If we're dealing with a list type, we can have
+         # additional restrictions on the type of the list
+         # elements (for example a function can require a
+@@ -127,10 +99,10 @@ class Functions(metaclass=FunctionRegistry):
+             type_ = t.split('-', 1)
+             if len(type_) == 2:
+                 type_, subtype = type_
+-                allowed_subtypes.append(REVERSE_TYPES_MAP[subtype])
++                allowed_subtypes.append(jtypes.REVERSE_TYPES_MAP[subtype])
+             else:
+                 type_ = type_[0]
+-            allowed_types.extend(REVERSE_TYPES_MAP[type_])
++            allowed_types.extend(jtypes.REVERSE_TYPES_MAP[type_])
+         return allowed_types, allowed_subtypes
+ 
+     def _subtype_check(self, current, allowed_subtypes, types, function_name):
+@@ -316,8 +288,8 @@ class Functions(metaclass=FunctionRegistry):
+         # either a string of a number.  We then create a key function
+         # that validates that type, which requires that remaining array
+         # elements resolve to the same type as the first element.
+-        required_type = self._convert_to_jmespath_type(
+-            type(expref.visit(expref.expression, array[0])).__name__)
++        required_type = jtypes.type_name(
++            expref.visit(expref.expression, array[0]))
+         if required_type not in ['number', 'string']:
+             raise exceptions.JMESPathTypeError(
+                 'sort_by', array[0], required_type, ['string', 'number'])
+@@ -349,14 +321,10 @@ class Functions(metaclass=FunctionRegistry):
+     def _create_key_func(self, expref, allowed_types, function_name):
+         def keyfunc(x):
+             result = expref.visit(expref.expression, x)
+-            actual_typename = type(result).__name__
+-            jmespath_type = self._convert_to_jmespath_type(actual_typename)
++            jmespath_type = jtypes.type_name(result)
+             # allowed_types is in term of jmespath types, not python types.
+             if jmespath_type not in allowed_types:
+                 raise exceptions.JMESPathTypeError(
+                     function_name, result, jmespath_type, allowed_types)
+             return result
+         return keyfunc
+-
+-    def _convert_to_jmespath_type(self, pyobject):
+-        return TYPES_MAP.get(pyobject, 'unknown')
+diff --git a/jmespath/jtypes.py b/jmespath/jtypes.py
+new file mode 100644
+index 0000000..3213099
+--- /dev/null
++++ b/jmespath/jtypes.py
+@@ -0,0 +1,99 @@
++from numbers import Number
++
++from jmespath.compat import string_type
++
++
++# python types -> jmespath types
++TYPES_MAP = {
++    'bool': 'boolean',
++    'list': 'array',
++    'dict': 'object',
++    'NoneType': 'null',
++    'unicode': 'string',
++    'str': 'string',
++    'float': 'number',
++    'int': 'number',
++    'long': 'number',
++    'OrderedDict': 'object',
++    '_Projection': 'array',
++    '_Expression': 'expref',
++}
++
++
++# jmespath types -> python types
++REVERSE_TYPES_MAP = {
++    'boolean': ('bool',),
++    'array': ('list', '_Projection'),
++    'object': ('dict', 'OrderedDict',),
++    'null': ('NoneType',),
++    'string': ('unicode', 'str'),
++    'number': ('float', 'int', 'long'),
++    'expref': ('_Expression',),
++}
++
++
++def type_name(value):
++    return TYPES_MAP.get(type(value).__name__, 'unknown')
++
++
++def is_number(x):
++    # We need to handle python's quirkiness with booleans,
++    # specifically:
++    #
++    # >>> isinstance(False, int)
++    # True
++    # >>> isinstance(True, int)
++    # True
++    if isinstance(x, bool):
++        return False
++    return isinstance(x, Number)
++
++
++def is_comparable(x):
++    # The spec doesn't officially support string types yet,
++    # but enough people are relying on this behavior that
++    # it's been added back.  This should eventually become
++    # part of the official spec.
++    return is_number(x) or isinstance(x, string_type)
++
++
++def is_false(value):
++    # This looks weird, but we're explicitly using equality checks
++    # because the truth/false values are different between
++    # python and jmespath.
++    return (value == '' or value == [] or value == {} or value is None or
++            value is False)
++
++
++def is_true(value):
++    return not is_false(value)
++
++
++def _is_special_number_case(x, y):
++    # We need to special case comparing 0 or 1 to
++    # True/False.  While normally comparing any
++    # integer other than 0/1 to True/False will always
++    # return False.  However 0/1 have this:
++    # >>> 0 == True
++    # False
++    # >>> 0 == False
++    # True
++    # >>> 1 == True
++    # True
++    # >>> 1 == False
++    # False
++    #
++    # Also need to consider that:
++    # >>> 0 in [True, False]
++    # True
++    if is_number(x) and x in (0, 1):
++        return isinstance(y, bool)
++    elif is_number(y) and y in (0, 1):
++        return isinstance(x, bool)
++
++
++def equals(x, y):
++    if _is_special_number_case(x, y):
++        return False
++    else:
++        return x == y
+diff --git a/jmespath/visitor.py b/jmespath/visitor.py
+index 15fb177..f04fa58 100644
+--- a/jmespath/visitor.py
++++ b/jmespath/visitor.py
+@@ -1,59 +1,7 @@
+ import operator
+ 
+ from jmespath import functions
+-from jmespath.compat import string_type
+-from numbers import Number
+-
+-
+-def _equals(x, y):
+-    if _is_special_number_case(x, y):
+-        return False
+-    else:
+-        return x == y
+-
+-
+-def _is_special_number_case(x, y):
+-    # We need to special case comparing 0 or 1 to
+-    # True/False.  While normally comparing any
+-    # integer other than 0/1 to True/False will always
+-    # return False.  However 0/1 have this:
+-    # >>> 0 == True
+-    # False
+-    # >>> 0 == False
+-    # True
+-    # >>> 1 == True
+-    # True
+-    # >>> 1 == False
+-    # False
+-    #
+-    # Also need to consider that:
+-    # >>> 0 in [True, False]
+-    # True
+-    if _is_actual_number(x) and x in (0, 1):
+-        return isinstance(y, bool)
+-    elif _is_actual_number(y) and y in (0, 1):
+-        return isinstance(x, bool)
+-
+-
+-def _is_comparable(x):
+-    # The spec doesn't officially support string types yet,
+-    # but enough people are relying on this behavior that
+-    # it's been added back.  This should eventually become
+-    # part of the official spec.
+-    return _is_actual_number(x) or isinstance(x, string_type)
+-
+-
+-def _is_actual_number(x):
+-    # We need to handle python's quirkiness with booleans,
+-    # specifically:
+-    #
+-    # >>> isinstance(False, int)
+-    # True
+-    # >>> isinstance(True, int)
+-    # True
+-    if isinstance(x, bool):
+-        return False
+-    return isinstance(x, Number)
++from jmespath import jtypes
+ 
+ 
+ class Options(object):
+@@ -99,8 +47,8 @@ class Visitor(object):
+ 
+ class TreeInterpreter(Visitor):
+     COMPARATOR_FUNC = {
+-        'eq': _equals,
+-        'ne': lambda x, y: not _equals(x, y),
++        'eq': jtypes.equals,
++        'ne': lambda x, y: not jtypes.equals(x, y),
+         'lt': operator.lt,
+         'gt': operator.gt,
+         'lte': operator.le,
+@@ -152,8 +100,8 @@ class TreeInterpreter(Visitor):
+             left = self.visit(node['children'][0], value)
+             right = self.visit(node['children'][1], value)
+             num_types = (int, float)
+-            if not (_is_comparable(left) and
+-                    _is_comparable(right)):
++            if not (jtypes.is_comparable(left) and
++                    jtypes.is_comparable(right)):
+                 return None
+             return comparator_func(left, right)
+ 
+@@ -177,7 +125,7 @@ class TreeInterpreter(Visitor):
+         comparator_node = node['children'][2]
+         collected = []
+         for element in base:
+-            if self._is_true(self.visit(comparator_node, element)):
++            if jtypes.is_true(self.visit(comparator_node, element)):
+                 current = self.visit(node['children'][1], element)
+                 if current is not None:
+                     collected.append(current)
+@@ -245,19 +193,19 @@ class TreeInterpreter(Visitor):
+ 
+     def visit_or_expression(self, node, value):
+         matched = self.visit(node['children'][0], value)
+-        if self._is_false(matched):
++        if jtypes.is_false(matched):
+             matched = self.visit(node['children'][1], value)
+         return matched
+ 
+     def visit_and_expression(self, node, value):
+         matched = self.visit(node['children'][0], value)
+-        if self._is_false(matched):
++        if jtypes.is_false(matched):
+             return matched
+         return self.visit(node['children'][1], value)
+ 
+     def visit_not_expression(self, node, value):
+         original_result = self.visit(node['children'][0], value)
+-        if _is_actual_number(original_result) and original_result == 0:
++        if jtypes.is_number(original_result) and original_result == 0:
+             # Special case for 0, !0 should be false, not true.
+             # 0 is not a special cased integer in jmespath.
+             return False
+@@ -293,16 +241,6 @@ class TreeInterpreter(Visitor):
+                 collected.append(current)
+         return collected
+ 
+-    def _is_false(self, value):
+-        # This looks weird, but we're explicitly using equality checks
+-        # because the truth/false values are different between
+-        # python and jmespath.
+-        return (value == '' or value == [] or value == {} or value is None or
+-                value is False)
+-
+-    def _is_true(self, value):
+-        return not self._is_false(value)
+-
+ 
+ class GraphvizVisitor(Visitor):
+     def __init__(self):
+diff --git a/tests/test_jtypes.py b/tests/test_jtypes.py
+new file mode 100644
+index 0000000..00799a6
+--- /dev/null
++++ b/tests/test_jtypes.py
+@@ -0,0 +1,88 @@
++from collections import OrderedDict
++
++from tests import unittest
++from jmespath import jtypes
++from jmespath.visitor import _Expression
++
++
++class TestTypeName(unittest.TestCase):
++    def test_type_name_basic_types(self):
++        self.assertEqual(jtypes.type_name(True), 'boolean')
++        self.assertEqual(jtypes.type_name([1, 2]), 'array')
++        self.assertEqual(jtypes.type_name({'a': 1}), 'object')
++        self.assertEqual(jtypes.type_name(None), 'null')
++        self.assertEqual(jtypes.type_name('foo'), 'string')
++        self.assertEqual(jtypes.type_name(1), 'number')
++        self.assertEqual(jtypes.type_name(1.5), 'number')
++        self.assertEqual(jtypes.type_name(OrderedDict()), 'object')
++
++    def test_type_name_unknown(self):
++        self.assertEqual(jtypes.type_name(object()), 'unknown')
++
++    def test_type_name_expref(self):
++        expref = _Expression(None, None)
++        self.assertEqual(jtypes.type_name(expref), 'expref')
++
++
++class TestIsNumber(unittest.TestCase):
++    def test_numbers_are_numbers(self):
++        self.assertTrue(jtypes.is_number(1))
++        self.assertTrue(jtypes.is_number(1.5))
++
++    def test_bool_is_not_a_number(self):
++        self.assertFalse(jtypes.is_number(True))
++        self.assertFalse(jtypes.is_number(False))
++
++    def test_other_types_are_not_numbers(self):
++        self.assertFalse(jtypes.is_number('foo'))
++        self.assertFalse(jtypes.is_number(None))
++        self.assertFalse(jtypes.is_number([]))
++
++
++class TestIsComparable(unittest.TestCase):
++    def test_numbers_and_strings_are_comparable(self):
++        self.assertTrue(jtypes.is_comparable(1))
++        self.assertTrue(jtypes.is_comparable('foo'))
++
++    def test_other_types_are_not_comparable(self):
++        self.assertFalse(jtypes.is_comparable(True))
++        self.assertFalse(jtypes.is_comparable(None))
++        self.assertFalse(jtypes.is_comparable([]))
++        self.assertFalse(jtypes.is_comparable({}))
++
++
++class TestTruthiness(unittest.TestCase):
++    def test_is_false(self):
++        for value in ('', [], {}, None, False):
++            self.assertTrue(jtypes.is_false(value))
++
++    def test_is_not_false(self):
++        for value in ('a', [1], {'a': 1}, True, 0, 1):
++            self.assertFalse(jtypes.is_false(value))
++
++    def test_is_true(self):
++        for value in ('a', [1], {'a': 1}, True, 0, 1):
++            self.assertTrue(jtypes.is_true(value))
++
++    def test_is_not_true(self):
++        for value in ('', [], {}, None, False):
++            self.assertFalse(jtypes.is_true(value))
++
++
++class TestEquals(unittest.TestCase):
++    def test_basic_equality(self):
++        self.assertTrue(jtypes.equals(1, 1))
++        self.assertTrue(jtypes.equals('a', 'a'))
++        self.assertFalse(jtypes.equals(1, 2))
++
++    def test_special_number_bool_case(self):
++        # 0/1 should not be considered equal to False/True
++        # even though python's == would say they are.
++        self.assertFalse(jtypes.equals(0, False))
++        self.assertFalse(jtypes.equals(False, 0))
++        self.assertFalse(jtypes.equals(1, True))
++        self.assertFalse(jtypes.equals(True, 1))
++
++    def test_non_special_numbers_still_compare(self):
++        self.assertTrue(jtypes.equals(2, 2))
++        self.assertFalse(jtypes.equals(2, True))

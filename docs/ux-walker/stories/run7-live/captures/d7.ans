@@ -1,0 +1,30 @@
+[1m[38;2;92;225;230m[48;2;0;0;0mSession Tree   default  (10/10)[0m[48;2;0;0;0m
+[38;2;236;234;228mSearch: [39m
+[38;2;92;225;230m  • [38;2;96;106;122m[system][39m
+[38;2;92;225;230m  • user: [38;2;236;234;228mWrite a 500 word essay about rivers[39m
+[38;2;92;225;230m  • [38;2;94;234;212massistant: [38;2;236;234;228mRivers are among the most vital and dynamic natural features on Earth, shaping lands…
+[38;2;92;225;230m  • user: [38;2;236;234;228mRun sleep 40 in bash[39m
+[38;2;92;225;230m  • [38;2;139;149;165m[bash: sleep 40][39m
+[38;2;92;225;230m  • [38;2;94;234;212massistant: [38;2;139;149;165m(aborted)[39m
+[38;2;92;225;230m  • user: [38;2;236;234;228mWhat was my first message in this session? Answer briefly.[39m
+[38;2;92;225;230m  • [38;2;94;234;212massistant: [38;2;236;234;228mYour first message was: "Write a 500 word essay about rivers."[39m
+[38;2;92;225;230m  • user: [38;2;236;234;228mAnd what did I ask to run in bash?[39m
+[1m[38;2;92;225;230m[48;2;21;37;54m› • [38;2;94;234;212massistant: [38;2;236;234;228mYou asked to run the command "sleep 40" in bash.[0m[48;2;0;0;0m
+[38;2;96;106;122m↑↓ select   Enter navigate   Esc cancel[39m
+[38;2;96;106;122mCtrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time   Ctrl+O filter[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -8689,6 +8689,17 @@ impl Agent {
             }
             result = self.run_turns(None, before_start, sink, pending);
         }
+        // Every way a prompt can be cancelled or fail ends goal mode here, so the next
+        // unrelated prompt does not resume the old goal.
+        if (sink.cancel.aborted() || result.is_err()) && self.goal.lock().unwrap().take().is_some() {
+            let text = if sink.cancel.aborted() {
+                "Goal mode ended: the turn was cancelled."
+            } else {
+                "Goal mode ended: the turn stopped on an error."
+            };
+            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+            sink.notice(&crate::interactive::notice_text(&markdown, text))?;
+        }
         if sink.print_run.rejected() {
             return result;
         }

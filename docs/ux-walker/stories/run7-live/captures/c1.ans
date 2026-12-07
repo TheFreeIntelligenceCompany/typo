@@ -1,0 +1,30 @@
+[38;2;139;149;165m[48;2;0;0;0m [Prompts][39m
+[38;2;96;106;122m   /dream[39m
+
+[38;2;96;106;122m Goal mode started · up to 8 follow-up turns · /goal stop ends it[39m
+[38;2;236;234;228m [38;2;92;225;230m◆[38;2;139;149;165m Goal: [38;2;236;234;228mCreate a file named done.txt containing the word finished, then verify it with cat[39m
+[38;2;236;234;228m [38;2;92;225;230m● todo[38;2;236;234;228m [38;2;139;149;165maction=set  items=[2][39m
+[38;2;236;234;228m   [38;2;94;234;212m✓[38;2;236;234;228m [38;2;139;149;165m3 lines · Todos (0/2 done):[39m
+[38;2;236;234;228m [38;2;92;225;230m● Write[38;2;236;234;228m [38;2;139;149;165mdone.txt[39m
+[38;2;236;234;228m     [38;2;96;106;122mfinished[39m
+[38;2;236;234;228m   [38;2;94;234;212m✓[38;2;236;234;228m [38;2;139;149;165mSuccessfully wrote to done.txt[39m
+[38;2;236;234;228m [38;2;92;225;230m● todo[38;2;236;234;228m [38;2;139;149;165maction=update  id=t1  status=done  verified=true  note=File done.txt created with content…[39m
+[38;2;236;234;228m   [38;2;94;234;212m✓[38;2;236;234;228m [38;2;139;149;165m3 lines · Todos (1/2 done):[39m
+[38;2;236;234;228m [38;2;92;225;230m● Bash[38;2;236;234;228m [38;2;139;149;165mcat done.txt[39m
+[38;2;236;234;228m   [38;2;94;234;212m✓[38;2;236;234;228m [38;2;139;149;165mfinished[39m
+[38;2;236;234;228m [38;2;92;225;230m● todo[38;2;236;234;228m [38;2;139;149;165maction=update  id=t2  status=done  verified=true  note=Verified done.txt content is 'fini…[39m
+[38;2;236;234;228m   [38;2;94;234;212m✓[38;2;236;234;228m [38;2;139;149;165m3 lines · Todos (2/2 done):[39m
+[38;2;236;234;228m All tasks are completed and verified:[39m
+[38;2;236;234;228m [38;2;92;225;230m- [38;2;236;234;228mCreated done.txt containing "finished"[39m
+[38;2;236;234;228m [38;2;92;225;230m- [38;2;236;234;228mVerified done.txt content with cat command[39m
+
+[38;2;236;234;228m The objective is achieved.[39m
+[38;2;236;234;228m [38;2;96;106;122m23.6 tok/s · 1.3s · 2026-12-07 10:48:26[39m
+
+[38;2;236;234;228m [38;2;245;185;113mGoal complete: Create a file named done.txt containing the word finished, then verify it with …[39m
+[38;2;56;67;84m────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;2;236;234;228m [7m [0m[38;2;236;234;228m[48;2;0;0;0m
+[38;2;56;67;84m────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;2;236;234;228m [38;2;139;149;165m/private/var/folders/rj/kkwbp1c94f5fp93lcbwks0yr0000gr/T/tmp.Vp43aPkgjS/w[38;2;92;225;230m (master)[38;2;236;234;228m [39m
+[38;2;236;234;228m [38;2;96;106;122m↑3.8k ↓209 R15k CH93.0% $0.003 0.3%/1.0M (auto)[38;2;92;225;230m                                openai/gpt-4.1-mini[38;2;236;234;228m
+[39m

@@ -5322,7 +5322,10 @@ impl Agent {
                         self.session_hot_reload_approved = true;
                         Ok(())
                     }
-                    _ => Err(format!("User denied {action_label}.").into()),
+                    _ => {
+                        self.pause_goal_for_deny();
+                        Err(format!("User denied {action_label}.").into())
+                    }
                 }
             }
         }
@@ -5921,9 +5924,12 @@ impl Agent {
             }
             // Tell the model what a Deny means: retrying, or reaching the same goal
             // through another tool, would get around the user's decision.
-            PromptChoice::Deny => Ok(Some(format!(
-                "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed."
-            ))),
+            PromptChoice::Deny => {
+                self.pause_goal_for_deny();
+                Ok(Some(format!(
+                    "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed."
+                )))
+            }
         }
     }
 
@@ -6477,6 +6483,10 @@ impl Agent {
     ) -> Result<(), Error> {
         match input {
             crate::rpc::TurnInput::User((text, images)) => {
+                // The user's next message lifts a Deny's pause on goal follow-ups.
+                if let Some(goal) = self.goal.lock().unwrap().as_mut() {
+                    goal.user_stopped = false;
+                }
                 self.user(text, images, sink, new_messages)
             }
             crate::rpc::TurnInput::Custom(message) => {
@@ -7215,10 +7225,18 @@ impl Agent {
         Ok(text)
     }
 
-    /// Esc or an error stops the turn, not the goal: only `/goal clear`, completion or
-    /// the turn cap end it. Say so, since the next prompt carries on with the goal.
-    fn note_goal_still_active(&mut self, failed: bool, sink: &Events) -> Result<(), Error> {
-        if (sink.cancel.aborted() || failed) && self.goal.lock().unwrap().is_some() {
+    /// A Deny means "stop and ask me": like Esc, it keeps the goal but sends no more
+    /// automatic follow-ups until the user's next message.
+    fn pause_goal_for_deny(&self) {
+        if let Some(goal) = self.goal.lock().unwrap().as_mut() {
+            goal.user_stopped = true;
+        }
+    }
+
+    /// Esc, an error or a Deny stops the turn, not the goal: only `/goal clear`, completion
+    /// or the turn cap end it. Say so, since the next prompt carries on with the goal.
+    fn note_goal_still_active(&mut self, stopped: bool, sink: &Events) -> Result<(), Error> {
+        if (sink.cancel.aborted() || stopped) && self.goal.lock().unwrap().is_some() {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
             sink.notice(&crate::interactive::notice_text(
                 &markdown,
@@ -9425,13 +9443,19 @@ impl Agent {
                             None
                         }
                     };
-                    if let Some(crate::tasks_loop::GoalDecision::Continue(nudge)) = decision {
-                        goal_nudge = true;
-                        pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
-                            customType: "goal-continuation",
-                            display: false,
-                            content: nudge.as_str()
-                        })));
+                    match decision {
+                        Some(crate::tasks_loop::GoalDecision::Continue(nudge)) => {
+                            goal_nudge = true;
+                            pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
+                                customType: "goal-continuation",
+                                display: false,
+                                content: nudge.as_str()
+                            })));
+                        }
+                        Some(crate::tasks_loop::GoalDecision::Paused) => {
+                            self.note_goal_still_active(true, sink)?;
+                        }
+                        _ => {}
                     }
                 }
                 if let Some(text) = goal_ended {

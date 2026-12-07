@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **Fixed:** denying a tool approval (or a hot-reload approval) during `/goal` stops the automatic goal follow-ups, like Esc: the goal stays active, Typo says "Goal still active · /goal clear ends it", and the next message you send continues the goal. Before, goal mode kept sending follow-up turns (8 in one walk) in which the model only asked what to do.
+
 ## 0.1.5
 
 - **Changed:** the default system prompt adds three rules after Pi 1.0.0's: fix the same bug in related and sibling code, make user-facing messages actionable, and claim only what was verified in the final message. In the same-model comparisons with Claude Code, the first and third took the jmespath bug hunt from 0 of 2 passes to 3 of 3, and the second raised the error-message rubric score from 31.5 to 34.75 of 40 (`docs/ux-walker/run9-parity/SUMMARY.md`). This is a deliberate difference from Pi's prompt; `SYSTEM.md` still replaces the whole default.

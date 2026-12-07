@@ -369,6 +369,9 @@ pub struct GoalState {
     pub max_continuations: usize,
     pub continuations_used: usize,
     pub verification_requested: bool,
+    /// The user denied a tool approval in this prompt: no more automatic follow-ups
+    /// until the user sends another message. The goal stays active.
+    pub user_stopped: bool,
 }
 
 /// The notice when a goal finishes: verified done, or out of follow-up turns.
@@ -390,6 +393,8 @@ pub enum GoalDecision {
     Complete,
     /// Work remains, but the follow-up turn limit is used up.
     Capped,
+    /// The user denied a tool approval: wait for the user, keep the goal.
+    Paused,
 }
 
 /// The objective of a `/goal` initial prompt, so the transcript can show it as one line.
@@ -433,6 +438,7 @@ impl GoalState {
             max_continuations: max_continuations.clamp(1, 50),
             continuations_used: 0,
             verification_requested: false,
+            user_stopped: false,
         }
     }
 
@@ -446,6 +452,9 @@ impl GoalState {
     /// Decide whether the harness should inject another continuation turn before
     /// letting the `/goal` run settle.
     pub fn evaluate_before_settle(&mut self, todos: &TodoList) -> GoalDecision {
+        if self.user_stopped {
+            return GoalDecision::Paused;
+        }
         let asked = self.verification_requested;
         match self.next_step(todos) {
             GoalDecision::Continue(_) if self.continuations_used >= self.max_continuations => {
@@ -1233,6 +1242,22 @@ mod tests {
     }
 
     #[test]
+    fn denied_approval_pauses_goal_follow_ups_until_the_user_speaks() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "pending" }] })
+            .unwrap();
+        let mut goal = GoalState::new("Hello".into(), 8);
+        goal.user_stopped = true;
+        // A Deny stops follow-ups without spending one or ending the goal.
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Paused);
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Paused);
+        assert_eq!(goal.continuations_used, 0);
+        // The user's next message lifts the pause.
+        goal.user_stopped = false;
+        assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+    }
+
+    #[test]
     fn goal_finished_on_its_last_turn_is_complete_not_capped() {
         let mut list = TodoList::default();
         list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "in_progress" }] })
@@ -1265,7 +1290,7 @@ mod tests {
 
     #[test]
     fn goal_end_notice_says_done_or_out_of_turns() {
-        let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false };
+        let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false, user_stopped: false };
         assert_eq!(goal_end_notice(&goal, false), "Goal complete: Ship feature");
         let capped = goal_end_notice(&goal, true);
         assert!(capped.starts_with("Goal mode stopped after 8 follow-up turns") && capped.contains("/goal again"), "{capped}");

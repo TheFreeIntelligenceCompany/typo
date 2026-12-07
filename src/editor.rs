@@ -989,6 +989,11 @@ impl Editor {
         self.subagents = Some(subagents);
     }
 
+    /// End the goal at once (`/goal clear` typed during a run). False if none was set.
+    pub fn clear_goal(&self) -> bool {
+        self.goal.as_ref().is_some_and(|goal| goal.lock().unwrap().take().is_some())
+    }
+
     pub fn set_tasks_and_crons(
         &mut self,
         todos: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>,

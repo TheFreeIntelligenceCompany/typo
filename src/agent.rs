@@ -9412,9 +9412,9 @@ impl Agent {
                         let mut goal_guard = self.goal.lock().unwrap();
                         if let Some(goal) = goal_guard.as_mut() {
                             let todos = self.todos.lock().unwrap();
-                            let capped = goal.continuations_used >= goal.max_continuations;
                             let d = goal.evaluate_before_settle(&todos);
-                            if d == crate::tasks_loop::GoalDecision::Complete {
+                            let capped = d == crate::tasks_loop::GoalDecision::Capped;
+                            if capped || d == crate::tasks_loop::GoalDecision::Complete {
                                 goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped));
                                 *goal_guard = None;
                             }

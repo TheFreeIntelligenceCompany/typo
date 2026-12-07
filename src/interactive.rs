@@ -1702,9 +1702,9 @@ fn command(
                     ),
                 };
                 emit_notice(fullscreen, msg);
-            } else if matches!(trimmed.to_ascii_lowercase().as_str(), "clear" | "stop" | "off" | "cancel") {
-                *agent.goal.lock().unwrap() = None;
-                emit_notice(fullscreen, "Goal cleared.");
+            } else if crate::tasks_loop::is_goal_clear(trimmed) {
+                let had = agent.goal.lock().unwrap().take().is_some();
+                emit_notice(fullscreen, if had { "Goal cleared." } else { "No active goal." });
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
                 let mut objective = trimmed;
@@ -1714,7 +1714,7 @@ fn command(
                     let mut parts = rest.trim_start().splitn(2, char::is_whitespace);
                     let n = parts.next().and_then(|n| n.parse::<usize>().ok());
                     match (n, parts.next().map(str::trim)) {
-                        (Some(n), Some(obj)) => {
+                        (Some(n), Some(obj)) if n > 0 => {
                             max_cont = n;
                             objective = obj;
                         }
@@ -1726,7 +1726,15 @@ fn command(
                 }
                 let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
                 let prompt = state.initial_prompt();
-                *agent.goal.lock().unwrap() = Some(state);
+                if let Some(old) = agent.goal.lock().unwrap().replace(state) {
+                    emit_notice(
+                        fullscreen,
+                        format!(
+                            "Replaced the previous goal: {}",
+                            crate::session_picker::clipped_ellipsis(old.objective.trim(), 60)
+                        ),
+                    );
+                }
                 agent.pending_goal_prompt = Some(prompt);
                 emit_notice(
                     fullscreen,

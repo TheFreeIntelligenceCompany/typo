@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** a `/goal` that finishes and verifies its work on its last allowed follow-up turn says "Goal complete" instead of "stopped after N follow-up turns". `/goal clear` typed during a run ends the goal at once ("Goal cleared · the current turn finishes first") instead of waiting until the goal finished. `/goal clear` with no goal says "No active goal.", starting a goal while one is active says "Replaced the previous goal: …", and `/goal --max 0` is a usage error.
 - **Fixed:** `/goal clear` ends goal mode (it used to start a goal named "clear"); hints and usage now name it, and `stop`/`off`/`cancel` still work. Esc or an error stops only the current turn: the goal stays active and Typo says "Goal still active · /goal clear ends it", instead of resuming silently on the next prompt.
 - **Fixed:** `typo trigger rm` also deletes the bearer token `typo trigger add` generated (`TYPO_TRIGGER_<NAME>_TOKEN`) and says so; a secret named with `--token-secret` stays. `typo trigger add --token-secret NAME` (or `--hmac-secret`) refuses a secret that is not in the vault or the environment, instead of saving a trigger that rejects every request.
 - **Fixed:** `typo cron add` (and the `scheduled_job` tool) refuses a job name already in use, naming the existing job's id, so `cron show <name>` always finds one job. An explicit `--name ""` is an error; leaving `--name` out names the job after the prompt's first four words.

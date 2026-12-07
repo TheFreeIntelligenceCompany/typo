@@ -319,11 +319,36 @@ fn switch_after_login(provider: &str, current: Option<&str>, explicit: bool) -> 
     }
 }
 
+/// Whether switching to `provider` after a login must first ask the FreePi
+/// privacy question (send this conversation, start fresh, or cancel): when
+/// leaving another provider's model, or when a resumed session already holds
+/// conversation history even though no model connection is active.
+fn needs_privacy_choice(provider: &str, current: Option<&str>, has_history: bool) -> bool {
+    crate::freepi::is_freepi_provider(provider) && (current.is_some() || has_history)
+}
+
 /// The model to select after logging in to `provider`: its default model, or
 /// for FreePi the first available FreePi model while the catalog refreshes.
-/// `Err` is the reason no model could be selected.
-fn login_model<'a>(provider: &str, available: &'a [Value]) -> Result<&'a Value, String> {
-    let ours = || available.iter().filter(|m| m["provider"] == provider);
+/// `scope` is the explicit `--models` scope; when set, only models inside it
+/// are eligible. `Err` is the reason no model could be selected.
+fn login_model<'a>(
+    provider: &str,
+    available: &'a [Value],
+    scope: Option<&[Value]>,
+) -> Result<&'a Value, String> {
+    let in_scope = |m: &&Value| {
+        scope.is_none_or(|scope| {
+            scope
+                .iter()
+                .any(|s| s["provider"] == m["provider"] && s["id"] == m["id"])
+        })
+    };
+    let ours = || {
+        available
+            .iter()
+            .filter(|m| m["provider"] == provider)
+            .filter(in_scope)
+    };
     let default = catalog::default_model(provider);
     default
         .and_then(|default| ours().find(|m| m["id"] == default))
@@ -485,14 +510,20 @@ pub(super) fn login(
     let explicit = args.model.is_some() || args.provider.is_some() || !args.models.is_empty();
     if switch_after_login(&provider.id, current.as_deref(), explicit) {
         let available = catalog::available(&agent.prompt_resources.providers)?;
-        match login_model(&provider.id, &available) {
+        let scope: Option<Vec<Value>> = (!args.models.is_empty())
+            .then(|| agent.scope.iter().map(|s| s.model.clone()).collect());
+        match login_model(&provider.id, &available, scope.as_deref()) {
             Ok(model) => {
                 let id = model["id"].as_str().unwrap_or_default().to_owned();
                 // Leaving a private provider for FreePi asks the same privacy
                 // question as `/model` and `/free`. Cancelling keeps the old
                 // model and defaults; the login itself still succeeded.
                 let fullscreen = agent.settings.fullscreen;
-                let switched = if current.is_some() {
+                let has_history = agent
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.transcript.is_empty());
+                let switched = if needs_privacy_choice(&provider.id, current.as_deref(), has_history) {
                     super::confirm_and_switch_to_freepi(
                         agent,
                         args,
@@ -639,6 +670,15 @@ mod tests {
     }
 
     #[test]
+    fn privacy_choice_follows_history_not_only_the_connection() {
+        assert!(needs_privacy_choice("free-pi", Some("anthropic"), false));
+        // A resumed conversation with no active model still holds history.
+        assert!(needs_privacy_choice("free-pi", None, true));
+        assert!(!needs_privacy_choice("free-pi", None, false));
+        assert!(!needs_privacy_choice("anthropic", None, true));
+    }
+
+    #[test]
     fn login_model_prefers_the_default_then_any_freepi_model() {
         let default = crate::freepi::DEFAULT_MODEL_ID;
         let available = [
@@ -646,19 +686,27 @@ mod tests {
             model("free-pi", "other/model"),
             model("free-pi", default),
         ];
-        assert_eq!(login_model("free-pi", &available).unwrap()["id"], default);
+        assert_eq!(login_model("free-pi", &available, None).unwrap()["id"], default);
         let refreshing = [model("anthropic", "claude-opus-4-8"), model("free-pi", "other/model")];
         assert_eq!(
-            login_model("free-pi", &refreshing).unwrap()["id"],
+            login_model("free-pi", &refreshing, None).unwrap()["id"],
             "other/model"
         );
         let none = [model("anthropic", "claude-opus-4-8")];
-        assert!(login_model("free-pi", &none).is_err());
+        assert!(login_model("free-pi", &none, None).is_err());
         // FreePi Defense has no built-in default; its first model is used.
         let defense = [model("anthropic", "claude-opus-4-8"), model("free-pi-defense", "d/1")];
-        assert_eq!(login_model("free-pi-defense", &defense).unwrap()["id"], "d/1");
+        assert_eq!(login_model("free-pi-defense", &defense, None).unwrap()["id"], "d/1");
+        // An explicit --models scope limits the choice to models inside it.
+        let scope = [model("free-pi", "other/model")];
+        assert_eq!(
+            login_model("free-pi", &available, Some(&scope)).unwrap()["id"],
+            "other/model"
+        );
+        let anthropic_only = [model("anthropic", "claude-opus-4-8")];
+        assert!(login_model("free-pi", &available, Some(&anthropic_only)).is_err());
         // Other providers still require their own default model.
         let openai = [model("openai", "gpt-4o")];
-        assert!(login_model("openai", &openai).is_err());
+        assert!(login_model("openai", &openai, None).is_err());
     }
 }

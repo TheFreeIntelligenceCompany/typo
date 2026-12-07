@@ -742,7 +742,7 @@ pub(crate) fn run(
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
 
-    let (result, mut commands) = std::thread::scope(|scope| {
+    let (result, mut commands, resized) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
         let worker_sink = &mut *sink;
         let worker_agent = &mut *agent;
@@ -754,13 +754,13 @@ pub(crate) fn run(
                 .prompt(prompt, images, worker_sink)
                 .map_err(|error| error.to_string())
         });
-        let commands = drive(editor, &hooks, &external, &live);
+        let (commands, resized) = drive(editor, &hooks, &external, &live);
         let result = match worker.join() {
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(message)) => Err(Error::from(message)),
             Err(_) => Err(Error::from("Agent turn panicked")),
         };
-        (result, commands)
+        (result, commands, resized)
     });
     live.join_commands();
     agent.finish_rpc_run();
@@ -770,6 +770,11 @@ pub(crate) fn run(
     hooks.stream().extend(leftover);
     editor.finish_turn_output(&hooks)?;
     sink.frame_terminal_progress(false)?;
+    if resized {
+        // Lines streamed before the resize were wrapped at the old width and
+        // the worker owned the agent, so nothing could re-render them. Do it now.
+        editor.redraw_transcript_keeping_notes(crate::interactive::viewport_messages(agent, true))?;
+    }
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();
@@ -791,8 +796,14 @@ pub(crate) fn run(
 /// Keep reading keys for the editor until the worker finishes.
 ///
 /// Return local commands to dispatch once the agent is available.
-fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
+fn drive(
+    editor: &mut Editor,
+    hooks: &Hooks,
+    external: &str,
+    live: &LiveTurn,
+) -> (Vec<String>, bool) {
     let mut commands = Vec::new();
+    let mut resized = false;
     loop {
         let read = editor.read(
             Vec::new(),
@@ -841,6 +852,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript => {
                     // Fullscreen redraws come from the session after the turn;
                     // keep the frame stable while it streams.
+                    Vec::new()
+                }
+                EditorEvent::LoadTranscript => {
+                    // The agent belongs to the worker; reload after the turn.
+                    resized = true;
                     Vec::new()
                 }
                 _ => Vec::new(),
@@ -997,7 +1013,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
             }
         }
     }
-    commands
+    (commands, resized)
 }
 
 #[cfg(test)]

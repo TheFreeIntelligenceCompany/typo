@@ -1043,8 +1043,14 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut out = Vec::new();
-    let plain_settings = read("settings.json").unwrap_or_else(Value::new_object);
-    if let Some(settings) = read("settings.json") {
+    // Read exactly as the loader does. A file it rejects is skipped at load time (see
+    // `read_runtime_settings`), so say so instead of calling it harmless.
+    let plain_settings = config(&project, "settings.json").unwrap_or_else(|_| {
+        out.push((true, ".pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it".to_owned()));
+        Value::new_object()
+    });
+    {
+        let settings = &plain_settings;
         let mut commands = 0;
         let mut events = Vec::new();
         for (event, groups) in settings["hooks"].entries() {

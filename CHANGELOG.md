@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Changed:** the default system prompt adds three rules after Pi 1.0.0's: fix the same bug in related and sibling code, make user-facing messages actionable, and claim only what was verified in the final message. In the same-model comparisons with Claude Code, the first and third took the jmespath bug hunt from 0 of 2 passes to 3 of 3, and the second raised the error-message rubric score from 31.5 to 34.75 of 40 (`docs/ux-walker/run9-parity/SUMMARY.md`). This is a deliberate difference from Pi's prompt; `SYSTEM.md` still replaces the whole default.
 - **Fixed:** `/goal clear` ends goal mode (it used to start a goal named "clear"); hints and usage now name it, and `stop`/`off`/`cancel` still work. Esc or an error stops only the current turn: the goal stays active and Typo says "Goal still active · /goal clear ends it", instead of resuming silently on the next prompt.
 - **Fixed:** `typo trigger rm` also deletes the bearer token `typo trigger add` generated (`TYPO_TRIGGER_<NAME>_TOKEN`) and says so; a secret named with `--token-secret` stays. `typo trigger add --token-secret NAME` (or `--hmac-secret`) refuses a secret that is not in the vault or the environment, instead of saving a trigger that rejects every request.
 - **Fixed:** `typo cron add` (and the `scheduled_job` tool) refuses a job name already in use, naming the existing job's id, so `cron show <name>` always finds one job. An explicit `--name ""` is an error; leaving `--name` out names the job after the prompt's first four words.

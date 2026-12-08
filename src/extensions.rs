@@ -809,6 +809,8 @@ pub(crate) struct Host {
     routes: Routes,
     sequence: AtomicU64,
     input_listeners: Arc<std::sync::atomic::AtomicBool>,
+    /// Late `appendEntry` calls wait in the host for a request with session actions.
+    pending_entries: Arc<std::sync::atomic::AtomicBool>,
     widget_layout: Arc<Mutex<(u64, Value)>>,
     active_theme: Arc<Mutex<Option<String>>>,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
@@ -836,6 +838,10 @@ impl Host {
     #[cfg(any(unix, windows))]
     pub(crate) fn working_frame(&self, active: bool, frame: &str, message: &str, verbatim: bool) {
         let _=self.send(&object!{op:"working_frame",active:active,frame:frame,message:message,verbatim:verbatim});
+    }
+    pub(crate) fn has_pending_entries(&self) -> bool {
+        self.pending_entries
+            .load(std::sync::atomic::Ordering::Acquire)
     }
     pub(crate) fn has_input_listeners(&self) -> bool {
         self.input_listeners
@@ -960,6 +966,8 @@ eval(source.toString('utf8'));"#,
         let display_updates = Arc::clone(&transcript_display);
         let input_listeners = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let input_updates = Arc::clone(&input_listeners);
+        let pending_entries = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pending_updates = Arc::clone(&pending_entries);
         let faux = Arc::new(crate::faux::HostBridge::default());
         let faux_reader = Arc::clone(&faux);
         let faux_writer = Arc::clone(&input);
@@ -976,6 +984,10 @@ eval(source.toString('utf8'));"#,
                 }
                 if let Some(n) = frame["terminalInputListeners"].as_u64() {
                     input_updates.store(n > 0, std::sync::atomic::Ordering::Release);
+                    continue;
+                }
+                if let Some(n) = frame["pendingEntries"].as_u64() {
+                    pending_updates.store(n > 0, std::sync::atomic::Ordering::Release);
                     continue;
                 }
                 if let Some(expanded) = frame["toolsExpanded"].as_bool() {
@@ -1189,6 +1201,7 @@ eval(source.toString('utf8'));"#,
             active_theme,
             transcript_display,
             input_listeners,
+            pending_entries,
             mcp_servers,
             active_tools,
             providers,
@@ -3169,6 +3182,9 @@ impl Extensions {
 
     pub fn listens(&self, event: &str) -> bool {
         self.events.contains(event)
+            // `session_shutdown` flushes late `appendEntry` calls into the outgoing session.
+            || (event == "session_shutdown"
+                && self.host.as_ref().is_some_and(|host| host.has_pending_entries()))
     }
     pub fn emit(
         &self,

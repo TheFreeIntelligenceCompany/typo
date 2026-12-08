@@ -5872,6 +5872,102 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
 }
 
 #[test]
+fn extension_append_entry_after_handler_returned_is_persisted() {
+    // Pi's `appendEntry` writes at any time. The `@honcho-ai/pi-honcho` extension
+    // calls it after a fetch that its `session_start` handler does not await.
+    let f = Fixture::new("late-entry", "#!/bin/sh\ntouch provider-called\nexit 1\n");
+    f.enable_node();
+    fs::write(
+        f.0.join("saved.jsonl"),
+        r#"{"type":"session","version":3,"id":"late"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[],"model":"fixture","provider":"local"}}
+"#,
+    )
+    .unwrap();
+    // No `session_shutdown` listener: the queued entry must still reach the file
+    // before the process exits.
+    fs::write(
+        f.0.join("late.ts"),
+        r#"
+import {writeFileSync} from "node:fs";
+export default pi=>{
+    let done;
+    const finished=new Promise(resolve=>done=resolve);
+    pi.on("session_start",(_event,ctx)=>{
+        const out={};
+        try{pi.appendEntry("late-check",{when:"inside handler"});out.inside="ok";}catch(e){out.inside="threw: "+e.message;}
+        setTimeout(()=>{
+            try{
+                out.returned=pi.appendEntry("late-check",{when:"after handler returned"})===undefined;
+                out.after="ok";
+                const last=ctx.sessionManager.getEntries().at(-1);
+                out.view={customType:last.customType,data:last.data,leaf:ctx.sessionManager.getLeafId()===last.id,id:last.id};
+            }catch(e){out.after="threw: "+e.message;}
+            writeFileSync("late-result",JSON.stringify(out));
+            done();
+        },50);
+    });
+    // The timer fires while this command is running: the queued entry is written
+    // through this live request, so its view and the file have it before the
+    // command's own entry.
+    pi.registerCommand("wait",{handler:async(_args,ctx)=>{
+        await finished;
+        writeFileSync("wait-view",JSON.stringify(ctx.sessionManager.getEntries().some(e=>e.data?.when==="after handler returned")));
+        pi.appendEntry("late-check",{when:"after wait"});
+    }});
+};
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args(["-p", "-e", "late.ts", "--session", "saved.jsonl", "/wait"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("Extension error"), "{stderr}");
+    assert!(!f.0.join("provider-called").exists());
+    let result = json::parse(&fs::read_to_string(f.0.join("late-result")).unwrap()).unwrap();
+    assert_eq!(result["inside"], "ok");
+    assert_eq!(result["after"], "ok");
+    assert_eq!(result["returned"], true);
+    assert_eq!(result["view"]["customType"], "late-check");
+    assert_eq!(
+        result["view"]["data"],
+        json::parse(r#"{"when":"after handler returned"}"#).unwrap()
+    );
+    assert_eq!(result["view"]["leaf"], true);
+    let lines: Vec<_> = fs::read_to_string(f.0.join("saved.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let custom: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry["customType"] == "late-check")
+        .collect();
+    assert_eq!(fs::read_to_string(f.0.join("wait-view")).unwrap(), "true");
+    assert_eq!(custom.len(), 3, "{lines:?}");
+    let (inside_at, inside) = custom[0];
+    let (late_at, late) = custom[1];
+    assert_eq!(custom[2].1["data"]["when"], "after wait");
+    assert_eq!(inside["data"]["when"], "inside handler");
+    assert_eq!(late["type"], "custom");
+    assert_eq!(late["data"]["when"], "after handler returned");
+    assert_eq!(late["id"], result["view"]["id"]);
+    assert!(inside_at < late_at);
+    // The late entry extends the branch from the entry written just before it.
+    assert!(late["parentId"].is_string());
+    assert_eq!(late["parentId"], lines[late_at - 1]["id"]);
+}
+
+#[test]
 fn extension_reads_session_tree_and_edited_branch_projection() {
     let f = Fixture::new("command-tree", "#!/bin/sh\nexit 1\n");
     f.enable_node();

@@ -1649,9 +1649,17 @@ fn post_with_headers<T>(
     let stdout = child.stdout.take().ok_or("Missing response pipe")?;
     let child = Arc::new(Mutex::new(child));
     let _active = cancel.track(&child)?;
+    let mut http_timeouts = connection.http_timeouts;
+    if crate::freepi::is_freepi_provider(&connection.provider)
+        && http_timeouts.idle == http_idle::DEFAULT
+    {
+        // Freepi CLI 0.6.33: 15-minute idle timeout so multi-million-token Savant 1.4
+        // prompts do not time out waiting for their first token.
+        http_timeouts.idle = 900_000;
+    }
     let watch = match http_idle::Watch::new(
         child.clone(),
-        connection.http_timeouts,
+        http_timeouts,
         connection.descriptor["api"].as_str().unwrap_or(""),
     ) {
         Ok(watch) => watch,

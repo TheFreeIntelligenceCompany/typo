@@ -732,6 +732,7 @@ impl PromptResources {
         if let Some(builtin) = crate::builtin_files::sync(&resources.agent) {
             if !args.no_skills {
                 skills.add_builtin(&builtin.skill);
+                skills.add_builtin(&builtin.browser_skill);
             }
             if !args.no_prompt_templates {
                 templates.add_builtin(&builtin.dream);

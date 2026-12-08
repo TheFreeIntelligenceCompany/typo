@@ -7,6 +7,7 @@ use std::{
 };
 
 const SKILL: &str = include_str!("builtin_skills/typo/SKILL.md");
+const BROWSER_SKILL: &str = include_str!("builtin_skills/browser/SKILL.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
@@ -14,16 +15,22 @@ const MODE: u32 = 0o644;
 
 pub(crate) struct Builtin {
     pub skill: PathBuf,
+    pub browser_skill: PathBuf,
     pub dream: PathBuf,
 }
 
-/// Write any file that is missing or out of date and return the two entry points. Failure (for
+/// Write any file that is missing or out of date and return the entry points. Failure (for
 /// example a read-only home) means the built-ins are simply not offered.
 pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let root = agent_dir.join("builtin");
     let skill = root.join("skills/typo/SKILL.md");
+    let browser_skill = root.join("skills/browser/SKILL.md");
     let dream = root.join("prompts/dream.md");
-    let mut files = vec![(skill.clone(), SKILL), (dream.clone(), DREAM)];
+    let mut files = vec![
+        (skill.clone(), SKILL),
+        (browser_skill.clone(), BROWSER_SKILL),
+        (dream.clone(), DREAM),
+    ];
     let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
     files.extend(topics);
     for (path, text) in files {
@@ -51,7 +58,11 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
             }
         }
     }
-    Some(Builtin { skill, dream })
+    Some(Builtin {
+        skill,
+        browser_skill,
+        dream,
+    })
 }
 
 #[cfg(test)]
@@ -60,9 +71,13 @@ mod tests {
     fn every_file_is_written_once_and_left_alone_after() {
         let dir = std::env::temp_dir().join(format!("typo-builtin-{}", std::process::id()));
         let built = super::sync(&dir).expect("written");
-        assert!(built.skill.is_file() && built.dream.is_file());
-        // Both are found by their frontmatter, so a file that does not parse would silently vanish.
-        for (path, name) in [(&built.skill, "typo"), (&built.dream, "dream")] {
+        assert!(built.skill.is_file() && built.browser_skill.is_file() && built.dream.is_file());
+        // All are found by their frontmatter, so a file that does not parse would silently vanish.
+        for (path, name) in [
+            (&built.skill, "typo"),
+            (&built.browser_skill, "browser"),
+            (&built.dream, "dream"),
+        ] {
             let (fields, body) = crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(fields["description"].as_str().is_some_and(|d| d.len() > 20), "{name} has no description");
             assert!(body.len() > 100, "{name} is empty");

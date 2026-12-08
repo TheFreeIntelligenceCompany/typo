@@ -326,11 +326,12 @@ pub fn execute(name: &str, args: &Value, cwd: &Path) -> Result<String, Error> {
 }
 
 const FREEPI_DOCS: &str = "\
-FreePi on Typo — Quick Reference
+Freepi on Typo — Quick Reference
 - Provider: `free-pi` (API: https://api.freepi.ai, override via FREEPI_BASE_URL)
 - Auth: `/login` (browser connect or `--device-login` / `FREEPI_DEVICE_LOGIN=1`), `/logout`
 - Credits & Billing: `/usage`, `/buy-credits`, `/redeem <code>`, `/dashboard`
 - Referrals: `/invite`, `/referrals`
 - Sessions & Support: `/close-other-session`, `/feedback <text>`, `/bug <text>`, `/whats-new`
 - Privacy & Terms: `/tos` (https://freepi.ai/terms), `/privacy-policy` (https://freepi.ai/privacy)
+- Cloud GPU tools (`generate_image`, `create_video`) can have slow cold starts (1-3 min); if the first call times out, retry once after warmup.
 - Opt-outs: `FREEPI_NO_GRAVITY_PIXEL=1` (sends `x-ad-context: none`), `FREEPI_KEEP_ENV_PROVIDERS=1`";

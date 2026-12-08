@@ -270,6 +270,8 @@ pub struct Agent {
     pub(crate) permissions: crate::permissions::PermissionPolicy,
     /// Optional programmatic approval hook (e.g. inbound ACP `session/request_permission`).
     pub(crate) permission_prompter: Option<PermissionPrompter>,
+    /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
+    pub(crate) freehand: crate::freehand::FreehandState,
 }
 
 pub(crate) type PermissionPrompter = std::sync::Arc<
@@ -1321,7 +1323,11 @@ impl Agent {
             }
         }
         let project_trusted = prompt_resources.trusted;
-        let agent = Self {
+        let freehand = crate::freehand::FreehandState::new(
+            args.freehand,
+            session.as_ref().map(|s| s.path.as_path()),
+        );
+        let mut agent = Self {
             args: args.clone(),
             session,
             connection,
@@ -1384,7 +1390,11 @@ impl Agent {
                 )
             },
             permission_prompter: None,
+            freehand,
         };
+        if agent.freehand.enabled {
+            agent.freehand.save_transcript(&agent.messages, true);
+        }
         if let Some(session) = &agent.session {
             // `branch_entries()` walks leaf -> root (newest first); reverse to chronological order.
             let branch: Vec<&Value> = session.branch_entries().collect();
@@ -1988,9 +1998,30 @@ impl Agent {
         self.session_event(shutdown, sink)?;
         self.publish_cache_warms(sink)?;
         let expanded = self.settings.transcript_display.lock().unwrap().expanded;
+        let was_freehand = self.freehand.enabled;
         *self = next;
+        if was_freehand && !self.freehand.enabled {
+            let _ = self.set_freehand(true);
+        }
         self.set_tools_expanded(expanded)?;
         self.session_event(start, sink)
+    }
+
+    /// Enable or disable minimal-harness Freehand mode (`/freehand` / `--freehand`).
+    pub fn set_freehand(&mut self, enabled: bool) -> String {
+        self.freehand.enabled = enabled;
+        if enabled {
+            self.freehand
+                .rebind_session(self.session.as_ref().map(|s| s.path.as_path()));
+            self.freehand.save_transcript(&self.messages, true);
+            format!(
+                "Freehand mode ON — single shell tool, ~160-word runtime prompt, auto-compaction off.\nEditable context: {}",
+                self.freehand.transcript_path.display()
+            )
+        } else {
+            "Freehand mode OFF — restored standard Typo tools, prompt, and auto-compaction."
+                .to_owned()
+        }
     }
 
     pub fn replacement_events(
@@ -3156,7 +3187,7 @@ impl Agent {
     /// truncated or overflowing final response is omitted and compacted before
     /// the next user prompt is sent, without continuing the old run.
     fn check_pre_prompt_recovery(&mut self, sink: &Events) -> Result<bool, Error> {
-        if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
+        if self.freehand.enabled || !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(false);
         }
         let selected = self.selected()?.clone();
@@ -3267,6 +3298,9 @@ impl Agent {
         will_retry: bool,
         streaming: bool,
     ) -> Result<bool, Error> {
+        if self.freehand.enabled {
+            return Ok(false);
+        }
         let mut started = false;
         let result = self.compact_with(None, sink, reason, will_retry, streaming, || {
             started = true;
@@ -3334,7 +3368,7 @@ impl Agent {
             false,
             sink,
         )?;
-        if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
+        if self.freehand.enabled || !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(false);
         }
         if *attempted {
@@ -8922,6 +8956,7 @@ impl Agent {
             failed_route = None;
             if virtual_model
                 && route_error.is_none()
+                && !self.freehand.enabled
                 && self.settings.auto_compaction.get()
                 && let Some(window) = conn.descriptor["contextWindow"].as_u64().filter(|n| *n > 0)
                 && let Some(session) = &self.session
@@ -8940,6 +8975,19 @@ impl Agent {
                     .tokens("reserveTokens", self.selected()?)?;
                 if tokens.saturating_add(reserve) > window {
                     self.auto_compact(sink, "threshold", false, true)?;
+                }
+            }
+            if self.freehand.enabled
+                && route_error.is_none()
+                && let Some(edit) = self.freehand.adopt_if_edited(&mut self.messages)
+            {
+                let _ = self
+                    .messages
+                    .push(object! { role: "user", content: edit.harness_note.as_str() });
+                if sink.mode() == "tui" {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                    let _ = sink
+                        .notice(&crate::interactive::notice_text(&markdown, &edit.tui_notice));
                 }
             }
             let now = session::millis();
@@ -8962,10 +9010,35 @@ impl Agent {
                     before_start["systemPrompt"].as_str(),
                     sink,
                 )?;
-                let (messages, definitions) = context
+                let (base_messages, base_definitions) = context
                     .as_ref()
                     .map(|(m, d)| (m, d))
                     .unwrap_or((&self.messages, &self.definitions));
+                let freehand_override = if self.freehand.enabled {
+                    let mut fh_messages = base_messages.clone();
+                    let prompt = self.freehand.system_prompt();
+                    if fh_messages.is_array()
+                        && !fh_messages.is_empty()
+                        && fh_messages[0]["role"].as_str() == Some("system")
+                    {
+                        fh_messages[0]["content"] = prompt.into();
+                    } else {
+                        let mut rebuilt = Value::new_array();
+                        let _ = rebuilt.push(object! { role: "system", content: prompt });
+                        for item in fh_messages.members() {
+                            let _ = rebuilt.push(item.clone());
+                        }
+                        fh_messages = rebuilt;
+                    }
+                    let fh_defs = crate::freehand::FreehandState::filter_definitions(base_definitions);
+                    Some((fh_messages, fh_defs))
+                } else {
+                    None
+                };
+                let (messages, definitions) = freehand_override
+                    .as_ref()
+                    .map(|(m, d)| (m, d))
+                    .unwrap_or((base_messages, base_definitions));
                 let policy = self.settings.compaction.resolve_policy(&conn)?;
                 let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
                     messages,
@@ -9127,6 +9200,38 @@ impl Agent {
             }
             new_messages.push(assistant.clone())?;
             if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
+                if self.freehand.enabled
+                    && self.freehand.edited_pending
+                    && !sink.cancel.aborted()
+                {
+                    let err_msg = assistant["errorMessage"]
+                        .as_str()
+                        .unwrap_or("Provider rejected edited transcript")
+                        .to_owned();
+                    if let Some(rollback_note) =
+                        self.freehand.rollback_last_good(&mut self.messages, &err_msg)
+                    {
+                        let _ = self
+                            .messages
+                            .push(object! { role: "user", content: rollback_note.as_str() });
+                        if sink.mode() == "tui" {
+                            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                            let _ = sink.notice(&crate::interactive::notice_text(
+                                &markdown,
+                                &rollback_note,
+                            ));
+                        }
+                        self.finish_turn(
+                            turn_index,
+                            &assistant,
+                            assistant_id.as_ref(),
+                            Value::new_array(),
+                            sink,
+                        )?;
+                        self.start_turn(&mut turn_index, sink)?;
+                        continue;
+                    }
+                }
                 if virtual_model {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
@@ -9215,10 +9320,18 @@ impl Agent {
                     &assistant,
                     conn.descriptor["contextWindow"].as_u64(),
                 );
+            let mut freehand_meter: Option<String> = None;
             if !matches!(stop.as_str(), "error" | "aborted") {
                 self.messages.push(
                     session_message::decode(&assistant)?.ok_or("Missing assistant message")?,
                 )?;
+                if self.freehand.enabled {
+                    self.freehand.mark_accepted(&self.messages);
+                    freehand_meter = Some(self.freehand.record_turn_and_meter(
+                        &assistant,
+                        conn.descriptor["contextWindow"].as_u64(),
+                    ));
+                }
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
@@ -9379,6 +9492,26 @@ impl Agent {
                 results.push(result.clone())?;
                 new_messages.push(result)?;
                 self.messages.push(tool)?;
+            }
+            if self.freehand.enabled {
+                if let Some(meter) = freehand_meter.as_deref() {
+                    let len = self.messages.len();
+                    if len > 0 {
+                        let last = &mut self.messages[len - 1];
+                        if let Some(text) = last["content"].as_str() {
+                            let updated = if text.is_empty() {
+                                meter.to_owned()
+                            } else {
+                                format!("{text}\n\n{meter}")
+                            };
+                            last["content"] = updated.into();
+                        } else if last["content"].is_array() {
+                            let _ = last["content"]
+                                .push(object! { type: "text", text: format!("\n{meter}") });
+                        }
+                    }
+                }
+                self.freehand.save_transcript(&self.messages, true);
             }
             let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
             if sink.cancel.aborted() {

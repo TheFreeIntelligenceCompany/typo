@@ -1471,6 +1471,7 @@ export default exports_value;
         ["typo:footer-component", request.footerComponent],
         ["@earendil-works/pi-coding-agent", `
             import {spawn as clipboardSpawn} from "node:child_process";
+            import {Box as TuiBox, Markdown as TuiMarkdown, Text as TuiText} from "@earendil-works/pi-tui";
             export {FooterComponent} from "typo:footer-component";
             export const {Theme,theme}=globalThis[Symbol.for("typo.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("typo.editor-components")];
@@ -1591,6 +1592,42 @@ export default exports_value;
                     if (process.env.DISPLAY) throw new Error("Clipboard unavailable: install \`xclip\` or \`xsel\`, or check X11 access");
                 }
                 throw new Error("Clipboard unavailable");
+            }
+            // ponytail: built on typo's Box/Markdown, so no click-to-expand (typo's pi-tui has no MouseRegion) and no OSC 133 zone marks; add them if an extension needs either
+            const tinted = (component, color) => ({
+                render: width => component.render(width).map(line => theme.fg(color, line)),
+                invalidate() { component.invalidate?.(); },
+            });
+            export class UserMessageComponent extends TuiBox {
+                constructor(text, markdownTheme = getMarkdownTheme(), outputPad = 1) {
+                    super(outputPad, 1, line => theme.bg("userMessageBg", line));
+                    this.text = text;
+                    this.markdownTheme = markdownTheme;
+                    this.addChild(tinted(new TuiMarkdown(text, 0, 0, markdownTheme), "userMessageText"));
+                }
+                setOutputPad(padding) { this.paddingX = padding; }
+            }
+            export class SkillInvocationMessageComponent extends TuiBox {
+                expanded = false;
+                constructor(skillBlock, markdownTheme = getMarkdownTheme()) {
+                    super(1, 1, line => theme.bg("customMessageBg", line));
+                    this.skillBlock = skillBlock;
+                    this.markdownTheme = markdownTheme;
+                    this.updateDisplay();
+                }
+                setExpanded(expanded) { this.expanded = expanded; this.updateDisplay(); }
+                invalidate() { super.invalidate(); this.updateDisplay(); }
+                updateDisplay() {
+                    this.clear();
+                    const label = theme.fg("customMessageLabel", "\\x1b[1m[skill]\\x1b[22m");
+                    if (this.expanded) {
+                        this.addChild(new TuiText(label, 0, 0));
+                        this.addChild(tinted(new TuiMarkdown("**" + this.skillBlock.name + "**\\n\\n" + this.skillBlock.content, 0, 0, this.markdownTheme), "customMessageText"));
+                    } else {
+                        this.addChild(new TuiText(label + " " + theme.fg("customMessageText", this.skillBlock.name)
+                            + theme.fg("dim", " (" + keyText("app.tools.expand") + " to expand)"), 0, 0));
+                    }
+                }
             }
         `],
         ["@mariozechner/pi-coding-agent", `

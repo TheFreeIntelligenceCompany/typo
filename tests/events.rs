@@ -5880,7 +5880,8 @@ fn pi_sdk_exports_parse_skill_block_and_copy_to_clipboard() {
     f.enable_node();
     fs::write(f.0.join("sdk.ts"), r#"
 import {writeFileSync} from "node:fs";
-import {parseSkillBlock,copyToClipboard} from "@earendil-works/pi-coding-agent";
+import {parseSkillBlock,copyToClipboard,UserMessageComponent,SkillInvocationMessageComponent} from "@earendil-works/pi-coding-agent";
+const plain=lines=>lines.map(line=>line.replace(/\x1b\[[0-9;]*m/g,"").trimEnd());
 const block='<skill name="demo" location="/skills/demo/SKILL.md">\nReferences are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.\n</skill>';
 export default pi=>{
     pi.registerCommand("verify",{handler:()=>{}});
@@ -5888,7 +5889,10 @@ export default pi=>{
         withMessage:parseSkillBlock(block+"\n\nuse it well"),
         withoutMessage:parseSkillBlock(block),
         plain:parseSkillBlock("just plain text"),
-        clipboard:typeof copyToClipboard
+        clipboard:typeof copyToClipboard,
+        userMessage:plain(new UserMessageComponent("fix the **date** parser").render(40)),
+        skillCollapsed:plain(new SkillInvocationMessageComponent(parseSkillBlock(block)).render(40))[1].startsWith(" [skill] demo ("),
+        skillExpanded:(()=>{const c=new SkillInvocationMessageComponent(parseSkillBlock(block));c.setExpanded(true);return plain(c.render(60));})()
     }));
 };
 "#).unwrap();
@@ -5915,8 +5919,27 @@ export default pi=>{
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(!f.0.join("provider-called").exists());
-    let result =
+    let mut result =
         json::parse(&fs::read_to_string(f.0.join("sdk-exports")).unwrap()).unwrap();
+    let user_message = result.remove("userMessage");
+    let skill_collapsed = result.remove("skillCollapsed");
+    let skill_expanded = result.remove("skillExpanded");
+    assert_eq!(user_message, json::array!["", " fix the date parser", ""]);
+    assert_eq!(skill_collapsed, true);
+    assert_eq!(
+        skill_expanded,
+        json::array![
+            "",
+            " [skill]",
+            " demo",
+            "",
+            " References are relative to /skills/demo.",
+            "",
+            " First line of body.",
+            " Second line of body.",
+            ""
+        ]
+    );
     assert_eq!(
         result,
         json::parse(

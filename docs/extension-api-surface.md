@@ -277,8 +277,8 @@ exercised by `tests/reference/session-manager-sdk.py`; the 15-method
 ## SDK module exports
 
 Beyond `pi.*`, the `@earendil-works/pi-coding-agent` replacement module (and
-the `@mariozechner` alias, which re-exports it) also exports two helpers Pi
-1.0.0 publishes through `dist/index.js`:
+the `@mariozechner` alias, which re-exports it) also exports these helpers and
+components that Pi 1.0.0 publishes through `dist/index.js`:
 
 - `parseSkillBlock(text)` parses a `<skill name="…" location="…">…</skill>`
   block (the `/skill:` expansion format) into `{name, location, content,
@@ -289,6 +289,16 @@ the `@mariozechner` alias, which re-exports it) also exports two helpers Pi
   errors when nothing works. Extensions cannot emit OSC 52 themselves: the
   host's stdout is the newline-delimited JSON protocol pipe, so SSH/Mosh
   clipboard is unavailable to extension code.
+- `UserMessageComponent(text, markdownTheme?, outputPad?)` renders a prompt as
+  a user message: Markdown on the `userMessageBg` background in
+  `userMessageText`, with one blank row above and below.
+- `SkillInvocationMessageComponent(skillBlock, markdownTheme?)` renders a
+  parsed skill block on the `customMessageBg` background, collapsed to
+  `[skill] name (key to expand)` until `setExpanded(true)`.
+
+Both components are built on typo's `Box` and `Markdown`. Unlike Pi's, they
+have no click-to-expand (typo's `pi-tui` module has no `MouseRegion`) and emit
+no OSC 133 zone marks.
 
 ## Remaining work
 

@@ -5872,6 +5872,61 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
 }
 
 #[test]
+fn pi_sdk_exports_parse_skill_block_and_copy_to_clipboard() {
+    let f = Fixture::new(
+        "sdk-exports",
+        "#!/bin/sh\ntouch provider-called\nexit 1\n",
+    );
+    f.enable_node();
+    fs::write(f.0.join("sdk.ts"), r#"
+import {writeFileSync} from "node:fs";
+import {parseSkillBlock,copyToClipboard} from "@earendil-works/pi-coding-agent";
+const block='<skill name="demo" location="/skills/demo/SKILL.md">\nReferences are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.\n</skill>';
+export default pi=>{
+    pi.registerCommand("verify",{handler:()=>{}});
+    writeFileSync("sdk-exports",JSON.stringify({
+        withMessage:parseSkillBlock(block+"\n\nuse it well"),
+        withoutMessage:parseSkillBlock(block),
+        plain:parseSkillBlock("just plain text"),
+        clipboard:typeof copyToClipboard
+    }));
+};
+"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args([
+            "-p",
+            "--session-id",
+            "sdk-exports",
+            "--no-session",
+            "-e",
+            "sdk.ts",
+            "/verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!f.0.join("provider-called").exists());
+    let result =
+        json::parse(&fs::read_to_string(f.0.join("sdk-exports")).unwrap()).unwrap();
+    assert_eq!(
+        result,
+        json::parse(
+            r#"{"withMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.","userMessage":"use it well"},"withoutMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body."},"plain":null,"clipboard":"function"}"#
+        )
+        .unwrap()
+    );
+}
+
+#[test]
 fn extension_reads_session_tree_and_edited_branch_projection() {
     let f = Fixture::new("command-tree", "#!/bin/sh\nexit 1\n");
     f.enable_node();

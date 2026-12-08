@@ -1470,6 +1470,7 @@ export default exports_value;
         ["@mariozechner/pi-agent-core", `export * from "@earendil-works/pi-agent-core";`],
         ["typo:footer-component", request.footerComponent],
         ["@earendil-works/pi-coding-agent", `
+            import {spawn as clipboardSpawn} from "node:child_process";
             export {FooterComponent} from "typo:footer-component";
             export const {Theme,theme}=globalThis[Symbol.for("typo.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("typo.editor-components")];
@@ -1552,6 +1553,45 @@ export default exports_value;
             export const isFindToolResult = e => e.toolName === "find";
             export const isGrepToolResult = e => e.toolName === "grep";
             export const isLsToolResult = e => e.toolName === "ls";
+            export function parseSkillBlock(text) {
+                const match = text.match(/^<skill name="([^"]+)" location="([^"]+)">\\n([\\s\\S]*?)\\n<\\/skill>(?:\\n\\n([\\s\\S]+))?$/);
+                if (!match) return null;
+                return {name:match[1],location:match[2],content:match[3],userMessage:match[4]?.trim()||undefined};
+            }
+            // ponytail: platform commands only, no OSC 52 (host stdout is the protocol pipe); route through Rust crate::clipboard::copy if extensions need SSH/Mosh clipboard
+            const clipboardCommand = (command, args, text) => new Promise(resolve => {
+                const child = clipboardSpawn(command, args, {stdio:["pipe","ignore","ignore"]});
+                const settle = ok => { clearTimeout(timer); resolve(ok); };
+                const timer = setTimeout(() => { child.kill(); settle(false); }, 5000);
+                child.once("error", () => settle(false));
+                child.once("exit", code => settle(code === 0));
+                child.stdin.once("error", () => {});
+                child.stdin.end(text);
+            });
+            export async function copyToClipboard(text) {
+                const commands = [];
+                if (process.platform === "darwin") {
+                    commands.push(["pbcopy", []]);
+                } else if (process.platform === "win32") {
+                    commands.push(["clip", []]);
+                } else {
+                    if (process.env.TERMUX_VERSION) commands.push(["termux-clipboard-set", []]);
+                    if (process.env.WAYLAND_DISPLAY) commands.push(["wl-copy", []]);
+                    if (process.env.DISPLAY) {
+                        commands.push(["xclip", ["-selection", "clipboard"]]);
+                        commands.push(["xsel", ["--clipboard", "--input"]]);
+                    }
+                }
+                for (const [command, args] of commands) {
+                    if (await clipboardCommand(command, args, text)) return;
+                }
+                if (process.platform !== "darwin" && process.platform !== "win32") {
+                    if (process.env.TERMUX_VERSION) throw new Error("Clipboard unavailable: install the Termux:API app and \`termux-api\` package");
+                    if (process.env.WAYLAND_DISPLAY) throw new Error("Clipboard unavailable: install \`wl-clipboard\` (\`wl-copy\`) or check Wayland access");
+                    if (process.env.DISPLAY) throw new Error("Clipboard unavailable: install \`xclip\` or \`xsel\`, or check X11 access");
+                }
+                throw new Error("Clipboard unavailable");
+            }
         `],
         ["@mariozechner/pi-coding-agent", `
             export * from "@earendil-works/pi-coding-agent";

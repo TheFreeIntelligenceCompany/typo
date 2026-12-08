@@ -274,6 +274,22 @@ exercised by `tests/reference/session-manager-sdk.py`; the 15-method
   `session_start`, `session_before_switch`, and `session_before_fork` handlers
   support hook compaction.
 
+## SDK module exports
+
+Beyond `pi.*`, the `@earendil-works/pi-coding-agent` replacement module (and
+the `@mariozechner` alias, which re-exports it) also exports two helpers Pi
+1.0.0 publishes through `dist/index.js`:
+
+- `parseSkillBlock(text)` parses a `<skill name="…" location="…">…</skill>`
+  block (the `/skill:` expansion format) into `{name, location, content,
+  userMessage}` and returns `null` for non-matching text.
+- `copyToClipboard(text)` copies through `pbcopy`, `clip`,
+  `termux-clipboard-set`, `wl-copy`, `xclip` or `xsel` — text on stdin, 5 s
+  per command, first exit 0 wins — and throws Pi's `Clipboard unavailable…`
+  errors when nothing works. Extensions cannot emit OSC 52 themselves: the
+  host's stdout is the newline-delimited JSON protocol pipe, so SSH/Mosh
+  clipboard is unavailable to extension code.
+
 ## Remaining work
 
 2. Check built-in llama.cpp registration. The package-SDK comparison exercises built-in provider callbacks.

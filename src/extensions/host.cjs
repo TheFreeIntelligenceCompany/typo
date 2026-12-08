@@ -569,9 +569,9 @@ function reportError(path,event,err,ctx,update) {
 // running request that can write session entries, or else at the start of the
 // next one. `session_shutdown` is always sent to the host, and an in-place restart
 // sends `flush_entries`, so entries waiting at the end of a session are written
-// into it. Each late write names the session and the leaf the extension saw;
-// Rust refuses it in another session or on another branch, and the refusal is
-// reported. Rust parents a written entry to the leaf at that moment.
+// into it. Each late write names the session the extension saw; Rust refuses it
+// in another session, and the refusal is reported. Rust parents a written entry
+// to the leaf at that moment.
 // ponytail: a process killed without session_shutdown loses waiting entries; a
 // standalone write channel from the host would remove that window.
 const lateEntries = [];
@@ -4812,13 +4812,14 @@ async function handle(request) {
             if (operation.name === "session.compact") continue;
             // Rust answers an append before it reads this request's result, so
             // wait for the real outcome instead of reporting a false failure. If
-            // Rust abandoned the request before reading it, give up after 30 s.
+            // no answer comes in 30 s (Rust abandoned the request, or a slow
+            // listener holds it), stop waiting without reporting either way.
             if (operation.name === "session.appendEntry") {
                 setTimeout(() => {
                     if (modelOperations.get(id) !== operation) return;
                     modelOperations.delete(id);
                     operation.cleanup();
-                    operation.reject(Error("The session entry write was not confirmed"));
+                    operation.resolve(undefined);
                 }, 30000).unref();
                 continue;
             }

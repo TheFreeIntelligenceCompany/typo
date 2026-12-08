@@ -1415,19 +1415,16 @@ impl Session {
         self.with_writer(|writer| writer.stage_entry(entry, writer.size > 0))
     }
     pub(crate) fn append_extension_entry(&mut self, mut entry: Value) -> Result<(), Error> {
-        // A late `appendEntry` names the session and the entry the extension saw as
-        // its leaf. Never write it into another session or onto another branch; the
-        // leaf may have moved on along the same branch.
+        // A late `appendEntry` names the session the extension saw: never write it
+        // into another one.
+        // ponytail: no branch check; a run journal holds only the entries added since
+        // the turn began, so it cannot tell which branch a parent is on. An entry left
+        // waiting while idle lands on the branch current when it is written.
         let expect = entry.remove("expect");
         if let Some(id) = expect["sessionId"].as_str()
             && self.header["id"].as_str() != Some(id)
         {
             return Err("The session changed before this entry could be written".into());
-        }
-        if let Some(parent) = expect["parentId"].as_str()
-            && !self.branch_entries().any(|e| e["id"] == parent)
-        {
-            return Err("The session branch changed before this entry could be written".into());
         }
         let id = entry["id"]
             .as_str()
@@ -1679,7 +1676,7 @@ mod discovery_tests {
     }
 
     #[test]
-    fn late_extension_entry_is_refused_in_another_session_or_branch() {
+    fn late_extension_entry_is_refused_in_another_session() {
         use super::*;
         let mut session = Session::memory(None).unwrap();
         let user = |text: &str| object! { "type":"message", "message":{role:"user",content:text,timestamp:1} };
@@ -1700,14 +1697,12 @@ mod discovery_tests {
         // Another session.
         let err = session.append_extension_entry(late("aaaaaaa2", "other", &a)).unwrap_err();
         assert!(err.to_string().contains("session changed"), "{err}");
-        // The extension saw a2's branch, then the user moved to a sibling branch of a.
-        let a2 = session.transcript[1]["id"].as_str().unwrap().to_owned();
-        session.navigate(Some(&a), None).unwrap();
-        session.append_entry(user("b")).unwrap();
-        let count = session.transcript.len();
-        let err = session.append_extension_entry(late("aaaaaaa3", &own, &a2)).unwrap_err();
-        assert!(err.to_string().contains("branch changed"), "{err}");
-        assert_eq!(session.transcript.len(), count);
+        assert_eq!(session.transcript.len(), 3);
+        // A run journal starts with no transcript; the session check still holds there.
+        let journal = session.begin_run_journal();
+        let mut writer = journal.writer.lock().unwrap();
+        writer.append_extension_entry(late("aaaaaaa3", &own, &a)).unwrap();
+        assert!(writer.append_extension_entry(late("aaaaaaa4", "other", &a)).is_err());
     }
 
     #[test]

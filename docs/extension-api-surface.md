@@ -283,15 +283,20 @@ components that Pi 1.0.0 publishes through `dist/index.js`:
 - `parseSkillBlock(text)` parses a `<skill name="…" location="…">…</skill>`
   block (the `/skill:` expansion format) into `{name, location, content,
   userMessage}` and returns `null` for non-matching text.
-- `copyToClipboard(text)` copies through `pbcopy`, `clip`,
-  `termux-clipboard-set`, `wl-copy`, `xclip` or `xsel` — text on stdin, 5 s
-  per command, first exit 0 wins — and throws Pi's `Clipboard unavailable…`
-  errors when nothing works. Extensions cannot emit OSC 52 themselves: the
-  host's stdout is the newline-delimited JSON protocol pipe, so SSH/Mosh
-  clipboard is unavailable to extension code.
+- `copyToClipboard(text)` copies through `pbcopy` on macOS;
+  `termux-clipboard-set`, `wl-copy`, `xclip` or `xsel` on Linux, then
+  `powershell.exe` under WSL; and PowerShell `Set-Clipboard`, then `clip.exe`,
+  on Windows — text on stdin, 5 s per command, and the first command that
+  takes all the text and exits 0 wins. It throws Pi's `Clipboard unavailable…`
+  errors when nothing works. The Windows tools are run by absolute path under
+  `%SystemRoot%\System32`, so a `clip.exe` in the project directory is never
+  run. Extensions cannot emit OSC 52 themselves: the host's stdout is the
+  newline-delimited JSON protocol pipe, so SSH/Mosh clipboard is unavailable
+  to extension code.
 - `UserMessageComponent(text, markdownTheme?, outputPad?)` renders a prompt as
   a user message: Markdown on the `userMessageBg` background in
-  `userMessageText`, with one blank row above and below.
+  `userMessageText`, with one blank row above and below, and no rows for
+  blank text. Pi's fourth argument, `markdownTransformers`, is ignored.
 - `SkillInvocationMessageComponent(skillBlock, markdownTheme?)` renders a
   parsed skill block on the `customMessageBg` background, collapsed to
   `[skill] name (key to expand)` until `setExpanded(true)`.

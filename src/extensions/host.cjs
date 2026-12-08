@@ -1562,19 +1562,27 @@ export default exports_value;
             // ponytail: platform commands only, no OSC 52 (host stdout is the protocol pipe); route through Rust crate::clipboard::copy if extensions need SSH/Mosh clipboard
             const clipboardCommand = (command, args, text) => new Promise(resolve => {
                 const child = clipboardSpawn(command, args, {stdio:["pipe","ignore","ignore"]});
+                let wrote = true;
                 const settle = ok => { clearTimeout(timer); resolve(ok); };
-                const timer = setTimeout(() => { child.kill(); settle(false); }, 5000);
+                const timer = setTimeout(() => { child.kill("SIGKILL"); settle(false); }, 5000);
                 child.once("error", () => settle(false));
-                child.once("exit", code => settle(code === 0));
-                child.stdin.once("error", () => {});
+                child.once("close", code => settle(code === 0 && wrote));
+                child.stdin.once("error", () => { wrote = false; });
                 child.stdin.end(text);
             });
+            // Absolute paths: Node on Windows looks for a bare command name in the working directory (the project) first.
+            const windowsTool = tail => (process.env.SystemRoot || "C:\\\\Windows") + "\\\\System32\\\\" + tail;
+            // Same command as crate::clipboard::copy. Base64 on stdin because clip.exe and PowerShell decode piped bytes with the console code page.
+            const powershellArgs = ["-NoProfile", "-NonInteractive", "-Command",
+                "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())))"];
             export async function copyToClipboard(text) {
                 const commands = [];
+                const base64 = Buffer.from(text).toString("base64");
                 if (process.platform === "darwin") {
                     commands.push(["pbcopy", []]);
                 } else if (process.platform === "win32") {
-                    commands.push(["clip", []]);
+                    commands.push([windowsTool("WindowsPowerShell\\\\v1.0\\\\powershell.exe"), powershellArgs, base64]);
+                    commands.push([windowsTool("clip.exe"), []]);
                 } else {
                     if (process.env.TERMUX_VERSION) commands.push(["termux-clipboard-set", []]);
                     if (process.env.WAYLAND_DISPLAY) commands.push(["wl-copy", []]);
@@ -1582,9 +1590,10 @@ export default exports_value;
                         commands.push(["xclip", ["-selection", "clipboard"]]);
                         commands.push(["xsel", ["--clipboard", "--input"]]);
                     }
+                    if (process.env.WSL_DISTRO_NAME) commands.push(["powershell.exe", powershellArgs, base64]);
                 }
-                for (const [command, args] of commands) {
-                    if (await clipboardCommand(command, args, text)) return;
+                for (const [command, args, input = text] of commands) {
+                    if (await clipboardCommand(command, args, input)) return;
                 }
                 if (process.platform !== "darwin" && process.platform !== "win32") {
                     if (process.env.TERMUX_VERSION) throw new Error("Clipboard unavailable: install the Termux:API app and \`termux-api\` package");
@@ -1593,9 +1602,13 @@ export default exports_value;
                 }
                 throw new Error("Clipboard unavailable");
             }
-            // ponytail: built on typo's Box/Markdown, so no click-to-expand (typo's pi-tui has no MouseRegion) and no OSC 133 zone marks; add them if an extension needs either
+            // ponytail: built on typo's Box/Markdown, so no click-to-expand (typo's pi-tui has no MouseRegion), no OSC 133 zone marks, and UserMessageComponent ignores Pi's fourth markdownTransformers argument; add them if an extension needs one
             const tinted = (component, color) => ({
-                render: width => component.render(width).map(line => theme.fg(color, line)),
+                render: width => {
+                    // Markdown spans such as inline code end with a foreground reset; reopen the message color after each.
+                    const [open] = theme.fg(color, "\\x00").split("\\x00");
+                    return component.render(width).map(line => theme.fg(color, line.replaceAll("\\x1b[39m", "\\x1b[39m" + open)));
+                },
                 invalidate() { component.invalidate?.(); },
             });
             export class UserMessageComponent extends TuiBox {
@@ -1606,6 +1619,7 @@ export default exports_value;
                     this.addChild(tinted(new TuiMarkdown(text, 0, 0, markdownTheme), "userMessageText"));
                 }
                 setOutputPad(padding) { this.paddingX = padding; }
+                render(width) { return this.text.trim() ? super.render(width) : []; }
             }
             export class SkillInvocationMessageComponent extends TuiBox {
                 expanded = false;

@@ -7219,6 +7219,19 @@ impl Agent {
         *index += 1;
         sink.emit(object! {"type":"turn_start"})
     }
+    /// See `Extensions::flush_entries`.
+    pub(crate) fn flush_extension_entries(&mut self, sink: &Events) -> Result<(), Error> {
+        if !self.extensions.listens("session_shutdown") {
+            return Ok(());
+        }
+        let context = self.extension_context(sink)?;
+        let commands = self.extension_commands().clone();
+        commands.flush_entries(
+            context,
+            |update| sink.emit(update),
+            &mut |selection| self.handle_extension_action(selection, sink),
+        )
+    }
     fn lifecycle_with_session_actions(
         &mut self,
         event: Value,

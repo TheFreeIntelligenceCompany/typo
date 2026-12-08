@@ -5887,17 +5887,21 @@ fn extension_append_entry_after_handler_returned_is_persisted() {
     .unwrap();
     // No `session_shutdown` listener: the queued entry must still reach the file
     // before the process exits.
+    // No `session_shutdown` listener: the entry left waiting while nothing runs
+    // must still reach the file before the process exits.
     fs::write(
         f.0.join("late.ts"),
         r#"
 import {writeFileSync} from "node:fs";
 export default pi=>{
-    let done;
-    const finished=new Promise(resolve=>done=resolve);
+    let releaseLive, releaseIdle;
+    const live=new Promise(resolve=>releaseLive=resolve);
+    const idle=new Promise(resolve=>releaseIdle=resolve);
     pi.on("session_start",(_event,ctx)=>{
         const out={};
         try{pi.appendEntry("late-check",{when:"inside handler"});out.inside="ok";}catch(e){out.inside="threw: "+e.message;}
-        setTimeout(()=>{
+        // Both continuations run in this handler's context after it returned.
+        live.then(()=>{
             try{
                 out.returned=pi.appendEntry("late-check",{when:"after handler returned"})===undefined;
                 out.after="ok";
@@ -5905,16 +5909,17 @@ export default pi=>{
                 out.view={customType:last.customType,data:last.data,leaf:ctx.sessionManager.getLeafId()===last.id,id:last.id};
             }catch(e){out.after="threw: "+e.message;}
             writeFileSync("late-result",JSON.stringify(out));
-            done();
-        },50);
+        });
+        // setImmediate runs after /wait has sent its result: nothing is running.
+        idle.then(()=>setImmediate(()=>pi.appendEntry("late-check",{when:"idle"})));
     });
-    // The timer fires while this command is running: the queued entry is written
-    // through this live request, so its view and the file have it before the
-    // command's own entry.
     pi.registerCommand("wait",{handler:async(_args,ctx)=>{
-        await finished;
+        releaseLive();
+        await new Promise(resolve=>setImmediate(resolve));
+        // Written through this running command: its view already has it.
         writeFileSync("wait-view",JSON.stringify(ctx.sessionManager.getEntries().some(e=>e.data?.when==="after handler returned")));
         pi.appendEntry("late-check",{when:"after wait"});
+        releaseIdle();
     }});
 };
 "#,
@@ -5953,10 +5958,14 @@ export default pi=>{
         .filter(|(_, entry)| entry["customType"] == "late-check")
         .collect();
     assert_eq!(fs::read_to_string(f.0.join("wait-view")).unwrap(), "true");
-    assert_eq!(custom.len(), 3, "{lines:?}");
+    assert_eq!(custom.len(), 4, "{lines:?}");
     let (inside_at, inside) = custom[0];
     let (late_at, late) = custom[1];
     assert_eq!(custom[2].1["data"]["when"], "after wait");
+    // Left waiting with nothing running; written by the shutdown request.
+    let (idle_at, idle) = custom[3];
+    assert_eq!(idle["data"]["when"], "idle");
+    assert_eq!(idle["parentId"], lines[idle_at - 1]["id"]);
     assert_eq!(inside["data"]["when"], "inside handler");
     assert_eq!(late["type"], "custom");
     assert_eq!(late["data"]["when"], "after handler returned");

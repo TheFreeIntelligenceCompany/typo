@@ -2712,7 +2712,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     continue;
                 };
                 let failure_event = action.message_error_event();
-                let result = if s.cancel.aborted() {
+                // Pi's appendEntry is a plain session write, also after an abort.
+                let appends = matches!(action, crate::extensions::SessionAction::AppendEntry(_));
+                let result = if s.cancel.aborted() && !appends {
                     Err("Extension operation aborted".into())
                 } else {
                     s.apply_extension_action(action)

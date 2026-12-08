@@ -1414,7 +1414,21 @@ impl Session {
         entry["type"] = "custom_message".into();
         self.with_writer(|writer| writer.stage_entry(entry, writer.size > 0))
     }
-    pub(crate) fn append_extension_entry(&mut self, entry: Value) -> Result<(), Error> {
+    pub(crate) fn append_extension_entry(&mut self, mut entry: Value) -> Result<(), Error> {
+        // A late `appendEntry` names the session and the entry the extension saw as
+        // its leaf. Never write it into another session or onto another branch; the
+        // leaf may have moved on along the same branch.
+        let expect = entry.remove("expect");
+        if let Some(id) = expect["sessionId"].as_str()
+            && self.header["id"].as_str() != Some(id)
+        {
+            return Err("The session changed before this entry could be written".into());
+        }
+        if let Some(parent) = expect["parentId"].as_str()
+            && !self.branch_entries().any(|e| e["id"] == parent)
+        {
+            return Err("The session branch changed before this entry could be written".into());
+        }
         let id = entry["id"]
             .as_str()
             .filter(|value| value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1662,6 +1676,38 @@ mod discovery_tests {
         assert_eq!(fork[3]["targetId"], "c");
         assert_eq!(fork[3]["parentId"], "c");
         assert_eq!(fork[3]["timestamp"], "t");
+    }
+
+    #[test]
+    fn late_extension_entry_is_refused_in_another_session_or_branch() {
+        use super::*;
+        let mut session = Session::memory(None).unwrap();
+        let user = |text: &str| object! { "type":"message", "message":{role:"user",content:text,timestamp:1} };
+        session.append_entry(user("a")).unwrap();
+        let a = session.leaf_id().as_str().unwrap().to_owned();
+        session.append_entry(user("a2")).unwrap();
+        let own = session.header["id"].as_str().unwrap().to_owned();
+        let late = |id: &str, session_id: &str, parent: &str| object! {
+            "type":"custom", id:id, timestamp:"2026-01-01T00:00:00Z", customType:"late", data:{},
+            expect:{sessionId:session_id, parentId:parent}
+        };
+        // Leaf moved on along the same branch: written, parented to the current leaf.
+        let leaf = session.leaf_id().clone();
+        session.append_extension_entry(late("aaaaaaa1", &own, &a)).unwrap();
+        let saved = session.transcript.last().unwrap();
+        assert_eq!(saved["parentId"], leaf);
+        assert!(!saved.has_key("expect"));
+        // Another session.
+        let err = session.append_extension_entry(late("aaaaaaa2", "other", &a)).unwrap_err();
+        assert!(err.to_string().contains("session changed"), "{err}");
+        // The extension saw a2's branch, then the user moved to a sibling branch of a.
+        let a2 = session.transcript[1]["id"].as_str().unwrap().to_owned();
+        session.navigate(Some(&a), None).unwrap();
+        session.append_entry(user("b")).unwrap();
+        let count = session.transcript.len();
+        let err = session.append_extension_entry(late("aaaaaaa3", &own, &a2)).unwrap_err();
+        assert!(err.to_string().contains("branch changed"), "{err}");
+        assert_eq!(session.transcript.len(), count);
     }
 
     #[test]

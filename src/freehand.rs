@@ -12,18 +12,17 @@ use json::{JsonValue as Value, object};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
 
-/// Result of adopting a model-edited `transcript.json`.
+static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Result of adopting a model-edited context file.
 #[derive(Clone, Debug)]
 pub struct TranscriptEdit {
-    pub before_items: usize,
-    pub after_items: usize,
-    pub before_chars: usize,
-    pub after_chars: usize,
-    pub kept_tail: usize,
     pub harness_note: String,
     pub tui_notice: String,
 }
@@ -35,10 +34,10 @@ pub struct FreehandState {
     pub transcript_path: PathBuf,
     pub last_good_path: PathBuf,
     saved_sha: Option<String>,
+    last_good_sha: Option<String>,
     saved_len: usize,
     pub edited_pending: bool,
     pub edit_count: u64,
-    pub prior_auto_compaction: Option<bool>,
     pub turn_count: u64,
     pub last_context_tokens: u64,
     pub total_input_tokens: u64,
@@ -56,10 +55,10 @@ impl FreehandState {
             transcript_path,
             last_good_path,
             saved_sha: None,
+            last_good_sha: None,
             saved_len: 0,
             edited_pending: false,
             edit_count: 0,
-            prior_auto_compaction: None,
             turn_count: 0,
             last_context_tokens: 0,
             total_input_tokens: 0,
@@ -76,8 +75,18 @@ impl FreehandState {
         self.transcript_path = transcript_path;
         self.last_good_path = last_good_path;
         self.saved_sha = None;
+        self.last_good_sha = None;
         self.saved_len = 0;
         self.edited_pending = false;
+    }
+
+    fn file_label(&self) -> String {
+        self.transcript_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("freehand.json")
+            .to_owned()
     }
 
     /// Descriptive ~160-word prompt describing only the minimal runtime contract.
@@ -125,16 +134,25 @@ After each turn the framework appends one `[harness]` line with the turn number,
         let items = non_system_items(messages);
         let payload = object! { items: items.clone() };
         let raw = json::stringify_pretty(payload, 2);
-        if let Some(parent) = self.transcript_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if write_atomic(&self.transcript_path, raw.as_bytes()).is_err() {
+        let digest = sha256_hex(raw.as_bytes());
+        let need_main = self.saved_sha.as_deref() != Some(digest.as_str());
+        let need_good =
+            good && !self.edited_pending && self.last_good_sha.as_deref() != Some(digest.as_str());
+        if !need_main && !need_good {
             return;
         }
-        self.saved_sha = Some(sha256_hex(raw.as_bytes()));
-        self.saved_len = items.len();
-        if good && !self.edited_pending {
-            let _ = write_atomic(&self.last_good_path, raw.as_bytes());
+        if let Some(parent) = self.transcript_path.parent() {
+            let _ = create_private_dir(parent);
+        }
+        if need_main {
+            if write_atomic_0600(&self.transcript_path, raw.as_bytes()).is_err() {
+                return;
+            }
+            self.saved_sha = Some(digest.clone());
+            self.saved_len = items.len();
+        }
+        if need_good && write_atomic_0600(&self.last_good_path, raw.as_bytes()).is_ok() {
+            self.last_good_sha = Some(digest);
         }
     }
 
@@ -150,18 +168,19 @@ After each turn the framework appends one `[harness]` line with the turn number,
         if self.saved_sha.as_deref() == Some(digest.as_str()) {
             return None;
         }
+        let label = self.file_label();
         let text = match std::str::from_utf8(&raw) {
             Ok(t) => t,
             Err(err) => {
                 self.saved_sha = Some(digest);
-                return Some(parse_error_notice(&err.to_string(), messages));
+                return Some(parse_error_notice(&label, &err.to_string()));
             }
         };
         let parsed = match json::parse(text) {
             Ok(v) => v,
             Err(err) => {
                 self.saved_sha = Some(digest);
-                return Some(parse_error_notice(&err.to_string(), messages));
+                return Some(parse_error_notice(&label, &err.to_string()));
             }
         };
         let edited_items = if parsed.is_object() && parsed["items"].is_array() {
@@ -171,19 +190,13 @@ After each turn the framework appends one `[harness]` line with the turn number,
         } else {
             self.saved_sha = Some(digest);
             return Some(parse_error_notice(
+                &label,
                 "expected {\"items\": [{...}, ...]}",
-                messages,
             ));
         };
-        if !edited_items
-            .members()
-            .all(|item| item.is_object() && item["role"].is_string())
-        {
+        if let Err(reason) = validate_items(&edited_items) {
             self.saved_sha = Some(digest);
-            return Some(parse_error_notice(
-                "each item must be a JSON object with a string \"role\"",
-                messages,
-            ));
+            return Some(parse_error_notice(&label, reason));
         }
 
         let system_msg = if !messages.is_empty() {
@@ -222,19 +235,14 @@ After each turn the framework appends one `[harness]` line with the turn number,
             String::new()
         };
         let harness_note = format!(
-            "[harness] loaded your edited transcript.json ({before_items} -> {after_items} items{kept})."
+            "[harness] loaded your edited {label} ({before_items} -> {after_items} items{kept})."
         );
         let tui_notice = format!(
-            "Freehand: model edited context ({before_items} -> {after_items} items, ~{} -> ~{} chars)",
+            "Freehand: model edited {label} ({before_items} -> {after_items} items, ~{} -> ~{} chars)",
             format_compact(before_chars),
             format_compact(after_chars)
         );
         Some(TranscriptEdit {
-            before_items,
-            after_items,
-            before_chars,
-            after_chars,
-            kept_tail,
             harness_note,
             tui_notice,
         })
@@ -261,6 +269,7 @@ After each turn the framework appends one `[harness]` line with the turn number,
         } else {
             return None;
         };
+        let label = self.file_label();
         let system_msg = if !messages.is_empty() {
             messages[0].clone()
         } else {
@@ -275,7 +284,7 @@ After each turn the framework appends one `[harness]` line with the turn number,
         self.edited_pending = false;
         self.save_transcript(messages, false);
         Some(format!(
-            "[harness] provider rejected your edited transcript.json ({api_error}); reverted to last accepted transcript."
+            "[harness] provider rejected your edited {label} ({api_error}); reverted to last accepted transcript (tool output from the editing turn was also dropped)."
         ))
     }
 
@@ -354,11 +363,36 @@ fn derive_paths(session_path: Option<&Path>) -> (PathBuf, PathBuf) {
         );
     }
     let pid = std::process::id();
-    let dir = std::env::temp_dir().join("typo-freehand");
+    let seq = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let base = crate::resources::agent_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join(format!("typo-freehand-{pid}")));
+    let dir = base.join("freehand");
     (
-        dir.join(format!("session-{pid}.freehand.json")),
-        dir.join(format!("session-{pid}.freehand.last_good.json")),
+        dir.join(format!("ephemeral-{pid}-{seq}.freehand.json")),
+        dir.join(format!("ephemeral-{pid}-{seq}.freehand.last_good.json")),
     )
+}
+
+fn validate_items(items: &Value) -> Result<(), &'static str> {
+    for item in items.members() {
+        if !item.is_object() {
+            return Err("each item must be a JSON object");
+        }
+        let Some(role) = item["role"].as_str() else {
+            return Err("each item must have a string \"role\"");
+        };
+        if !matches!(role, "user" | "assistant" | "tool" | "system") {
+            return Err("item \"role\" must be one of user, assistant, tool, or system");
+        }
+        let content = &item["content"];
+        if !(content.is_null()
+            || content.is_string()
+            || (content.is_array() && content.members().all(|part| part.is_object())))
+        {
+            return Err("item \"content\" must be a string, null, or array of content objects");
+        }
+    }
+    Ok(())
 }
 
 fn non_system_items(messages: &Value) -> Value {
@@ -379,9 +413,30 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    fs::write(&tmp, bytes)?;
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn write_atomic_0600(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let seq = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
     fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -390,17 +445,11 @@ fn approx_chars(items: &[Value]) -> usize {
     items.iter().map(|v| v.dump().len()).sum()
 }
 
-fn parse_error_notice(err: &str, messages: &Value) -> TranscriptEdit {
-    let count = messages.len().saturating_sub(1);
+fn parse_error_notice(label: &str, err: &str) -> TranscriptEdit {
     let harness_note = format!(
-        "[harness] transcript.json was edited but could not be loaded ({err}); the previous transcript is used."
+        "[harness] {label} was edited but could not be loaded ({err}); the previous transcript is used."
     );
     TranscriptEdit {
-        before_items: count,
-        after_items: count,
-        before_chars: 0,
-        after_chars: 0,
-        kept_tail: 0,
         harness_note: harness_note.clone(),
         tui_notice: harness_note,
     }
@@ -470,20 +519,25 @@ mod tests {
         fs::write(&fh.transcript_path, json::stringify_pretty(edited, 2)).unwrap();
 
         let notice = fh.adopt_if_edited(&mut msgs).expect("should adopt edit");
-        assert_eq!(notice.before_items, 2);
-        assert_eq!(notice.after_items, 2);
-        assert_eq!(notice.kept_tail, 1);
+        assert!(notice.harness_note.contains("test.freehand.json"));
+        assert!(notice.harness_note.contains("2 -> 2 items; kept 1 current-turn item(s)"));
         assert!(fh.edited_pending);
         assert_eq!(msgs.len(), 4);
         assert_eq!(msgs[2]["content"], "short");
         assert_eq!(msgs[3]["content"], "mid-turn tail");
 
-        // Rollback if API rejects the edited transcript.
+        // Malformed content shape is rejected without setting edited_pending.
         let rolled = fh.rollback_last_good(&mut msgs, "400 bad tool pair");
         assert!(rolled.is_some());
         assert!(!fh.edited_pending);
         assert_eq!(msgs.len(), 3);
         assert_eq!(msgs[2]["content"], "huge noisy output");
+
+        let bad = object! { items: json::array![object! { role: "user", content: 12345 }] };
+        fs::write(&fh.transcript_path, json::stringify_pretty(bad, 2)).unwrap();
+        let err_notice = fh.adopt_if_edited(&mut msgs).expect("should report validation error");
+        assert!(err_notice.harness_note.contains("could not be loaded"));
+        assert!(!fh.edited_pending);
 
         let _ = fs::remove_dir_all(&dir);
     }

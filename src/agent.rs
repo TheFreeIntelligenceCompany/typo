@@ -2009,6 +2009,10 @@ impl Agent {
 
     /// Enable or disable minimal-harness Freehand mode (`/freehand` / `--freehand`).
     pub fn set_freehand(&mut self, enabled: bool) -> String {
+        if enabled && crate::freehand::FreehandState::filter_definitions(&self.definitions).is_empty() {
+            return "Cannot enable Freehand mode: no shell tool (`bash` or `powershell`) is available in this session."
+                .to_owned();
+        }
         self.freehand.enabled = enabled;
         if enabled {
             self.freehand
@@ -5135,6 +5139,12 @@ impl Agent {
     ) -> Result<Value, Error> {
         if sink.cancel.aborted() {
             return Err("Request aborted".into());
+        }
+        if self.freehand.enabled && !matches!(name, "bash" | "powershell") {
+            return Err(format!(
+                "Tool \"{name}\" is disabled in Freehand mode (only the shell tool is available)."
+            )
+            .into());
         }
         if !self
             .definitions
@@ -9006,12 +9016,16 @@ impl Agent {
                     &sink.cancel,
                     true,
                 )?;
-                let context = self.request_context(
-                    &conn,
-                    observer.as_ref(),
-                    before_start["systemPrompt"].as_str(),
-                    sink,
-                )?;
+                let context = if self.freehand.enabled {
+                    None
+                } else {
+                    self.request_context(
+                        &conn,
+                        observer.as_ref(),
+                        before_start["systemPrompt"].as_str(),
+                        sink,
+                    )?
+                };
                 let (base_messages, base_definitions) = context
                     .as_ref()
                     .map(|(m, d)| (m, d))
@@ -9202,38 +9216,6 @@ impl Agent {
             }
             new_messages.push(assistant.clone())?;
             if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
-                if self.freehand.enabled
-                    && self.freehand.edited_pending
-                    && !sink.cancel.aborted()
-                {
-                    let err_msg = assistant["errorMessage"]
-                        .as_str()
-                        .unwrap_or("Provider rejected edited transcript")
-                        .to_owned();
-                    if let Some(rollback_note) =
-                        self.freehand.rollback_last_good(&mut self.messages, &err_msg)
-                    {
-                        let _ = self
-                            .messages
-                            .push(object! { role: "user", content: rollback_note.as_str() });
-                        if sink.mode() == "tui" {
-                            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
-                            let _ = sink.notice(&crate::interactive::notice_text(
-                                &markdown,
-                                &rollback_note,
-                            ));
-                        }
-                        self.finish_turn(
-                            turn_index,
-                            &assistant,
-                            assistant_id.as_ref(),
-                            Value::new_array(),
-                            sink,
-                        )?;
-                        self.start_turn(&mut turn_index, sink)?;
-                        continue;
-                    }
-                }
                 if virtual_model {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
@@ -9257,6 +9239,26 @@ impl Agent {
                         continue;
                     }
                     return Err(AssistantFailure(error).into());
+                }
+                if self.freehand.enabled
+                    && self.freehand.edited_pending
+                    && !sink.cancel.aborted()
+                    && self.settings.retry.delay(attempts, &error).is_none()
+                    && let Some(rollback_note) =
+                        self.freehand.rollback_last_good(&mut self.messages, &error)
+                {
+                    let _ = self
+                        .messages
+                        .push(object! { role: "user", content: rollback_note.as_str() });
+                    if sink.mode() == "tui" {
+                        let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                        let _ = sink.notice(&crate::interactive::notice_text(
+                            &markdown,
+                            &rollback_note,
+                        ));
+                    }
+                    self.start_turn(&mut turn_index, sink)?;
+                    continue;
                 }
                 if !sink.cancel.aborted()
                     && let Some(delay) = self.settings.retry.delay(attempts, &error)
@@ -9340,6 +9342,12 @@ impl Agent {
                     ));
                     if reply["tool_calls"].is_empty() {
                         self.freehand.save_transcript(&self.messages, true);
+                        if sink.mode() == "tui"
+                            && let Some(meter) = freehand_meter.as_deref()
+                        {
+                            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                            let _ = sink.notice(&crate::interactive::notice_text(&markdown, meter));
+                        }
                     }
                 }
             }

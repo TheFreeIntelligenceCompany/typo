@@ -5872,6 +5872,97 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
 }
 
 #[test]
+fn pi_sdk_exports_parse_skill_block_and_copy_to_clipboard() {
+    let f = Fixture::new(
+        "sdk-exports",
+        "#!/bin/sh\ntouch provider-called\nexit 1\n",
+    );
+    f.enable_node();
+    fs::write(f.0.join("sdk.ts"), r#"
+import {writeFileSync} from "node:fs";
+import {theme,parseSkillBlock,copyToClipboard,UserMessageComponent,SkillInvocationMessageComponent} from "@earendil-works/pi-coding-agent";
+const plain=lines=>lines.map(line=>line.replace(/\x1b\[[0-9;]*m/g,"").trimEnd());
+const block='<skill name="demo" location="/skills/demo/SKILL.md">\nReferences are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.\n</skill>';
+const [open]=theme.fg("userMessageText","\x00").split("\x00");
+export default async pi=>{
+    pi.registerCommand("verify",{handler:()=>{}});
+    writeFileSync("sdk-exports",JSON.stringify({
+        withMessage:parseSkillBlock(block+"\n\nuse it well"),
+        withoutMessage:parseSkillBlock(block),
+        plain:parseSkillBlock("just plain text"),
+        clipboard:process.platform==="linux"?await copyToClipboard("x").then(()=>"copied",error=>error.message):typeof copyToClipboard,
+        emptyUserMessage:new UserMessageComponent("  ").render(40),
+        colorAfterCode:open.length>0&&new UserMessageComponent("`a` b").render(40)[1].includes("\x1b[39m"+open+" b"),
+        userMessage:plain(new UserMessageComponent("fix the **date** parser").render(40)),
+        skillCollapsed:plain(new SkillInvocationMessageComponent(parseSkillBlock(block)).render(40))[1].startsWith(" [skill] demo ("),
+        skillExpanded:(()=>{const c=new SkillInvocationMessageComponent(parseSkillBlock(block));c.setExpanded(true);return plain(c.render(60));})()
+    }));
+};
+"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args([
+            "-p",
+            "--session-id",
+            "sdk-exports",
+            "--no-session",
+            "-e",
+            "sdk.ts",
+            "/verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!f.0.join("provider-called").exists());
+    let mut result =
+        json::parse(&fs::read_to_string(f.0.join("sdk-exports")).unwrap()).unwrap();
+    let user_message = result.remove("userMessage");
+    let skill_collapsed = result.remove("skillCollapsed");
+    let skill_expanded = result.remove("skillExpanded");
+    // With no display variables set, Linux has no clipboard command to try. On other
+    // platforms a real copy would overwrite the clipboard of whoever runs the tests.
+    assert_eq!(
+        result.remove("clipboard"),
+        if cfg!(target_os = "linux") {
+            "Clipboard unavailable"
+        } else {
+            "function"
+        }
+    );
+    assert_eq!(user_message, json::array!["", " fix the date parser", ""]);
+    assert_eq!(skill_collapsed, true);
+    assert_eq!(
+        skill_expanded,
+        json::array![
+            "",
+            " [skill]",
+            " demo",
+            "",
+            " References are relative to /skills/demo.",
+            "",
+            " First line of body.",
+            " Second line of body.",
+            ""
+        ]
+    );
+    assert_eq!(
+        result,
+        json::parse(
+            r#"{"withMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.","userMessage":"use it well"},"withoutMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body."},"plain":null,"emptyUserMessage":[],"colorAfterCode":true}"#
+        )
+        .unwrap()
+    );
+}
+
+#[test]
 fn extension_reads_session_tree_and_edited_branch_projection() {
     let f = Fixture::new("command-tree", "#!/bin/sh\nexit 1\n");
     f.enable_node();

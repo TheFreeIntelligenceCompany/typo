@@ -8977,17 +8977,19 @@ impl Agent {
                     self.auto_compact(sink, "threshold", false, true)?;
                 }
             }
-            if self.freehand.enabled
-                && route_error.is_none()
-                && let Some(edit) = self.freehand.adopt_if_edited(&mut self.messages)
-            {
-                let _ = self
-                    .messages
-                    .push(object! { role: "user", content: edit.harness_note.as_str() });
-                if sink.mode() == "tui" {
-                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
-                    let _ = sink
-                        .notice(&crate::interactive::notice_text(&markdown, &edit.tui_notice));
+            if self.freehand.enabled && route_error.is_none() {
+                if let Some(edit) = self.freehand.adopt_if_edited(&mut self.messages) {
+                    let _ = self
+                        .messages
+                        .push(object! { role: "user", content: edit.harness_note.as_str() });
+                    if sink.mode() == "tui" {
+                        let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                        let _ = sink
+                            .notice(&crate::interactive::notice_text(&markdown, &edit.tui_notice));
+                    }
+                    self.freehand.save_transcript(&self.messages, false);
+                } else {
+                    self.freehand.save_transcript(&self.messages, true);
                 }
             }
             let now = session::millis();
@@ -9322,15 +9324,23 @@ impl Agent {
                 );
             let mut freehand_meter: Option<String> = None;
             if !matches!(stop.as_str(), "error" | "aborted") {
+                if self.freehand.enabled {
+                    // Snapshot the exact complete transcript the provider just accepted
+                    // (before pushing any in-progress assistant tool_call) so rollback
+                    // never leaves a dangling tool call without a tool result.
+                    self.freehand.mark_accepted(&self.messages);
+                }
                 self.messages.push(
                     session_message::decode(&assistant)?.ok_or("Missing assistant message")?,
                 )?;
                 if self.freehand.enabled {
-                    self.freehand.mark_accepted(&self.messages);
                     freehand_meter = Some(self.freehand.record_turn_and_meter(
                         &assistant,
                         conn.descriptor["contextWindow"].as_u64(),
                     ));
+                    if reply["tool_calls"].is_empty() {
+                        self.freehand.save_transcript(&self.messages, true);
+                    }
                 }
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
@@ -9511,7 +9521,20 @@ impl Agent {
                         }
                     }
                 }
-                self.freehand.save_transcript(&self.messages, true);
+                if let Some(edit) = self.freehand.adopt_if_edited(&mut self.messages) {
+                    let _ = self
+                        .messages
+                        .push(object! { role: "user", content: edit.harness_note.as_str() });
+                    if sink.mode() == "tui" {
+                        let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                        let _ = sink
+                            .notice(&crate::interactive::notice_text(&markdown, &edit.tui_notice));
+                    }
+                    // Keep last_good.json untouched until the provider accepts the edited transcript.
+                    self.freehand.save_transcript(&self.messages, false);
+                } else {
+                    self.freehand.save_transcript(&self.messages, true);
+                }
             }
             let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
             if sink.cancel.aborted() {

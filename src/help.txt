@@ -40,6 +40,8 @@ Models & speed
       --list-models [QUERY]   List available models, optionally matching a query
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
       --fast                  Shorthand for --service-tier fast
+      --freehand              Start in minimal Freehand mode (single shell tool, ~160-word
+                              runtime prompt, editable transcript.json, no auto-compaction)
       --service-tier TIER     Speed tier: off (standard), fast, ultrafast, priority, flex
       --api-key KEY           Override the provider credential for this run (prefer env vars)
       --device-login          Sign in to FreePi using GitHub device-code flow

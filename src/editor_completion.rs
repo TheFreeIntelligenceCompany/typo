@@ -49,6 +49,10 @@ const BUILTINS: &[(&str, &str)] = &[
         "[off|fast|ultrafast|priority|flex|spark] — Toggle Codex/Anthropic fast mode",
     ),
     (
+        "freehand",
+        "[on|off|status] — Toggle minimal Freehand mode (bash-only + editable context)",
+    ),
+    (
         "agent",
         "[name|off] — Switch active Agent/Mode persona (.pi/agents/*.md)",
     ),

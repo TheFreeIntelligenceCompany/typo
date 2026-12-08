@@ -68,6 +68,7 @@ mod extensions;
 mod faux;
 mod file_mutation;
 mod footer;
+pub mod freehand;
 pub mod freepi;
 mod fuzzy;
 mod google;
@@ -789,6 +790,7 @@ pub struct Args {
     pub no_subagents: bool,
     pub max_subagent_depth: Option<u32>,
     pub peer_bus: bool,
+    pub freehand: bool,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
     /// `--permission-mode`: overrides `permissionMode` from settings for this run.
@@ -982,6 +984,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--subagents" => out.subagents = true,
             "--no-subagents" => out.no_subagents = true,
             "--peer-bus" => out.peer_bus = true,
+            "--freehand" => out.freehand = true,
             "--fast" => out.service_tier = Some("fast".into()),
             "--service-tier" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
@@ -1260,6 +1263,7 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--no-subagents", None, false, "Disable native subagent & bus tools"),
         opt(None, "--max-subagent-depth", Some("N"), false, "Maximum subagent recursion depth (default: 3; also enables subagents)"),
         opt(None, "--peer-bus", None, false, "Enable authenticated HMAC-SHA256 same-folder peer session bus"),
+        opt(None, "--freehand", None, false, "Start in minimal Freehand mode (single shell tool, ~160-word runtime prompt, self-managed editable transcript.json)"),
         opt(Some("-t"), "--tools", Some("NAMES"), false, "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"),
         opt(Some("-xt"), "--exclude-tools", Some("NAMES"), false, "Exclude comma-separated tools"),
         opt(Some("-nt"), "--no-tools", None, false, "Disable default tool set"),

@@ -1492,6 +1492,20 @@ fn command(
         "/fast" => {
             fast_command(agent, arg, fullscreen, sink)?;
         }
+        "/freehand" => {
+            let trimmed = arg.trim().to_ascii_lowercase();
+            let msg = match trimmed.as_str() {
+                "" | "toggle" => {
+                    let next = !agent.freehand.enabled;
+                    agent.set_freehand(next)
+                }
+                "on" | "enable" | "true" | "1" => agent.set_freehand(true),
+                "off" | "disable" | "false" | "0" => agent.set_freehand(false),
+                "status" => agent.freehand.status_summary(),
+                _ => "Usage: /freehand [on|off|status] (omit argument to toggle)".to_owned(),
+            };
+            emit_notice(fullscreen, printable(&msg));
+        }
         "/hooks" if arg.trim().is_empty() => {
             let hooks = &agent.prompt_resources.hooks;
             let lines = hooks.describe();
@@ -2699,7 +2713,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
     row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
-    row(&mut out, "/fast [tier]", "Codex/Anthropic speed tier: off, fast, ultrafast, priority, flex");
+    row(&mut out, "/fast, /freehand", "Toggle speed tier or minimal Freehand mode (bash + editable context)");
     section(&mut out, "Tools, Shortcuts & Utilities");
     row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
     row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
@@ -3928,6 +3942,7 @@ pub fn run(
                                 | "shells"
                                 | "peers"
                                 | "fast"
+                                | "freehand"
                                 | "agent"
                                 | "mode"
                                 | "name"

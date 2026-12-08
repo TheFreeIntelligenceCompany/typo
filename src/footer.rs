@@ -67,6 +67,7 @@ pub(crate) struct Footer {
     /// Shown only when it is not the default (`unrestricted`), so a user sees
     /// at a glance that tools will ask, be classified, or be refused.
     permission_mode: Option<&'static str>,
+    freehand: bool,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
 }
@@ -370,7 +371,7 @@ impl Footer {
             context_available,
             context_percent,
             context_window,
-            auto_compact: agent.settings.auto_compaction.get(),
+            auto_compact: !agent.freehand.enabled && agent.settings.auto_compaction.get(),
             subscription: selected.as_ref().is_some_and(|model| {
                 using_subscription(&model.provider, &agent.prompt_resources.providers)
             }),
@@ -381,6 +382,7 @@ impl Footer {
             permission_mode: Some(agent.permissions.mode)
                 .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
                 .map(crate::permissions::PermissionMode::as_str),
+            freehand: agent.freehand.enabled,
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
         };
@@ -579,6 +581,9 @@ impl Footer {
                 "flex" => right.push_str(" • flex"),
                 _ => {}
             }
+        }
+        if self.freehand {
+            right.push_str(" • freehand");
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
@@ -918,6 +923,7 @@ mod tests {
             subscription: false,
             service_tier: None,
             permission_mode: None,
+            freehand: false,
             status_line: None,
             custom: Vec::new(),
         }

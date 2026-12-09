@@ -18,7 +18,7 @@ The agent can save its own with the `save_capability` tool (kinds: `skill`, `plu
 
 Other resources:
 - Prompt templates: Markdown files in `prompts/` become `/name` commands.
-- Agents: `agents/*.md` personas with frontmatter (`name`, `description`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`). Use `/agent <name>` or let `subagent` delegate to one.
+- Agents: `agents/*.md` personas with YAML frontmatter (`name`, `description`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`, `replace_system_prompt: true`). Built-in agents (`coordinator` and `tutorial`) are synced automatically under `~/.typo/agent/builtin/agents/`. Switch interactively with `/agent <name>` (hot-reloads `agents/*.md` from disk and starts a clean fresh session; pass `--compact` to carry a factual-only summary or `--keep` to switch in place) or `/tutorial [topic|off]` (CLI: `--tutorial` or `--agent <name>`), or let `subagent` delegate to one.
 - Extensions: JavaScript or TypeScript in `extensions/` (needs Node.js 24 or newer). Load one for a run with `-e PATH`.
 - Packages: `typo install <source>` adds shared resources.
 

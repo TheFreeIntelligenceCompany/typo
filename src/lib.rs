@@ -990,12 +990,21 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--no-subagents" => out.no_subagents = true,
             "--peer-bus" => out.peer_bus = true,
             "--freehand" => out.freehand = true,
+            "--tutorial" => {
+                out.agent = Some("tutorial".to_owned());
+                if !out.no_subagents {
+                    out.subagents = true;
+                }
+            }
             "--agent" if next.is_some_and(|s| !s.starts_with('-')) => {
                 out.agent = it.next().filter(|s| !s.is_empty());
                 if out
                     .agent
                     .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("coordinator"))
+                    .is_some_and(|n| {
+                        n.eq_ignore_ascii_case("coordinator")
+                            || n.eq_ignore_ascii_case("tutorial")
+                    })
                     && !out.no_subagents
                 {
                     out.subagents = true;
@@ -1283,7 +1292,8 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--max-subagent-depth", Some("N"), false, "Maximum subagent recursion depth (default: 3; also enables subagents)"),
         opt(None, "--peer-bus", None, false, "Enable authenticated HMAC-SHA256 same-folder peer session bus"),
         opt(None, "--freehand", None, false, "Start in minimal Freehand mode (single shell tool, ~160-word runtime prompt, self-managed editable transcript.json)"),
-        opt(None, "--agent", Some("NAME"), false, "Start with an active agent mode (e.g. built-in `coordinator` or a persona from agents/*.md)"),
+        opt(None, "--tutorial", None, false, "Start the interactive Typo Tutorial Coach (alias for --agent tutorial; auto-enables --subagents)"),
+        opt(None, "--agent", Some("NAME"), false, "Start with an active agent mode (e.g. built-in `coordinator`, `tutorial`, or a persona from agents/*.md)"),
         opt(Some("-t"), "--tools", Some("NAMES"), false, "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"),
         opt(Some("-xt"), "--exclude-tools", Some("NAMES"), false, "Exclude comma-separated tools"),
         opt(Some("-nt"), "--no-tools", None, false, "Disable default tool set"),

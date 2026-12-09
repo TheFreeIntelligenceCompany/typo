@@ -9,6 +9,7 @@ use std::{
 const SKILL: &str = include_str!("builtin_skills/typo/SKILL.md");
 const BROWSER_SKILL: &str = include_str!("builtin_skills/browser/SKILL.md");
 const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
+const TUTORIAL_AGENT: &str = include_str!("builtin_agents/tutorial.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
@@ -19,6 +20,8 @@ pub(crate) struct Builtin {
     pub browser_skill: PathBuf,
     #[cfg_attr(not(test), allow(dead_code))]
     pub coordinator_agent: PathBuf,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub tutorial_agent: PathBuf,
     pub dream: PathBuf,
 }
 
@@ -29,11 +32,13 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let skill = root.join("skills/typo/SKILL.md");
     let browser_skill = root.join("skills/browser/SKILL.md");
     let coordinator_agent = root.join("agents/coordinator.md");
+    let tutorial_agent = root.join("agents/tutorial.md");
     let dream = root.join("prompts/dream.md");
     let mut files = vec![
         (skill.clone(), SKILL),
         (browser_skill.clone(), BROWSER_SKILL),
         (coordinator_agent.clone(), COORDINATOR_AGENT),
+        (tutorial_agent.clone(), TUTORIAL_AGENT),
         (dream.clone(), DREAM),
     ];
     let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
@@ -67,6 +72,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
         skill,
         browser_skill,
         coordinator_agent,
+        tutorial_agent,
         dream,
     })
 }
@@ -81,6 +87,7 @@ mod tests {
             built.skill.is_file()
                 && built.browser_skill.is_file()
                 && built.coordinator_agent.is_file()
+                && built.tutorial_agent.is_file()
                 && built.dream.is_file()
         );
         // All are found by their frontmatter, so a file that does not parse would silently vanish.
@@ -88,6 +95,7 @@ mod tests {
             (&built.skill, "typo"),
             (&built.browser_skill, "browser"),
             (&built.coordinator_agent, "coordinator"),
+            (&built.tutorial_agent, "tutorial"),
             (&built.dream, "dream"),
         ] {
             let (fields, body) = crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -130,6 +138,10 @@ mod tests {
             "/freehand",
             "--freehand",
             "/workflow",
+            "/tutorial",
+            "--tutorial",
+            "/agent coordinator",
+            "replace_system_prompt",
             "/shells",
             "/reload",
             "/settings",
@@ -145,18 +157,30 @@ mod tests {
             );
         }
 
-        // 3. `guide/tools.md` lists every live Freepi hosted tool and Freehand/shells modes.
+        // 3. `guide/tools.md` lists every live Freepi hosted tool, deferred workflow tools, and Freehand/shells modes.
         for tool in crate::freepi::tools::TOOL_NAMES {
             assert!(
                 tools_guide.contains(&format!("`{tool}`")),
                 "guide/tools.md is missing Freepi tool `{tool}`"
             );
         }
-        assert!(tools_guide.contains("--freehand"));
-        assert!(tools_guide.contains("/shells"));
+        for required in ["--freehand", "/shells", "`workflow_save`", "`workflow_run`"] {
+            assert!(
+                tools_guide.contains(required),
+                "guide/tools.md is missing `{required}`"
+            );
+        }
 
-        // 4. `guide/skills.md` lists both built-in skills and `.agents/skills/` discovery.
-        for required in ["`typo`", "`browser`", ".agents/skills/"] {
+        // 4. `guide/skills.md` lists built-in skills, `.agents/skills/`, custom agent frontmatter, and tutorial mode.
+        for required in [
+            "`typo`",
+            "`browser`",
+            ".agents/skills/",
+            "replace_system_prompt",
+            "/tutorial",
+            "coordinator",
+            "tutorial",
+        ] {
             assert!(
                 skills_guide.contains(required),
                 "guide/skills.md is missing `{required}`"

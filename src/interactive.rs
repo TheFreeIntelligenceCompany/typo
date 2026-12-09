@@ -1530,6 +1530,28 @@ fn command(
         "/agent" | "/mode" => {
             agent_command(agent, arg, args, fullscreen, sink)?;
         }
+        "/tutorial" => {
+            let trimmed = arg.trim();
+            if matches!(
+                trimmed.to_ascii_lowercase().as_str(),
+                "off" | "exit" | "stop" | "quit" | "default"
+            ) {
+                agent_command(agent, "off", args, fullscreen, sink)?;
+            } else {
+                agent_command(agent, "tutorial", args, fullscreen, sink)?;
+                if agent.connection.is_some() {
+                    let kickoff = if trimmed.is_empty() {
+                        "Start the Typo interactive tutorial and show me the track menu."
+                            .to_owned()
+                    } else {
+                        format!(
+                            "Start the Typo interactive tutorial focused on: {trimmed}"
+                        )
+                    };
+                    agent.pending_goal_prompt = Some(kickoff);
+                }
+            }
+        }
         "/reload-app" | "/hot-reload" | "/reexec" if arg.trim().is_empty() => {
             // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
             let current_exe = match agent.binary_fingerprint.as_ref() {
@@ -2942,6 +2964,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/goal, /loop, /todo", "Verified completion loop, scheduled prompts, task checklist");
     row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
     row(&mut out, "/agent, /mode", "Switch the agent persona");
+    row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
     row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
@@ -3019,9 +3042,11 @@ fn builtin_header(agent: &Agent) -> String {
     );
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
-    let hint_bar = if width >= 82 {
+    let hint_bar = if width >= 96 {
         format!(
-            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
+            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
+            crate::canvas::accent("/tutorial"),
+            md.paint("dim", "tour"),
             crate::canvas::accent("/provider"),
             md.paint("dim", "setup"),
             crate::canvas::accent("/model"),
@@ -3035,11 +3060,27 @@ fn builtin_header(agent: &Agent) -> String {
             crate::canvas::accent("!"),
             md.paint("dim", "shell"),
         )
+    } else if width >= 82 {
+        format!(
+            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
+            crate::canvas::accent("/tutorial"),
+            md.paint("dim", "tour"),
+            crate::canvas::accent("/provider"),
+            md.paint("dim", "setup"),
+            crate::canvas::accent("/model"),
+            md.paint("dim", "switch"),
+            crate::canvas::accent("/help"),
+            md.paint("dim", "cmds"),
+            crate::canvas::accent("@"),
+            md.paint("dim", "files"),
+            crate::canvas::accent("!"),
+            md.paint("dim", "shell"),
+        )
     } else {
         format!(
             " {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/provider"),
-            md.paint("dim", "setup"),
+            crate::canvas::accent("/tutorial"),
+            md.paint("dim", "tour"),
             crate::canvas::accent("/model"),
             md.paint("dim", "models"),
             crate::canvas::accent("/help"),
@@ -3493,6 +3534,51 @@ pub fn run(
     }
     if let Some(cont) = handoff_continue {
         pending_commands.push_back(cont);
+    }
+    if pending_commands.is_empty()
+        && initial.len() == 0
+        && !agent.has_conversation_turns()
+        && agent.connection.is_some()
+        && agent
+            .active_agent
+            .as_ref()
+            .is_some_and(|m| m.name.eq_ignore_ascii_case("tutorial"))
+    {
+        pending_commands.push_back(
+            "Start the Typo interactive tutorial and show me the track menu.".to_owned(),
+        );
+    } else if pending_commands.is_empty()
+        && initial.len() == 0
+        && !agent.has_conversation_turns()
+        && agent.active_agent.is_none()
+        && !agent.freehand.enabled
+        && !args.resume
+        && !args.continue_session
+    {
+        if let Ok(agent_dir) = crate::resources::agent_dir() {
+            let marker = agent_dir.join(".tutorial-offered");
+            if !marker.exists() {
+                if let Some(parent) = marker.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&marker, "1\n");
+                let tip = format!(
+                    "{} {}",
+                    crate::canvas::accent("First time in Typo?"),
+                    crate::canvas::muted(
+                        "Type /tutorial for a quick 4-track hands-on tour (or just start typing)."
+                    )
+                );
+                #[cfg(any(unix, windows))]
+                if fullscreen {
+                    editor.show_status(&tip);
+                } else {
+                    println!(" {tip}");
+                }
+                #[cfg(not(any(unix, windows)))]
+                println!(" {tip}");
+            }
+        }
     }
     if let Some(notice) = handoff_notice {
         #[cfg(any(unix, windows))]
@@ -3991,6 +4077,7 @@ pub fn run(
                                         | "/peers"
                                         | "/agent"
                                         | "/mode"
+                                        | "/tutorial"
                                         | "/fork"
                                         | "/clone"
                                         | "/import"
@@ -4093,6 +4180,7 @@ pub fn run(
                                     | "/peers"
                                     | "/agent"
                                     | "/mode"
+                                    | "/tutorial"
                                     | "/fork"
                                     | "/import"
                                     | "/trust"
@@ -4167,6 +4255,7 @@ pub fn run(
                                 | "wf"
                                 | "agent"
                                 | "mode"
+                                | "tutorial"
                                 | "name"
                                 | "tree"
                                 | "fork"

@@ -1598,6 +1598,10 @@ impl Agent {
     /// Build a factual-only handoff brief of the current conversation for `/agent <name> --compact`.
     /// Carries what was being worked on (newest turns preserved, angle brackets escaped so content
     /// cannot close `<handoff_context>` early).
+    pub fn has_conversation_turns(&self) -> bool {
+        self.messages.len() > 1
+    }
+
     pub fn factual_handoff_summary(&self) -> Option<String> {
         let mut snippets: Vec<String> = Vec::new();
         for msg in self.messages.members().skip(1) {

@@ -59,6 +59,10 @@ const BUILTINS: &[(&str, &str)] = &[
         "[name|off] [--compact|--keep] — Hot-load Agent/Mode into a clean session (or carry factual context)",
     ),
     ("mode", "Alias for /agent (switch Agent/Mode persona)"),
+    (
+        "tutorial",
+        "[topic|off] — Start the interactive hands-on Typo Tutorial Coach (or exit with /tutorial off)",
+    ),
     ("changelog", "Show changelog entries"),
     ("hotkeys", "Show all keyboard shortcuts"),
     ("fork", "Create a new fork from a previous user message"),

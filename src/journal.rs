@@ -623,7 +623,7 @@ Be factual, plain-English, specific about files/features, and concise. Use empty
     let options = provider::RequestOptions {
         observer: None,
         message_start: None,
-        output_limit: 900,
+        output_limit: 2048,
         block_images: true,
         cache_retention: Some("none"),
         cache_session: None,
@@ -683,8 +683,12 @@ fn parse_summary_reply(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| {
-            let first = trimmed.lines().next().unwrap_or("Session activity recorded.");
-            short_text(first, 120)
+            let first = stripped
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with("```") && *l != "{")
+                .unwrap_or("Session activity recorded.");
+            short_text(first, 140)
         });
     JournalSummary {
         generated_at_ms: crate::bus::now_ms(),

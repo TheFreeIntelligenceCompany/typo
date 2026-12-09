@@ -3181,7 +3181,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
     row(&mut out, "/agent, /mode", "Switch the agent persona");
     row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
-    row(&mut out, "/journal [now|on|off|html]", "Optional periodic/on-demand cheap-model session journal");
+    row(&mut out, "/journal [now|off]", "Periodic/on-demand cheap-model session journal (/journal html)");
     row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");

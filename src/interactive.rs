@@ -2356,8 +2356,8 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
     };
     let cwd = &agent.settings.shell.cwd;
     let trusted = agent.prompt_resources.trusted;
-    let parts: Vec<&str> = arg.split_whitespace().collect();
-    let sub = parts.first().copied().unwrap_or("list");
+    let parts = crate::workflows::split_shell_words(arg);
+    let sub = parts.first().map(String::as_str).unwrap_or("list");
     match sub {
         "list" | "ls" => {
             let items = crate::workflows::list_workflows(&agent_dir, cwd, trusted);
@@ -2412,7 +2412,15 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 return "Usage: /workflow status <run-id>".to_owned();
             };
             match crate::workflows::load_run(&agent_dir, run_id) {
-                Ok(run) => run.format_report(),
+                Ok(run) => {
+                    let mut out = run.format_report();
+                    for s in &run.steps {
+                        if !s.output.is_empty() {
+                            out.push_str(&format!("\n\n--- {} ---\n{}", s.id, s.output));
+                        }
+                    }
+                    out
+                }
                 Err(e) => format!("Error: {e}"),
             }
         }
@@ -2420,7 +2428,7 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
             let Some(name) = parts.get(1) else {
                 return "Usage: /workflow delete <name> [--project]".to_owned();
             };
-            let scope = if parts.iter().any(|p| *p == "--project" || *p == "-p") {
+            let scope = if parts.iter().any(|p| p == "--project" || p == "-p") {
                 "project"
             } else {
                 "global"
@@ -2441,11 +2449,11 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
             };
             let (wf_name, resume_id, kv_slice) = if is_resume {
                 match crate::workflows::load_run(&agent_dir, target) {
-                    Ok(prev) => (prev.workflow_name, Some(*target), &parts[2..]),
+                    Ok(prev) => (prev.workflow_name, Some(target.as_str()), &parts[2..]),
                     Err(e) => return format!("Error: {e}"),
                 }
             } else {
-                ((*target).to_owned(), None, &parts[2..])
+                (target.clone(), None, &parts[2..])
             };
             let saved = match crate::workflows::load_workflow(&wf_name, &agent_dir, cwd, trusted) {
                 Ok(wf) => wf,
@@ -2458,7 +2466,11 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 }
             }
             match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
-                Ok(run) => run.format_report(),
+                Ok(run) => format!(
+                    "{}\n  Tip: run `/workflow status {}` for full step outputs.",
+                    run.format_report(),
+                    run.run_id
+                ),
                 Err(e) => format!("Workflow error: {e}"),
             }
         }

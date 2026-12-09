@@ -326,6 +326,35 @@ impl WorkflowSpec {
         if visited != self.steps.len() {
             return Err("Workflow steps contain a dependency cycle".into());
         }
+        // Compute transitive upstream dependencies per step and ensure every {{steps.<id>}}
+        // reference points to an actual upstream dependency.
+        let mut ancestors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for step in &self.steps {
+            let mut seen = BTreeSet::new();
+            let mut stack: Vec<&str> = step.depends_on.iter().map(String::as_str).collect();
+            while let Some(d) = stack.pop() {
+                if seen.insert(d)
+                    && let Some(dep_step) = self.steps.iter().find(|s| s.id == d)
+                {
+                    for parent in &dep_step.depends_on {
+                        stack.push(parent.as_str());
+                    }
+                }
+            }
+            ancestors.insert(step.id.as_str(), seen);
+        }
+        for step in &self.steps {
+            let allowed = &ancestors[step.id.as_str()];
+            for referenced in referenced_step_ids(&step.prompt) {
+                if !allowed.contains(referenced.as_str()) {
+                    return Err(format!(
+                        "Step \"{}\" references {{{{steps.{referenced}}}}}, which is not an upstream dependency (add \"{referenced}\" to dependsOn)",
+                        step.id
+                    )
+                    .into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -543,12 +572,81 @@ impl WorkflowRun {
     }
 }
 
+const MAX_INTERPOLATED_STEP_CHARS: usize = 16_384;
+
+/// Extract step IDs referenced via `{{steps.<id>}}`, `{{steps.<id>.output}}`, or `{{steps.<id>.status}}`.
+fn referenced_step_ids(template: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let key = after[..end].trim();
+        if let Some(step_expr) = key.strip_prefix("steps.") {
+            let step_id = step_expr
+                .strip_suffix(".status")
+                .or_else(|| step_expr.strip_suffix(".output"))
+                .unwrap_or(step_expr);
+            if !step_id.is_empty() {
+                out.push(step_id.to_owned());
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    out
+}
+
+fn cap_step_output(text: &str) -> String {
+    if text.chars().count() <= MAX_INTERPOLATED_STEP_CHARS {
+        return text.to_owned();
+    }
+    let truncated: String = text.chars().take(MAX_INTERPOLATED_STEP_CHARS).collect();
+    format!("{truncated}\n...[truncated to {MAX_INTERPOLATED_STEP_CHARS} chars]")
+}
+
+/// Split shell-style quoted words (supports `"..."` and `'...'` for `/workflow run name k="v with spaces"`).
+pub fn split_shell_words(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => cur.push(c),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            None => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// Interpolate `{{inputs.k}}`, `{{steps.<id>}}`, `{{steps.<id>.status}}`, and `{{k}}`.
+/// Caps upstream step outputs at `MAX_INTERPOLATED_STEP_CHARS` to protect downstream context windows.
 pub fn interpolate_template(
     template: &str,
     inputs: &BTreeMap<String, String>,
     step_outputs: &BTreeMap<String, (String, String)>,
 ) -> String {
+    interpolate_template_checked(template, inputs, step_outputs).unwrap_or_else(|_| template.to_owned())
+}
+
+/// Strict interpolation that rejects unresolved `{{inputs.k}}` or `{{steps.id}}` placeholders.
+pub fn interpolate_template_checked(
+    template: &str,
+    inputs: &BTreeMap<String, String>,
+    step_outputs: &BTreeMap<String, (String, String)>,
+) -> Result<String, Error> {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
@@ -561,14 +659,26 @@ pub fn interpolate_template(
         };
         let key = after[..end].trim();
         let replacement = if let Some(inp) = key.strip_prefix("inputs.") {
-            inputs.get(inp).cloned()
+            match inputs.get(inp) {
+                Some(v) => Some(v.clone()),
+                None => return Err(format!("Unresolved workflow input placeholder `{{{{inputs.{inp}}}}}`").into()),
+            }
         } else if let Some(step_expr) = key.strip_prefix("steps.") {
             if let Some(step_id) = step_expr.strip_suffix(".status") {
-                step_outputs.get(step_id).map(|(st, _)| st.clone())
+                match step_outputs.get(step_id) {
+                    Some((st, _)) => Some(st.clone()),
+                    None => return Err(format!("Unresolved workflow step placeholder `{{{{steps.{step_expr}}}}}`").into()),
+                }
             } else if let Some(step_id) = step_expr.strip_suffix(".output") {
-                step_outputs.get(step_id).map(|(_, out)| out.clone())
+                match step_outputs.get(step_id) {
+                    Some((_, text)) => Some(cap_step_output(text)),
+                    None => return Err(format!("Unresolved workflow step placeholder `{{{{steps.{step_expr}}}}}`").into()),
+                }
             } else {
-                step_outputs.get(step_expr).map(|(_, out)| out.clone())
+                match step_outputs.get(step_expr) {
+                    Some((_, text)) => Some(cap_step_output(text)),
+                    None => return Err(format!("Unresolved workflow step placeholder `{{{{steps.{step_expr}}}}}`").into()),
+                }
             }
         } else {
             inputs.get(key).cloned()
@@ -583,7 +693,7 @@ pub fn interpolate_template(
         rest = &after[end + 2..];
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 pub fn global_workflows_dir(agent_dir: &Path) -> PathBuf {
@@ -608,9 +718,22 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_atomic_0600(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn reject_symlink(path: &Path) -> Result<(), Error> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!("Refusing to follow symlink at {}", path.display()).into());
+    }
+    Ok(())
+}
+
+fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        create_private_dir(parent)?;
+        if private {
+            create_private_dir(parent)?;
+        } else {
+            fs::create_dir_all(parent)?;
+        }
     }
     let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
@@ -619,7 +742,7 @@ fn write_atomic_0600(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
+        opts.mode(if private { 0o600 } else { 0o644 });
     }
     let mut file = opts.open(&tmp)?;
     file.write_all(bytes)?;
@@ -636,15 +759,25 @@ pub fn save_workflow(
     cwd: &Path,
 ) -> Result<PathBuf, Error> {
     spec.validate()?;
-    let dir = match scope {
-        "project" => project_workflows_dir(cwd),
-        "global" | "" => global_workflows_dir(agent_dir),
-        other => return Err(format!("Invalid workflow scope \"{other}\" (expected global or project)").into()),
+    let (dir, private) = match scope {
+        "project" => {
+            let dot_pi = cwd.join(".pi");
+            reject_symlink(&dot_pi)?;
+            let wf_dir = project_workflows_dir(cwd);
+            reject_symlink(&wf_dir)?;
+            (wf_dir, false)
+        }
+        "global" | "" => (global_workflows_dir(agent_dir), true),
+        other => {
+            return Err(
+                format!("Invalid workflow scope \"{other}\" (expected global or project)").into(),
+            );
+        }
     };
-    fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.json", spec.name));
+    reject_symlink(&path)?;
     let raw = json::stringify_pretty(spec.to_json(), 2);
-    write_atomic_0600(&path, raw.as_bytes())?;
+    write_atomic(&path, raw.as_bytes(), private)?;
     Ok(path)
 }
 
@@ -721,7 +854,7 @@ pub fn delete_workflow(
 pub fn save_run(agent_dir: &Path, run: &WorkflowRun) -> Result<PathBuf, Error> {
     let path = runs_dir(agent_dir).join(format!("{}.json", run.run_id));
     let raw = json::stringify_pretty(run.to_json(), 2);
-    write_atomic_0600(&path, raw.as_bytes())?;
+    write_atomic(&path, raw.as_bytes(), true)?;
     Ok(path)
 }
 
@@ -780,24 +913,18 @@ pub fn resolve_inputs(
     Ok(out)
 }
 
-/// Execute a workflow DAG wave-by-wave using `SubagentManager`.
-/// Each wave of ready steps runs concurrently in OS threads via `std::thread::scope`.
-#[allow(clippy::too_many_arguments)]
-pub fn execute_workflow(
+/// Build or resume a `WorkflowRun` from `spec`, carrying over already-completed step
+/// outputs by step ID so spec edits (added/removed steps) never panic on resume.
+pub fn prepare_run(
     spec: &WorkflowSpec,
     provided_inputs: &BTreeMap<String, String>,
     resume_run_id: Option<&str>,
     agent_dir: &Path,
-    subagents: &Arc<SubagentManager>,
-    agents: &AgentModes,
-    parent_tools: &[String],
-    inherited: &InheritedProvider,
-    cancel: &Cancellation,
 ) -> Result<WorkflowRun, Error> {
     spec.validate()?;
     let now = crate::session::millis();
-    let mut run = if let Some(rid) = resume_run_id {
-        let mut prev = load_run(agent_dir, rid)?;
+    if let Some(rid) = resume_run_id {
+        let prev = load_run(agent_dir, rid)?;
         if prev.workflow_name != spec.name {
             return Err(format!(
                 "Run \"{rid}\" belongs to workflow \"{}\", not \"{}\"",
@@ -805,24 +932,67 @@ pub fn execute_workflow(
             )
             .into());
         }
-        for (k, v) in provided_inputs {
-            prev.inputs.insert(k.clone(), v.clone());
+        if prev.status == "running" {
+            return Err(format!(
+                "Run \"{rid}\" is currently marked `running`; wait for it to finish or abort it before resuming"
+            )
+            .into());
         }
-        prev.inputs = resolve_inputs(spec, &prev.inputs)?;
-        // Reset failed/aborted/running steps back to pending while keeping completed steps!
-        for step in &mut prev.steps {
-            if step.status != "completed" {
-                step.status = "pending".to_owned();
-                step.error = None;
+        // Reject input overrides that differ from the prior run's inputs to avoid mixing stale outputs.
+        for (k, v) in provided_inputs {
+            if let Some(old) = prev.inputs.get(k)
+                && old != v
+            {
+                return Err(format!(
+                    "Cannot override input \"{k}\" when resuming run \"{rid}\" (previous: \"{old}\", new: \"{v}\"); start a new run instead"
+                )
+                .into());
             }
         }
-        prev.status = "running".to_owned();
-        prev.updated_at = now;
-        prev
+        let mut merged_inputs = prev.inputs.clone();
+        for (k, v) in provided_inputs {
+            merged_inputs.insert(k.clone(), v.clone());
+        }
+        let inputs = resolve_inputs(spec, &merged_inputs)?;
+        let prev_by_id: BTreeMap<String, StepResult> = prev
+            .steps
+            .into_iter()
+            .map(|s| (s.id.clone(), s))
+            .collect();
+        let steps = spec
+            .steps
+            .iter()
+            .map(|s| {
+                if let Some(old) = prev_by_id.get(&s.id)
+                    && old.status == "completed"
+                {
+                    old.clone()
+                } else {
+                    StepResult {
+                        id: s.id.clone(),
+                        status: "pending".to_owned(),
+                        handle: None,
+                        output: String::new(),
+                        error: None,
+                        started_at: None,
+                        finished_at: None,
+                    }
+                }
+            })
+            .collect();
+        Ok(WorkflowRun {
+            run_id: prev.run_id,
+            workflow_name: prev.workflow_name,
+            status: "running".to_owned(),
+            inputs,
+            steps,
+            created_at: prev.created_at,
+            updated_at: now,
+        })
     } else {
         let inputs = resolve_inputs(spec, provided_inputs)?;
         let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
-        let run_id = format!("wf-{}-{now}-{seq}", spec.name);
+        let run_id = format!("wf-{now}-{}-{seq}", std::process::id());
         let steps = spec
             .steps
             .iter()
@@ -836,7 +1006,7 @@ pub fn execute_workflow(
                 finished_at: None,
             })
             .collect();
-        WorkflowRun {
+        Ok(WorkflowRun {
             run_id,
             workflow_name: spec.name.clone(),
             status: "running".to_owned(),
@@ -844,9 +1014,38 @@ pub fn execute_workflow(
             steps,
             created_at: now,
             updated_at: now,
+        })
+    }
+}
+
+/// Execute a workflow DAG wave-by-wave using `SubagentManager`.
+/// Each wave of ready steps runs concurrently in bounded batches via `std::thread::scope`.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_workflow(
+    spec: &WorkflowSpec,
+    provided_inputs: &BTreeMap<String, String>,
+    resume_run_id: Option<&str>,
+    agent_dir: &Path,
+    subagents: &Arc<SubagentManager>,
+    agents: &AgentModes,
+    parent_tools: &[String],
+    inherited: &InheritedProvider,
+    cancel: &Cancellation,
+) -> Result<WorkflowRun, Error> {
+    // Validate agent personas up front so typos fail immediately before spawning subagents.
+    for step in &spec.steps {
+        if let Some(agent_name) = step.agent.as_deref()
+            && agents.find(agent_name).is_none()
+        {
+            return Err(format!(
+                "Step \"{}\" references unknown agent persona \"{agent_name}\"",
+                step.id
+            )
+            .into());
         }
-    };
-    let _ = save_run(agent_dir, &run);
+    }
+    let mut run = prepare_run(spec, provided_inputs, resume_run_id, agent_dir)?;
+    save_run(agent_dir, &run)?;
 
     let step_map: BTreeMap<&str, &WorkflowStep> =
         spec.steps.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -855,7 +1054,7 @@ pub fn execute_workflow(
         if cancel.aborted() {
             run.status = "aborted".to_owned();
             run.updated_at = crate::session::millis();
-            let _ = save_run(agent_dir, &run);
+            save_run(agent_dir, &run)?;
             return Ok(run);
         }
 
@@ -872,11 +1071,16 @@ pub fn execute_workflow(
             if sr.status != "pending" {
                 continue;
             }
-            let def = step_map[sr.id.as_str()];
+            let Some(def) = step_map.get(sr.id.as_str()).copied() else {
+                continue;
+            };
             let mut all_ready = true;
             for dep in &def.depends_on {
                 let dep_st = status_by_id.get(dep).map(String::as_str).unwrap_or("pending");
-                let dep_def = step_map[dep.as_str()];
+                let Some(dep_def) = step_map.get(dep.as_str()).copied() else {
+                    all_ready = false;
+                    continue;
+                };
                 match dep_st {
                     "completed" => {}
                     "failed" | "skipped" if dep_def.on_error == "continue" => {}
@@ -905,26 +1109,26 @@ pub fn execute_workflow(
             break;
         }
 
+        // Bound concurrency to available subagent slots (max 4 per wave, respecting the 6-active cap)
+        // so wide waves queue cleanly instead of hitting the concurrency cap or exhausting OS threads.
+        let free_slots = 6usize
+            .saturating_sub(subagents.running_count())
+            .clamp(1, 4);
+        ready.truncate(free_slots);
+
         let outputs_snapshot: BTreeMap<String, (String, String)> = run
             .steps
             .iter()
+            .filter(|s| s.status != "pending" && s.status != "running")
             .map(|s| (s.id.clone(), (s.status.clone(), s.output.clone())))
             .collect();
 
-        // Mark wave steps running and persist before spawning.
-        let wave_start = crate::session::millis();
-        for &idx in &ready {
-            run.steps[idx].status = "running".to_owned();
-            run.steps[idx].started_at = Some(wave_start);
-        }
-        run.updated_at = wave_start;
-        let _ = save_run(agent_dir, &run);
-
-        // Build per-step subagent args.
+        // Build per-step subagent args (validating templates before marking running).
         let mut wave_jobs: Vec<(usize, Value)> = Vec::with_capacity(ready.len());
         for &idx in &ready {
             let def = step_map[run.steps[idx].id.as_str()];
-            let mut prompt = interpolate_template(&def.prompt, &run.inputs, &outputs_snapshot);
+            let mut prompt =
+                interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot)?;
             let mut args = object! {
                 task: prompt.as_str(),
                 role: def.role.as_deref().unwrap_or(def.id.as_str()),
@@ -934,6 +1138,9 @@ pub fn execute_workflow(
             {
                 if def.role.is_none() {
                     args["role"] = mode.name.as_str().into();
+                }
+                if let Some(h) = &mode.harness {
+                    args["harness"] = h.as_str().into();
                 }
                 if def.provider.is_none()
                     && let Some(p) = &mode.provider
@@ -949,6 +1156,9 @@ pub fn execute_workflow(
                     && let Some(t) = &mode.thinking
                 {
                     args["thinking"] = t.as_str().into();
+                }
+                if let Some(tier) = &mode.service_tier {
+                    args["service_tier"] = tier.as_str().into();
                 }
                 if def.read_only.is_none()
                     && let Some(ro) = mode.read_only
@@ -996,24 +1206,36 @@ pub fn execute_workflow(
             wave_jobs.push((idx, args));
         }
 
-        // Execute the ready wave concurrently in OS threads (tokio-free).
+        // Mark wave steps running and persist before spawning.
+        let wave_start = crate::session::millis();
+        for &idx in &ready {
+            run.steps[idx].status = "running".to_owned();
+            run.steps[idx].started_at = Some(wave_start);
+        }
+        run.updated_at = wave_start;
+        save_run(agent_dir, &run)?;
+
+        // Execute the ready wave concurrently in OS threads (tokio-free), preserving each step's idx.
         let wave_results: Vec<(usize, Result<Value, String>)> = std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(wave_jobs.len());
             for (idx, args) in wave_jobs {
                 let sub = subagents.clone();
                 let c = cancel.clone();
-                handles.push(scope.spawn(move || {
-                    let res = sub
-                        .execute_subagent(&args, parent_tools, inherited, &c, |_| {})
-                        .map_err(|e| e.to_string());
-                    (idx, res)
-                }));
+                handles.push((
+                    idx,
+                    scope.spawn(move || {
+                        sub.execute_subagent(&args, parent_tools, inherited, &c, |_| {})
+                            .map_err(|e| e.to_string())
+                    }),
+                ));
             }
             handles
                 .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| (0, Err("Workflow worker thread panicked".to_owned())))
+                .map(|(idx, h)| {
+                    let res = h
+                        .join()
+                        .unwrap_or_else(|_| Err("Workflow worker thread panicked".to_owned()));
+                    (idx, res)
                 })
                 .collect()
         });
@@ -1042,7 +1264,7 @@ pub fn execute_workflow(
             }
         }
         run.updated_at = wave_end;
-        let _ = save_run(agent_dir, &run);
+        save_run(agent_dir, &run)?;
     }
 
     let any_failed = run.steps.iter().any(|s| s.status == "failed");
@@ -1054,7 +1276,7 @@ pub fn execute_workflow(
         "completed".to_owned()
     };
     run.updated_at = crate::session::millis();
-    let _ = save_run(agent_dir, &run);
+    save_run(agent_dir, &run)?;
     Ok(run)
 }
 
@@ -1284,6 +1506,77 @@ mod tests {
             steps: [{ id: "a", dependsOn: ["ghost"], prompt: "x" }]
         };
         assert!(WorkflowSpec::from_json(&unknown).is_err());
+
+        // Referencing a step that is NOT in dependsOn must be rejected.
+        let non_upstream = object! {
+            name: "bad-ref",
+            steps: [
+                { id: "a", prompt: "x" },
+                { id: "b", prompt: "Uses {{steps.a}} without dependsOn" }
+            ]
+        };
+        assert!(WorkflowSpec::from_json(&non_upstream).is_err());
+    }
+
+    #[test]
+    fn resume_migrates_changed_spec_and_rejects_input_override_and_long_names_fit_run_id() {
+        let tmp = std::env::temp_dir().join(format!("typo-wf-resume-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let agent_dir = tmp.join("agent");
+
+        // 55-char workflow name still produces a valid <=64-char run_id.
+        let long_name = "a".repeat(55);
+        let spec_v1 = WorkflowSpec::from_json(&object! {
+            name: long_name.as_str(),
+            inputs: { target: { description: "t", required: true } },
+            steps: [
+                { id: "keep", prompt: "first {{inputs.target}}" },
+                { id: "removed_step", dependsOn: ["keep"], prompt: "old" }
+            ]
+        })
+        .unwrap();
+        let mut inputs = BTreeMap::new();
+        inputs.insert("target".to_owned(), "v1".to_owned());
+        let mut run = prepare_run(&spec_v1, &inputs, None, &agent_dir).unwrap();
+        assert!(is_valid_id(&run.run_id));
+        run.status = "failed".to_owned();
+        run.steps[0].status = "completed".to_owned();
+        run.steps[0].output = "KEPT_OUT".to_owned();
+        run.steps[1].status = "failed".to_owned();
+        save_run(&agent_dir, &run).unwrap();
+
+        // Spec v2 removed `removed_step` and added `added_step`.
+        let spec_v2 = WorkflowSpec::from_json(&object! {
+            name: long_name.as_str(),
+            inputs: { target: { description: "t", required: true } },
+            steps: [
+                { id: "keep", prompt: "first {{inputs.target}}" },
+                { id: "added_step", dependsOn: ["keep"], prompt: "new {{steps.keep}}" }
+            ]
+        })
+        .unwrap();
+
+        // Changing inputs on resume must be rejected.
+        let mut bad_inputs = BTreeMap::new();
+        bad_inputs.insert("target".to_owned(), "v2".to_owned());
+        assert!(prepare_run(&spec_v2, &bad_inputs, Some(&run.run_id), &agent_dir).is_err());
+
+        // Resuming with matching inputs keeps `keep` completed and adds `added_step` pending.
+        let resumed = prepare_run(&spec_v2, &BTreeMap::new(), Some(&run.run_id), &agent_dir).unwrap();
+        assert_eq!(resumed.steps.len(), 2);
+        assert_eq!(resumed.steps[0].id, "keep");
+        assert_eq!(resumed.steps[0].status, "completed");
+        assert_eq!(resumed.steps[0].output, "KEPT_OUT");
+        assert_eq!(resumed.steps[1].id, "added_step");
+        assert_eq!(resumed.steps[1].status, "pending");
+
+        // Shell word splitting preserves quoted values with spaces.
+        assert_eq!(
+            split_shell_words("run demo target=\"fix the bug\" extra='two words'"),
+            vec!["run", "demo", "target=fix the bug", "extra=two words"]
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

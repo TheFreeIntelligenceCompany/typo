@@ -428,6 +428,8 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "tool_search"
             | "load_tools"
             | "classify"
+            | "workflow_list"
+            | "workflow_status"
     )
 }
 

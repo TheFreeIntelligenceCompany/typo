@@ -5464,6 +5464,12 @@ impl Agent {
         match name {
             "workflow_save" => {
                 let scope = arguments["scope"].as_str().unwrap_or("global");
+                if scope == "project" && !trusted {
+                    return Err(
+                        "Cannot save a project-scoped workflow in an untrusted project (run /trust or save with scope=\"global\")."
+                            .into(),
+                    );
+                }
                 let spec = crate::workflows::WorkflowSpec::from_json(&arguments)?;
                 let path = crate::workflows::save_workflow(&spec, scope, &agent_dir, &cwd)?;
                 let text = format!(
@@ -5524,7 +5530,7 @@ impl Agent {
                     }
                 }
                 Ok(object! {
-                    isError: run.status == "failed",
+                    isError: run.status != "completed",
                     content: [{ "type": "text", text: text.as_str() }],
                     details: run.to_json()
                 })

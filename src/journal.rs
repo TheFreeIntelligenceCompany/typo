@@ -166,7 +166,8 @@ pub struct JournalSummary {
     pub completed: Vec<String>,
     pub in_progress: Vec<String>,
     pub next_steps: Vec<String>,
-    pub blockers: Vec<String>,
+    pub waiting_on_user: Vec<String>,
+    pub notable_decisions: Vec<String>,
     pub stats: ActivityStats,
 }
 
@@ -184,7 +185,8 @@ impl JournalSummary {
             completed: self.completed.clone(),
             inProgress: self.in_progress.clone(),
             nextSteps: self.next_steps.clone(),
-            blockers: self.blockers.clone(),
+            waitingOnUser: self.waiting_on_user.clone(),
+            notableDecisions: self.notable_decisions.clone(),
             stats: {
                 sessions: self.stats.sessions as u64,
                 turns: self.stats.turns as u64,
@@ -211,6 +213,14 @@ impl JournalSummary {
         for (k, v) in val["stats"]["tools"].entries() {
             tools.insert(k.to_owned(), v.as_usize().unwrap_or(0));
         }
+        let waiting = {
+            let w = str_list(&val["waitingOnUser"]);
+            if w.is_empty() {
+                str_list(&val["blockers"])
+            } else {
+                w
+            }
+        };
         Some(Self {
             generated_at_ms: val["generatedAtMs"].as_u64().unwrap_or(0),
             window_label: val["window"].as_str().unwrap_or("15m").to_owned(),
@@ -219,7 +229,8 @@ impl JournalSummary {
             completed: str_list(&val["completed"]),
             in_progress: str_list(&val["inProgress"]),
             next_steps: str_list(&val["nextSteps"]),
-            blockers: str_list(&val["blockers"]),
+            waiting_on_user: waiting,
+            notable_decisions: str_list(&val["notableDecisions"]),
             stats: ActivityStats {
                 sessions: val["stats"]["sessions"].as_usize().unwrap_or(0),
                 turns: val["stats"]["turns"].as_usize().unwrap_or(0),
@@ -572,9 +583,16 @@ fn summarize_with_model(
     stats: ActivityStats,
     cancel: &Cancellation,
 ) -> Result<JournalSummary, Error> {
-    let system_text = "You are a concise engineering journal summarizer. Read the session activity transcript and respond with ONLY a JSON object (no markdown fences) with keys:\n\
-{\"headline\": string (1 crisp sentence), \"completed\": [string] (max 5 short bullets), \"in_progress\": [string] (max 3), \"next_steps\": [string] (max 3), \"blockers\": [string] (max 3)}.\n\
-Be factual, specific about files/features/commands, and concise.";
+    let system_text = "You are a sharp engineering journal summarizer helping a user catch up after stepping away. Read the session transcript and respond with ONLY a JSON object (no markdown fences) with these keys:\n\
+{\n\
+  \"headline\": \"1 clear sentence explaining where things stand overall\",\n\
+  \"completed\": [\"Specific explanation of what was actually accomplished, changed, or verified (max 5)\"],\n\
+  \"in_progress\": [\"What is actively being worked on right now and its current state (max 3)\"],\n\
+  \"next_steps\": [\"Concrete next actions queued up (max 3)\"],\n\
+  \"waiting_on_user\": [\"Anything blocked on the user: decisions, approvals, credentials, or clarifications (max 3)\"],\n\
+  \"notable_decisions\": [\"Any unexpected or non-obvious decisions, assumptions, shortcuts, workarounds, or scope choices the model made on its own that the user should review (max 4)\"]\n\
+}\n\
+Be factual, plain-English, specific about files/features, and concise. Use empty arrays when a section has nothing to report.";
 
     let user_prompt = format!(
         "Window: {window_label}\nSessions: {} | Turns: {} | Tool calls: {} | Errors: {}\nProjects: {}\nFiles touched: {}\n\nTranscript excerpt:\n{}",
@@ -676,7 +694,11 @@ fn parse_summary_reply(
         completed: list("completed"),
         in_progress: list("in_progress"),
         next_steps: list("next_steps"),
-        blockers: list("blockers"),
+        waiting_on_user: {
+            let w = list("waiting_on_user");
+            if w.is_empty() { list("blockers") } else { w }
+        },
+        notable_decisions: list("notable_decisions"),
         stats,
     }
 }
@@ -714,11 +736,12 @@ fn deterministic_summary(window_label: &str, stats: ActivityStats) -> JournalSum
         completed,
         in_progress: Vec::new(),
         next_steps: Vec::new(),
-        blockers: if stats.errors > 0 {
+        waiting_on_user: if stats.errors > 0 {
             vec![format!("{} tool error(s) occurred in this window.", stats.errors)]
         } else {
             Vec::new()
         },
+        notable_decisions: Vec::new(),
         stats,
     }
 }
@@ -786,10 +809,15 @@ fn save_journal(summary: &JournalSummary) -> Result<PathBuf, Error> {
             }
         }
     };
-    append_list(&mut entry, "Done", &summary.completed);
-    append_list(&mut entry, "In Progress", &summary.in_progress);
-    append_list(&mut entry, "Next", &summary.next_steps);
-    append_list(&mut entry, "Blockers", &summary.blockers);
+    append_list(&mut entry, "What Was Done", &summary.completed);
+    append_list(&mut entry, "Working On", &summary.in_progress);
+    append_list(&mut entry, "Up Next", &summary.next_steps);
+    append_list(&mut entry, "Waiting on You / Blockers", &summary.waiting_on_user);
+    append_list(
+        &mut entry,
+        "Notable / Unexpected Model Decisions",
+        &summary.notable_decisions,
+    );
     if !summary.stats.files.is_empty() {
         entry.push_str(&format!(
             "\n**Files:** {}\n",
@@ -844,31 +872,12 @@ pub fn render_ansi_card(summary: &JournalSummary, md_path: Option<&Path>) -> Str
     out.push_str(&format!(
         "  {}\n",
         crate::canvas::muted(&format!(
-            "Sessions: {}   Turns: {}   Tools: {}   Errors: {}   Files: {}",
+            "Sessions: {}   Turns: {}   Files touched: {}",
             summary.stats.sessions,
             summary.stats.turns,
-            summary.stats.tool_calls,
-            summary.stats.errors,
             summary.stats.files.len()
         ))
     ));
-
-    if !summary.stats.tools.is_empty() {
-        let mut ranked: Vec<(&String, &usize)> = summary.stats.tools.iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-        let max_val = ranked.first().map(|(_, c)| **c).unwrap_or(1).max(1);
-        out.push_str(&format!("\n  {}\n", crate::canvas::muted("Activity by tool")));
-        for (name, &count) in ranked.into_iter().take(6) {
-            let width = ((count * 22) / max_val).max(1);
-            let bar = "█".repeat(width);
-            out.push_str(&format!(
-                "  {:<14} {} {}\n",
-                name,
-                crate::canvas::accent(&bar),
-                crate::canvas::muted(&count.to_string())
-            ));
-        }
-    }
 
     let section = |out: &mut String, icon: &str, label: &str, items: &[String], paint: fn(&str) -> String| {
         if items.is_empty() {
@@ -879,10 +888,23 @@ pub fn render_ansi_card(summary: &JournalSummary, md_path: Option<&Path>) -> Str
             out.push_str(&format!("    • {item}\n"));
         }
     };
-    section(&mut out, "✓", "Done", &summary.completed, crate::canvas::success);
-    section(&mut out, "◐", "In Progress", &summary.in_progress, crate::canvas::warning);
-    section(&mut out, "→", "Next", &summary.next_steps, crate::canvas::accent);
-    section(&mut out, "!", "Blockers", &summary.blockers, crate::canvas::error);
+    section(&mut out, "✓", "What Was Done", &summary.completed, crate::canvas::success);
+    section(&mut out, "◐", "Working On", &summary.in_progress, crate::canvas::accent);
+    section(&mut out, "→", "Up Next", &summary.next_steps, crate::canvas::muted);
+    section(
+        &mut out,
+        "!",
+        "Waiting on You / Blockers",
+        &summary.waiting_on_user,
+        crate::canvas::error,
+    );
+    section(
+        &mut out,
+        "?",
+        "Notable / Unexpected Model Decisions",
+        &summary.notable_decisions,
+        crate::canvas::warning,
+    );
 
     if !summary.stats.files.is_empty() {
         let shown: Vec<String> = summary
@@ -941,23 +963,6 @@ pub fn write_html_dashboard(summary: &JournalSummary, target: Option<&Path>) -> 
         fs::create_dir_all(parent)?;
     }
 
-    let mut ranked: Vec<(&String, &usize)> = summary.stats.tools.iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-    let max_val = ranked.first().map(|(_, c)| **c).unwrap_or(1).max(1);
-    let mut bars_html = String::new();
-    for (name, &count) in ranked.into_iter().take(10) {
-        let pct = (count * 100) / max_val;
-        bars_html.push_str(&format!(
-            "<div class=\"bar-row\"><span class=\"bar-label\">{}</span><div class=\"bar-track\"><div class=\"bar-fill\" style=\"width:{}%\"></div></div><span class=\"bar-val\">{}</span></div>\n",
-            escape_html(name),
-            pct.max(3),
-            count
-        ));
-    }
-    if bars_html.is_empty() {
-        bars_html.push_str("<p class=\"muted\">No tool calls recorded in this window.</p>");
-    }
-
     let list_html = |items: &[String], empty: &str| -> String {
         if items.is_empty() {
             return format!("<p class=\"muted\">{}</p>", escape_html(empty));
@@ -998,21 +1003,17 @@ pub fn write_html_dashboard(summary: &JournalSummary, target: Option<&Path>) -> 
   .title {{ font-size:20px; font-weight:700; color:var(--accent); }}
   .meta {{ color:var(--muted); font-size:12px; }}
   .headline {{ font-size:16px; background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); padding:14px 16px; border-radius:8px; margin-bottom:20px; }}
-  .kpis {{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin-bottom:20px; }}
+  .kpis {{ display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:20px; }}
   .kpi {{ background:var(--card); border:1px solid var(--border); border-radius:8px; padding:12px; }}
   .kpi-num {{ font-size:22px; font-weight:700; }}
   .kpi-lbl {{ font-size:11px; color:var(--muted); text-transform:uppercase; }}
-  .grid {{ display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px; }}
+  .grid {{ display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }}
   .card {{ background:var(--card); border:1px solid var(--border); border-radius:8px; padding:16px; }}
+  .card.decision {{ border-left:3px solid var(--warn); margin-bottom:16px; }}
   .card h3 {{ margin:0 0 10px 0; font-size:13px; text-transform:uppercase; letter-spacing:.04em; }}
   .ok {{ color:var(--ok); }} .warn {{ color:var(--warn); }} .accent {{ color:var(--accent); }} .err {{ color:var(--err); }}
   ul {{ margin:0; padding-left:18px; }} li {{ margin-bottom:6px; }}
   .muted {{ color:var(--muted); margin:0; }}
-  .bar-row {{ display:grid; grid-template-columns:130px 1fr 40px; gap:10px; align-items:center; margin-bottom:8px; }}
-  .bar-label {{ color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-  .bar-track {{ background:#21262d; height:10px; border-radius:5px; overflow:hidden; }}
-  .bar-fill {{ background:var(--accent); height:100%; border-radius:5px; }}
-  .bar-val {{ text-align:right; color:var(--muted); }}
   .chip {{ display:inline-block; background:#21262d; border:1px solid var(--border); padding:2px 8px; border-radius:12px; font-size:12px; margin:3px 3px 0 0; }}
 </style>
 </head>
@@ -1026,19 +1027,17 @@ pub fn write_html_dashboard(summary: &JournalSummary, target: Option<&Path>) -> 
   <div class="kpis">
     <div class="kpi"><div class="kpi-num">{sessions}</div><div class="kpi-lbl">Sessions</div></div>
     <div class="kpi"><div class="kpi-num">{turns}</div><div class="kpi-lbl">Turns</div></div>
-    <div class="kpi"><div class="kpi-num">{tool_calls}</div><div class="kpi-lbl">Tool Calls</div></div>
-    <div class="kpi"><div class="kpi-num">{errors}</div><div class="kpi-lbl">Errors</div></div>
-    <div class="kpi"><div class="kpi-num">{file_count}</div><div class="kpi-lbl">Files</div></div>
+    <div class="kpi"><div class="kpi-num">{file_count}</div><div class="kpi-lbl">Files Touched</div></div>
   </div>
   <div class="grid">
-    <div class="card"><h3 class="ok">&#10003; Done</h3>{done}</div>
-    <div class="card"><h3 class="warn">&#9680; In Progress</h3>{in_progress}</div>
-    <div class="card"><h3 class="accent">&rarr; Next Steps</h3>{next_steps}</div>
-    <div class="card"><h3 class="err">! Blockers</h3>{blockers}</div>
+    <div class="card"><h3 class="ok">&#10003; What Was Done</h3>{done}</div>
+    <div class="card"><h3 class="accent">&#9680; Working On</h3>{in_progress}</div>
+    <div class="card"><h3 class="accent">&rarr; Up Next</h3>{next_steps}</div>
+    <div class="card"><h3 class="err">! Waiting on You / Blockers</h3>{waiting}</div>
   </div>
-  <div class="card" style="margin-bottom:16px">
-    <h3 class="accent">Tool Activity</h3>
-    {bars}
+  <div class="card decision">
+    <h3 class="warn">? Notable / Unexpected Model Decisions</h3>
+    {decisions}
   </div>
   <div class="card">
     <h3 class="accent">Files Touched</h3>
@@ -1053,14 +1052,12 @@ pub fn write_html_dashboard(summary: &JournalSummary, target: Option<&Path>) -> 
         headline = escape_html(&summary.headline),
         sessions = summary.stats.sessions,
         turns = summary.stats.turns,
-        tool_calls = summary.stats.tool_calls,
-        errors = summary.stats.errors,
         file_count = summary.stats.files.len(),
         done = list_html(&summary.completed, "Nothing marked complete yet."),
         in_progress = list_html(&summary.in_progress, "None."),
         next_steps = list_html(&summary.next_steps, "None."),
-        blockers = list_html(&summary.blockers, "None."),
-        bars = bars_html,
+        waiting = list_html(&summary.waiting_on_user, "Nothing waiting on you."),
+        decisions = list_html(&summary.notable_decisions, "No unexpected decisions flagged."),
         files = files_html,
     );
 
@@ -1175,8 +1172,8 @@ mod tests {
 
     #[test]
     fn parses_fenced_json_summary_and_renders_ansi_and_html() {
-        let raw = "```json\n{\"headline\":\"Shipped journal feature\",\"completed\":[\"Added src/journal.rs\"],\"in_progress\":[\"Testing\"],\"next_steps\":[\"Release\"],\"blockers\":[]}\n```";
-        let mut stats = ActivityStats {
+        let raw = "```json\n{\"headline\":\"Shipped journal feature\",\"completed\":[\"Added src/journal.rs\"],\"in_progress\":[\"Testing\"],\"next_steps\":[\"Release\"],\"waiting_on_user\":[\"Approve npm publish\"],\"notable_decisions\":[\"Defaulted interval to 15m\"]}\n```";
+        let stats = ActivityStats {
             sessions: 2,
             turns: 6,
             tool_calls: 12,
@@ -1184,22 +1181,23 @@ mod tests {
             files: vec!["src/journal.rs".into()],
             ..ActivityStats::default()
         };
-        stats.tools.insert("read".into(), 7);
-        stats.tools.insert("edit".into(), 5);
         let summary = parse_summary_reply(raw, "openrouter/openai/gpt-4o-mini", "15m", stats);
         assert_eq!(summary.headline, "Shipped journal feature");
         assert_eq!(summary.completed, vec!["Added src/journal.rs"]);
+        assert_eq!(summary.waiting_on_user, vec!["Approve npm publish"]);
+        assert_eq!(summary.notable_decisions, vec!["Defaulted interval to 15m"]);
 
         let card = render_ansi_card(&summary, None);
         assert!(card.contains("TYPO JOURNAL"));
         assert!(card.contains("Shipped journal feature"));
-        assert!(card.contains("read"));
+        assert!(card.contains("Notable / Unexpected Model Decisions"));
+        assert!(card.contains("Defaulted interval to 15m"));
 
         let tmp = std::env::temp_dir().join(format!("typo-journal-test-{}.html", std::process::id()));
         let written = write_html_dashboard(&summary, Some(&tmp)).unwrap();
         let html = fs::read_to_string(&written).unwrap();
         assert!(html.contains("Shipped journal feature"));
-        assert!(html.contains("Added src/journal.rs"));
+        assert!(html.contains("Defaulted interval to 15m"));
         let _ = fs::remove_file(&written);
     }
 }

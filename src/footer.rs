@@ -69,6 +69,7 @@ pub(crate) struct Footer {
     permission_mode: Option<&'static str>,
     freehand: bool,
     active_agent: Option<String>,
+    subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
 }
@@ -385,6 +386,7 @@ impl Footer {
                 .map(crate::permissions::PermissionMode::as_str),
             freehand: agent.freehand.enabled,
             active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+            subagents: Some(agent.subagents.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
         };
@@ -539,14 +541,6 @@ impl Footer {
             // First on the line: truncation cuts from the end.
             left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
         }
-        let running_shells = crate::background_shells::manager().running_count();
-        if running_shells > 0 {
-            let noun = if running_shells == 1 { "shell" } else { "shells" };
-            left.push_str(&theme.paint(
-                "dim",
-                &format!(" · {running_shells} {noun} running (/shells)"),
-            ));
-        }
         let mut left_width = crate::width::visible_width(&left);
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
@@ -634,6 +628,9 @@ impl Footer {
             let styled = theme.paint("dim", &meter);
             lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
         }
+        if let Some(bg_line) = self.background_tasks_line(theme) {
+            lines.push(truncate(&bg_line, width, &theme.paint("dim", "...")));
+        }
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);
             lines.push(truncate(&status, width, &theme.paint("dim", "...")));
@@ -642,6 +639,64 @@ impl Footer {
             lines.push(truncate(line, width, &theme.paint("dim", "...")));
         }
         lines
+    }
+
+    /// Render a dedicated Claude-Code-style status row under the input bar
+    /// whenever background shells or background subagents are actively running.
+    fn background_tasks_line(&self, theme: &Markdown) -> Option<String> {
+        let running_shells: Vec<crate::background_shells::ShellSnapshot> =
+            crate::background_shells::manager()
+                .list()
+                .into_iter()
+                .filter(|s| s.status.is_running())
+                .collect();
+        let running_subagents = self
+            .subagents
+            .as_ref()
+            .map_or(0, |mgr| mgr.running_count());
+
+        if running_shells.is_empty() && running_subagents == 0 {
+            return None;
+        }
+
+        let mut parts = Vec::new();
+        if !running_shells.is_empty() {
+            let latest = &running_shells[0];
+            let label = if !latest.label.trim().is_empty() {
+                latest.label.trim()
+            } else {
+                latest.command.trim()
+            };
+            let short_cmd: String = label.chars().take(36).collect();
+            let short_cmd = if label.chars().count() > 36 {
+                format!("{short_cmd}…")
+            } else {
+                short_cmd
+            };
+            let elapsed = crate::background_shells::format_runtime(latest.elapsed());
+            if running_shells.len() == 1 {
+                parts.push(format!(
+                    "1 background shell: {short_cmd} ({elapsed}) · /shells"
+                ));
+            } else {
+                parts.push(format!(
+                    "{} background shells (latest: {short_cmd}, {elapsed}) · /shells",
+                    running_shells.len()
+                ));
+            }
+        }
+        if running_subagents > 0 {
+            let noun = if running_subagents == 1 {
+                "subagent"
+            } else {
+                "subagents"
+            };
+            parts.push(format!("{running_subagents} {noun} running · /tasks"));
+        }
+
+        let dot = theme.paint("accent", "●");
+        let body = theme.paint("accent", &parts.join("  │  "));
+        Some(format!("{dot} {body}"))
     }
 
     /// Render the footer inset by `padding_x` columns on both the left and right
@@ -930,6 +985,7 @@ mod tests {
             permission_mode: None,
             freehand: false,
             active_agent: None,
+            subagents: None,
             status_line: None,
             custom: Vec::new(),
         }

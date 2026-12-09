@@ -289,6 +289,7 @@ module.exports = pi => {
             "wait_subagent",
             "todo",
             "load_tools",
+            "background_shell",
         }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
         assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1

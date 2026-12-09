@@ -13,6 +13,11 @@ Other tools appear when their feature is on:
 - Subagents: `subagent`, `wait_subagent`, `send_message`, `list_peers` (see `typo guide subagents`)
 - Self-extension (via `load_tools`): `save_capability` saves a skill, plugin, agent or prompt template; `reload_harness` reloads resources
 - Planning and scheduling: `todo`, and via `load_tools` `scheduled_job`, `cron_create`, `cron_list`, `cron_update`, `cron_delete`
+- Freepi hosted tools (when using the `free-pi` provider): `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`
 - MCP tools from servers you add (see `typo guide mcp`)
+
+Modes and background shells:
+- Freehand mode (`--freehand` or `/freehand [on|off|status]`): switches to a minimal ~160-word runtime prompt, exposes only the shell tool (`bash`/`powershell`), disables auto-compaction, and writes an editable `<session>.freehand.json` context file with automatic rollback on API rejection.
+- Background shell tasks: long-running shell commands can run in the background; open `/shells` to inspect, tail, or stop them.
 
 In the terminal, `/` lists commands. Ctrl+O expands or collapses tool output.

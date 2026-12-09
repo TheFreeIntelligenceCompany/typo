@@ -2,7 +2,7 @@
 
 Skills are folders of instructions the agent loads when a task matches.
 
-Layout: `~/.typo/agent/skills/<name>/SKILL.md` (global) or `<project>/.pi/skills/<name>/SKILL.md` (trusted projects). The file starts with frontmatter:
+Layout: `~/.typo/agent/skills/<name>/SKILL.md` or `~/.agents/skills/<name>/SKILL.md` (global), or `<project>/.pi/skills/<name>/SKILL.md` / `<project>/.agents/skills/<name>/SKILL.md` (trusted projects). Built-in skills (`typo` and `browser`) are synced automatically under `~/.typo/agent/builtin/skills/`. The file starts with frontmatter:
 
 ```markdown
 ---

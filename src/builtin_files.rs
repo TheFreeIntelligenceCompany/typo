@@ -91,6 +91,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Built-in skills and guide topics must stay in sync with the live harness so
+    /// shipping a new mode, tool, or guide topic never leaves the `typo` skill stale.
+    #[test]
+    fn typo_skill_and_guides_match_the_harness() {
+        let index = crate::guide::topic("index").expect("guide index");
+        let tools_guide = crate::guide::topic("tools").expect("guide tools");
+        let skills_guide = crate::guide::topic("skills").expect("guide skills");
+
+        // 1. Every guide topic is listed in both the `typo` skill and `guide/index.md`.
+        for name in crate::guide::names() {
+            assert!(
+                super::SKILL.contains(&format!("{name}.md")),
+                "builtin typo SKILL.md is missing guide topic `{name}.md`"
+            );
+            if name != "index" {
+                assert!(
+                    index.contains(&format!("`{name}`")),
+                    "guide/index.md is missing topic `{name}`"
+                );
+            }
+        }
+
+        // 2. Core harness modes, commands, and built-in skills are documented in `typo` SKILL.md.
+        for required in [
+            "/freehand",
+            "--freehand",
+            "/shells",
+            "/reload",
+            "/settings",
+            "/dream",
+            "/login",
+            "/usage",
+            "browser",
+            "Freepi",
+        ] {
+            assert!(
+                super::SKILL.contains(required),
+                "builtin typo SKILL.md is missing `{required}`"
+            );
+        }
+
+        // 3. `guide/tools.md` lists every live Freepi hosted tool and Freehand/shells modes.
+        for tool in crate::freepi::tools::TOOL_NAMES {
+            assert!(
+                tools_guide.contains(&format!("`{tool}`")),
+                "guide/tools.md is missing Freepi tool `{tool}`"
+            );
+        }
+        assert!(tools_guide.contains("--freehand"));
+        assert!(tools_guide.contains("/shells"));
+
+        // 4. `guide/skills.md` lists both built-in skills and `.agents/skills/` discovery.
+        for required in ["`typo`", "`browser`", ".agents/skills/"] {
+            assert!(
+                skills_guide.contains(required),
+                "guide/skills.md is missing `{required}`"
+            );
+        }
+    }
+
     /// Modes come from the code, not the umask: a umask of 0002 once left a guide topic at 0664.
     #[cfg(unix)]
     #[test]

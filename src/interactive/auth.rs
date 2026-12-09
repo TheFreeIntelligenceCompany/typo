@@ -407,7 +407,7 @@ pub(super) fn login(
     choices.retain(|p| if use_oauth { p.oauth } else { p.api });
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
-    let labels: Vec<_> = choices
+    let mut labels: Vec<_> = choices
         .iter()
         .map(|p| {
             let status = if auth[&p.id].is_object() {
@@ -426,6 +426,10 @@ pub(super) fn login(
             format!("{name} ({}){status}", p.id)
         })
         .collect();
+    let allow_custom = !direct && !use_oauth;
+    if allow_custom {
+        labels.push("+ Add custom provider (OpenAI / Anthropic compatible)...".to_owned());
+    }
     let (provider, stored) = loop {
         let p = if direct {
             &choices[0]
@@ -434,6 +438,10 @@ pub(super) fn login(
             else {
                 return Ok(());
             };
+            if allow_custom && index == choices.len() {
+                super::provider_setup::add_custom_provider(agent, sink)?;
+                return Ok(());
+            }
             &choices[index]
         };
         let stored = if use_oauth {

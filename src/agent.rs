@@ -9383,6 +9383,33 @@ impl Agent {
                     .as_ref()
                     .map(|(m, d)| (m, d))
                     .unwrap_or((base_messages, base_definitions));
+                let agent_override_messages = if !self.freehand.enabled
+                    && let Some(mode) = &self.active_agent
+                    && !mode.instructions.trim().is_empty()
+                {
+                    let mut m = messages.clone();
+                    let next_sys = if mode.replace_system_prompt {
+                        format!(
+                            "{}\n\nCurrent working directory: {}",
+                            mode.instructions.trim(),
+                            self.settings.shell.cwd.display()
+                        )
+                    } else {
+                        let base_sys = m[0]["content"].as_str().unwrap_or("");
+                        format!(
+                            "{base_sys}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
+                            mode.name,
+                            mode.instructions.trim()
+                        )
+                    };
+                    if m.is_array() && !m.is_empty() && m[0]["role"].as_str() == Some("system") {
+                        m[0]["content"] = next_sys.into();
+                    }
+                    Some(m)
+                } else {
+                    None
+                };
+                let messages = agent_override_messages.as_ref().unwrap_or(messages);
                 let agent_filtered_defs = if !self.freehand.enabled
                     && let Some(mode) = &self.active_agent
                     && let Some(allowed) = &mode.tools

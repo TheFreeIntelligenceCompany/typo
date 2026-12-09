@@ -77,6 +77,7 @@ pub mod harness;
 pub mod hot_reload;
 pub mod permissions;
 pub mod tasks_loop;
+pub mod workflows;
 mod ignore;
 mod image;
 mod image_generation;
@@ -740,6 +741,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "acp") {
         args.next();
         acp_server::run_cli(&args.collect::<Vec<_>>())
+    } else if args.peek().is_some_and(|arg| arg == "workflow") {
+        args.next();
+        workflows::run_cli(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "logout") {
         args.next();
         resources::agent_dir()
@@ -1350,6 +1354,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
+            { "name": "workflow", "usage": "typo workflow list|show|runs|status|delete [args]", "help": "typo workflow --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },
             { "name": "remove", "aliases": ["uninstall"], "usage": "typo remove <source> [-l]", "help": "typo remove --help" },

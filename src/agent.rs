@@ -5256,6 +5256,9 @@ impl Agent {
         if crate::tasks_loop::is_tasks_loop_tool(name) {
             return self.execute_tasks_loop_tool(name, arguments);
         }
+        if crate::workflows::is_workflow_tool(name) {
+            return self.execute_workflow_tool(name, arguments, sink);
+        }
         if crate::decision::is_decision_tool(name) {
             return crate::decision::execute_tool(
                 &arguments,
@@ -5409,6 +5412,7 @@ impl Agent {
         let candidates: Vec<Value> = crate::hot_reload::harness_tool_definitions()
             .into_iter()
             .chain(crate::tasks_loop::tool_definitions())
+            .chain(crate::workflows::tool_definitions())
             .chain(std::iter::once(crate::decision::tool_definition()))
             .filter(|def| {
                 def["function"]["name"].as_str().is_some_and(|name| {
@@ -5446,6 +5450,147 @@ impl Agent {
             )
         };
         Ok(object! { isError: false, content: [{ "type": "text", text: text.as_str() }], details: {} })
+    }
+
+    fn execute_workflow_tool(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
+        let agent_dir = resources::agent_dir()?;
+        let cwd = self.settings.shell.cwd.clone();
+        let trusted = self.prompt_resources.trusted;
+        match name {
+            "workflow_save" => {
+                let scope = arguments["scope"].as_str().unwrap_or("global");
+                let spec = crate::workflows::WorkflowSpec::from_json(&arguments)?;
+                let path = crate::workflows::save_workflow(&spec, scope, &agent_dir, &cwd)?;
+                let text = format!(
+                    "Saved workflow `{}` ({scope}) to {}\n{}",
+                    spec.name,
+                    path.display(),
+                    spec.format_summary()
+                );
+                Ok(object! {
+                    isError: false,
+                    content: [{ "type": "text", text: text.as_str() }],
+                    details: { name: spec.name.as_str(), path: path.display().to_string(), scope: scope }
+                })
+            }
+            "workflow_list" => {
+                let items = crate::workflows::list_workflows(&agent_dir, &cwd, trusted);
+                let text = if items.is_empty() {
+                    "No saved workflows found. Use `workflow_save` to create one.".to_owned()
+                } else {
+                    items
+                        .iter()
+                        .map(|w| format!("[{}] {}", w.scope, w.spec.format_summary()))
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                };
+                Ok(object! {
+                    isError: false,
+                    content: [{ "type": "text", text: text.as_str() }],
+                    details: { count: items.len() }
+                })
+            }
+            "workflow_run" => {
+                let wf_name = arguments["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("workflow_run requires `name`")?;
+                let saved = crate::workflows::load_workflow(wf_name, &agent_dir, &cwd, trusted)?;
+                let mut inputs = std::collections::BTreeMap::new();
+                if arguments["inputs"].is_object() {
+                    for (k, v) in arguments["inputs"].entries() {
+                        if let Some(s) = v.as_str() {
+                            inputs.insert(k.to_owned(), s.to_owned());
+                        } else if !v.is_null() {
+                            inputs.insert(k.to_owned(), v.dump());
+                        }
+                    }
+                }
+                let resume = arguments["resumeRunId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let run = self.run_workflow_spec(&saved.spec, &inputs, resume, &sink.cancel)?;
+                let mut text = run.format_report();
+                for s in &run.steps {
+                    if !s.output.is_empty() {
+                        text.push_str(&format!("\n\n### Step `{}` ({})\n{}", s.id, s.status, s.output));
+                    }
+                }
+                Ok(object! {
+                    isError: run.status == "failed",
+                    content: [{ "type": "text", text: text.as_str() }],
+                    details: run.to_json()
+                })
+            }
+            "workflow_status" => {
+                if let Some(run_id) = arguments["runId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let run = crate::workflows::load_run(&agent_dir, run_id)?;
+                    let mut text = run.format_report();
+                    for s in &run.steps {
+                        if !s.output.is_empty() {
+                            text.push_str(&format!("\n\n### Step `{}`\n{}", s.id, s.output));
+                        }
+                    }
+                    Ok(object! {
+                        isError: false,
+                        content: [{ "type": "text", text: text.as_str() }],
+                        details: run.to_json()
+                    })
+                } else {
+                    let limit = arguments["limit"].as_usize().unwrap_or(10).clamp(1, 50);
+                    let runs = crate::workflows::list_runs(&agent_dir, limit);
+                    let text = if runs.is_empty() {
+                        "No workflow runs recorded yet.".to_owned()
+                    } else {
+                        runs.iter()
+                            .map(crate::workflows::WorkflowRun::format_report)
+                            .collect::<Vec<_>>()
+                            .join("\n\n")
+                    };
+                    Ok(object! {
+                        isError: false,
+                        content: [{ "type": "text", text: text.as_str() }],
+                        details: { count: runs.len() }
+                    })
+                }
+            }
+            _ => Err(format!("Unknown workflow tool: {name}").into()),
+        }
+    }
+
+    /// Execute a validated workflow DAG using this Agent's `SubagentManager`.
+    pub fn run_workflow_spec(
+        &self,
+        spec: &crate::workflows::WorkflowSpec,
+        inputs: &std::collections::BTreeMap<String, String>,
+        resume_run_id: Option<&str>,
+        cancel: &provider::Cancellation,
+    ) -> Result<crate::workflows::WorkflowRun, Error> {
+        let agent_dir = resources::agent_dir()?;
+        let parent_tools = self.active_parent_tool_names();
+        let inherited = self.inherited_provider()?;
+        crate::workflows::execute_workflow(
+            spec,
+            inputs,
+            resume_run_id,
+            &agent_dir,
+            &self.subagents,
+            &self.prompt_resources.agents,
+            &parent_tools,
+            &inherited,
+            cancel,
+        )
     }
 
     fn execute_tasks_loop_tool(&mut self, name: &str, arguments: Value) -> Result<Value, Error> {

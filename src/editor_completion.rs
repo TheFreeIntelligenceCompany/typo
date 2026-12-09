@@ -38,6 +38,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("todos", "[add <title>|clear] — Alias for /todo"),
     ("tasks", "Open 3-pane subagent & peer task browser"),
     ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
+    ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
+    ("wf", "Alias for /workflow"),
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),

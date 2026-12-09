@@ -1506,6 +1506,10 @@ fn command(
             };
             emit_notice(fullscreen, printable(&msg));
         }
+        "/workflow" | "/wf" => {
+            let msg = workflow_command(agent, arg, &sink.cancel);
+            emit_notice(fullscreen, printable(&msg));
+        }
         "/hooks" if arg.trim().is_empty() => {
             let hooks = &agent.prompt_resources.hooks;
             let lines = hooks.describe();
@@ -2346,6 +2350,122 @@ fn card_row(inner: usize, content: &str) -> String {
     )
 }
 
+fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancellation) -> String {
+    let Ok(agent_dir) = crate::resources::agent_dir() else {
+        return "Could not resolve Typo agent directory.".to_owned();
+    };
+    let cwd = &agent.settings.shell.cwd;
+    let trusted = agent.prompt_resources.trusted;
+    let parts: Vec<&str> = arg.split_whitespace().collect();
+    let sub = parts.first().copied().unwrap_or("list");
+    match sub {
+        "list" | "ls" => {
+            let items = crate::workflows::list_workflows(&agent_dir, cwd, trusted);
+            if items.is_empty() {
+                "No saved workflows yet. Ask the agent to save one (`workflow_save`) or add JSON under ~/.typo/agent/workflows/."
+                    .to_owned()
+            } else {
+                items
+                    .iter()
+                    .map(|w| {
+                        let steps: Vec<&str> =
+                            w.spec.steps.iter().map(|s| s.id.as_str()).collect();
+                        format!(
+                            "  {} [{}] — {} ({} steps: {})",
+                            w.spec.name,
+                            w.scope,
+                            if w.spec.description.is_empty() {
+                                "(no description)"
+                            } else {
+                                w.spec.description.as_str()
+                            },
+                            w.spec.steps.len(),
+                            steps.join(" → ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
+        "show" => {
+            let Some(name) = parts.get(1) else {
+                return "Usage: /workflow show <name>".to_owned();
+            };
+            match crate::workflows::load_workflow(name, &agent_dir, cwd, trusted) {
+                Ok(wf) => format!("{}\n  File: {}", wf.spec.format_summary(), wf.path.display()),
+                Err(e) => format!("Error: {e}"),
+            }
+        }
+        "runs" => {
+            let runs = crate::workflows::list_runs(&agent_dir, 10);
+            if runs.is_empty() {
+                "No workflow runs recorded yet.".to_owned()
+            } else {
+                runs.iter()
+                    .map(crate::workflows::WorkflowRun::format_report)
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }
+        }
+        "status" => {
+            let Some(run_id) = parts.get(1) else {
+                return "Usage: /workflow status <run-id>".to_owned();
+            };
+            match crate::workflows::load_run(&agent_dir, run_id) {
+                Ok(run) => run.format_report(),
+                Err(e) => format!("Error: {e}"),
+            }
+        }
+        "delete" | "rm" => {
+            let Some(name) = parts.get(1) else {
+                return "Usage: /workflow delete <name> [--project]".to_owned();
+            };
+            let scope = if parts.iter().any(|p| *p == "--project" || *p == "-p") {
+                "project"
+            } else {
+                "global"
+            };
+            match crate::workflows::delete_workflow(name, scope, &agent_dir, cwd) {
+                Ok(p) => format!("Removed workflow `{name}` ({})", p.display()),
+                Err(e) => format!("Error: {e}"),
+            }
+        }
+        "run" | "resume" => {
+            let is_resume = sub == "resume";
+            let Some(target) = parts.get(1) else {
+                return if is_resume {
+                    "Usage: /workflow resume <run-id>".to_owned()
+                } else {
+                    "Usage: /workflow run <name> [key=value ...]".to_owned()
+                };
+            };
+            let (wf_name, resume_id, kv_slice) = if is_resume {
+                match crate::workflows::load_run(&agent_dir, target) {
+                    Ok(prev) => (prev.workflow_name, Some(*target), &parts[2..]),
+                    Err(e) => return format!("Error: {e}"),
+                }
+            } else {
+                ((*target).to_owned(), None, &parts[2..])
+            };
+            let saved = match crate::workflows::load_workflow(&wf_name, &agent_dir, cwd, trusted) {
+                Ok(wf) => wf,
+                Err(e) => return format!("Error: {e}"),
+            };
+            let mut inputs = std::collections::BTreeMap::new();
+            for token in kv_slice {
+                if let Some((k, v)) = token.split_once('=') {
+                    inputs.insert(k.to_owned(), v.to_owned());
+                }
+            }
+            match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
+                Ok(run) => run.format_report(),
+                Err(e) => format!("Workflow error: {e}"),
+            }
+        }
+        _ => "Usage: /workflow [list|show <name>|run <name> [k=v ...]|runs|status <run-id>|resume <run-id>|delete <name>]".to_owned(),
+    }
+}
+
 fn fast_command(
     agent: &mut Agent,
     arg: &str,
@@ -2710,7 +2830,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
     row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
-    row(&mut out, "/tasks, /subagents", "Open 3-pane subagent & peer task browser");
+    row(&mut out, "/tasks, /workflow", "3-pane subagent browser (/subagents) or savable workflows (/wf)");
     row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
     row(&mut out, "/fast, /freehand", "Toggle speed tier or minimal Freehand mode (bash + editable context)");
@@ -3943,6 +4063,8 @@ pub fn run(
                                 | "peers"
                                 | "fast"
                                 | "freehand"
+                                | "workflow"
+                                | "wf"
                                 | "agent"
                                 | "mode"
                                 | "name"

@@ -117,6 +117,7 @@ mod tests {
         for required in [
             "/freehand",
             "--freehand",
+            "/workflow",
             "/shells",
             "/reload",
             "/settings",

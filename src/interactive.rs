@@ -2642,15 +2642,56 @@ fn agent_command(
 
     let mut compact_handoff = false;
     let mut keep_history = false;
-    let mut target_tokens: Vec<&str> = Vec::new();
-    for tok in arg.split_whitespace() {
+    let mut non_flag_tokens: Vec<&str> = Vec::new();
+    let mut iter = arg.split_whitespace().peekable();
+    // Accept flags before the agent name (e.g. `/agent --compact planner ...`).
+    while let Some(&tok) = iter.peek() {
         match tok {
-            "--compact" | "--carry" => compact_handoff = true,
-            "--keep" => keep_history = true,
-            other => target_tokens.push(other),
+            "--compact" | "--carry" => {
+                compact_handoff = true;
+                iter.next();
+            }
+            "--keep" => {
+                keep_history = true;
+                iter.next();
+            }
+            _ => break,
         }
     }
-    let raw = target_tokens.join(" ");
+    if let Some(first) = iter.next() {
+        non_flag_tokens.push(first);
+        // Also accept flags immediately after the agent name (e.g. `/agent planner --compact ...`).
+        while let Some(&tok) = iter.peek() {
+            match tok {
+                "--compact" | "--carry" => {
+                    compact_handoff = true;
+                    iter.next();
+                }
+                "--keep" => {
+                    keep_history = true;
+                    iter.next();
+                }
+                _ => break,
+            }
+        }
+        non_flag_tokens.extend(iter);
+    }
+
+    let (raw, trailing_prompt) = if non_flag_tokens.is_empty() {
+        (String::new(), None)
+    } else if non_flag_tokens.len() == 1 {
+        (non_flag_tokens[0].to_owned(), None)
+    } else {
+        let full = non_flag_tokens.join(" ");
+        if agent.prompt_resources.agents.find(&full).is_some() {
+            (full, None)
+        } else {
+            (
+                non_flag_tokens[0].to_owned(),
+                Some(non_flag_tokens[1..].join(" ")),
+            )
+        }
+    };
 
     let selected_name: Option<Option<String>> = if raw.is_empty() {
         let modes = agent.prompt_resources.agents.modes.clone();
@@ -2756,6 +2797,9 @@ fn agent_command(
             )),
         };
         emit_notice(fullscreen, notice);
+        if let Some(prompt) = trailing_prompt {
+            agent.pending_goal_prompt = Some(prompt);
+        }
         return Ok(());
     }
 
@@ -2815,6 +2859,9 @@ fn agent_command(
         )),
     };
     emit_notice(fullscreen, notice);
+    if let Some(prompt) = trailing_prompt {
+        agent.pending_goal_prompt = Some(prompt);
+    }
     Ok(())
 }
 

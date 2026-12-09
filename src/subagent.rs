@@ -281,6 +281,14 @@ fn subagent_definition() -> Value {
                         "type": "boolean",
                         "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. Defaults to false."
                     },
+                    "persistent": {
+                        "type": "boolean",
+                        "description": "If true, persist this worker's conversation as a reusable Typo session (reopenable on later turns via `session_id`). Uses `session_id` if provided, otherwise derives one from `handle`."
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional persistent Typo session ID (ASCII letters, digits, '-' or '_') to create or reopen for this worker. Passing the same `session_id` on a later `subagent` call resumes that worker's full conversation history."
+                    },
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
@@ -2691,6 +2699,33 @@ impl SubagentManager {
             .unwrap()
             .insert(id.clone(), running_child.clone());
 
+        let persistent_session_id: Option<String> =
+            if let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !crate::workflows::is_valid_id(sid) {
+                    self.active_count.fetch_sub(1, Ordering::SeqCst);
+                    self.release_tree_spawn();
+                    return Err(format!(
+                        "Invalid session_id \"{sid}\" (use 1-64 ASCII letters, digits, '-' or '_')"
+                    )
+                    .into());
+                }
+                Some(sid.to_owned())
+            } else if args["persistent"].as_bool().unwrap_or(false) {
+                let sanitized: String = handle
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+                    .take(48)
+                    .collect();
+                let sid = if sanitized.is_empty() {
+                    format!("worker-{id}")
+                } else {
+                    sanitized
+                };
+                Some(sid)
+            } else {
+                None
+            };
+
         let spawn_spec = ChildLaunchSpec {
             id: id.clone(),
             handle: handle.clone(),
@@ -2715,6 +2750,7 @@ impl SubagentManager {
                 .saturating_sub(self.total_spawned.load(Ordering::Relaxed)),
             inherited_provider: inherited_provider.clone(),
             background,
+            persistent_session_id,
             result_file,
         };
 
@@ -2878,9 +2914,15 @@ impl SubagentManager {
                             SubagentStatus::Completed
                         };
                         rec.final_output = Some(output_text.clone());
-                        let details = rec.progress_details(None);
+                        let mut details = rec.progress_details(None);
+                        let session_suffix = if let Some(sid) = &spec.persistent_session_id {
+                            details["sessionId"] = sid.as_str().into();
+                            format!(" · session {sid}")
+                        } else {
+                            String::new()
+                        };
                         let formatted = format!(
-                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens)]\n{}",
+                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens{session_suffix})]\n{}",
                             rec.handle,
                             rec.role,
                             rec.depth,
@@ -3278,9 +3320,13 @@ impl SubagentManager {
         cmd.current_dir(&spec.cwd)
             .arg("--mode")
             .arg("rpc")
-            .arg("--no-extensions")
-            .arg("--no-session")
-            .arg("--no-skills")
+            .arg("--no-extensions");
+        if let Some(sid) = &spec.persistent_session_id {
+            cmd.arg("--session-id").arg(sid);
+        } else {
+            cmd.arg("--no-session");
+        }
+        cmd.arg("--no-skills")
             .arg("--no-prompt-templates")
             .arg("--no-themes")
             .arg("--subagents")
@@ -3721,6 +3767,9 @@ impl SubagentManager {
             .working_dir(&spec.cwd)
             .append_system_prompt(Self::build_child_system_prompt(spec))
             .max_subagent_depth(spec.max_depth);
+        if let Some(sid) = &spec.persistent_session_id {
+            builder = builder.session_id(sid);
+        }
 
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
@@ -3883,6 +3932,7 @@ pub(crate) struct ChildLaunchSpec {
     pub remaining_tree_budget: usize,
     pub inherited_provider: InheritedProvider,
     pub background: bool,
+    pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
 }
 

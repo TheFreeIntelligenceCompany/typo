@@ -8,6 +8,7 @@ use std::{
 
 const SKILL: &str = include_str!("builtin_skills/typo/SKILL.md");
 const BROWSER_SKILL: &str = include_str!("builtin_skills/browser/SKILL.md");
+const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
@@ -16,6 +17,8 @@ const MODE: u32 = 0o644;
 pub(crate) struct Builtin {
     pub skill: PathBuf,
     pub browser_skill: PathBuf,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub coordinator_agent: PathBuf,
     pub dream: PathBuf,
 }
 
@@ -25,10 +28,12 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let root = agent_dir.join("builtin");
     let skill = root.join("skills/typo/SKILL.md");
     let browser_skill = root.join("skills/browser/SKILL.md");
+    let coordinator_agent = root.join("agents/coordinator.md");
     let dream = root.join("prompts/dream.md");
     let mut files = vec![
         (skill.clone(), SKILL),
         (browser_skill.clone(), BROWSER_SKILL),
+        (coordinator_agent.clone(), COORDINATOR_AGENT),
         (dream.clone(), DREAM),
     ];
     let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
@@ -61,6 +66,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     Some(Builtin {
         skill,
         browser_skill,
+        coordinator_agent,
         dream,
     })
 }
@@ -71,11 +77,17 @@ mod tests {
     fn every_file_is_written_once_and_left_alone_after() {
         let dir = std::env::temp_dir().join(format!("typo-builtin-{}", std::process::id()));
         let built = super::sync(&dir).expect("written");
-        assert!(built.skill.is_file() && built.browser_skill.is_file() && built.dream.is_file());
+        assert!(
+            built.skill.is_file()
+                && built.browser_skill.is_file()
+                && built.coordinator_agent.is_file()
+                && built.dream.is_file()
+        );
         // All are found by their frontmatter, so a file that does not parse would silently vanish.
         for (path, name) in [
             (&built.skill, "typo"),
             (&built.browser_skill, "browser"),
+            (&built.coordinator_agent, "coordinator"),
             (&built.dream, "dream"),
         ] {
             let (fields, body) = crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));

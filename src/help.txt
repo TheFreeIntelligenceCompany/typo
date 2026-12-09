@@ -71,6 +71,7 @@ Subagents & peer messaging
       --no-subagents          Disable native subagent & bus tools
       --max-subagent-depth N  Max recursion depth (default: 3; also enables subagents)
       --peer-bus              Enable HMAC-SHA256 same-folder peer session bus
+      --agent NAME            Start with an active agent mode (e.g. built-in `coordinator`)
 
 Tools & instructions
   -t, --tools NAMES           Allow comma-separated built-in tools from:

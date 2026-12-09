@@ -26,6 +26,7 @@ When asked to make Typo do something new, use the first of these that fits:
 | A different model, theme, mode or screen layout | a setting (`guide/settings.md`) |
 | Minimal bash-only harness with self-managed context | Freehand mode: `/freehand [on\|off\|status]` or `--freehand` (`guide/tools.md`) |
 | Savable, reusable multi-agent DAG workflows | `/workflow` (`/wf`) or `load_tools("workflow")` (`guide/subagents.md`) |
+| Pure orchestrator delegating to persistent worker sessions | `/agent coordinator` or `--agent coordinator` (`guide/subagents.md`) |
 | Inspect, tail, or stop background shell tasks | `/shells` (`guide/tools.md`) |
 | Drive a headless browser against a page or dev server | the built-in `browser` skill (`agent-browser`) |
 | Freepi sign-in, credits, or hosted tools | `/login`, `/usage`, `/dashboard`, `/buy-credits` (`guide/tools.md`) |

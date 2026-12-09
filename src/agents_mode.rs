@@ -38,8 +38,12 @@ impl AgentModes {
         let mut by_key: HashMap<String, AgentMode> = HashMap::new();
         let mut diagnostics = Vec::new();
 
-        // Load user scope first so trusted project scope overrides cleanly.
-        let mut roots: Vec<(PathBuf, &str)> = vec![(resources.agent.join("agents"), "user")];
+        // Load built-in agents first, then user scope, then trusted project scope so
+        // user and project definitions can override built-in personas cleanly.
+        let mut roots: Vec<(PathBuf, &str)> = vec![
+            (resources.agent.join("builtin").join("agents"), "builtin"),
+            (resources.agent.join("agents"), "user"),
+        ];
         if resources.trusted {
             roots.push((resources.cwd.join(".pi").join("agents"), "project"));
         }
@@ -86,11 +90,11 @@ impl AgentModes {
             .find(|m| m.name.to_ascii_lowercase() == needle)
     }
 
-    /// Format `<available_agents>` system-prompt block when at least one agent
-    /// definition is loaded; returns empty string otherwise (preserving exact
-    /// Pi 1.0.0 system prompt when no custom agents exist).
+    /// Format `<available_agents>` system-prompt block when at least one user or
+    /// project agent definition is loaded; returns empty string otherwise (preserving
+    /// exact Pi 1.0.0 system prompt when no custom agents exist).
     pub fn prompt_block(&self) -> String {
-        if self.modes.is_empty() {
+        if !self.modes.iter().any(|m| m.scope != "builtin") {
             return String::new();
         }
         let mut out = String::from(

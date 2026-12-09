@@ -1443,6 +1443,9 @@ impl Agent {
         if agent.freehand.enabled {
             agent.freehand.save_transcript(&agent.messages, true);
         }
+        if let Some(agent_name) = args.agent.as_deref() {
+            agent.set_active_agent(Some(agent_name))?;
+        }
         if let Some(session) = &agent.session {
             // `branch_entries()` walks leaf -> root (newest first); reverse to chronological order.
             let branch: Vec<&Value> = session.branch_entries().collect();
@@ -5233,6 +5236,18 @@ impl Agent {
         if self.freehand.enabled && !matches!(name, "bash" | "powershell") {
             return Err(format!(
                 "Tool \"{name}\" is disabled in Freehand mode (only the shell tool is available)."
+            )
+            .into());
+        }
+        if !self.freehand.enabled
+            && let Some(mode) = &self.active_agent
+            && let Some(allowed) = &mode.tools
+            && !allowed.iter().any(|t| t == name)
+        {
+            return Err(format!(
+                "Tool \"{name}\" is not enabled for active agent `{}` (allowed: {}).",
+                mode.name,
+                allowed.join(", ")
             )
             .into());
         }
@@ -9362,6 +9377,23 @@ impl Agent {
                     .as_ref()
                     .map(|(m, d)| (m, d))
                     .unwrap_or((base_messages, base_definitions));
+                let agent_filtered_defs = if !self.freehand.enabled
+                    && let Some(mode) = &self.active_agent
+                    && let Some(allowed) = &mode.tools
+                {
+                    let mut filtered = Value::new_array();
+                    for def in definitions.members() {
+                        if let Some(tname) = def["function"]["name"].as_str()
+                            && allowed.iter().any(|a| a == tname)
+                        {
+                            let _ = filtered.push(def.clone());
+                        }
+                    }
+                    Some(filtered)
+                } else {
+                    None
+                };
+                let definitions = agent_filtered_defs.as_ref().unwrap_or(definitions);
                 let policy = self.settings.compaction.resolve_policy(&conn)?;
                 let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
                     messages,

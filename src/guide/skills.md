@@ -14,13 +14,38 @@ Steps and details go here.
 
 The description decides when the skill is used, so say what it does and when. Run one directly with `/skill:release-notes`.
 
-The agent can save its own with the `save_capability` tool (kinds: `skill`, `plugin`, `agent`, `prompt`); it then reloads. You can also load one for a single run with `--skill PATH`, or disable discovery with `-ns`.
+The agent can create or update skills, agents, prompts, and plugins directly via `load_tools("save_capability")` → `save_capability(kind: "skill" | "agent" | "prompt" | "plugin", ...)`; it writes to the right folder and reloads automatically. Do not run `ls`/`find` over `~/.typo/agent/` (which contains private credentials and is blocked by the safety floor) — use `save_capability` or read specific guide/builtin files directly. You can also load a skill for a single run with `--skill PATH`, or disable discovery with `-ns`.
+
+## Agents (`agents/*.md`)
+
+Global agents live in `~/.typo/agent/agents/<name>.md`; trusted project agents live in `<project>/.pi/agents/<name>.md`. Built-in agents (`coordinator` and `tutorial`) are synced automatically under `~/.typo/agent/builtin/agents/`.
+
+```markdown
+---
+name: planner
+description: Breaks complex tasks into clear sections before delegating execution.
+provider: openrouter
+model: anthropic/claude-sonnet-4.5
+thinking: medium
+replace_system_prompt: true
+tools:
+  - read
+  - ls
+  - find
+  - grep
+  - bash
+  - subagent
+  - wait_subagent
+  - todo
+---
+System prompt instructions for this agent go here.
+```
+
+All frontmatter keys except `name` and `description` are optional (`mode: read_only|coding` and `max_subagent_depth` are also supported; `replace_system_prompt: true` gives the agent a clean standalone system prompt instead of appending to Typo's default prompt). Switch interactively with `/agent <name>` (hot-reloads `agents/*.md` from disk and starts a clean fresh session; pass `--compact` to carry a factual-only summary or `--keep` to switch in place) or `/tutorial [topic|off]` (CLI: `--tutorial` or `--agent <name>`), or let `subagent(agent: "<name>", task: "...")` delegate to one.
 
 Other resources:
 - Prompt templates: Markdown files in `prompts/` become `/name` commands.
-- Agents: `agents/*.md` personas with YAML frontmatter (`name`, `description`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`, `replace_system_prompt: true`). Built-in agents (`coordinator` and `tutorial`) are synced automatically under `~/.typo/agent/builtin/agents/`. Switch interactively with `/agent <name>` (hot-reloads `agents/*.md` from disk and starts a clean fresh session; pass `--compact` to carry a factual-only summary or `--keep` to switch in place) or `/tutorial [topic|off]` (CLI: `--tutorial` or `--agent <name>`), or let `subagent` delegate to one.
 - Extensions: JavaScript or TypeScript in `extensions/` (needs Node.js 24 or newer). Load one for a run with `-e PATH`.
 - Packages: `typo install <source>` adds shared resources.
 
 Skills, prompts, agents, extensions and themes reload with `/reload`.
-The documentation folder named in the system prompt has the full format for each.

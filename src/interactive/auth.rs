@@ -560,14 +560,20 @@ pub(super) fn login(
     } else {
         "Saved API key for"
     };
-    super::emit_notice(
-        agent.settings.fullscreen,
+    let notice = if crate::freepi::is_freepi_provider(&provider.id) {
+        crate::canvas::success(&format!(
+            "✓ Connected — {success} {}.{selection} Credentials saved to {}",
+            provider.name,
+            dir.join("auth.json").display()
+        ))
+    } else {
         format!(
             "{success} {}.{selection} Credentials saved to {}",
             provider.name,
             dir.join("auth.json").display()
-        ),
-    );
+        )
+    };
+    super::emit_notice(agent.settings.fullscreen, notice);
     if let Some(reason) = guidance {
         super::emit_notice(
             agent.settings.fullscreen,

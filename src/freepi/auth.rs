@@ -256,6 +256,7 @@ pub fn run_connect_login(
                     st.is_guest =
                         credentials::token_kind(&token) == credentials::TokenKind::Guest;
                 }
+                let _ = writeln!(io::stderr(), "  ✓ Connected to FreePi!");
                 return Ok(token);
             }
             api::PollResult::Pending { retry_after } => {
@@ -329,6 +330,7 @@ pub fn run_device_login(
                     st.consent_current = true;
                     st.is_guest = false;
                 }
+                let _ = writeln!(io::stderr(), "  ✓ Connected to FreePi!");
                 return Ok(token);
             }
             api::PollResult::Pending { retry_after } => {

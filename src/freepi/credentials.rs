@@ -166,13 +166,22 @@ fn load_from_path(path: &Path, base_url: &str) -> Option<StoredCredential> {
     })
 }
 
+/// True when the caller explicitly isolated Typo's agent directory via env var,
+/// in which case we must not silently inherit credentials/consent from `~/.free-pi/agent`.
+fn explicit_agent_dir_override() -> bool {
+    ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
 /// Load the FreePi JWT for `base_url` from `agent_dir` (falling back to legacy
-/// `~/.free-pi/agent/credentials.json` if present).
+/// `~/.free-pi/agent/credentials.json` when not explicitly isolated via env var).
 pub fn load_credential(agent_dir: &Path, base_url: &str) -> Option<StoredCredential> {
     if let Some(cred) = load_from_path(&credentials_path(agent_dir), base_url) {
         return Some(cred);
     }
-    if let Some(legacy_dir) = legacy_freepi_agent_dir()
+    if !explicit_agent_dir_override()
+        && let Some(legacy_dir) = legacy_freepi_agent_dir()
         && legacy_dir != agent_dir
         && let Some(cred) = load_from_path(&credentials_path(&legacy_dir), base_url)
     {
@@ -226,6 +235,9 @@ pub fn has_current_consent_receipt(agent_dir: &Path) -> bool {
     };
     if check(agent_dir) {
         return true;
+    }
+    if explicit_agent_dir_override() {
+        return false;
     }
     legacy_freepi_agent_dir()
         .filter(|d| d != agent_dir)

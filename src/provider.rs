@@ -128,6 +128,13 @@ fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Er
                 message.push('\n');
                 message.push_str(raw);
             }
+            if status == 401
+                && model["provider"]
+                    .as_str()
+                    .is_some_and(crate::freepi::is_freepi_provider)
+            {
+                message.push_str("\nRun /login to reconnect to FreePi.");
+            }
             message.into()
         }
     }

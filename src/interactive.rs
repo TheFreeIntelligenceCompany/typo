@@ -2861,6 +2861,13 @@ fn agent_command(
     emit_notice(fullscreen, notice);
     if let Some(prompt) = trailing_prompt {
         agent.pending_goal_prompt = Some(prompt);
+    } else if target.is_some() && agent.connection.is_some() {
+        let kickoff = if handoff.is_some() {
+            "You have just been activated via /agent with carried-over context. Briefly confirm you are ready and ask how to proceed."
+        } else {
+            "You have just been activated via /agent. Briefly greet the user according to your instructions and ask how to get started."
+        };
+        agent.pending_goal_prompt = Some(kickoff.to_owned());
     }
     Ok(())
 }

@@ -68,6 +68,7 @@ pub(crate) struct Footer {
     /// at a glance that tools will ask, be classified, or be refused.
     permission_mode: Option<&'static str>,
     freehand: bool,
+    active_agent: Option<String>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
 }
@@ -383,6 +384,7 @@ impl Footer {
                 .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
                 .map(crate::permissions::PermissionMode::as_str),
             freehand: agent.freehand.enabled,
+            active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
         };
@@ -584,6 +586,9 @@ impl Footer {
         }
         if self.freehand {
             right.push_str(" • freehand");
+        }
+        if let Some(agent_name) = &self.active_agent {
+            right.push_str(&format!(" • agent:{agent_name}"));
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
@@ -924,6 +929,7 @@ mod tests {
             service_tier: None,
             permission_mode: None,
             freehand: false,
+            active_agent: None,
             status_line: None,
             custom: Vec::new(),
         }

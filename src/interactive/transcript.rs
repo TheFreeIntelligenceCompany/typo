@@ -66,6 +66,61 @@ pub(super) fn custom_entry(
     ))
 }
 
+/// Extract a clean human-readable message from provider error strings that
+/// embed raw JSON payloads (e.g. `403: {"message":"...","code":"..."}` or
+/// `OpenAI API error (400): {"error":{"message":"..."}}`), while preserving
+/// any status prefix and trailing hint lines.
+fn humanize_error_detail(raw: &str) -> String {
+    let extract_from_json = |val: &Value| -> Option<String> {
+        let candidates = [
+            val["error"]["message"].as_str(),
+            val["message"].as_str(),
+            val["detail"].as_str(),
+            val["error"].as_str(),
+        ];
+        candidates
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Unknown error".to_owned();
+    }
+
+    // Preserve any non-JSON trailing lines (e.g. "Run /login to reconnect to FreePi.").
+    let (first_line, rest) = match trimmed.split_once('\n') {
+        Some((head, tail)) => (head.trim(), Some(tail.trim()).filter(|t| !t.is_empty())),
+        None => (trimmed, None),
+    };
+
+    let cleaned_head = if let Some(brace) = first_line.find('{') {
+        let prefix = first_line[..brace].trim_end();
+        let json_part = &first_line[brace..];
+        if let Ok(parsed) = json::parse(json_part)
+            && let Some(msg) = extract_from_json(&parsed)
+        {
+            if prefix.is_empty() {
+                msg
+            } else {
+                format!("{prefix} {msg}")
+            }
+        } else {
+            first_line.to_owned()
+        }
+    } else {
+        first_line.to_owned()
+    };
+
+    match rest {
+        Some(tail) => format!("{cleaned_head}\n{tail}"),
+        None => cleaned_head,
+    }
+}
+
 fn message_status(message: &Value) -> Option<String> {
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
@@ -77,7 +132,7 @@ fn message_status(message: &Value) -> Option<String> {
         )),
         "error" => Some(format!(
             "Error: {}",
-            printable(detail.unwrap_or("Unknown error"))
+            printable(&humanize_error_detail(detail.unwrap_or("Unknown error")))
         )),
         _ => None,
     }
@@ -2067,12 +2122,13 @@ impl Live {
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
+            let clean = humanize_error_detail(detail);
             writeln!(
                 out,
                 "{}",
                 crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
                     "error",
-                    &format!("Error: Retry failed after {attempt} attempts: {detail}")
+                    &format!("Error: Retry failed after {attempt} attempts: {clean}")
                 )))
             )?;
             if self.shown_error.is_none() {
@@ -3048,5 +3104,32 @@ mod renderer_text_tests {
             let line = super::response_stats_line_for_width(&extreme, &md, 80).expect("line");
             assert!(!line.is_empty());
         }
+    }
+
+    #[test]
+    fn humanize_error_detail_strips_raw_json_and_keeps_status_and_hints() {
+        let freepi_403 = r#"403: {"message":"This model needs premium credits. Get premium credits with /buy-credits.","code":"model_requires_credits","type":"free_pi_error"}"#;
+        assert_eq!(
+            super::humanize_error_detail(freepi_403),
+            "403: This model needs premium credits. Get premium credits with /buy-credits."
+        );
+
+        let nested_503 = r#"503: {"error":{"message":"Service temporarily unavailable","code":503}}"#;
+        assert_eq!(
+            super::humanize_error_detail(nested_503),
+            "503: Service temporarily unavailable"
+        );
+
+        let with_hint = "401: {\"message\":\"invalid or expired token\",\"type\":\"free_pi_error\"}\nRun /login to reconnect to FreePi.";
+        assert_eq!(
+            super::humanize_error_detail(with_hint),
+            "401: invalid or expired token\nRun /login to reconnect to FreePi."
+        );
+
+        let bare_json = r#"{"error":{"message":"Invalid API key"}}"#;
+        assert_eq!(super::humanize_error_detail(bare_json), "Invalid API key");
+
+        let plain = "Connection timed out";
+        assert_eq!(super::humanize_error_detail(plain), "Connection timed out");
     }
 }

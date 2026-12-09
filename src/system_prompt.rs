@@ -156,6 +156,12 @@ pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'st
                 "When many global skills are installed, only built-in and project skills are listed in `<available_skills>`. Call search_skills(query) to find specialized skills and load them with read.",
             ],
         ),
+        "background_shell" => (
+            "Run long commands in the background without blocking, or check/wait/stop them",
+            &[
+                "Use background_shell(action: \"start\", command, label) for slow builds, test suites, or dev servers so you can keep working while they run; check progress with status/wait/stop.",
+            ],
+        ),
         "tool_search" => (
             "Search for tools that are not loaded yet and load the matches",
             &[

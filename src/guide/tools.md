@@ -18,6 +18,6 @@ Other tools appear when their feature is on:
 
 Modes and background shells:
 - Freehand mode (`--freehand` or `/freehand [on|off|status]`): switches to a minimal ~160-word runtime prompt, exposes only the shell tool (`bash`/`powershell`), disables auto-compaction, and writes an editable `<session>.freehand.json` context file with automatic rollback on API rejection.
-- Background shell tasks: long-running shell commands can run in the background; open `/shells` to inspect, tail, or stop them.
+- Background shell tasks: use the `background_shell` tool (`start`, `list`, `status`, `wait`, `stop`) to run long builds, tests, or servers without blocking; active background shells and subagents appear in a live status bar under the input prompt, and `/shells` opens the interactive inspector/tail drawer.
 
 In the terminal, `/` lists commands. Ctrl+O expands or collapses tool output.

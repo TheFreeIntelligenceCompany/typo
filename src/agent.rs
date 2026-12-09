@@ -1542,6 +1542,17 @@ impl Agent {
             {
                 definitions.push(crate::deferred_tools::definition())?;
             }
+            let bg_name = crate::background_shells::TOOL_NAME;
+            let has_shell_tool = definitions.members().any(|d| {
+                matches!(d["function"]["name"].as_str(), Some("bash" | "powershell"))
+            });
+            if has_shell_tool
+                && !args.exclude_tools.iter().any(|x| x == bg_name)
+                && (!args.tool_allowlist || args.tools.iter().any(|t| t == bg_name))
+                && !definitions.members().any(|existing| existing["function"]["name"] == bg_name)
+            {
+                definitions.push(crate::background_shells::tool_definition())?;
+            }
         } else if args.tool_allowlist && !args.no_tools {
             // Allow explicitly requesting `todo`, `cron_*`, or `classify` via `--tools` even in headless/print mode.
             for def in crate::tasks_loop::tool_definitions()
@@ -5408,6 +5419,13 @@ impl Agent {
                 content: [{ "type": "text", text: text.as_str() }],
                 details: {}
             });
+        }
+        if name == crate::background_shells::TOOL_NAME {
+            return crate::background_shells::execute_tool(
+                &arguments,
+                &self.settings.shell,
+                &sink.cancel,
+            );
         }
         if crate::tasks_loop::is_tasks_loop_tool(name) {
             return self.execute_tasks_loop_tool(name, arguments);

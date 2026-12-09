@@ -578,7 +578,7 @@ pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<Strin
 
 /// The part of the hard safety floor that is not about credentials.
 fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
-    if matches!(tool_name, "bash" | "powershell")
+    if matches!(tool_name, "bash" | "powershell" | "background_shell")
         && let Some(cmd) = arguments["command"].as_str()
     {
         if let Some(desc) = is_dangerous_rm(cmd) {
@@ -776,7 +776,7 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
             }
             None
         }
-        "bash" | "powershell" => {
+        "bash" | "powershell" | "background_shell" => {
             let command = arguments["command"].as_str()?;
             let text = command.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
             if text.contains("typo secret get") || text.contains("typo secret path") {

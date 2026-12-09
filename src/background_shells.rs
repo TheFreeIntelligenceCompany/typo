@@ -430,6 +430,200 @@ impl BackgroundShellManager {
     }
 }
 
+pub(crate) const TOOL_NAME: &str = "background_shell";
+
+pub(crate) fn tool_definition() -> json::JsonValue {
+    json::object! {
+        "type": "function",
+        "function": {
+            "name": TOOL_NAME,
+            "description": "Run a long-running shell command in the background without blocking (e.g. builds, test suites, dev servers), or inspect, wait for, and stop running background shells. The user sees live progress in the footer and `/shells`.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["start", "list", "status", "wait", "stop"],
+                        "description": "`start`: launch `command` in background and return immediately; `list`: list all background shells; `status`: show status and recent output tail for `id`; `wait`: wait up to `timeout_secs` for `id` to finish; `stop`: terminate `id`."
+                    },
+                    "command": {
+                        "type": "string",
+                        "description": "Shell command to run (required when `action` is `start`)."
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "Short human-readable label shown in the footer and `/shells` (optional for `start`)."
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": "Background shell ID returned by `start`, e.g. `bg-1` (required for `status`, `wait`, `stop`)."
+                    },
+                    "tail_lines": {
+                        "type": "integer",
+                        "description": "Number of recent output lines to return for `status` or `wait` (default: 40, max: 200)."
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Max seconds to wait when `action` is `wait` (default: 60, max: 600)."
+                    }
+                },
+                "required": ["action"]
+            }
+        }
+    }
+}
+
+fn format_snapshot_detail(snap: &ShellSnapshot, tail_lines: usize) -> String {
+    let cap = tail_lines.clamp(1, 200);
+    let runtime = format_runtime(snap.elapsed());
+    let start = snap.output_lines.len().saturating_sub(cap);
+    let tail = if snap.output_lines.is_empty() {
+        "(no output yet)".to_owned()
+    } else {
+        snap.output_lines[start..].join("\n")
+    };
+    format!(
+        "Shell {} ({}) — status: {} · elapsed: {} · total lines: {}\nCommand: {}\n\nLast {} line(s):\n{}",
+        snap.id,
+        snap.label,
+        snap.status.label(),
+        runtime,
+        snap.total_lines,
+        snap.command,
+        snap.output_lines.len().saturating_sub(start),
+        tail
+    )
+}
+
+pub(crate) fn execute_tool(
+    args: &json::JsonValue,
+    shell: &crate::shell::Settings,
+    cancel: &crate::provider::Cancellation,
+) -> Result<json::JsonValue, Error> {
+    let action = args["action"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mgr = manager();
+
+    match action.as_str() {
+        "start" => {
+            let command = args["command"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("background_shell(action: \"start\") requires a non-empty `command`")?;
+            let use_powershell = cfg!(windows);
+            let snap = mgr.spawn(use_powershell, shell, command, args["label"].as_str())?;
+            let msg = format!(
+                "Started background shell {} ({}) — status: running. Continue other work now, or call background_shell(action: \"status\"|\"wait\"|\"stop\", id: \"{}\"). User can inspect anytime with /shells.",
+                snap.id, snap.label, snap.id
+            );
+            Ok(json::object! {
+                isError: false,
+                content: [{ "type": "text", text: msg.as_str() }],
+                details: { shellId: snap.id.as_str(), label: snap.label.as_str(), status: "running" }
+            })
+        }
+        "list" => {
+            let items = mgr.list();
+            let text = if items.is_empty() {
+                "No background shells have been started in this session.".to_owned()
+            } else {
+                let mut out = format!("Background shells ({}):\n", items.len());
+                for s in &items {
+                    out.push_str(&format!(
+                        "- {} [{}] {} ({}) · {} lines — {}\n",
+                        s.id,
+                        s.status.label(),
+                        s.label,
+                        format_runtime(s.elapsed()),
+                        s.total_lines,
+                        s.command
+                    ));
+                }
+                out
+            };
+            Ok(json::object! {
+                isError: false,
+                content: [{ "type": "text", text: text.as_str() }],
+                details: { count: items.len() }
+            })
+        }
+        "status" => {
+            let id = args["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("background_shell(action: \"status\") requires `id`")?;
+            let tail_lines = args["tail_lines"].as_usize().unwrap_or(40);
+            let snap = mgr
+                .get(id)
+                .ok_or_else(|| format!("Background shell `{id}` not found."))?;
+            let text = format_snapshot_detail(&snap, tail_lines);
+            Ok(json::object! {
+                isError: false,
+                content: [{ "type": "text", text: text.as_str() }],
+                details: { shellId: snap.id.as_str(), status: snap.status.label() }
+            })
+        }
+        "wait" => {
+            let id = args["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("background_shell(action: \"wait\") requires `id`")?;
+            let tail_lines = args["tail_lines"].as_usize().unwrap_or(60);
+            let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(60).clamp(1, 600);
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+            loop {
+                let snap = mgr
+                    .get(id)
+                    .ok_or_else(|| format!("Background shell `{id}` not found."))?;
+                if !snap.status.is_running() || Instant::now() >= deadline || cancel.aborted() {
+                    let note = if snap.status.is_running() && cancel.aborted() {
+                        "\n(Wait cancelled — shell is still running in the background.)"
+                    } else if snap.status.is_running() {
+                        "\n(Wait timed out — shell is still running in the background.)"
+                    } else {
+                        ""
+                    };
+                    let text = format!("{}{note}", format_snapshot_detail(&snap, tail_lines));
+                    return Ok(json::object! {
+                        isError: false,
+                        content: [{ "type": "text", text: text.as_str() }],
+                        details: { shellId: snap.id.as_str(), status: snap.status.label() }
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
+        "stop" => {
+            let id = args["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("background_shell(action: \"stop\") requires `id`")?;
+            let stopped = mgr.stop(id)?;
+            let text = if stopped {
+                format!("Stopped background shell {id}.")
+            } else {
+                format!("Background shell {id} was not running.")
+            };
+            Ok(json::object! {
+                isError: false,
+                content: [{ "type": "text", text: text.as_str() }],
+                details: { shellId: id, stopped: stopped }
+            })
+        }
+        other => Err(format!(
+            "Unknown background_shell action `{other}` (expected start, list, status, wait, or stop)"
+        )
+        .into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

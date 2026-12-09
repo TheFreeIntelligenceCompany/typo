@@ -36,6 +36,8 @@ pub(crate) struct Hooks {
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
+    hide_thinking: Arc<AtomicBool>,
+    transcript_display: crate::interactive::transcript::SharedDisplay,
 }
 impl Hooks {
     fn new(
@@ -55,6 +57,8 @@ impl Hooks {
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
+            hide_thinking: Arc::new(AtomicBool::new(false)),
+            transcript_display: Default::default(),
         }
     }
     fn stream(&self) -> MutexGuard<'_, Vec<u8>> {
@@ -706,6 +710,10 @@ pub(crate) fn run(
     }
     let queue = sink.queue.clone().unwrap_or_default();
     let mut hooks = Hooks::new(queue.clone(), sink.cancel.clone(), sink.draft_handle());
+    let live_hide_thinking = Arc::new(AtomicBool::new(agent.settings.hide_thinking));
+    sink.hide_thinking_live = Some(Arc::clone(&live_hide_thinking));
+    hooks.hide_thinking = live_hide_thinking;
+    hooks.transcript_display = agent.settings.transcript_display.clone();
     hooks.subagents = Some(agent.subagents.clone());
     hooks.shutdown = sink.shutdown_handle();
     hooks.hint = editor
@@ -763,6 +771,9 @@ pub(crate) fn run(
         (result, commands)
     });
     live.join_commands();
+    agent.settings.hide_thinking = hooks.hide_thinking.load(Ordering::SeqCst);
+    sink.hide_thinking = agent.settings.hide_thinking;
+    sink.hide_thinking_live = None;
     agent.finish_rpc_run();
     editor.set_turn(None);
     hooks.finish();
@@ -833,6 +844,33 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             Vec::new()
                         }
                     }
+                }
+                EditorEvent::ToggleThinking => {
+                    let hidden = !hooks.hide_thinking.load(Ordering::SeqCst);
+                    hooks.hide_thinking.store(hidden, Ordering::SeqCst);
+                    let _ = crate::resources::update_global_settings(|s| {
+                        s["hideThinkingBlock"] = hidden.into();
+                        Ok(())
+                    });
+                    editor.show_status(if hidden {
+                        "Thinking hidden (Ctrl+T to show)"
+                    } else {
+                        "Thinking shown (Ctrl+T to hide)"
+                    });
+                    Vec::new()
+                }
+                EditorEvent::ExpandTools => {
+                    let expanded = {
+                        let mut display = hooks.transcript_display.lock().unwrap();
+                        display.expanded = !display.expanded;
+                        display.expanded
+                    };
+                    editor.show_status(if expanded {
+                        "Tool output expanded (Ctrl+O to collapse)"
+                    } else {
+                        "Tool output collapsed (Ctrl+O to expand)"
+                    });
+                    Vec::new()
                 }
                 EditorEvent::Debug => {
                     commands.push("/debug".to_owned());

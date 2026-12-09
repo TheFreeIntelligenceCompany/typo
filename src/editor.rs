@@ -2535,7 +2535,12 @@ impl Editor {
                         && self.viewport.as_mut().is_some_and(|v| v.copy_selection()) => {}
                 Key::Edit(EditKey::App(event)) => {
                     let edits_queue =
-                        matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
+                        matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue)
+                            || (self.turn.is_some()
+                                && matches!(
+                                    event,
+                                    EditorEvent::ToggleThinking | EditorEvent::ExpandTools
+                                ));
                     if !edits_queue
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
@@ -2964,7 +2969,27 @@ impl Editor {
                     let page = matches!(key, Key::PageUp | Key::PageDown);
                     let layout =
                         crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
-                    if !history
+                    // In fullscreen mode, PageUp/PageDown scrolls the transcript viewport
+                    // whenever the composer is single-page (or already at its top/bottom edge).
+                    if page
+                        && self.term.is_fullscreen()
+                        && ((up && layout.at_top()) || (!up && layout.at_bottom()))
+                    {
+                        if self.viewport.is_none() {
+                            on_event(
+                                self,
+                                EditorEvent::LoadTranscript,
+                                pastes.expand(&before),
+                                pastes.expand(&after),
+                            )?;
+                        }
+                        movement = Some(if up {
+                            crate::editor_viewport::Scroll::HalfUp
+                        } else {
+                            crate::editor_viewport::Scroll::HalfDown
+                        });
+                        action = previous;
+                    } else if !history
                         && (page || (up && !layout.at_top()) || (!up && !layout.at_bottom()))
                     {
                         let rows = if page {

@@ -56,7 +56,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     (
         "agent",
-        "[name|off] — Switch active Agent/Mode persona (.pi/agents/*.md)",
+        "[name|off] [--compact|--keep] — Hot-load Agent/Mode into a clean session (or carry factual context)",
     ),
     ("mode", "Alias for /agent (switch Agent/Mode persona)"),
     ("changelog", "Show changelog entries"),

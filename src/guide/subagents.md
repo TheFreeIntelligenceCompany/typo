@@ -12,7 +12,7 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running a
 
 ## Coordinator Mode & Persistent Worker Sessions
 
-- Switch into the built-in **Coordinator** agent with `/agent coordinator` (or start directly with `typo --agent coordinator --subagents`).
+- Switch into the built-in **Coordinator** agent with `/agent coordinator` (or start directly with `typo --agent coordinator --subagents`). Switching via `/agent <name>` hot-reloads `agents/*.md` from disk and starts a clean fresh session with the agent's dedicated system prompt and tools (pass `--compact` to carry over a factual-only summary of what you were working on, or `--keep` to switch in place).
 - In Coordinator mode, the main session is restricted to orchestration tools (`subagent`, `wait_subagent`, `send_message`, `list_peers`, `todo`, `load_tools`, `workflow_*`) so it never edits files or runs shell commands directly — while spawned worker sessions still receive full coding tools.
 - Pass `persistent: true` or `session_id: "<id>"` to `subagent` to create or reopen a persistent Typo worker session. Follow-up `subagent` calls with the same `session_id` resume that worker's full conversation history.
 

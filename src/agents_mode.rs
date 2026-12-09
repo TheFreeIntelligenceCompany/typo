@@ -36,17 +36,21 @@ impl AgentModes {
     /// trusted project (`<cwd>/.pi/agents`) roots. Project definitions override
     /// user definitions with the same name (case-insensitive).
     pub fn load(resources: &Resources) -> Self {
+        Self::load_from_dirs(&resources.agent, &resources.cwd, resources.trusted)
+    }
+
+    pub fn load_from_dirs(agent_dir: &Path, cwd: &Path, trusted: bool) -> Self {
         let mut by_key: HashMap<String, AgentMode> = HashMap::new();
         let mut diagnostics = Vec::new();
 
         // Load built-in agents first, then user scope, then trusted project scope so
         // user and project definitions can override built-in personas cleanly.
         let mut roots: Vec<(PathBuf, &str)> = vec![
-            (resources.agent.join("builtin").join("agents"), "builtin"),
-            (resources.agent.join("agents"), "user"),
+            (agent_dir.join("builtin").join("agents"), "builtin"),
+            (agent_dir.join("agents"), "user"),
         ];
-        if resources.trusted {
-            roots.push((resources.cwd.join(".pi").join("agents"), "project"));
+        if trusted {
+            roots.push((cwd.join(".pi").join("agents"), "project"));
         }
 
         for (dir, scope) in roots {

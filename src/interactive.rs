@@ -1528,7 +1528,7 @@ fn command(
             emit_notice(fullscreen, text);
         }
         "/agent" | "/mode" => {
-            agent_command(agent, arg, fullscreen)?;
+            agent_command(agent, arg, args, fullscreen, sink)?;
         }
         "/reload-app" | "/hot-reload" | "/reexec" if arg.trim().is_empty() => {
             // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
@@ -2608,9 +2608,29 @@ fn fast_command(
     Ok(())
 }
 
-fn agent_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Error> {
-    let raw = arg.trim();
-    if raw.is_empty() {
+fn agent_command(
+    agent: &mut Agent,
+    arg: &str,
+    args: &Args,
+    fullscreen: bool,
+    sink: &Events,
+) -> Result<(), Error> {
+    // Hot-reload agents/*.md from disk so newly created agents appear immediately.
+    agent.reload_agents();
+
+    let mut compact_handoff = false;
+    let mut keep_history = false;
+    let mut target_tokens: Vec<&str> = Vec::new();
+    for tok in arg.split_whitespace() {
+        match tok {
+            "--compact" | "--carry" => compact_handoff = true,
+            "--keep" => keep_history = true,
+            other => target_tokens.push(other),
+        }
+    }
+    let raw = target_tokens.join(" ");
+
+    let selected_name: Option<Option<String>> = if raw.is_empty() {
         let modes = agent.prompt_resources.agents.modes.clone();
         if modes.is_empty() {
             let current = agent
@@ -2652,25 +2672,13 @@ fn agent_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                 names.push(Some(m.name.clone()));
             }
             let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-            if let Some(choice) = crate::session_picker::select_dialog("Select Agent Mode (/agent)", &refs)?
+            if let Some(choice) =
+                crate::session_picker::select_dialog("Select Agent Mode (/agent)", &refs)?
                 && let Some(pos) = labels.iter().position(|l| l == &choice)
             {
-                let selected = names[pos].as_deref();
-                let activated = agent.set_active_agent(selected)?;
-                let notice = match activated {
-                    None => crate::canvas::muted("Agent mode: default (off)"),
-                    Some(m) => crate::canvas::success(&format!(
-                        "Agent mode: {} ({}) — {}",
-                        m.name,
-                        m.scope,
-                        if m.description.is_empty() {
-                            "active"
-                        } else {
-                            m.description.as_str()
-                        }
-                    )),
-                };
-                emit_notice(fullscreen, notice);
+                Some(names[pos].clone())
+            } else {
+                None
             }
         }
         #[cfg(not(any(unix, windows)))]
@@ -2680,31 +2688,98 @@ fn agent_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                 fullscreen,
                 crate::canvas::muted(&format!("Available agent modes: {}", list.join(", "))),
             );
+            None
         }
+    } else {
+        let low = raw.to_ascii_lowercase();
+        if matches!(low.as_str(), "off" | "default" | "none" | "clear") {
+            Some(None)
+        } else {
+            Some(Some(raw))
+        }
+    };
+
+    let Some(target) = selected_name else {
         return Ok(());
+    };
+
+    // Validate the target agent exists before resetting the session.
+    if let Some(name) = target.as_deref()
+        && agent.prompt_resources.agents.find(name).is_none()
+    {
+        let _ = agent.set_active_agent(Some(name))?;
     }
-    let low = raw.to_ascii_lowercase();
-    if matches!(low.as_str(), "off" | "default" | "none" | "clear") {
-        agent.set_active_agent(None)?;
-        emit_notice(fullscreen, crate::canvas::muted("Agent mode: default (off)"));
-        return Ok(());
-    }
-    let activated = agent.set_active_agent(Some(raw))?;
-    if let Some(m) = activated {
-        emit_notice(
-            fullscreen,
-            crate::canvas::success(&format!(
-                "Agent mode: {} ({}) — {}",
+
+    if keep_history {
+        let activated = agent.set_active_agent(target.as_deref())?;
+        let notice = match activated {
+            None => crate::canvas::muted("Agent mode: default (off, kept history)"),
+            Some(m) => crate::canvas::success(&format!(
+                "Agent mode: {} ({}, kept history) — {}",
                 m.name,
                 m.scope,
-                if m.description.is_empty() {
-                    "active"
-                } else {
-                    m.description.as_str()
-                }
+                if m.description.is_empty() { "active" } else { m.description.as_str() }
             )),
-        );
+        };
+        emit_notice(fullscreen, notice);
+        return Ok(());
     }
+
+    // Default: start a clean fresh session with the new agent's dedicated system prompt & tools.
+    // With `--compact` / `--carry`, carry over a factual-only summary of what was being worked on.
+    let handoff = if compact_handoff {
+        agent.factual_handoff_summary()
+    } else {
+        None
+    };
+
+    let mut new_args = args.clone();
+    new_args.session = None;
+    new_args.session_id = None;
+    new_args.fork = None;
+    new_args.resume = false;
+    new_args.continue_session = false;
+    new_args.name = None;
+    new_args.agent = target.clone();
+    if let Some(active) = &agent.session {
+        new_args.no_session = active.path.as_os_str().is_empty();
+        if let Some(parent) = active.path.parent() {
+            new_args.session_dir = Some(
+                std::env::current_dir()?
+                    .join(parent)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    new_args.provider = agent.connection.as_ref().map(|c| c.provider.clone());
+    new_args.model = agent.connection.as_ref().map(|c| c.model.clone());
+    let session = match Session::open(&new_args)? {
+        Some(s) => s,
+        None => Session::memory(None)?,
+    };
+    let mut next_agent = Agent::load(&new_args, Some(session))?;
+    if let Some(brief) = &handoff {
+        next_agent.hook_context.push(brief.clone());
+    }
+    let activated = next_agent.active_agent.clone();
+    agent.replace_session(next_agent, "agent-switch", sink)?;
+
+    let ctx_note = if handoff.is_some() {
+        " · fresh session + factual context carried over"
+    } else {
+        " · fresh session"
+    };
+    let notice = match activated {
+        None => crate::canvas::muted(&format!("Agent mode: default (off){ctx_note}")),
+        Some(m) => crate::canvas::success(&format!(
+            "Agent mode: {} ({}){ctx_note} — {}",
+            m.name,
+            m.scope,
+            if m.description.is_empty() { "active" } else { m.description.as_str() }
+        )),
+    };
+    emit_notice(fullscreen, notice);
     Ok(())
 }
 

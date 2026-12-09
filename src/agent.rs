@@ -1627,6 +1627,10 @@ impl Agent {
         self.messages.len() > 1
     }
 
+    pub fn messages_snapshot(&self) -> Value {
+        self.messages.clone()
+    }
+
     pub fn factual_handoff_summary(&self) -> Option<String> {
         let mut snippets: Vec<String> = Vec::new();
         for msg in self.messages.members().skip(1) {

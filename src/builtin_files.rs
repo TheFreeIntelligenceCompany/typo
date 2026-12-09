@@ -140,6 +140,7 @@ mod tests {
             "/workflow",
             "/tutorial",
             "--tutorial",
+            "/journal",
             "/agent coordinator",
             "replace_system_prompt",
             "/shells",

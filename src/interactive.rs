@@ -1552,6 +1552,9 @@ fn command(
                 }
             }
         }
+        "/journal" => {
+            journal_command(agent, arg, fullscreen, &sink.cancel)?;
+        }
         "/reload-app" | "/hot-reload" | "/reexec" if arg.trim().is_empty() => {
             // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
             let current_exe = match agent.binary_fingerprint.as_ref() {
@@ -2872,6 +2875,165 @@ fn agent_command(
     Ok(())
 }
 
+fn journal_command(
+    agent: &Agent,
+    arg: &str,
+    fullscreen: bool,
+    cancel: &crate::provider::Cancellation,
+) -> Result<(), Error> {
+    let mut cfg = crate::journal::JournalConfig::load();
+    let tokens: Vec<&str> = arg.split_whitespace().collect();
+    let sub = tokens.first().copied().unwrap_or("status");
+
+    let run_now = |window_text: &str, cfg: &crate::journal::JournalConfig| -> Result<(crate::journal::JournalSummary, std::path::PathBuf), Error> {
+        let (window_ms, window_label) = crate::journal::parse_window(window_text)?;
+        let mut stats = if let Ok(dir) = crate::resources::agent_dir() {
+            crate::journal::collect_from_sessions(&dir.join("sessions"), window_ms)
+        } else {
+            crate::journal::ActivityStats::default()
+        };
+        if stats.turns == 0 && agent.has_conversation_turns() {
+            stats = crate::journal::collect_from_messages(
+                &agent.messages_snapshot(),
+                &agent.settings.shell.cwd,
+            );
+        }
+        let pref_prov = agent.connection.as_ref().map(|c| c.provider.as_str());
+        let fallback = agent
+            .connection
+            .as_ref()
+            .map(|c| (c.provider.as_str(), c.model.as_str()));
+        crate::journal::generate_and_save(
+            stats,
+            &window_label,
+            None,
+            cfg,
+            pref_prov,
+            fallback,
+            &agent.prompt_resources.providers,
+            cancel,
+        )
+    };
+
+    match sub.to_ascii_lowercase().as_str() {
+        "status" => {
+            let state = if cfg.enabled {
+                format!("ON (every {}m)", cfg.interval_minutes)
+            } else {
+                "OFF (optional)".to_owned()
+            };
+            let model = cfg.model.as_deref().unwrap_or("auto (cheapest available)");
+            let mut text = format!(
+                "{}\n{}",
+                crate::canvas::bold_accent(&format!("Journal: {state} · model: {model}")),
+                crate::canvas::muted(
+                    "Commands: /journal now [15m|1h|24h] · /journal on [10m|15m] · /journal off · /journal model <p/m|auto> · /journal html"
+                )
+            );
+            if let Some(latest) = crate::journal::load_latest() {
+                text.push('\n');
+                text.push_str(&crate::journal::render_ansi_card(&latest, None));
+            }
+            emit_notice(fullscreen, text);
+        }
+        "on" => {
+            cfg.enabled = true;
+            if let Some(win) = tokens.get(1) {
+                let (ms, _) = crate::journal::parse_window(win)?;
+                if let Some(ms) = ms {
+                    cfg.interval_minutes = (ms / 60_000).clamp(1, 1440);
+                }
+            }
+            cfg.save()?;
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!(
+                    "✓ Periodic journal enabled (every {}m · model: {}). Run `/journal now` anytime or `/journal off` to disable.",
+                    cfg.interval_minutes,
+                    cfg.model.as_deref().unwrap_or("auto cheapest")
+                )),
+            );
+        }
+        "off" | "disable" | "stop" => {
+            cfg.enabled = false;
+            cfg.save()?;
+            emit_notice(
+                fullscreen,
+                crate::canvas::muted("Periodic journal disabled. You can still run `/journal now` on demand."),
+            );
+        }
+        "model" => {
+            let Some(spec) = tokens.get(1) else {
+                return Err("Usage: /journal model <provider/model|auto>".into());
+            };
+            if spec.eq_ignore_ascii_case("auto") || spec.eq_ignore_ascii_case("default") {
+                cfg.model = None;
+            } else {
+                if !spec.contains('/') {
+                    return Err("Model must be `provider/model` (e.g. openrouter/anthropic/claude-haiku-4.5) or `auto`.".into());
+                }
+                cfg.model = Some((*spec).to_owned());
+            }
+            cfg.save()?;
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!(
+                    "✓ Journal summary model set to: {}",
+                    cfg.model.as_deref().unwrap_or("auto (cheapest available)")
+                )),
+            );
+        }
+        "now" | "run" | "summary" => {
+            let window = tokens
+                .get(1)
+                .copied()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{}m", cfg.interval_minutes));
+            let (summary, md_path) = run_now(&window, &cfg)?;
+            emit_notice(
+                fullscreen,
+                crate::journal::render_ansi_card(&summary, Some(&md_path)),
+            );
+        }
+        "html" | "export" => {
+            let target = tokens.get(1).map(std::path::PathBuf::from);
+            let summary = match crate::journal::load_latest() {
+                Some(s) => s,
+                None => run_now(&format!("{}m", cfg.interval_minutes), &cfg)?.0,
+            };
+            let html_path = crate::journal::write_html_dashboard(&summary, target.as_deref())?;
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!(
+                    "✓ Journal HTML dashboard exported to {}",
+                    html_path.display()
+                )),
+            );
+        }
+        other => {
+            // Shorthand: `/journal 10m` or `/journal 15m` enables periodic summaries with that interval.
+            if let Ok((Some(ms), _)) = crate::journal::parse_window(other) {
+                cfg.enabled = true;
+                cfg.interval_minutes = (ms / 60_000).clamp(1, 1440);
+                cfg.save()?;
+                emit_notice(
+                    fullscreen,
+                    crate::canvas::success(&format!(
+                        "✓ Periodic journal enabled (every {}m). Run `/journal now` to generate a summary immediately.",
+                        cfg.interval_minutes
+                    )),
+                );
+            } else {
+                return Err(format!(
+                    "Unknown `/journal` option `{other}`. Use: /journal [status|now [15m]|on [15m]|off|model <p/m|auto>|html]"
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Shared check (used by both the idle loop and mid-turn input handler) for
 /// Typo built-in commands whose unexpected extra arguments must be rejected
 /// locally rather than billed to the LLM as a user prompt.
@@ -3019,6 +3181,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
     row(&mut out, "/agent, /mode", "Switch the agent persona");
     row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
+    row(&mut out, "/journal [now|on|off|html]", "Optional periodic/on-demand cheap-model session journal");
     row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
@@ -3644,7 +3807,74 @@ pub fn run(
         #[cfg(not(any(unix, windows)))]
         println!(" {notice}");
     }
+    let mut last_journal_tick = std::time::Instant::now();
+    let mut last_journal_msg_len = agent.messages_snapshot().len();
+    let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
+        if let Ok(mut slot) = journal_bg_notice.lock()
+            && let Some(msg) = slot.take()
+        {
+            #[cfg(any(unix, windows))]
+            if fullscreen {
+                editor.show_status(&msg);
+            } else {
+                println!(" {msg}");
+            }
+            #[cfg(not(any(unix, windows)))]
+            println!(" {msg}");
+        }
+        {
+            let jcfg = crate::journal::JournalConfig::load();
+            let cur_len = agent.messages_snapshot().len();
+            if jcfg.enabled
+                && cur_len > last_journal_msg_len
+                && last_journal_tick.elapsed()
+                    >= std::time::Duration::from_secs(jcfg.interval_minutes.saturating_mul(60))
+            {
+                last_journal_tick = std::time::Instant::now();
+                last_journal_msg_len = cur_len;
+                let snap = agent.messages_snapshot();
+                let cwd = agent.settings.shell.cwd.clone();
+                let providers = agent.prompt_resources.providers.clone();
+                let pref = agent.connection.as_ref().map(|c| c.provider.clone());
+                let fallback = agent
+                    .connection
+                    .as_ref()
+                    .map(|c| (c.provider.clone(), c.model.clone()));
+                let notice_slot = std::sync::Arc::clone(&journal_bg_notice);
+                let win_label = format!("{}m", jcfg.interval_minutes);
+                let win_ms = Some(jcfg.interval_minutes.saturating_mul(60_000));
+                std::thread::spawn(move || {
+                    let mut stats = crate::resources::agent_dir()
+                        .map(|d| crate::journal::collect_from_sessions(&d.join("sessions"), win_ms))
+                        .unwrap_or_default();
+                    if stats.turns == 0 {
+                        stats = crate::journal::collect_from_messages(&snap, &cwd);
+                    }
+                    let cancel = crate::provider::Cancellation::default();
+                    let fb_ref = fallback
+                        .as_ref()
+                        .map(|(p, m)| (p.as_str(), m.as_str()));
+                    if let Ok((summary, _)) = crate::journal::generate_and_save(
+                        stats,
+                        &win_label,
+                        None,
+                        &jcfg,
+                        pref.as_deref(),
+                        fb_ref,
+                        &providers,
+                        &cancel,
+                    ) && let Ok(mut slot) = notice_slot.lock()
+                    {
+                        *slot = Some(crate::canvas::muted(&format!(
+                            "Journal updated ({}) — {} · run /journal to view",
+                            summary.model_used, summary.headline
+                        )));
+                    }
+                });
+            }
+        }
         if !binary_update_notified
             && !crate::auto_update::active()
             && crate::hot_reload::newer_binary(binary_fp.as_ref(), false).is_some()
@@ -4310,6 +4540,7 @@ pub fn run(
                                 | "agent"
                                 | "mode"
                                 | "tutorial"
+                                | "journal"
                                 | "name"
                                 | "tree"
                                 | "fork"

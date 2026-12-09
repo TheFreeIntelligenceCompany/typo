@@ -27,6 +27,7 @@ When asked to make Typo do something new, use the first of these that fits:
 | Minimal bash-only harness with self-managed context | Freehand mode: `/freehand [on\|off\|status]` or `--freehand` (`guide/tools.md`) |
 | Savable, reusable multi-agent DAG workflows | `/workflow` (`/wf`) or `load_tools("workflow")` (`guide/subagents.md`) |
 | Interactive hands-on walkthrough of Typo features | Tutorial mode: `/tutorial [topic\|off]` or `--tutorial` (`guide/skills.md`) |
+| Optional periodic or on-demand session summary & visual dashboard | `/journal [now\|on\|off\|15m\|model <p/m>\|html]` or `typo journal` (`guide/settings.md`) |
 | Pure orchestrator delegating to persistent worker sessions | `/agent coordinator` or `--agent coordinator` (`guide/subagents.md`) |
 | A custom agent with its own system prompt and toolset | `save_capability(kind: "agent")` or `agents/<name>.md` (`replace_system_prompt: true`, `tools:`), then hot-load with `/agent <name>` (`guide/skills.md`) |
 | Inspect, tail, or stop background shell tasks | `/shells` (`guide/tools.md`) |

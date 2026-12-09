@@ -25,4 +25,6 @@ Common keys:
 
 Other files in the folder: `models.json` (custom providers), `mcp.json` (`typo guide mcp`), `permissions.json`, `keybindings.json`, and the `skills/`, `prompts/`, `agents/`, `extensions/` and `themes/` folders.
 
+- `journal`: periodic & on-demand session summaries (`{"enabled": true, "intervalMinutes": 15, "model": "openrouter/anthropic/claude-haiku-4.5"}`). On by default (every 15m); disable anytime with `/journal off` or `"enabled": false`. Omits `model` to auto-pick the cheapest model on your active provider (falling back to the current model). Manage interactively via `/journal [now|on|off|15m|model <p/m>|html]` or CLI `typo journal [--since 15m|1h|24h] [--html]`.
+
 Set one-off values for a single run with command-line flags instead (`typo --help`).

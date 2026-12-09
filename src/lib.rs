@@ -18,6 +18,7 @@ mod clock;
 mod secret_command;
 mod builtin_files;
 mod dream;
+pub mod journal;
 mod guide;
 mod deferred_tools;
 mod fsutil;
@@ -729,6 +730,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "dream") {
         args.next();
         dream::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "journal") {
+        args.next();
+        journal::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "guide") {
         args.next();
         guide::run(args.collect())
@@ -1378,6 +1382,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
             { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
+            { "name": "journal", "usage": "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]] [--json]", "help": "typo journal --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
             { "name": "workflow", "usage": "typo workflow list|show|runs|status|delete [args]", "help": "typo workflow --help" },

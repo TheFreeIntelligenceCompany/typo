@@ -63,6 +63,10 @@ const BUILTINS: &[(&str, &str)] = &[
         "tutorial",
         "[topic|off] — Start the interactive hands-on Typo Tutorial Coach (or exit with /tutorial off)",
     ),
+    (
+        "journal",
+        "[now|on|off|10m|15m|model <p/m>|html] — Optional periodic & on-demand session summary + visual dashboard",
+    ),
     ("changelog", "Show changelog entries"),
     ("hotkeys", "Show all keyboard shortcuts"),
     ("fork", "Create a new fork from a previous user message"),

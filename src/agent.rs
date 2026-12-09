@@ -1341,7 +1341,12 @@ impl Agent {
             active_model_label,
         )?;
         subagents.set_project_trusted(prompt_resources.trusted);
-        Self::attach_runtime_tools(&subagent_cfg, args, &mut definitions)?;
+        Self::attach_runtime_tools(
+            &subagent_cfg,
+            args,
+            prompt_resources.skills.needs_search(),
+            &mut definitions,
+        )?;
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -1461,6 +1466,7 @@ impl Agent {
     fn attach_runtime_tools(
         subagent_cfg: &crate::subagent::SubagentConfig,
         args: &Args,
+        needs_skill_search: bool,
         definitions: &mut Value,
     ) -> Result<(), Error> {
         let include_spawn = subagent_cfg.enabled && !subagent_cfg.is_leaf();
@@ -1554,6 +1560,25 @@ impl Agent {
                     definitions.push(def)?;
                 }
             }
+        }
+        if needs_skill_search
+            && !args.no_skills
+            && !args.no_tools
+            && !args.no_builtin_tools
+            && !args
+                .exclude_tools
+                .iter()
+                .any(|x| x == crate::skills::SEARCH_TOOL_NAME)
+            && (!args.tool_allowlist
+                || args
+                    .tools
+                    .iter()
+                    .any(|t| t == crate::skills::SEARCH_TOOL_NAME))
+            && !definitions
+                .members()
+                .any(|existing| existing["function"]["name"] == crate::skills::SEARCH_TOOL_NAME)
+        {
+            definitions.push(crate::skills::search_tool_definition())?;
         }
         Ok(())
     }
@@ -2251,7 +2276,12 @@ impl Agent {
         selected.extend(self.mcp.active_names());
         let (next, mut mcp, extensions, mut definitions) =
             PromptResources::load(args, &resources, &selected, &scope)?;
-        Self::attach_runtime_tools(self.subagents.config(), args, &mut definitions)?;
+        Self::attach_runtime_tools(
+            self.subagents.config(),
+            args,
+            next.skills.needs_search(),
+            &mut definitions,
+        )?;
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -5364,6 +5394,16 @@ impl Agent {
         }
         if name == crate::deferred_tools::NAME {
             return self.load_deferred_tools(&arguments);
+        }
+        if name == crate::skills::SEARCH_TOOL_NAME {
+            let query = arguments["query"].as_str().unwrap_or("");
+            let limit = arguments["limit"].as_usize().unwrap_or(8);
+            let text = self.prompt_resources.skills.search(query, limit);
+            return Ok(object! {
+                isError: false,
+                content: [{ "type": "text", text: text.as_str() }],
+                details: {}
+            });
         }
         if crate::tasks_loop::is_tasks_loop_tool(name) {
             return self.execute_tasks_loop_tool(name, arguments);

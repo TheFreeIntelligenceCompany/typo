@@ -7,7 +7,7 @@ Choose them with flags:
 - `-xt bash` excludes some
 - `-nt` disables the default set, `-nbt` disables every built-in tool
 
-Typo's rarely used tools are not declared on every request, which would cost thousands of tokens a session never uses. `load_tools` loads them on demand: describe what is needed in a few words (`schedule a daily job` or `workflow`) and the best matches are added to the tool list from the next call. They are `scheduled_job`, `cron_create`/`cron_list`/`cron_update`/`cron_delete`, `workflow_save`/`workflow_list`/`workflow_run`/`workflow_status`, `classify`, `save_capability` and `reload_harness`. Asking for one by name in `--tools` declares it up front. MCP tools have their own `tool_search`.
+Typo's rarely used tools are not declared on every request, which would cost thousands of tokens a session never uses. `load_tools` loads them on demand: describe what is needed in a few words (`schedule a daily job` or `workflow`) and the best matches are added to the tool list from the next call. They are `scheduled_job`, `cron_create`/`cron_list`/`cron_update`/`cron_delete`, `workflow_save`/`workflow_list`/`workflow_run`/`workflow_status`, `classify`, `save_capability` and `reload_harness`. Asking for one by name in `--tools` declares it up front. MCP tools have their own `tool_search`, and large global skill catalogs (>15 skills) automatically use `search_skills` so skill descriptions don't bloat the system prompt.
 
 Other tools appear when their feature is on:
 - Subagents: `subagent`, `wait_subagent`, `send_message`, `list_peers` (see `typo guide subagents`)

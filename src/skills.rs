@@ -330,6 +330,33 @@ impl Discovery {
     }
 }
 
+pub(crate) const SEARCH_TOOL_NAME: &str = "search_skills";
+pub(crate) const SKILL_SEARCH_THRESHOLD: usize = 15;
+
+pub(crate) fn search_tool_definition() -> json::JsonValue {
+    json::object! {
+        "type": "function",
+        "function": {
+            "name": SEARCH_TOOL_NAME,
+            "description": "Search installed skills by keyword or task description and return matching skill names, descriptions, and file paths so you can load them with `read`. Pass `\"*\"` to list all installed skill names.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords describing the task or skill name (e.g. \"cloudflare workers\", \"security audit\", \"video captions\", or \"*\" to list all)"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of matching skills to return (default: 8, max: 25)"
+                    }
+                },
+                "required": ["query"]
+            }
+        }
+    }
+}
+
 impl Skills {
     pub fn metadata(&self) -> Vec<json::JsonValue> {
         self.items
@@ -348,6 +375,134 @@ impl Skills {
             .collect()
     }
 
+    fn is_always_inline(skill: &Skill) -> bool {
+        skill.source_info["source"].as_str() == Some("builtin")
+            || skill.source_info["scope"].as_str() == Some("project")
+    }
+
+    /// True when enough global skills are installed that inlining every description
+    /// into `<available_skills>` would bloat the system prompt; instead, only
+    /// built-in and project-scoped skills are inlined and the rest are discovered
+    /// on demand via `search_skills`.
+    pub fn needs_search(&self) -> bool {
+        let total_visible = self
+            .items
+            .iter()
+            .chain(&self.builtin)
+            .filter(|s| !s.hidden)
+            .count();
+        if total_visible <= SKILL_SEARCH_THRESHOLD {
+            return false;
+        }
+        self.items
+            .iter()
+            .any(|s| !s.hidden && !Self::is_always_inline(s))
+    }
+
+    /// Search visible skills by keyword/task description and format top matches
+    /// with their exact `SKILL.md` paths for `read`.
+    pub fn search(&self, query: &str, limit: usize) -> String {
+        let cap = limit.clamp(1, 25);
+        let visible: Vec<&Skill> = self
+            .items
+            .iter()
+            .chain(&self.builtin)
+            .filter(|s| !s.hidden)
+            .collect();
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return format!(
+                "Provide a non-empty `query` (or `\"*\"` to browse {} installed skills).",
+                visible.len()
+            );
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if low == "*" || low == "all" {
+            let mut sorted = visible.clone();
+            sorted.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+            let total = sorted.len();
+            let mut out = format!(
+                "Installed skills (showing {}/{}):\n",
+                sorted.len().min(cap),
+                total
+            );
+            for s in sorted.into_iter().take(cap) {
+                let first_line = s.description.lines().next().unwrap_or("").trim();
+                let short = if first_line.chars().count() > 110 {
+                    let cut: String = first_line.chars().take(109).collect();
+                    format!("{cut}…")
+                } else {
+                    first_line.to_owned()
+                };
+                out.push_str(&format!("- {} — {} ({})\n", s.name, short, s.path.display()));
+            }
+            if total > cap {
+                out.push_str(&format!(
+                    "...and {} more. Call search_skills with specific keywords to narrow down.\n",
+                    total - cap
+                ));
+            }
+            return out;
+        }
+
+        let tokens: Vec<String> = low
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut scored: Vec<(i32, &Skill)> = Vec::new();
+        for skill in &visible {
+            let name_low = skill.name.to_ascii_lowercase();
+            let desc_low = skill.description.to_ascii_lowercase();
+            let mut score = 0i32;
+            if name_low == low {
+                score += 120;
+            } else if name_low.contains(&low) {
+                score += 60;
+            }
+            for tok in &tokens {
+                if name_low == *tok {
+                    score += 50;
+                } else if name_low.contains(tok.as_str()) {
+                    score += 25;
+                }
+                if desc_low.contains(tok.as_str()) {
+                    score += 10;
+                }
+            }
+            if score > 0 {
+                scored.push((score, skill));
+            }
+        }
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.name.to_ascii_lowercase().cmp(&b.1.name.to_ascii_lowercase()))
+        });
+        if scored.is_empty() {
+            return format!(
+                "No installed skills matched \"{}\" (searched {} skills). Try broader keywords or query \"*\".",
+                trimmed,
+                visible.len()
+            );
+        }
+        let mut out = format!(
+            "Matching skills for \"{}\" ({} of {} shown):\n",
+            trimmed,
+            scored.len().min(cap),
+            scored.len()
+        );
+        for (_, s) in scored.into_iter().take(cap) {
+            out.push_str(&format!(
+                "- {}\n  description: {}\n  location: {}\n",
+                s.name,
+                s.description.trim(),
+                s.path.display()
+            ));
+        }
+        out.push_str("Use `read` on a skill's `location` path to load its full instructions.");
+        out
+    }
+
     pub fn section(&self, tools: &[&str]) -> String {
         let tool = if tools.contains(&"read") {
             "the read tool"
@@ -356,13 +511,50 @@ impl Skills {
         } else {
             return String::new();
         };
-        let visible=self.items.iter().chain(&self.builtin).filter(|s|!s.hidden).map(|s|format!("  <skill>\n    <name>{}</name>\n    <description>{}</description>\n    <location>{}</location>\n  </skill>",xml(&s.name),xml(&s.description),xml(&s.path.to_string_lossy()))).collect::<Vec<_>>();
-        if visible.is_empty() {
-            return String::new();
+        let format_entry = |s: &Skill| {
+            format!(
+                "  <skill>\n    <name>{}</name>\n    <description>{}</description>\n    <location>{}</location>\n  </skill>",
+                xml(&s.name),
+                xml(&s.description),
+                xml(&s.path.to_string_lossy())
+            )
+        };
+        if !self.needs_search() {
+            let visible = self
+                .items
+                .iter()
+                .chain(&self.builtin)
+                .filter(|s| !s.hidden)
+                .map(format_entry)
+                .collect::<Vec<_>>();
+            if visible.is_empty() {
+                return String::new();
+            }
+            return format!(
+                "The following skills provide specialized instructions for specific tasks.\nUse {tool} to load a skill's file when the task matches its description.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n{}\n</available_skills>",
+                visible.join("\n")
+            );
         }
+
+        let mut inlined = Vec::new();
+        let mut deferred_count = 0usize;
+        for s in self.items.iter().chain(&self.builtin).filter(|s| !s.hidden) {
+            if Self::is_always_inline(s) {
+                inlined.push(format_entry(s));
+            } else {
+                deferred_count += 1;
+            }
+        }
+        let mut body = String::new();
+        if !inlined.is_empty() {
+            body.push_str(&inlined.join("\n"));
+            body.push('\n');
+        }
+        body.push_str(&format!(
+            "  <skill_catalog count=\"{deferred_count}\">{deferred_count} additional global skills are installed (not listed to save context). Call `{SEARCH_TOOL_NAME}(query: \"...\")` when a task may benefit from a specialized skill, or the user can invoke `/skill:<name>` directly.</skill_catalog>"
+        ));
         format!(
-            "The following skills provide specialized instructions for specific tasks.\nUse {tool} to load a skill's file when the task matches its description.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n{}\n</available_skills>",
-            visible.join("\n")
+            "The following skills provide specialized instructions for specific tasks.\nUse {tool} to load a skill's file when the task matches its description, or call `{SEARCH_TOOL_NAME}` to find skills from the installed catalog.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n{body}\n</available_skills>"
         )
     }
     pub fn expand(
@@ -473,6 +665,48 @@ mod tests {
             });
         }
         instance.section(&[file_read_tool])
+    }
+
+    #[test]
+    fn large_skill_catalog_defers_global_skills_behind_search_skills() {
+        let mut skills = Skills::default();
+        skills.builtin.push(Skill {
+            name: "typo".into(),
+            description: "Configure Typo".into(),
+            path: PathBuf::from("/builtin/typo/SKILL.md"),
+            source_info: json::object! { source: "builtin", scope: "user" },
+            hidden: false,
+        });
+        skills.items.push(Skill {
+            name: "repo-guide".into(),
+            description: "Project-local guide".into(),
+            path: PathBuf::from("/repo/.pi/skills/repo-guide/SKILL.md"),
+            source_info: json::object! { source: "local", scope: "project" },
+            hidden: false,
+        });
+        for i in 0..20 {
+            skills.items.push(Skill {
+                name: format!("global-skill-{i}"),
+                description: if i == 7 {
+                    "Deploy Cloudflare Workers with wrangler".into()
+                } else {
+                    format!("Helper skill number {i}")
+                },
+                path: PathBuf::from(format!("/home/.agents/skills/global-skill-{i}/SKILL.md")),
+                source_info: json::object! { source: "local", scope: "user" },
+                hidden: false,
+            });
+        }
+        assert!(skills.needs_search());
+        let section = skills.section(&["read"]);
+        assert!(section.contains("<name>typo</name>"));
+        assert!(section.contains("<name>repo-guide</name>"));
+        assert!(section.contains("<skill_catalog count=\"20\">"));
+        assert!(!section.contains("<name>global-skill-7</name>"));
+
+        let hits = skills.search("cloudflare wrangler", 5);
+        assert!(hits.contains("global-skill-7"));
+        assert!(hits.contains("/home/.agents/skills/global-skill-7/SKILL.md"));
     }
 
     #[test]

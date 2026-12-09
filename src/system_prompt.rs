@@ -150,6 +150,12 @@ pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'st
                 "Some of Typo's own tools are not loaded up front (scheduling, classifying, saving skills). Before saying you cannot do something like that, call load_tools with a few words describing it, then use the tools it adds.",
             ],
         ),
+        "search_skills" => (
+            "Search installed global skills by keyword or task description",
+            &[
+                "When many global skills are installed, only built-in and project skills are listed in `<available_skills>`. Call search_skills(query) to find specialized skills and load them with read.",
+            ],
+        ),
         "tool_search" => (
             "Search for tools that are not loaded yet and load the matches",
             &[

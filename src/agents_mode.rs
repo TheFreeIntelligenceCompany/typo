@@ -18,6 +18,7 @@ pub struct AgentMode {
     pub service_tier: Option<String>,
     pub tools: Option<Vec<String>>,
     pub read_only: Option<bool>,
+    pub replace_system_prompt: bool,
     pub max_subagent_depth: Option<u32>,
     pub instructions: String,
     pub path: PathBuf,
@@ -177,6 +178,7 @@ pub fn parse_agent_markdown(
     let mut service_tier: Option<String> = None;
     let mut tools: Option<Vec<String>> = None;
     let mut read_only: Option<bool> = None;
+    let mut replace_system_prompt = false;
     let mut max_subagent_depth: Option<u32> = None;
 
     if let Some(fm) = frontmatter {
@@ -268,6 +270,13 @@ pub fn parse_agent_markdown(
                     "false" | "no" | "0" => read_only = Some(false),
                     other => return Err(format!("invalid boolean for `{key}`: {other}")),
                 },
+                "replace_system_prompt" | "replace_prompt" | "replacesystemprompt" => {
+                    match val.to_ascii_lowercase().as_str() {
+                        "true" | "yes" | "1" => replace_system_prompt = true,
+                        "false" | "no" | "0" => replace_system_prompt = false,
+                        other => return Err(format!("invalid boolean for `{key}`: {other}")),
+                    }
+                }
                 "maxsubagentdepth" | "max_subagent_depth" if !val.is_empty() => {
                     let parsed = val.parse::<u32>().map_err(|_| {
                         format!("invalid integer for `{key}`: {val}")
@@ -309,6 +318,7 @@ pub fn parse_agent_markdown(
         service_tier,
         tools,
         read_only,
+        replace_system_prompt,
         max_subagent_depth,
         instructions: body.to_owned(),
         path: path.to_path_buf(),

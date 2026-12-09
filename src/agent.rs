@@ -1614,6 +1614,12 @@ impl Agent {
         let next_system = if let Some(mode) = &self.active_agent {
             if mode.instructions.trim().is_empty() {
                 base.to_owned()
+            } else if mode.replace_system_prompt {
+                format!(
+                    "{}\n\nCurrent working directory: {}",
+                    mode.instructions.trim(),
+                    self.settings.shell.cwd.display()
+                )
             } else {
                 format!(
                     "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",

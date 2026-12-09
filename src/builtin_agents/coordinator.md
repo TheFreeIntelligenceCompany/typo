@@ -1,6 +1,7 @@
 ---
 name: coordinator
 description: Pure orchestrator that never edits files or runs shell commands directly — spins up persistent Typo worker sessions, delegates tasks, runs reusable workflows, and coordinates workers via messaging.
+replace_system_prompt: true
 tools:
   - subagent
   - wait_subagent

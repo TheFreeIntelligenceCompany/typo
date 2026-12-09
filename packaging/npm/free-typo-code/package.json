@@ -1,6 +1,6 @@
 {
   "name": "free-typo-code",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Typo (FreePi edition), a small, fast Rust coding harness. Installs the native `typo` program.",
   "license": "MIT",
   "homepage": "https://freepi.ai/typo",

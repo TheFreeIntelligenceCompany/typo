@@ -2703,11 +2703,23 @@ fn agent_command(
         return Ok(());
     };
 
-    // Validate the target agent exists before resetting the session.
+    // Explicitly validate the target agent exists before resetting the session.
     if let Some(name) = target.as_deref()
         && agent.prompt_resources.agents.find(name).is_none()
     {
-        let _ = agent.set_active_agent(Some(name))?;
+        let available: Vec<&str> = agent
+            .prompt_resources
+            .agents
+            .modes
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        let hint = if available.is_empty() {
+            "No agent modes found.".to_owned()
+        } else {
+            format!("Available agents: {}", available.join(", "))
+        };
+        return Err(format!("Agent mode `{name}` not found. {hint}").into());
     }
 
     if keep_history {
@@ -2754,6 +2766,7 @@ fn agent_command(
     }
     new_args.provider = agent.connection.as_ref().map(|c| c.provider.clone());
     new_args.model = agent.connection.as_ref().map(|c| c.model.clone());
+    new_args.thinking = agent.connection.as_ref().map(|c| c.thinking.to_owned());
     let session = match Session::open(&new_args)? {
         Some(s) => s,
         None => Session::memory(None)?,
@@ -2763,7 +2776,7 @@ fn agent_command(
         next_agent.hook_context.push(brief.clone());
     }
     let activated = next_agent.active_agent.clone();
-    agent.replace_session(next_agent, "agent-switch", sink)?;
+    agent.replace_session(next_agent, "new", sink)?;
 
     let ctx_note = if handoff.is_some() {
         " · fresh session + factual context carried over"

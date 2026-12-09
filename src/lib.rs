@@ -992,6 +992,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--freehand" => out.freehand = true,
             "--agent" if next.is_some_and(|s| !s.starts_with('-')) => {
                 out.agent = it.next().filter(|s| !s.is_empty());
+                if out
+                    .agent
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("coordinator"))
+                    && !out.no_subagents
+                {
+                    out.subagents = true;
+                }
             }
             "--agent" => {
                 out.error("--agent requires an agent name (e.g. coordinator)".to_owned());

@@ -378,4 +378,16 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("unclosed YAML frontmatter"), "{err}");
     }
+
+    #[test]
+    fn parses_replace_system_prompt_flag() {
+        let md = "---\nname: coordinator\ndescription: Pure orchestrator\nreplace_system_prompt: true\ntools:\n  - subagent\n  - send_message\n---\nCoordinate workers only.\n";
+        let mode = parse_agent_markdown(md, "fallback", Path::new("coordinator.md"), "builtin")
+            .expect("valid markdown");
+        assert!(mode.replace_system_prompt);
+        assert_eq!(
+            mode.tools.as_deref(),
+            Some(&["subagent".to_owned(), "send_message".to_owned()][..])
+        );
+    }
 }

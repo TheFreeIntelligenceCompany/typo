@@ -541,6 +541,7 @@ pub struct SubagentRecord {
     pub final_output: Option<String>,
     pub error: Option<String>,
     pub pid: Option<u32>,
+    pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
 }
 
@@ -1166,6 +1167,7 @@ impl SubagentManager {
                 final_output: d["finalOutput"].as_str().map(str::to_owned),
                 error: d["error"].as_str().map(str::to_owned),
                 pid: None,
+                persistent_session_id: None,
                 result_file: None,
             };
             let details = rec.progress_details(d["textDelta"].as_str());
@@ -1845,6 +1847,7 @@ impl SubagentManager {
                 final_output: item["finalOutput"].as_str().map(str::to_owned),
                 error: item["error"].as_str().map(str::to_owned),
                 pid,
+                persistent_session_id: None,
                 result_file: result_file.clone(),
             };
             if !status.is_terminal() {
@@ -2651,6 +2654,58 @@ impl SubagentManager {
         #[cfg(not(unix))]
         let result_file: Option<PathBuf> = None;
 
+        let persistent_session_id: Option<String> =
+            if let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !crate::workflows::is_valid_id(sid) {
+                    self.active_count.fetch_sub(1, Ordering::SeqCst);
+                    self.release_tree_spawn();
+                    return Err(format!(
+                        "Invalid session_id \"{sid}\" (use 1-64 ASCII letters, digits, '-' or '_')"
+                    )
+                    .into());
+                }
+                Some(sid.to_owned())
+            } else if args["persistent"].as_bool().unwrap_or(false) {
+                let sanitized: String = handle
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+                    .take(40)
+                    .collect();
+                let sid = if sanitized.is_empty() {
+                    format!("worker-{id}")
+                } else if sanitized.starts_with("worker-") {
+                    sanitized
+                } else {
+                    format!("worker-{sanitized}")
+                };
+                Some(sid)
+            } else {
+                None
+            };
+
+        if let Some(sid) = persistent_session_id.as_deref() {
+            if sid == self.session_id {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
+                return Err(format!(
+                    "Refusing to spawn persistent worker on the coordinator's own session_id \"{sid}\"; choose a distinct worker session_id."
+                )
+                .into());
+            }
+            let in_use = self.records.lock().unwrap().iter().any(|r| {
+                r.status == SubagentStatus::Running
+                    && r.persistent_session_id.as_deref() == Some(sid)
+            });
+            if in_use {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
+                return Err(format!(
+                    "Persistent worker session \"{sid}\" is already running; wait for it to finish or use send_message instead of spawning a concurrent duplicate."
+                )
+                .into());
+            }
+        }
+
         let record = SubagentRecord {
             id: id.clone(),
             handle: handle.clone(),
@@ -2682,6 +2737,7 @@ impl SubagentManager {
             final_output: None,
             error: None,
             pid: None,
+            persistent_session_id: persistent_session_id.clone(),
             result_file: result_file.clone(),
         };
         let initial_details = record.progress_details(None);
@@ -2698,33 +2754,6 @@ impl SubagentManager {
             .lock()
             .unwrap()
             .insert(id.clone(), running_child.clone());
-
-        let persistent_session_id: Option<String> =
-            if let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                if !crate::workflows::is_valid_id(sid) {
-                    self.active_count.fetch_sub(1, Ordering::SeqCst);
-                    self.release_tree_spawn();
-                    return Err(format!(
-                        "Invalid session_id \"{sid}\" (use 1-64 ASCII letters, digits, '-' or '_')"
-                    )
-                    .into());
-                }
-                Some(sid.to_owned())
-            } else if args["persistent"].as_bool().unwrap_or(false) {
-                let sanitized: String = handle
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
-                    .take(48)
-                    .collect();
-                let sid = if sanitized.is_empty() {
-                    format!("worker-{id}")
-                } else {
-                    sanitized
-                };
-                Some(sid)
-            } else {
-                None
-            };
 
         let spawn_spec = ChildLaunchSpec {
             id: id.clone(),

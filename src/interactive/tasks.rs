@@ -1435,6 +1435,7 @@ mod tests {
                     final_output: None,
                     error: None,
                     pid: Some(12345),
+                    persistent_session_id: None,
                     result_file: None,
                 },
                 SubagentRecord {
@@ -1464,6 +1465,7 @@ mod tests {
                     final_output: Some("Found 4 callers.".into()),
                     error: None,
                     pid: None,
+                    persistent_session_id: None,
                     result_file: None,
                 },
             ],

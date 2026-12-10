@@ -1555,6 +1555,9 @@ fn command(
         "/journal" => {
             journal_command(agent, arg, fullscreen, &sink.cancel)?;
         }
+        "/sound" => {
+            sound_command(agent, arg, fullscreen)?;
+        }
         "/reload-app" | "/hot-reload" | "/reexec" if arg.trim().is_empty() => {
             // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
             let current_exe = match agent.binary_fingerprint.as_ref() {
@@ -3034,6 +3037,57 @@ fn journal_command(
     Ok(())
 }
 
+fn sound_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Error> {
+    let trimmed = arg.trim();
+    if trimmed.eq_ignore_ascii_case("status") {
+        let cur = crate::sound::level();
+        emit_notice(
+            fullscreen,
+            format!(
+                "Interface sounds: {} (use /sound [on|off|max], or set `\"sound\"` in settings.json)",
+                cur.as_str()
+            ),
+        );
+        return Ok(());
+    }
+    let next = if trimmed.is_empty() {
+        // Bare /sound toggles on/off; max is explicit (matching vercel-labs/fx).
+        if crate::sound::level() == crate::sound::SoundLevel::Off {
+            crate::sound::SoundLevel::On
+        } else {
+            crate::sound::SoundLevel::Off
+        }
+    } else if let Some(parsed) = crate::sound::SoundLevel::parse(trimmed) {
+        parsed
+    } else {
+        return Err(
+            "Usage: /sound [on|off|max|status] (bare /sound toggles on/off)".into(),
+        );
+    };
+
+    let settings = crate::resources::update_global_settings(|s| {
+        s["sound"] = next.as_str().into();
+        Ok(())
+    })?;
+    agent.settings.sound = next;
+    crate::sound::set_level(next);
+    agent
+        .extension_commands()
+        .settings_changed(settings, &[&["sound"]])?;
+    match next {
+        crate::sound::SoundLevel::On => crate::sound::preview(crate::sound::Cue::Toggle),
+        crate::sound::SoundLevel::Max => crate::sound::preview(crate::sound::Cue::Bloom),
+        crate::sound::SoundLevel::Off => {}
+    }
+    let detail = match next {
+        crate::sound::SoundLevel::Off => "off (silent)",
+        crate::sound::SoundLevel::On => "on (startup, turn end, error, cancel, attention)",
+        crate::sound::SoundLevel::Max => "max (adds click & toggle interaction cues)",
+    };
+    emit_notice(fullscreen, format!("Interface sounds: {detail}"));
+    Ok(())
+}
+
 /// Shared check (used by both the idle loop and mid-turn input handler) for
 /// Typo built-in commands whose unexpected extra arguments must be rejected
 /// locally rather than billed to the LLM as a user prompt.
@@ -3182,6 +3236,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/agent, /mode", "Switch the agent persona");
     row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
     row(&mut out, "/journal [now|off]", "Periodic/on-demand cheap-model session journal (/journal html)");
+    row(&mut out, "/sound [on|off|max]", "Toggle subtle interface sounds (off, on, or max)");
     row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
@@ -3545,6 +3600,16 @@ pub fn run(
     {
         agent.set_interactive_prompt_available(true);
     }
+    struct InteractiveSoundGuard;
+    impl Drop for InteractiveSoundGuard {
+        fn drop(&mut self) {
+            crate::sound::set_interactive(false);
+        }
+    }
+    crate::sound::set_interactive(true);
+    let _sound_guard = InteractiveSoundGuard;
+    crate::sound::set_level(agent.settings.sound);
+    crate::sound::play(crate::sound::Cue::Bloom);
     let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
     agent.binary_fingerprint = binary_fp.clone();
     crate::auto_update::start(crate::auto_update::Mode::resolve(agent.settings.auto_update.as_deref()));
@@ -4088,6 +4153,7 @@ pub fn run(
                                         }
                                     };
                                     editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                    crate::sound::play_max(crate::sound::Cue::Toggle);
                                     if fullscreen {
                                         editor.show_status(status);
                                     } else {
@@ -4633,6 +4699,7 @@ pub fn run(
             *signal_cancel.lock().unwrap() = sink.cancel.clone();
         }
         let images = std::mem::take(&mut images);
+        let mut ran_turn = false;
         #[cfg(any(unix, windows))]
         let result = match agent.handle_prompt_command(&line, &mut sink) {
             // Local commands (e.g. /mcp, extension commands with custom UI) can open
@@ -4651,15 +4718,30 @@ pub fn run(
                 }
                 Err(error)
             }
-            Ok(false) => crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, images)
-                .and_then(|turn| {
-                    pending_commands.extend(turn.commands);
-                    turn.result
-                }),
+            Ok(false) => {
+                ran_turn = true;
+                crate::sound::play_max(crate::sound::Cue::Click);
+                crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, images).and_then(
+                    |turn| {
+                        pending_commands.extend(turn.commands);
+                        turn.result
+                    },
+                )
+            }
         };
         #[cfg(not(any(unix, windows)))]
-        let result = agent.prompt(line, images, &mut sink);
+        let result = {
+            ran_turn = true;
+            crate::sound::play_max(crate::sound::Cue::Click);
+            agent.prompt(line, images, &mut sink)
+        };
+        let was_cancelled = sink.cancel.aborted();
         if let Err(e) = result {
+            if was_cancelled {
+                crate::sound::play(crate::sound::Cue::Press);
+            } else {
+                crate::sound::play(crate::sound::Cue::Error);
+            }
             sink.set_terminal_progress(false)?;
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;
@@ -4693,6 +4775,10 @@ pub fn run(
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{tip}");
             }
+        } else if was_cancelled {
+            crate::sound::play(crate::sound::Cue::Press);
+        } else if ran_turn {
+            crate::sound::play(crate::sound::Cue::Success);
         }
         if sink.cancel.aborted() {
             sink.cancel = Default::default();

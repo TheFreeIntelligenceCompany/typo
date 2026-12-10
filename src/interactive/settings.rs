@@ -204,6 +204,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "sound",
+        path: &["sound"],
+        label: "Sound level",
+        description: "Subtle interactive audio cues: off, on (startup, turn end, error, cancel, attention), or max (+ click/toggle)",
+        choices: Choices::Static(&["off", "on", "max"]),
+        kind: Kind::Text,
+    },
+    Setting {
         id: "cache-miss-notices",
         path: &["showCacheMissNotices"],
         label: "Cache miss notices",
@@ -467,6 +475,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "peer-bus" => agent.subagents.peer_bus_enabled().to_string(),
         "hot-reload-policy" => settings.hot_reload_policy.as_str().into(),
         "allow-self-binary-exec" => settings.allow_self_binary_exec.to_string(),
+        "sound" => crate::sound::level().as_str().into(),
         _ => unreachable!(),
     }
 }
@@ -619,6 +628,17 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
         "show-hardware-cursor" => agent.settings.show_hardware_cursor = next == "true",
         "clear-on-shrink" => agent.settings.clear_on_shrink = next == "true",
         "fullscreen-copy-on-select" => agent.settings.fullscreen_copy_on_select = next == "true",
+        "sound" => {
+            if let Some(level) = crate::sound::SoundLevel::parse(next) {
+                agent.settings.sound = level;
+                crate::sound::set_level(level);
+                match level {
+                    crate::sound::SoundLevel::On => crate::sound::preview(crate::sound::Cue::Toggle),
+                    crate::sound::SoundLevel::Max => crate::sound::preview(crate::sound::Cue::Bloom),
+                    crate::sound::SoundLevel::Off => {}
+                }
+            }
+        }
         "fullscreen-wheel-scroll-lines" => {
             agent.settings.fullscreen_wheel_scroll_lines = crate::wheel_scroll::WheelScrollLines::parse_label(next);
         }

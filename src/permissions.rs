@@ -1738,6 +1738,7 @@ pub(crate) fn prompt_user_approval(
     let opt_session = format!("Allow {tool_name} for this session");
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
+    crate::sound::play_attention(crate::sound::Cue::Success);
     match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),

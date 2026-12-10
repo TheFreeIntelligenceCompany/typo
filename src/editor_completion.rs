@@ -67,6 +67,10 @@ const BUILTINS: &[(&str, &str)] = &[
         "journal",
         "[now|on|off|10m|15m|model <p/m>|html] — Optional periodic & on-demand session summary + visual dashboard",
     ),
+    (
+        "sound",
+        "[on|off|max|status] — Toggle subtle interface sounds (defaults on for macOS, off elsewhere)",
+    ),
     ("changelog", "Show changelog entries"),
     ("hotkeys", "Show all keyboard shortcuts"),
     ("fork", "Create a new fork from a previous user message"),

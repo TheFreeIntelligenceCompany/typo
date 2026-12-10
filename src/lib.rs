@@ -77,6 +77,7 @@ pub mod decision;
 pub mod harness;
 pub mod hot_reload;
 pub mod permissions;
+pub mod sound;
 pub mod tasks_loop;
 pub mod workflows;
 mod ignore;

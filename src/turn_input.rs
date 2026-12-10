@@ -852,6 +852,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         s["hideThinkingBlock"] = hidden.into();
                         Ok(())
                     });
+                    crate::sound::play_max(crate::sound::Cue::Toggle);
                     editor.show_status(if hidden {
                         "Thinking hidden (Ctrl+T to show)"
                     } else {
@@ -865,6 +866,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         display.expanded = !display.expanded;
                         display.expanded
                     };
+                    crate::sound::play_max(crate::sound::Cue::Toggle);
                     editor.show_status(if expanded {
                         "Tool output expanded (Ctrl+O to collapse)"
                     } else {

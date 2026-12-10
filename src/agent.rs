@@ -310,6 +310,7 @@ pub struct AgentSettings {
     pub editor_padding_x: usize,
     pub fullscreen_bottom_margin: usize,
     pub hide_thinking: bool,
+    pub sound: crate::sound::SoundLevel,
     pub show_cache_miss_notices: bool,
     pub show_response_stats: bool,
     pub default_classifier_model: Option<String>,
@@ -507,6 +508,7 @@ impl AgentSettings {
                 .as_bool()
                 .unwrap_or_else(|| env_flag("PI_CLEAR_ON_SHRINK")),
             hide_thinking: resources.setting("hideThinkingBlock") == true,
+            sound: crate::sound::SoundLevel::from_setting(resources.setting("sound")),
             show_cache_miss_notices: cache_miss_notices_project.unwrap_or(cache_miss_notices_global),
             show_response_stats: resources
                 .setting("showResponseStats")
@@ -5561,6 +5563,7 @@ impl Agent {
                 };
                 let title = format!("{action_label}: {reason}{sub_note}");
                 let choices = ["Allow once", "Allow for this session", "Deny"];
+                crate::sound::play_attention(crate::sound::Cue::Success);
                 match crate::session_picker::select_dialog(&title, &choices)? {
                     Some(choice) if choice == choices[0] => Ok(()),
                     Some(choice) if choice == choices[1] => {

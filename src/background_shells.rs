@@ -321,14 +321,28 @@ impl BackgroundShellManager {
                         }
                     };
                     if let Some(res) = done {
+                        let mut finished_cue = None;
                         if let Ok(mut st) = waiter_inner.lock() {
                             if st.status.is_running() {
                                 st.status = match res {
-                                    Ok(code) => ShellStatus::Exited(code),
-                                    Err(e) => ShellStatus::Failed(e),
+                                    Ok(0) => {
+                                        finished_cue = Some(crate::sound::Cue::Release);
+                                        ShellStatus::Exited(0)
+                                    }
+                                    Ok(code) => {
+                                        finished_cue = Some(crate::sound::Cue::Error);
+                                        ShellStatus::Exited(code)
+                                    }
+                                    Err(e) => {
+                                        finished_cue = Some(crate::sound::Cue::Error);
+                                        ShellStatus::Failed(e)
+                                    }
                                 };
                             }
                             st.finished_at.get_or_insert_with(Instant::now);
+                        }
+                        if let Some(cue) = finished_cue {
+                            crate::sound::play(cue);
                         }
                         break;
                     }

@@ -506,8 +506,9 @@ pub(super) fn login(
         args.offline,
     );
     if crate::freepi::is_freepi_provider(&provider.id) {
-        crate::freepi::catalog::refresh_background(args.offline);
+        crate::freepi::refresh_session_async(args.offline);
     }
+    crate::sound::play(crate::sound::Cue::Success);
     if provider.id == crate::llama::ID && !resources::offline(args.offline) {
         crate::llama::refresh_stored(&agent.prompt_resources.providers)?;
     }

@@ -1926,8 +1926,13 @@ fn select_preference(
             };
             push_row(&mut screen, &crate::canvas::muted(empty));
         }
+        let hint_text = if thinking {
+            term.selection_hint("select", true)
+        } else {
+            format!("Type to search   {}", term.selection_hint("select", true))
+        };
         screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped_ellipsis(
-            &term.selection_hint("select", true),
+            &hint_text,
             term.width.saturating_sub(1),
         ))));
         term.output.write_all(screen.as_bytes())?;

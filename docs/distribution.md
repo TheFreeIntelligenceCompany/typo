@@ -35,7 +35,8 @@ Every archive is built on its native runner architecture — no emulation is cla
 2. Runs `scripts/assemble_release_manifest.py` to generate the aggregate `manifest.json` (`kind: "typo-managed-release"`, consumed by `install.sh`, `install.ps1`, and `typo update --self`) plus `SHA256SUMS.txt`.
 3. Runs `scripts/render_homebrew_formula.py` to generate `typo-code.rb` from the verified digests (template in `packaging/homebrew/typo-code.rb`).
 4. Publishes the GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `typo-code.rb`, and all target archives), and pushes `Formula/typo-code.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
-5. `[package.metadata.binstall]` in `Cargo.toml` describes the release archives for `cargo binstall`. `cargo binstall typo-code` works only after the crate is published to crates.io, which has not happened.
+5. Publishes `free-typo-code` to npm automatically via OIDC Trusted Publishing (`publish-npm` job, `id-token: write`, `npm publish --provenance --access public`) once `TheFreeIntelligenceCompany/typo` (`distribution.yml`) is linked under Trusted Publisher on npmjs.com. Existing GitHub Releases can also be published to npm via `workflow_dispatch` with `npm_only_tag=freepi-vX.Y.Z`.
+6. `[package.metadata.binstall]` in `Cargo.toml` describes the release archives for `cargo binstall`. `cargo binstall typo-code` works only after the crate is published to crates.io, which has not happened.
 
 **Windows coverage:** the `acp_and_mcp_server`, `context_budget` and `features_v2` integration suites use script-based fake `curl` fixtures and run on Unix only.
 

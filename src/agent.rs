@@ -1114,23 +1114,32 @@ impl Agent {
         } else {
             None
         };
-        let cli = if let Some(model) = args.model.as_deref() {
+        let normalized_provider = args
+            .provider
+            .as_deref()
+            .map(crate::timp::normalize_provider_name);
+        let effective_model = args.model.as_deref().or_else(|| {
+            normalized_provider
+                .filter(|p| p.eq_ignore_ascii_case(crate::timp::ID))
+                .map(|_| crate::timp::DEFAULT_MODEL)
+        });
+        let cli = if let Some(model) = effective_model {
             let (all, auth) = crate::catalog::enumerate(false, &resources.providers())?;
             let selected = crate::model_scope::cli_model(
                 &all,
                 &auth,
-                args.provider.as_deref(),
+                normalized_provider,
                 model,
                 args.thinking.as_deref(),
             ).map_err(|error| format!("Error: {error}"))?;
-            if selected.fallback_template.is_some() {
+            if selected.fallback_template.is_some() && selected.provider != crate::timp::ID {
                 eprintln!(
                     "Warning: Model \"{}\" not found for provider \"{}\". Using custom model id.",
                     selected.id, selected.provider
                 );
             }
             Some(selected)
-        } else if let Some(p) = args.provider.as_deref() {
+        } else if let Some(p) = normalized_provider {
             return Err(format!(
                 "Error: --provider requires --model (for example: --provider {p} --model <pattern>)"
             )

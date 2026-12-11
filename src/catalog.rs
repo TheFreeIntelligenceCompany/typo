@@ -149,6 +149,7 @@ impl ProviderRegistrations {
         remote_cache::restore(&cache, &mut config);
         crate::radius_catalog::restore(dir, &cache, &mut config)?;
         crate::freepi::catalog::restore(dir, &cache, &mut config)?;
+        crate::timp::restore(dir, &cache, &mut config)?;
         let registrations = self.entries.read().unwrap().clone();
         if self.llama && !registrations.has_key(crate::llama::ID) {
             crate::llama::restore(dir, &cache, &mut config)?;
@@ -275,7 +276,7 @@ pub fn env_name(provider_id: &str) -> Option<String> {
     if chat_group(provider_id).is_none()
         && !matches!(
             provider_id,
-            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense"
+            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense" | "timp"
         )
     {
         return None;
@@ -376,6 +377,7 @@ pub(crate) const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("xiaomi-token-plan-cn", "mimo-v2.5-pro"),
     ("xiaomi-token-plan-ams", "mimo-v2.5-pro"),
     ("xiaomi-token-plan-sgp", "mimo-v2.5-pro"),
+    ("timp", crate::timp::DEFAULT_MODEL),
 ];
 
 pub(crate) fn default_model(provider: &str) -> Option<&'static str> {
@@ -495,6 +497,9 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
             })
             .is_some()
     {
+        return true;
+    }
+    if p == crate::timp::ID {
         return true;
     }
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {

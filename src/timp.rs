@@ -1,0 +1,141 @@
+//! Built-in TIMP (TEE Inference Marketplace Protocol) OpenAI-compatible provider.
+//!
+//! Routes OpenAI Chat Completions (`stream: true`, full tool calling) through the
+//! local `timp up` buyer proxy, which handles TEE attestation and on-chain USDC
+//! payment channels transparently.
+
+use crate::Error;
+use json::{JsonValue as Value, object};
+use std::path::Path;
+
+pub(crate) const ID: &str = "timp";
+pub(crate) const ALIAS: &str = "tee";
+pub(crate) const DISPLAY_NAME: &str = "TIMP (TEE Inference)";
+pub(crate) const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787/v1";
+pub(crate) const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash-1017";
+pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
+pub(crate) const DEFAULT_RPC_URL: &str = "https://sepolia.base.org";
+pub(crate) const BASE_SEPOLIA_USDC: &str = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+
+pub(crate) fn is_timp_provider(provider: &str) -> bool {
+    provider.eq_ignore_ascii_case(ID) || provider.eq_ignore_ascii_case(ALIAS)
+}
+
+pub(crate) fn normalize_provider_name(provider: &str) -> &str {
+    if is_timp_provider(provider) {
+        ID
+    } else {
+        provider
+    }
+}
+
+/// Normalize a user-supplied proxy URL so it always ends with `/v1`.
+pub(crate) fn normalize_base_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return DEFAULT_PROXY_URL.to_owned();
+    }
+    if trimmed.ends_with("/v1") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}/v1")
+    }
+}
+
+/// OpenAI-compatible `/v1` base URL for the local TIMP proxy.
+pub(crate) fn base_url() -> String {
+    match std::env::var("TIMP_PROXY_URL") {
+        Ok(raw) if !raw.trim().is_empty() => normalize_base_url(&raw),
+        _ => DEFAULT_PROXY_URL.to_owned(),
+    }
+}
+
+/// Root URL of the local TIMP proxy (without trailing `/v1`), used for `/healthz`.
+pub(crate) fn proxy_root_url() -> String {
+    let url = base_url();
+    url.strip_suffix("/v1").unwrap_or(&url).to_owned()
+}
+
+/// Bearer token sent to the local TIMP proxy (`TIMP_API_KEY` if set, else `"timp-local"`).
+pub(crate) fn api_key() -> String {
+    std::env::var("TIMP_API_KEY")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_API_KEY.to_owned())
+}
+
+/// Base Sepolia JSON-RPC URL (`TIMP_RPC_URL` if set, else `https://sepolia.base.org`).
+pub(crate) fn rpc_url() -> String {
+    std::env::var("TIMP_RPC_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_RPC_URL.to_owned())
+}
+
+/// Build a catalog model entry for the TIMP OpenAI-compatible proxy.
+pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
+    object! {
+        id: id,
+        name: id,
+        api: "openai-completions",
+        provider: ID,
+        baseUrl: base_url,
+        reasoning: true,
+        input: ["text"],
+        cost: {
+            input: 0.0,
+            output: 0.0,
+            cacheRead: 0.0,
+            cacheWrite: 0.0,
+        },
+        contextWindow: 131_072,
+        maxTokens: 16_384,
+        compat: {
+            supportsStore: false,
+            supportsDeveloperRole: false,
+            supportsUsageInStreaming: true,
+            supportsStrictMode: false,
+            maxTokensField: "max_tokens",
+        },
+    }
+}
+
+/// Register the built-in `timp` provider and default/cached models into the catalog config.
+pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
+    let url = base_url();
+    let cfg = &mut config["providers"][ID];
+    if !cfg["baseUrl"].is_string() {
+        cfg["baseUrl"] = url.as_str().into();
+    }
+    if !cfg["api"].is_string() {
+        cfg["api"] = "openai-completions".into();
+    }
+    if !cfg["name"].is_string() {
+        cfg["name"] = DISPLAY_NAME.into();
+    }
+    let active_base = cfg["baseUrl"].as_str().unwrap_or(&url).to_owned();
+
+    let mut models: Vec<Value> = store[ID]["models"]
+        .members()
+        .filter(|m| m["id"].is_string())
+        .cloned()
+        .collect();
+    if !models.iter().any(|m| m["id"] == DEFAULT_MODEL)
+        && !cfg["models"].members().any(|m| m["id"] == DEFAULT_MODEL)
+    {
+        models.insert(0, model_entry(&active_base, DEFAULT_MODEL));
+    }
+    models.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
+    for m in &mut models {
+        m["provider"] = ID.into();
+        m["baseUrl"] = active_base.as_str().into();
+        if !m["api"].is_string() {
+            m["api"] = "openai-completions".into();
+        }
+    }
+    models.extend(cfg["models"].members().cloned());
+    cfg["models"] = models.into();
+    Ok(())
+}

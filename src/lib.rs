@@ -149,6 +149,8 @@ mod terminal;
 mod terminal_image;
 mod terminal_palette;
 mod thinking;
+mod timp;
+mod timp_command;
 mod tool_arguments;
 mod tool_history;
 mod tools;
@@ -681,6 +683,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "auth") {
         args.next();
         auth_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "timp") {
+        args.next();
+        timp_command::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "secret") {
         args.next();
         secret_command::run(args.collect())
@@ -1267,6 +1272,7 @@ pub fn describe_cli() -> JsonValue {
         "subcommands": [
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
+            { "name": "timp", "usage": "typo timp setup|fund|status|withdraw [<0xDestination>]", "help": "typo timp --help" },
             { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
             { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
@@ -1356,6 +1362,9 @@ pub fn describe_cli() -> JsonValue {
             "FREEPI_REF": "Default FreePi referral code",
             "FREEPI_SRC": "Default FreePi signup source",
             "OPENROUTER_API_KEY": "OpenRouter API key",
+            "TIMP_PROXY_URL": "Local TIMP proxy URL (default: http://127.0.0.1:8787/v1)",
+            "TIMP_API_KEY": "Optional TIMP proxy bearer token (default: timp-local)",
+            "TIMP_RPC_URL": "Base Sepolia RPC URL for `typo timp` wallet commands (default: https://sepolia.base.org)",
             "OPENAI_API_KEY": "OpenAI API key",
             "ANTHROPIC_API_KEY": "Anthropic API key",
             "GEMINI_API_KEY": "Google Gemini API key",

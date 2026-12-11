@@ -308,18 +308,28 @@ fn fetch_balances(rpc_url: &str, address: &str) -> Result<Balances, Error> {
 }
 
 fn http_get_json(url: &str, timeout_secs: u32) -> Result<(u16, Value, String), Error> {
+    http_get_json_auth(url, None, timeout_secs)
+}
+
+fn http_get_json_auth(
+    url: &str,
+    bearer: Option<&str>,
+    timeout_secs: u32,
+) -> Result<(u16, Value, String), Error> {
     let timeout = timeout_secs.to_string();
-    let output = crate::process_env::command("curl")
-        .args([
-            "--disable",
-            "--silent",
-            "--show-error",
-            "--max-time",
-            &timeout,
-            "--write-out",
-            "\n%{http_code}",
-            url,
-        ])
+    let mut cmd = crate::process_env::command("curl");
+    cmd.args([
+        "--disable",
+        "--silent",
+        "--show-error",
+        "--max-time",
+        &timeout,
+    ]);
+    if let Some(token) = bearer.filter(|t| !t.trim().is_empty()) {
+        cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+    }
+    let output = cmd
+        .args(["--write-out", "\n%{http_code}", url])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -380,7 +390,11 @@ fn run_setup() -> Result<ExitCode, Error> {
     println!("  1. Fund {address} with a little Base Sepolia ETH (gas) + USDC:");
     println!("     USDC contract: {}", timp::BASE_SEPOLIA_USDC);
     println!("  2. Start the local TIMP buyer proxy:");
-    println!("     timp up --private-key \"$(cat {})\"", key_path.display());
+    println!(
+        "     TIMP_PROXY_TOKEN={} timp up --private-key-file {}",
+        timp::DEFAULT_API_KEY,
+        key_path.display()
+    );
     println!("  3. Run Typo against TIMP:");
     println!("     typo --provider timp");
     println!("     typo --provider timp --model {}", timp::DEFAULT_MODEL);
@@ -442,7 +456,7 @@ fn run_status() -> Result<ExitCode, Error> {
                 println!("  healthz:    {raw}");
             }
             if let Ok((200..=299, models_json, _)) =
-                http_get_json(&format!("{proxy_v1}/models"), 3)
+                http_get_json_auth(&format!("{proxy_v1}/models"), Some(&timp::api_key()), 3)
                 && models_json["data"].is_array()
             {
                 let ids: Vec<&str> = models_json["data"]
@@ -459,7 +473,10 @@ fn run_status() -> Result<ExitCode, Error> {
         }
         Err(_) => {
             println!("Local proxy:  NOT RUNNING ({health_url})");
-            println!("  Start it with: timp up --private-key \"$(cat ~/.typo/timp/wallet.key)\"");
+            println!(
+                "  Start it with: TIMP_PROXY_TOKEN={} timp up --private-key-file ~/.typo/timp/wallet.key",
+                timp::DEFAULT_API_KEY
+            );
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -1060,4 +1077,662 @@ pub(crate) fn qr_encode_terminal(text: &str) -> Result<String, Error> {
         y += 2;
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Interactive TUI slash commands: `/timp`, `/proof`, `/keeper`
+// ---------------------------------------------------------------------------
+
+fn format_duration_secs(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    let rem = secs % 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m {rem}s")
+    } else if mins > 0 {
+        format!("{mins}m {rem}s")
+    } else {
+        format!("{rem}s")
+    }
+}
+
+fn json_u128(val: &Value) -> Option<u128> {
+    if let Some(u) = val.as_u64() {
+        return Some(u128::from(u));
+    }
+    if let Some(i) = val.as_i64().filter(|&v| v >= 0) {
+        return Some(i as u128);
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if let Some(hex) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+            return parse_hex_u128(hex).ok();
+        }
+        if let Ok(parsed) = trimmed.parse::<u128>() {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+fn format_micro_usdc(micro: u128) -> String {
+    format!("${} USDC", format_units(micro, 6, 6))
+}
+
+fn format_usdc_value(obj: &Value, micro_key: &str, usdc_key: &str, plain_key: &str) -> String {
+    if let Some(micro) = json_u128(&obj[micro_key]) {
+        return format!("{} USDC", format_units(micro, 6, 6));
+    }
+    if !obj[usdc_key].is_null() {
+        if let Some(s) = obj[usdc_key].as_str() {
+            return format!("{s} USDC");
+        }
+        if let Some(f) = obj[usdc_key].as_f64() {
+            return format!("{f:.6} USDC");
+        }
+    }
+    if !obj[plain_key].is_null() {
+        if let Some(s) = obj[plain_key].as_str() {
+            return format!("{s} USDC");
+        }
+        if let Some(micro) = json_u128(&obj[plain_key]) {
+            return format!("{} USDC", format_units(micro, 6, 6));
+        }
+        if let Some(f) = obj[plain_key].as_f64() {
+            return format!("{f:.6} USDC");
+        }
+    }
+    "n/a".to_owned()
+}
+
+fn json_str_or<'a>(val: &'a Value, fallback: &'a str) -> &'a str {
+    val.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback)
+}
+
+fn normalize_tx_hash(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("0x") || trimmed.starts_with("0X") {
+        trimmed.to_owned()
+    } else {
+        format!("0x{trimmed}")
+    }
+}
+
+/// Interactive TUI handler for `/timp [status|fund|qr]`.
+pub(crate) fn render_tui_timp(arg: &str) -> String {
+    use std::fmt::Write as _;
+    let sub = arg.trim().to_ascii_lowercase();
+    match sub.as_str() {
+        "" | "status" => {
+            let rpc_url = timp::rpc_url();
+            let proxy_root = timp::proxy_root_url();
+            let proxy_v1 = timp::base_url();
+            let token = timp::api_key();
+
+            let mut out = String::new();
+            let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Status (Base Sepolia)"));
+            match load_existing_wallet_key() {
+                Ok(Some((path, key))) => {
+                    let _ = writeln!(out, "  Wallet key:   {}", path.display());
+                    match derive_eth_address(&key) {
+                        Ok(address) => {
+                            let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(&address));
+                            match fetch_balances(&rpc_url, &address) {
+                                Ok(b) => {
+                                    let _ = writeln!(
+                                        out,
+                                        "  Balances:     {} ETH  |  {} USDC",
+                                        format_units(b.eth_wei, 18, 6),
+                                        format_units(b.usdc_units, 6, 6),
+                                    );
+                                }
+                                Err(e) => {
+                                    let _ = writeln!(
+                                        out,
+                                        "  Balances:     {}",
+                                        crate::canvas::warning(&format!("RPC unavailable ({e})"))
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let _ = writeln!(
+                                out,
+                                "  Address:      {}",
+                                crate::canvas::warning(&format!("unavailable ({e})"))
+                            );
+                        }
+                    }
+                }
+                Ok(None) => {
+                    let _ = writeln!(
+                        out,
+                        "  Wallet:       {}",
+                        crate::canvas::warning(
+                            "not initialized (run `/timp fund` or `typo timp setup`)"
+                        )
+                    );
+                }
+                Err(e) => {
+                    let _ = writeln!(
+                        out,
+                        "  Wallet:       {}",
+                        crate::canvas::error(&format!("error reading wallet ({e})"))
+                    );
+                }
+            }
+
+            let _ = writeln!(out, "  Proxy URL:    {proxy_v1}");
+            let health_url = format!("{proxy_root}/healthz");
+            match http_get_json_auth(&health_url, Some(&token), 3) {
+                Ok((status, parsed, raw)) if (200..300).contains(&status) => {
+                    let health = parsed["status"].as_str().unwrap_or("ok");
+                    let _ = writeln!(
+                        out,
+                        "  Proxy health: {} ({health})",
+                        crate::canvas::success("RUNNING")
+                    );
+                    if let Some(model) = parsed["model"].as_str() {
+                        let _ = writeln!(out, "  Model:        {model}");
+                    }
+                    if let Some(channel) = parsed["channel_id"].as_str() {
+                        let _ = writeln!(out, "  Channel:      {channel}");
+                    }
+                    if !parsed.is_object() && !raw.is_empty() {
+                        let _ = writeln!(out, "  Response:     {raw}");
+                    }
+                    if let Ok((200..=299, models_json, _)) =
+                        http_get_json_auth(&format!("{proxy_v1}/models"), Some(&token), 3)
+                        && models_json["data"].is_array()
+                    {
+                        let ids: Vec<&str> = models_json["data"]
+                            .members()
+                            .filter_map(|m| m["id"].as_str())
+                            .collect();
+                        if !ids.is_empty() {
+                            let _ = writeln!(out, "  Models:       {}", ids.join(", "));
+                        }
+                    }
+                }
+                Ok((status, _, raw)) => {
+                    let _ = writeln!(
+                        out,
+                        "  Proxy health: {}",
+                        crate::canvas::warning(&format!(
+                            "UNHEALTHY ({health_url} returned HTTP {status}: {raw})"
+                        ))
+                    );
+                }
+                Err(_) => {
+                    let _ = writeln!(
+                        out,
+                        "  Proxy health: {}",
+                        crate::canvas::warning(&format!("NOT RUNNING ({health_url})"))
+                    );
+                    let _ = writeln!(
+                        out,
+                        "  Start proxy:  {}",
+                        crate::canvas::muted(&format!(
+                            "TIMP_PROXY_TOKEN={} timp up --private-key-file ~/.typo/timp/wallet.key",
+                            timp::DEFAULT_API_KEY
+                        ))
+                    );
+                }
+            }
+            out.trim_end().to_owned()
+        }
+        "fund" | "qr" => {
+            let mut out = String::new();
+            let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Funding (Base Sepolia)"));
+            let (key_path, key, created) = match load_or_create_wallet_key() {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = writeln!(out, "  {}", crate::canvas::error(&format!("Failed to load wallet: {e}")));
+                    return out.trim_end().to_owned();
+                }
+            };
+            let address = match derive_eth_address(&key) {
+                Ok(a) => a,
+                Err(e) => {
+                    let _ = writeln!(
+                        out,
+                        "  {}",
+                        crate::canvas::error(&format!("Failed to derive address: {e}"))
+                    );
+                    return out.trim_end().to_owned();
+                }
+            };
+            if created {
+                let _ = writeln!(out, "  Created key:  {}", key_path.display());
+            } else {
+                let _ = writeln!(out, "  Wallet key:   {}", key_path.display());
+            }
+            let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(&address));
+            let _ = writeln!(out, "  BaseScan:     https://sepolia.basescan.org/address/{address}");
+            let _ = writeln!(out, "  USDC (84532): {}", timp::BASE_SEPOLIA_USDC);
+            let _ = writeln!(out);
+            match qr_encode_terminal(&address) {
+                Ok(qr) => {
+                    for line in qr.lines() {
+                        let _ = writeln!(out, "  {line}");
+                    }
+                }
+                Err(e) => {
+                    let _ = writeln!(
+                        out,
+                        "  {}",
+                        crate::canvas::warning(&format!("Could not render QR code: {e}"))
+                    );
+                }
+            }
+            let rpc_url = timp::rpc_url();
+            if let Ok(b) = fetch_balances(&rpc_url, &address) {
+                let _ = writeln!(
+                    out,
+                    "  Balances:     {} ETH  |  {} USDC",
+                    format_units(b.eth_wei, 18, 6),
+                    format_units(b.usdc_units, 6, 6),
+                );
+            }
+            out.trim_end().to_owned()
+        }
+        other => format!(
+            "{}\n  Usage: {} (or {}, {}, {})",
+            crate::canvas::warning(&format!("Unknown /timp subcommand \"{other}\".")),
+            crate::canvas::accent("/timp"),
+            crate::canvas::accent("/timp status"),
+            crate::canvas::accent("/timp fund"),
+            crate::canvas::accent("/timp qr"),
+        ),
+    }
+}
+
+/// Interactive TUI handler for `/proof`.
+pub(crate) fn render_tui_proof() -> String {
+    use std::fmt::Write as _;
+    let proxy_root = timp::proxy_root_url();
+    let proof_url = format!("{proxy_root}/timp/proof");
+    let token = timp::api_key();
+
+    let (status, parsed, raw) = match http_get_json_auth(&proof_url, Some(&token), 4) {
+        Ok(res) => res,
+        Err(e) => {
+            return format!(
+                "{}\n  Could not reach TIMP proxy at {proof_url}: {e}\n  Start it with: {}",
+                crate::canvas::warning("TIMP Proof unavailable (proxy not running)"),
+                crate::canvas::muted(&format!(
+                    "TIMP_PROXY_TOKEN={} timp up --private-key-file ~/.typo/timp/wallet.key",
+                    timp::DEFAULT_API_KEY
+                ))
+            );
+        }
+    };
+
+    if status == 404 {
+        return format!(
+            "{}\n  The proxy at {proxy_root} returned HTTP 404 for `/timp/proof`.\n  Ensure you are running a TIMP proxy version with the `/timp/proof` endpoint enabled.",
+            crate::canvas::warning("TIMP Proof endpoint not found")
+        );
+    }
+    if status == 401 || status == 403 {
+        return format!(
+            "{}\n  The proxy rejected the bearer token (HTTP {status}).\n  Check that `TIMP_API_KEY` matches the proxy's `TIMP_PROXY_TOKEN` (default: `{}`).",
+            crate::canvas::error("TIMP Proof authentication failed"),
+            timp::DEFAULT_API_KEY
+        );
+    }
+    if !(200..300).contains(&status) || !parsed.is_object() {
+        return format!(
+            "{}\n  {proof_url} returned HTTP {status}: {}",
+            crate::canvas::error("TIMP Proof request failed"),
+            if raw.is_empty() { "(empty body)" } else { raw.as_str() }
+        );
+    }
+
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Cryptographic Proof"));
+
+    let buyer = json_str_or(
+        if !parsed["buyer_address"].is_null() {
+            &parsed["buyer_address"]
+        } else {
+            &parsed["buyer"]
+        },
+        "n/a",
+    );
+    let chain_id = parsed["chain_id"]
+        .as_u64()
+        .unwrap_or(timp::BASE_SEPOLIA_CHAIN_ID);
+    let chain_label = if chain_id == timp::BASE_SEPOLIA_CHAIN_ID {
+        format!("{chain_id} (Base Sepolia)")
+    } else {
+        chain_id.to_string()
+    };
+    let contract = json_str_or(
+        if !parsed["contract_address"].is_null() {
+            &parsed["contract_address"]
+        } else if !parsed["delivery_channel"].is_null() {
+            &parsed["delivery_channel"]
+        } else {
+            &parsed["contract"]
+        },
+        timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+    );
+
+    let _ = writeln!(out, "  Buyer:           {}", crate::canvas::accent(buyer));
+    let _ = writeln!(out, "  Chain ID:        {chain_label}");
+    let _ = writeln!(out, "  DeliveryChannel: {contract}");
+    let _ = writeln!(
+        out,
+        "  BaseScan:        https://sepolia.basescan.org/address/{contract}"
+    );
+
+    // Pinned TEE provider(s)
+    let mut providers: Vec<&Value> = Vec::new();
+    if parsed["providers"].is_array() {
+        providers.extend(parsed["providers"].members());
+    } else if parsed["pinned_providers"].is_array() {
+        providers.extend(parsed["pinned_providers"].members());
+    } else if parsed["provider"].is_object() {
+        providers.push(&parsed["provider"]);
+    }
+
+    let _ = writeln!(out, "\n{}", crate::canvas::bold_accent("Pinned TEE Provider(s)"));
+    if providers.is_empty() {
+        let _ = writeln!(out, "  {}", crate::canvas::muted("(none reported)"));
+    } else {
+        for (idx, p) in providers.iter().enumerate() {
+            if idx > 0 {
+                let _ = writeln!(out);
+            }
+            let pid = json_str_or(&p["provider_id"], "unknown");
+            let trust = json_str_or(&p["trust_level"], "n/a");
+            let url = json_str_or(&p["url"], "n/a");
+            let mrtd = json_str_or(&p["expected_mrtd"], "n/a");
+            let rtmr3 = json_str_or(&p["expected_rtmr3"], "n/a");
+            let meter = json_str_or(&p["expected_meter_address"], "n/a");
+            let tls_pin = json_str_or(
+                if !p["tls_pubkey_sha256"].is_null() {
+                    &p["tls_pubkey_sha256"]
+                } else {
+                    &p["expected_tls_pubkey_sha256"]
+                },
+                "n/a",
+            );
+            let _ = writeln!(
+                out,
+                "  Provider:        {}  {}",
+                crate::canvas::accent(pid),
+                crate::canvas::muted(&format!("[trust: {trust}]"))
+            );
+            let _ = writeln!(out, "  URL:             {url}");
+            let _ = writeln!(out, "  MRTD:            {mrtd}");
+            let _ = writeln!(out, "  RTMR3:           {rtmr3}");
+            let _ = writeln!(out, "  Meter address:   {meter}");
+            let _ = writeln!(out, "  TLS pubkey pin:  {tls_pin}");
+        }
+    }
+
+    // Active channel(s)
+    let mut channels: Vec<&Value> = Vec::new();
+    if parsed["channels"].is_array() {
+        channels.extend(parsed["channels"].members());
+    } else if parsed["active_channels"].is_array() {
+        channels.extend(parsed["active_channels"].members());
+    } else if parsed["channel"].is_object() {
+        channels.push(&parsed["channel"]);
+    }
+
+    let _ = writeln!(out, "\n{}", crate::canvas::bold_accent("Active Channel(s)"));
+    if channels.is_empty() {
+        let _ = writeln!(out, "  {}", crate::canvas::muted("(no active channels)"));
+    } else {
+        for ch in channels {
+            let cid = json_str_or(&ch["channel_id"], "n/a");
+            let deposited = format_usdc_value(ch, "deposited_micro_usdc", "deposited_usdc", "deposited");
+            let spent = format_usdc_value(ch, "spent_micro_usdc", "spent_usdc", "spent");
+            let remaining = format_usdc_value(ch, "remaining_micro_usdc", "remaining_usdc", "remaining");
+            let _ = writeln!(out, "  Channel ID:      {cid}");
+            let _ = writeln!(
+                out,
+                "  Balance:         deposited {deposited}  |  spent {spent}  |  remaining {remaining}"
+            );
+        }
+    }
+
+    // Latest verified receipt
+    let _ = writeln!(out, "\n{}", crate::canvas::bold_accent("Latest Verified Receipt"));
+    let receipt = &parsed["last_receipt"];
+    if receipt.is_object() {
+        let job_id = json_str_or(&receipt["job_id"], "n/a");
+        let model = json_str_or(&receipt["model"], "n/a");
+        let charge_str = match json_u128(&receipt["actual_charge_micro_usdc"]) {
+            Some(micro) => format!("{micro} micro-USDC (${})", format_units(micro, 6, 6)),
+            None => "n/a".to_owned(),
+        };
+        let witness_sig = json_str_or(&receipt["witness_sig"], "n/a");
+        let _ = writeln!(out, "  Job ID:          {job_id}");
+        let _ = writeln!(out, "  Model:           {model}");
+        let _ = writeln!(out, "  Actual charge:   {charge_str}");
+        let _ = writeln!(out, "  Witness sig:     {witness_sig}");
+    } else {
+        let _ = writeln!(
+            out,
+            "  {}",
+            crate::canvas::muted("(no verified receipt yet — run an inference prompt first)")
+        );
+    }
+
+    out.trim_end().to_owned()
+}
+
+/// Interactive TUI handler for `/keeper`.
+pub(crate) fn render_tui_keeper() -> String {
+    use std::fmt::Write as _;
+    let events_url = format!(
+        "https://sepolia.basescan.org/address/{}#events",
+        timp::BASE_SEPOLIA_DELIVERY_CHANNEL
+    );
+
+    if let Ok(raw_url) = std::env::var("TIMP_KEEPER_STATUS_URL") {
+        let trimmed = raw_url.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            let status_url = if trimmed.ends_with("/api/status") {
+                trimmed.to_owned()
+            } else {
+                format!("{trimmed}/api/status")
+            };
+            let mut out = String::new();
+            let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Settlement Keeper"));
+            let _ = writeln!(out, "  Endpoint:        {status_url}");
+            match http_get_json(&status_url, 5) {
+                Ok((code, parsed, _)) if (200..300).contains(&code) && parsed.is_object() => {
+                    let status = json_str_or(&parsed["status"], "unknown");
+                    let styled_status = if status.eq_ignore_ascii_case("ok") {
+                        crate::canvas::success(status)
+                    } else {
+                        crate::canvas::warning(status)
+                    };
+                    let _ = writeln!(out, "  Status:          {styled_status}");
+                    if let Some(uptime) = parsed["uptime_seconds"].as_u64() {
+                        let _ = writeln!(out, "  Uptime:          {}", format_duration_secs(uptime));
+                    }
+                    if let Some(keeper_addr) = parsed["keeper_address"].as_str() {
+                        let _ = writeln!(out, "  Keeper address:  {keeper_addr}");
+                    }
+                    let contract = json_str_or(
+                        &parsed["contract_address"],
+                        timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+                    );
+                    let _ = writeln!(out, "  Contract:        {contract}");
+
+                    let metrics = if parsed["metrics"].is_object() {
+                        &parsed["metrics"]
+                    } else {
+                        &parsed
+                    };
+                    let batches = json_u128(&metrics["batches_settled"]).unwrap_or(0);
+                    let jobs = json_u128(&metrics["jobs_settled"]).unwrap_or(0);
+                    let total_micro = json_u128(&metrics["total_charge_micro_usdc"]).unwrap_or(0);
+                    let avg_gas = json_u128(&metrics["avg_gas_per_job"])
+                        .map(|g| format!("{g} gas/job"))
+                        .unwrap_or_else(|| "n/a".to_owned());
+
+                    let _ = writeln!(out, "  Batches settled: {batches}");
+                    let _ = writeln!(out, "  Jobs settled:    {jobs}");
+                    let _ = writeln!(out, "  Total settled:   {}", format_micro_usdc(total_micro));
+                    let _ = writeln!(out, "  Avg gas/job:     {avg_gas}");
+                    if let Some(err) = metrics["last_error"].as_str().filter(|s| !s.is_empty()) {
+                        let _ = writeln!(
+                            out,
+                            "  Last error:      {}",
+                            crate::canvas::warning(err)
+                        );
+                    }
+
+                    let settlements = &parsed["recent_settlements"];
+                    if settlements.is_array() && !settlements.is_empty() {
+                        let _ = writeln!(out, "\n{}", crate::canvas::bold_accent("Recent Settlements"));
+                        for entry in settlements.members().take(5) {
+                            let tx = json_str_or(&entry["tx_hash"], "");
+                            if tx.is_empty() {
+                                continue;
+                            }
+                            let tx_norm = normalize_tx_hash(tx);
+                            let mut meta = Vec::new();
+                            if let Some(n) = entry["jobs_in_cycle"].as_u64() {
+                                meta.push(format!("{n} jobs"));
+                            }
+                            if let Some(gas) = entry["gas_used"].as_u64() {
+                                meta.push(format!("{gas} gas"));
+                            }
+                            if let Some(block) = entry["block_number"].as_u64() {
+                                meta.push(format!("block {block}"));
+                            }
+                            let suffix = if meta.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", meta.join(", "))
+                            };
+                            let _ = writeln!(
+                                out,
+                                "  https://sepolia.basescan.org/tx/{tx_norm}{suffix}"
+                            );
+                        }
+                    } else {
+                        let _ = writeln!(out, "  BaseScan Events: {events_url}");
+                    }
+                }
+                Ok((code, _, raw)) => {
+                    let _ = writeln!(
+                        out,
+                        "  {}",
+                        crate::canvas::warning(&format!(
+                            "Keeper returned HTTP {code}: {}",
+                            if raw.is_empty() { "(empty body)" } else { raw.as_str() }
+                        ))
+                    );
+                    let _ = writeln!(out, "  BaseScan Events: {events_url}");
+                }
+                Err(e) => {
+                    let _ = writeln!(
+                        out,
+                        "  {}",
+                        crate::canvas::warning(&format!("Could not reach keeper: {e}"))
+                    );
+                    let _ = writeln!(out, "  BaseScan Events: {events_url}");
+                }
+            }
+            return out.trim_end().to_owned();
+        }
+    }
+
+    // Fallback when TIMP_KEEPER_STATUS_URL is not configured: query Base Sepolia RPC.
+    let rpc_url = timp::rpc_url();
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{}",
+        crate::canvas::bold_accent("TIMP Settlement Keeper (Base Sepolia)")
+    );
+    let _ = writeln!(
+        out,
+        "  DeliveryChannel: {}",
+        timp::BASE_SEPOLIA_DELIVERY_CHANNEL
+    );
+    let _ = writeln!(out, "  RPC:             {rpc_url}");
+
+    match http_json_rpc(&rpc_url, "eth_blockNumber", json::array![]) {
+        Ok(res) => {
+            if let Ok(block_num) = parse_hex_u128(res.as_str().unwrap_or("0x0")) {
+                let _ = writeln!(out, "  Latest block:    {block_num}");
+                let code_ok = http_json_rpc(
+                    &rpc_url,
+                    "eth_getCode",
+                    json::array![timp::BASE_SEPOLIA_DELIVERY_CHANNEL, "latest"],
+                )
+                .ok()
+                .and_then(|v| v.as_str().map(|s| s.len() > 2))
+                .unwrap_or(false);
+                if code_ok {
+                    let _ = writeln!(
+                        out,
+                        "  Contract status: {}",
+                        crate::canvas::success("deployed & active on Base Sepolia")
+                    );
+                }
+                let from_block = block_num.saturating_sub(2_000);
+                let filter = object! {
+                    address: timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+                    fromBlock: format!("0x{from_block:x}"),
+                    toBlock: "latest",
+                };
+                if let Ok(logs) = http_json_rpc(&rpc_url, "eth_getLogs", json::array![filter])
+                    && logs.is_array()
+                {
+                    let mut seen_txs: Vec<String> = Vec::new();
+                    for log in logs.members().rev() {
+                        if let Some(tx) = log["transactionHash"].as_str() {
+                            let tx_norm = normalize_tx_hash(tx);
+                            if !seen_txs.contains(&tx_norm) {
+                                seen_txs.push(tx_norm);
+                                if seen_txs.len() >= 3 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if !seen_txs.is_empty() {
+                        let _ = writeln!(out, "  Recent contract txs (last ~2000 blocks):");
+                        for tx in seen_txs {
+                            let _ = writeln!(out, "    https://sepolia.basescan.org/tx/{tx}");
+                        }
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "  RPC status:      {}",
+                crate::canvas::warning(&format!("unavailable ({e})"))
+            );
+        }
+    }
+
+    let _ = writeln!(out, "  BaseScan Events: {events_url}");
+    let _ = writeln!(
+        out,
+        "  {}",
+        crate::canvas::muted(
+            "Hint: set TIMP_KEEPER_STATUS_URL=https://<keeper-host> for live keeper telemetry."
+        )
+    );
+    out.trim_end().to_owned()
 }

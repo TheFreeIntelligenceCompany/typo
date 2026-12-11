@@ -32,6 +32,18 @@ const BUILTINS: &[(&str, &str)] = &[
     ("name", "Set session display name"),
     ("session", "Show session info and stats"),
     ("status", "Alias for /session (info, tokens, and cost)"),
+    (
+        "timp",
+        "[status|fund|qr] — Show TIMP wallet, Base Sepolia balances, proxy health, or funding QR",
+    ),
+    (
+        "proof",
+        "Inspect TIMP TEE attestation, pinned provider, channel, and latest verified receipt",
+    ),
+    (
+        "keeper",
+        "Show TIMP settlement keeper telemetry or Base Sepolia contract events",
+    ),
     ("free", "[on|off|<model>] — Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)"),
     ("usage", "Show FreePi credits and session usage"),
     ("buy-credits", "Open FreePi credit top-up page and pack pricing"),
@@ -268,6 +280,16 @@ impl Catalog {
                         ("on", "Enable same-folder workspace peer bus"),
                         ("off", "Disable workspace peer bus"),
                         ("ui", "Open 3-pane task browser on Peers tab"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                "timp" => ranked(
+                    [
+                        ("status", "Show TIMP wallet, Base Sepolia balances, and local proxy health"),
+                        ("fund", "Show Base Sepolia funding address and scannable QR code"),
+                        ("qr", "Alias for /timp fund (render funding QR code)"),
                     ],
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),

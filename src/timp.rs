@@ -15,7 +15,10 @@ pub(crate) const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787/v1";
 pub(crate) const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash-1017";
 pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
 pub(crate) const DEFAULT_RPC_URL: &str = "https://sepolia.base.org";
+pub(crate) const BASE_SEPOLIA_CHAIN_ID: u64 = 84_532;
 pub(crate) const BASE_SEPOLIA_USDC: &str = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+pub(crate) const BASE_SEPOLIA_DELIVERY_CHANNEL: &str =
+    "0xA54538446Add7a6cCbb62087eA9a433eA712806e";
 
 pub(crate) fn is_timp_provider(provider: &str) -> bool {
     provider.eq_ignore_ascii_case(ID) || provider.eq_ignore_ascii_case(ALIAS)

@@ -136,7 +136,7 @@ mod session_message;
 mod session_picker;
 mod session_tree;
 pub mod shell;
-mod skills;
+pub mod skills;
 mod startup_session;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;

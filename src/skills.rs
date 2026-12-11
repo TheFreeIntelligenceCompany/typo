@@ -376,8 +376,10 @@ impl Skills {
     }
 
     fn is_always_inline(skill: &Skill) -> bool {
-        skill.source_info["source"].as_str() == Some("builtin")
-            || skill.source_info["scope"].as_str() == Some("project")
+        matches!(
+            skill.source_info["source"].as_str(),
+            Some("builtin" | "project")
+        ) || skill.source_info["scope"].as_str() == Some("project")
     }
 
     /// True when enough global skills are installed that inlining every description

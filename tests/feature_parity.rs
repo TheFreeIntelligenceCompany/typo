@@ -1,13 +1,13 @@
 //! End-to-end integration and PTY tests for Typo's newer CLI features:
 //! - FreePi credential isolation (`TYPO_AGENT_DIR` vs host `~/.free-pi`) & `auth check`
-//! - `background_shell` real process lifecycle (`spawn`, exit 0, non-zero exit, `stop`)
-//! - Reusable workflows (`save_workflow`, `list_workflows`, `load_workflow`, `delete_workflow`)
-//! - Deferred `search_skills` threshold (>15 global skills) & project skill preservation
+//! - `background_shell` real process lifecycle (`spawn`, exit 0, non-zero exit, `stop` + PID reaping)
+//! - Reusable workflows (`save_workflow`, `list_workflows`, `load_workflow`, template interpolation, `delete_workflow`)
+//! - Deferred `search_skills` threshold (>15 global skills), project skill preservation & search matching
 //! - Session journal (`collect_from_sessions`, `render_ansi_card`, `write_html_dashboard`)
 //! - Subtle interface sounds (`SoundLevel`, non-interactive silence, embedded CAF cues)
 //! - Interactive PTY tour (`/sound`, `/freehand`, `/tutorial`, `/journal`, `/shells`,
-//!   `/workflow`, `/login` custom provider + search hint, `Ctrl+T`, `/help`)
-//! - Fullscreen PTY `PageUp` / `PageDown` transcript scrolling
+//!   `/workflow`, `/login` search + custom provider, `Ctrl+T`, `/help`) with allowlisted env
+//! - Fullscreen PTY `PageUp` / `PageDown` transcript scrolling over a chained multi-turn session
 
 use json::object;
 use std::{
@@ -57,17 +57,37 @@ fn freepi_agent_dir_isolation_does_not_leak_host_credentials() {
     fs::create_dir_all(&legacy_dir).unwrap();
     fs::create_dir_all(&isolated_agent).unwrap();
 
-    // Place a stale credential in fake HOME/.free-pi/agent/credentials.json.
-    // An isolated TYPO_AGENT_DIR must NOT inherit or leak it.
-    let stale_cred = object! {
-        "https://api.freepi.ai": {
-            "token": "stale-host-token-should-not-leak",
-            "guest": false
-        }
-    };
-    fs::write(legacy_dir.join("credentials.json"), stale_cred.dump()).unwrap();
+    // Write a VALID legacy credential in fake HOME/.free-pi/agent/credentials.json
+    // (top-level `token` + `issuer`, matching what the legacy loader accepts).
+    typo::freepi::credentials::save_credential(
+        &legacy_dir,
+        "stale-host-token-should-not-leak",
+        typo::freepi::DEFAULT_BASE_URL,
+    )
+    .expect("save valid legacy credential");
 
-    let out = Command::new(typo_bin())
+    // 1. Without TYPO_AGENT_DIR, the default agent dir inside fake_home SHOULD
+    //    inherit the legacy ~/.free-pi/agent/credentials.json and report ready.
+    let out_legacy = Command::new(typo_bin())
+        .args(["auth", "check", "--provider", "free-pi", "--json"])
+        .env("HOME", &fake_home)
+        .env_remove("TYPO_AGENT_DIR")
+        .env_remove("PI_CODING_AGENT_DIR")
+        .env_remove("FREEPI_TOKEN")
+        .env_remove("FREEPI_API_KEY")
+        .output()
+        .expect("run typo auth check without TYPO_AGENT_DIR");
+    let parsed_legacy = json::parse(String::from_utf8_lossy(&out_legacy.stdout).trim())
+        .expect("valid JSON from default auth check");
+    assert_eq!(
+        parsed_legacy["status"].as_str(),
+        Some("ready"),
+        "expected valid legacy credential to be recognized without TYPO_AGENT_DIR: {parsed_legacy}"
+    );
+
+    // 2. With an explicit isolated TYPO_AGENT_DIR, typo MUST NOT inherit the
+    //    legacy ~/.free-pi/agent/credentials.json.
+    let out_iso = Command::new(typo_bin())
         .args(["auth", "check", "--provider", "free-pi", "--json"])
         .env("HOME", &fake_home)
         .env("TYPO_AGENT_DIR", &isolated_agent)
@@ -75,19 +95,16 @@ fn freepi_agent_dir_isolation_does_not_leak_host_credentials() {
         .env_remove("FREEPI_TOKEN")
         .env_remove("FREEPI_API_KEY")
         .output()
-        .expect("run typo auth check");
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed = json::parse(stdout.trim())
-        .unwrap_or_else(|e| panic!("expected JSON from `typo auth check`, got `{stdout}`: {e}"));
+        .expect("run typo auth check with isolated TYPO_AGENT_DIR");
+    let parsed_iso = json::parse(String::from_utf8_lossy(&out_iso.stdout).trim())
+        .expect("valid JSON from isolated auth check");
     assert_ne!(
-        parsed["status"].as_str(),
+        parsed_iso["status"].as_str(),
         Some("ready"),
-        "isolated TYPO_AGENT_DIR must not inherit ~/.free-pi/agent/credentials.json: {parsed}"
+        "isolated TYPO_AGENT_DIR must not inherit ~/.free-pi/agent/credentials.json: {parsed_iso}"
     );
 
-    // Now save a valid credential directly inside TYPO_AGENT_DIR and verify both
-    // `load_credential` and `typo auth check --provider free-pi --json` see it.
+    // 3. Saving a credential directly inside TYPO_AGENT_DIR makes it ready.
     typo::freepi::credentials::save_credential(
         &isolated_agent,
         "isolated-agent-token",
@@ -125,37 +142,36 @@ fn freepi_agent_dir_isolation_does_not_leak_host_credentials() {
 #[test]
 fn background_shells_real_spawn_exit_fail_and_stop() {
     let tmp = TempDir::new("bg-shells");
-    let mgr = typo::background_shells::BackgroundShellManager::default();
+    let mgr = typo::background_shells::manager();
     let mut shell_settings = typo::shell::Settings::default();
     shell_settings.cwd = tmp.path().to_path_buf();
 
-    // 1. Real fast command exiting 0
+    // 1. Real fast command exiting 0 — poll until both status AND output reader complete.
     let ok_snap = mgr
         .spawn(false, &shell_settings, "echo BG_PARITY_OK", Some("ok-task"))
         .expect("spawn ok shell");
     let deadline = Instant::now() + Duration::from_secs(10);
     let finished_ok = loop {
         let cur = mgr.get(&ok_snap.id).expect("snapshot exists");
-        if !cur.status.is_running() {
+        if !cur.status.is_running()
+            && cur.output_lines.iter().any(|l| l.contains("BG_PARITY_OK"))
+        {
             break cur;
         }
-        assert!(Instant::now() < deadline, "ok shell timed out");
+        assert!(
+            Instant::now() < deadline,
+            "ok shell timed out: status={:?} lines={:?}",
+            cur.status,
+            cur.output_lines
+        );
         std::thread::sleep(Duration::from_millis(40));
     };
     assert_eq!(
         finished_ok.status,
         typo::background_shells::ShellStatus::Exited(0)
     );
-    assert!(
-        finished_ok
-            .output_lines
-            .iter()
-            .any(|l| l.contains("BG_PARITY_OK")),
-        "expected stdout in tail, got: {:?}",
-        finished_ok.output_lines
-    );
 
-    // 2. Real failing command exiting 7
+    // 2. Real failing command exiting 7 — poll until both status AND stderr marker appear.
     let fail_snap = mgr
         .spawn(
             false,
@@ -167,38 +183,75 @@ fn background_shells_real_spawn_exit_fail_and_stop() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let finished_fail = loop {
         let cur = mgr.get(&fail_snap.id).expect("snapshot exists");
-        if !cur.status.is_running() {
+        if !cur.status.is_running()
+            && cur.output_lines.iter().any(|l| l.contains("BG_PARITY_ERR"))
+        {
             break cur;
         }
-        assert!(Instant::now() < deadline, "fail shell timed out");
+        assert!(
+            Instant::now() < deadline,
+            "fail shell timed out: status={:?} lines={:?}",
+            cur.status,
+            cur.output_lines
+        );
         std::thread::sleep(Duration::from_millis(40));
     };
     assert_eq!(
         finished_fail.status,
         typo::background_shells::ShellStatus::Exited(7)
     );
-    assert!(
-        finished_fail
+
+    // 3. Long-running shell stopped cleanly — verify the actual OS process terminates.
+    let long_snap = mgr
+        .spawn(
+            false,
+            &shell_settings,
+            "echo BG_PID=$$; exec sleep 30",
+            Some("long-task"),
+        )
+        .expect("spawn long shell");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let child_pid: String = loop {
+        let cur = mgr.get(&long_snap.id).expect("long snapshot");
+        if let Some(pid) = cur
             .output_lines
             .iter()
-            .any(|l| l.contains("BG_PARITY_ERR")),
-        "expected stderr in tail, got: {:?}",
-        finished_fail.output_lines
-    );
+            .find_map(|l| l.trim().strip_prefix("BG_PID="))
+        {
+            break pid.to_owned();
+        }
+        assert!(Instant::now() < deadline, "never saw BG_PID from long shell");
+        std::thread::sleep(Duration::from_millis(40));
+    };
 
-    // 3. Long-running shell stopped cleanly
-    let long_snap = mgr
-        .spawn(false, &shell_settings, "sleep 30", Some("long-task"))
-        .expect("spawn long shell");
-    assert_eq!(mgr.running_count(), 1);
     let stopped = mgr.stop(&long_snap.id).expect("stop long shell");
     assert!(stopped, "stop() should return true for running shell");
-    assert_eq!(mgr.running_count(), 0);
     let after_stop = mgr.get(&long_snap.id).expect("stopped snapshot");
     assert_eq!(
         after_stop.status,
         typo::background_shells::ShellStatus::Stopped
     );
+
+    #[cfg(unix)]
+    {
+        let reap_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let alive = Command::new("kill")
+                .args(["-0", &child_pid])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+            assert!(
+                Instant::now() < reap_deadline,
+                "stopped background shell PID {child_pid} is still alive"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 #[test]
@@ -239,12 +292,12 @@ fn workflows_save_list_load_interpolate_and_delete_roundtrip() {
     vars.insert("branch".to_owned(), "freepi".to_owned());
     let step_outputs = std::collections::BTreeMap::new();
     let rendered = typo::workflows::interpolate_template_checked(
-        "echo checking {{branch}}",
+        &loaded.spec.steps[0].prompt,
         &vars,
         &step_outputs,
     )
-    .expect("interpolate");
-    assert_eq!(rendered, "echo checking freepi");
+    .expect("interpolate loaded step prompt");
+    assert_eq!(rendered, "Verify release checklist for freepi");
 
     typo::workflows::delete_workflow("release-check", "global", &agent_dir, &work_dir)
         .expect("delete workflow");
@@ -284,6 +337,7 @@ fn journal_collects_real_sessions_and_writes_html_dashboard() {
         object! {
             type: "message",
             id: "m2",
+            parentId: "m1",
             timestamp: now_ms + 1000,
             message: {
                 role: "assistant",
@@ -373,45 +427,59 @@ fn sound_non_interactive_cli_is_silent_and_cues_are_valid() {
 }
 
 #[test]
-fn deferred_search_skills_threshold_for_large_global_skill_catalog() {
+fn deferred_search_skills_threshold_and_project_skill_preservation() {
     let tmp = TempDir::new("skills-defer");
-    let agent_dir = tmp.path().join("agent");
-    let work_dir = tmp.path().join("work");
-    let global_skills = agent_dir.join("skills");
-    let proj_skills = work_dir.join(".pi/skills/proj-only");
+    let global_skills = tmp.path().join("agent/skills");
+    let proj_skills = tmp.path().join("work/.pi/skills/proj-only");
     fs::create_dir_all(&global_skills).unwrap();
     fs::create_dir_all(&proj_skills).unwrap();
 
-    // Seed 18 real global skills (>15 threshold) + 1 project skill.
+    let mut catalog = typo::skills::Skills::default();
+
+    // Seed 18 real global skills (>15 deferral threshold).
     for i in 0..18 {
         let dir = global_skills.join(format!("skill-{i:02}"));
         fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("SKILL.md");
         fs::write(
-            dir.join("SKILL.md"),
+            &file,
             format!(
-                "---\nname: skill-{i:02}\ndescription: Global test skill number {i:02}\n---\nBody {i:02}\n"
+                "---\nname: skill-{i:02}\ndescription: Global specialty skill number {i:02}\n---\nBody {i:02}\n"
             ),
         )
         .unwrap();
+        catalog.add_discovered(&file, "user", Some(&global_skills));
     }
+
+    // Seed 1 real project skill.
+    let proj_file = proj_skills.join("SKILL.md");
     fs::write(
-        proj_skills.join("SKILL.md"),
-        "---\nname: proj-only\ndescription: Project-local skill\n---\nProject body\n",
+        &proj_file,
+        "---\nname: proj-only\ndescription: Project-local specialty skill\n---\nProject body\n",
     )
     .unwrap();
+    catalog.add_discovered(&proj_file, "project", Some(&proj_skills));
 
-    // Verify `typo --describe` discovers the large skill catalog cleanly.
-    let out = Command::new(typo_bin())
-        .args(["--describe"])
-        .current_dir(&work_dir)
-        .env("TYPO_AGENT_DIR", &agent_dir)
-        .env("HOME", tmp.path())
-        .env_remove("PI_CODING_AGENT_DIR")
-        .output()
-        .expect("run typo --describe");
-    assert!(out.status.success());
-    let desc = json::parse(&String::from_utf8_lossy(&out.stdout)).expect("valid JSON");
-    assert!(desc["version"].is_string());
+    assert!(
+        catalog.needs_search(),
+        "18 global skills must activate deferred search_skills"
+    );
+
+    let prompt_section = catalog.section(&["read", "search_skills"]);
+    assert!(
+        prompt_section.contains("proj-only"),
+        "project skill must remain inlined in <available_skills>: {prompt_section}"
+    );
+    assert!(
+        !prompt_section.contains("skill-07"),
+        "global skills above threshold should be deferred behind search_skills: {prompt_section}"
+    );
+
+    let search_hits = catalog.search("number 07", 5);
+    assert!(
+        search_hits.contains("skill-07"),
+        "search_skills query should locate deferred global skill: {search_hits}"
+    );
 }
 
 #[cfg(unix)]
@@ -435,10 +503,17 @@ with tempfile.TemporaryDirectory() as tmp:
 
     m, s = pty.openpty()
     fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120, 0, 0))
-    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent),
-               COLORTERM="truecolor", TERM="xterm-256color", CI="1")
-    env.pop("PI_CODING_AGENT_DIR", None)
-    env.pop("TYPO_SOUND", None)
+    # Strict allowlisted env so NO host provider API keys can leak into the child
+    # (prevents /tutorial or any command from ever making a real network/model call).
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(root),
+        "TYPO_AGENT_DIR": str(agent),
+        "COLORTERM": "truecolor",
+        "TERM": "xterm-256color",
+        "CI": "1",
+        "LANG": "en_US.UTF-8",
+    }
 
     p = subprocess.Popen(
         [exe, "--tui-mode", "regular", "--offline", "--no-extensions"],
@@ -496,24 +571,24 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/sound\r")
         wait_for(b"Interface sounds: on")
 
-        # 3. /freehand on -> status -> off
+        # 3. /freehand on -> status -> off (exact state transition notices)
         buf.clear()
         os.write(m, b"/freehand on\r")
-        wait_for(b"Freehand")
+        wait_for(b"Freehand mode ON")
         buf.clear()
         os.write(m, b"/freehand status\r")
-        wait_for(b"Freehand")
+        wait_for(b"Freehand mode: ON")
         buf.clear()
         os.write(m, b"/freehand off\r")
-        wait_for(b"Freehand")
+        wait_for(b"Freehand mode OFF")
 
-        # 4. /tutorial -> /tutorial off
+        # 4. /tutorial -> /tutorial off (exact agent mode switch notices)
         buf.clear()
         os.write(m, b"/tutorial\r")
-        wait_for(b"Tutorial")
+        wait_for(b"Agent mode: tutorial (builtin)")
         buf.clear()
         os.write(m, b"/tutorial off\r")
-        wait_for(b"tutorial")
+        wait_for(b"Agent mode: default (off)")
 
         # 5. /journal status -> off -> 10m
         buf.clear()
@@ -521,18 +596,18 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Journal")
         buf.clear()
         os.write(m, b"/journal off\r")
-        wait_for(b"disabled")
+        wait_for(b"Periodic journal disabled")
         buf.clear()
         os.write(m, b"/journal 10m\r")
         wait_for(b"every 10m")
 
-        # 6. /shells and /workflow list
+        # 6. /shells and /workflow list (exact empty-state notices)
         buf.clear()
         os.write(m, b"/shells\r")
-        wait_for(b"background")
+        wait_for(b"No background shells yet.")
         buf.clear()
         os.write(m, b"/workflow list\r")
-        wait_for(b"workflow")
+        wait_for(b"No saved workflows yet.")
 
         # 7. /login picker shows Type to search, typing filters to custom provider, Esc cancels cleanly
         buf.clear()
@@ -600,27 +675,41 @@ with tempfile.TemporaryDirectory() as tmp:
     (agent / "settings.json").write_text(json.dumps({"theme": "obsidian"}))
     (agent / ".tutorial-offered").write_text("1\n")
 
-    # Seed a multi-turn session with enough lines to overflow a 24-row viewport.
+    # Seed a chained multi-turn Pi v3 session (linked via parentId) with enough
+    # lines to overflow a 24-row fullscreen viewport.
     session_path = root / "scroll-session.jsonl"
     entries = [
         {"type": "session", "version": 3, "id": "scroll-1", "timestamp": "2026-12-10T10:00:00.000Z", "cwd": str(work)}
     ]
+    prev_id = None
     for i in range(12):
-        entries.append({
-            "type": "message", "id": f"u{i}", "timestamp": 1700000000000 + i * 2000,
+        uid = f"u{i}"
+        aid = f"a{i}"
+        u_entry = {
+            "type": "message", "id": uid, "timestamp": 1700000000000 + i * 2000,
             "message": {"role": "user", "content": [{"type": "text", "text": f"Question number {i} with padding text"}]}
-        })
+        }
+        if prev_id is not None:
+            u_entry["parentId"] = prev_id
+        entries.append(u_entry)
         entries.append({
-            "type": "message", "id": f"a{i}", "timestamp": 1700000000000 + i * 2000 + 1000,
+            "type": "message", "id": aid, "parentId": uid, "timestamp": 1700000000000 + i * 2000 + 1000,
             "message": {"role": "assistant", "content": [{"type": "text", "text": f"Answer number {i}\nLine A\nLine B\nLine C"}]}
         })
+        prev_id = aid
     session_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n")
 
     m, s = pty.openpty()
     fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
-    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent),
-               COLORTERM="truecolor", TERM="xterm-256color", CI="1")
-    env.pop("PI_CODING_AGENT_DIR", None)
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(root),
+        "TYPO_AGENT_DIR": str(agent),
+        "COLORTERM": "truecolor",
+        "TERM": "xterm-256color",
+        "CI": "1",
+        "LANG": "en_US.UTF-8",
+    }
 
     p = subprocess.Popen(
         [exe, "--tui-mode", "fullscreen", "--offline", "--no-extensions", "--session", str(session_path)],
@@ -641,24 +730,29 @@ with tempfile.TemporaryDirectory() as tmp:
                     break
                 buf.extend(chunk)
 
-    try:
-        # Wait for fullscreen alt-screen render and bottom message.
-        end = time.monotonic() + 10.0
-        while b"Answer number 11" not in buf:
-            assert time.monotonic() < end, (p.poll(), bytes(buf[-1600:]))
+    def wait_for(needle, timeout=10.0):
+        end = time.monotonic() + timeout
+        while needle not in buf:
+            assert time.monotonic() < end, (needle, p.poll(), bytes(buf[-1600:]))
             drain(0.1)
 
-        # PageUp twice -> earlier turns should scroll into view.
-        buf.clear()
-        os.write(m, b"\x1b[5~\x1b[5~")
-        drain(0.6)
-        assert len(buf) > 0, "PageUp produced no redraw output"
+    try:
+        # Initial viewport is anchored at the bottom (Answer number 11 visible).
+        wait_for(b"Answer number 11")
 
-        # PageDown back to bottom.
+        # PageUp repeatedly -> earlier turns (e.g. Question number 0) must scroll into view.
         buf.clear()
-        os.write(m, b"\x1b[6~\x1b[6~")
-        drain(0.6)
-        assert len(buf) > 0, "PageDown produced no redraw output"
+        for _ in range(10):
+            os.write(m, b"\x1b[5~")
+            drain(0.08)
+        wait_for(b"Question number 0")
+
+        # PageDown repeatedly -> bottom turn (Answer number 11) must return to view.
+        buf.clear()
+        for _ in range(10):
+            os.write(m, b"\x1b[6~")
+            drain(0.08)
+        wait_for(b"Answer number 11")
 
         # Exit cleanly.
         os.write(m, b"/exit\r")

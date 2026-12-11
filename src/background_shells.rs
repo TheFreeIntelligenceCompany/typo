@@ -115,25 +115,13 @@ pub struct BackgroundShellManager {
     entries: Mutex<Vec<ShellEntry>>,
 }
 
-impl Default for BackgroundShellManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl BackgroundShellManager {
-    pub fn new() -> Self {
-        Self {
-            next_id: AtomicU64::new(1),
-            entries: Mutex::new(Vec::new()),
-        }
-    }
-}
-
 static MANAGER: OnceLock<BackgroundShellManager> = OnceLock::new();
 
 pub fn manager() -> &'static BackgroundShellManager {
-    MANAGER.get_or_init(BackgroundShellManager::new)
+    MANAGER.get_or_init(|| BackgroundShellManager {
+        next_id: AtomicU64::new(1),
+        entries: Mutex::new(Vec::new()),
+    })
 }
 
 /// Format an elapsed duration cleanly (`10s`, `7m 21s`, `1h 04m`).

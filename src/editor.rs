@@ -744,6 +744,20 @@ pub(crate) struct SuiteState {
 /// DEC synchronized output (mode 2026) brackets around each presented frame.
 const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
 const SYNC_END: &[u8] = b"\x1b[?2026l";
+/// Largest frame buffer kept between frames. A rare huge frame (a long
+/// transcript replay or a large image) is freed after it is sent instead of
+/// holding its allocation for the rest of the session.
+const PAINT_RETAIN: usize = 1 << 20;
+
+/// Empty `paint` for the next frame, keeping its allocation unless it grew
+/// past `PAINT_RETAIN`.
+fn reset_paint(paint: &mut Vec<u8>) {
+    if paint.capacity() > PAINT_RETAIN {
+        *paint = SYNC_BEGIN.to_vec();
+    } else {
+        paint.truncate(SYNC_BEGIN.len());
+    }
+}
 
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
@@ -801,6 +815,13 @@ pub struct Editor {
     next_subagent_frame: std::time::Instant,
     /// The frame being drawn; `present` sends it to the terminal in one write.
     paint: Vec<u8>,
+    /// While set, `present` keeps the frame so an app event's transcript,
+    /// status and the redrawn prompt reach the terminal as one frame. Only
+    /// set around one `on_event` call inside a single read iteration.
+    staging: bool,
+    /// The cursor sits at the top of a released inline turn frame whose rows
+    /// are still on screen; erase them before anything is written there.
+    erase_pending: bool,
     #[cfg(test)]
     suite: Option<SuiteState>,
 }
@@ -912,6 +933,8 @@ impl Editor {
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
             paint: SYNC_BEGIN.to_vec(),
+            staging: false,
+            erase_pending: false,
             #[cfg(test)]
             suite: None,
         })
@@ -972,6 +995,8 @@ impl Editor {
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
             paint: SYNC_BEGIN.to_vec(),
+            staging: false,
+            erase_pending: false,
             suite: Some(SuiteState::default()),
         }
     }
@@ -1084,7 +1109,10 @@ impl Editor {
                 viewport.append(&String::from_utf8_lossy(bytes));
                 self.viewport_pending = true;
             }
-            None => self.paint.extend_from_slice(bytes),
+            None => {
+                self.take_erase();
+                self.paint.extend_from_slice(bytes);
+            }
         }
     }
 
@@ -1092,7 +1120,11 @@ impl Editor {
     /// (`?2026h` … `?2026l`), so the terminal never shows an erased prompt or
     /// transcript before its repaint. Terminals without the mode ignore it.
     /// `paint` always starts with `SYNC_BEGIN`; an empty frame is not sent.
+    /// While `staging`, the frame is kept for the prompt draw that follows.
     fn present(&mut self) -> std::io::Result<()> {
+        if self.staging {
+            return Ok(());
+        }
         if self.paint.len() <= SYNC_BEGIN.len() {
             return self.term.output.flush();
         }
@@ -1102,13 +1134,14 @@ impl Editor {
             .output
             .write_all(&self.paint)
             .and_then(|()| self.term.output.flush());
-        self.paint.truncate(SYNC_BEGIN.len());
+        reset_paint(&mut self.paint);
         if result.is_err() {
             // Some callers log and ignore this error, so repaint the whole view
-            // next time. Best effort: a partly written frame must not leave the
-            // terminal holding its display.
+            // next time, re-sending any image the lost frame carried. Best
+            // effort: a partly written frame must not leave the terminal
+            // holding its display.
             if let Some(viewport) = self.viewport.as_mut() {
-                viewport.mark_dirty();
+                viewport.presentation_failed();
             }
             let _ = self.term.output.write_all(SYNC_END);
             let _ = self.term.output.flush();
@@ -1182,7 +1215,10 @@ impl Editor {
                 viewport.append(error);
                 self.viewport_pending = true;
             }
-            None => eprintln!("{error}"),
+            None => {
+                self.flush_erase();
+                eprintln!("{error}");
+            }
         }
     }
 
@@ -1199,7 +1235,7 @@ impl Editor {
     /// already keeps it above the next prompt.
     pub(crate) fn show_status(&mut self, text: &str) {
         let Some(viewport) = &mut self.viewport else {
-            println!("{text}");
+            self.print_line(text);
             return;
         };
         let styled = if text.contains('\x1b') {
@@ -1233,7 +1269,7 @@ impl Editor {
     /// it already matches `marker` (e.g. repeated `Shift+Tab` thinking cycles).
     pub(crate) fn show_status_replacing(&mut self, marker: &str, text: &str) {
         let Some(viewport) = &mut self.viewport else {
-            println!("{text}");
+            self.print_line(text);
             return;
         };
         let line = if text.contains('\x1b') {
@@ -1245,6 +1281,61 @@ impl Editor {
         };
         viewport.replace_or_append_status(marker, &format!("\n {line}\n"));
         self.viewport_pending = true;
+    }
+
+    /// Print a line through the frame buffer, so inline output from an app
+    /// event lands after the transcript it follows and before the prompt
+    /// redrawn below it, all in one frame.
+    /// With no staged frame and no pending erase it prints directly.
+    pub(crate) fn print_line(&mut self, text: &str) {
+        if !self.staging && !self.erase_pending {
+            println!("{text}");
+            return;
+        }
+        self.take_erase();
+        let _ = writeln!(self.paint, "{text}");
+        let _ = self.present();
+    }
+
+    /// Print an app event's error to stderr after sending the frame drawn so
+    /// far, so the error follows the erase and transcript it came after.
+    pub(crate) fn print_error(&mut self, text: &str) {
+        let staging = std::mem::take(&mut self.staging);
+        self.take_erase();
+        let _ = self.present();
+        self.staging = staging;
+        eprintln!("{text}");
+    }
+
+    pub(crate) fn has_viewport(&self) -> bool {
+        self.viewport.is_some()
+    }
+
+    /// Hand back a live turn's prompt frame as the turn ends, without sending
+    /// a frame that only erases the prompt: the cursor just returns to the
+    /// frame's top. Inline, the old rows are erased from there only when
+    /// something is written over them (the turn's last lines, a status or
+    /// error line); otherwise the next prompt draw erases and redraws them in
+    /// one frame. A transcript view repaints its own rows.
+    fn release_turn_frame(&mut self, frame: &crate::editor_layout::Frame) -> std::io::Result<()> {
+        frame.move_to_top(&mut self.paint)?;
+        self.erase_pending = self.viewport.is_none();
+        Ok(())
+    }
+
+    /// Erase a released turn frame's rows before writing over them.
+    fn take_erase(&mut self) {
+        if std::mem::take(&mut self.erase_pending) {
+            self.paint.extend_from_slice(b"\x1b[J");
+        }
+    }
+
+    /// Send a pending erase before a line printed outside the frame buffer.
+    pub(crate) fn flush_erase(&mut self) {
+        if self.erase_pending {
+            self.take_erase();
+            let _ = self.present();
+        }
     }
 
     /// Move the turn's pending lines above the prompt frame. Returns whether the
@@ -1329,6 +1420,8 @@ impl Editor {
             &combined
         };
         let frame_border = self.frame_border(text);
+        // The prompt draw erases from the cursor down itself.
+        self.erase_pending = false;
         crate::editor_layout::Layout::new(text, cursor, width, pastes).draw(
             text,
             cursor,
@@ -1793,6 +1886,7 @@ impl Editor {
         } else {
             self.term.height.saturating_sub(1)
         };
+        self.take_erase();
         let mut viewport = crate::editor_viewport::Viewport::new(
             messages,
             self.scrollbar,
@@ -2374,7 +2468,7 @@ impl Editor {
             let last_raw = self.term.take_last_raw();
             let raw = self.term.editor_input.take();
             if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
-                frame.clear(&mut self.term.output)?;
+                self.release_turn_frame(&frame)?;
                 self.continued_input = Some(EditingState {
                     before,
                     after,
@@ -2566,19 +2660,42 @@ impl Editor {
                                     event,
                                     EditorEvent::ToggleThinking | EditorEvent::ExpandTools
                                 ));
-                    if !edits_queue
+                    let refresh = matches!(
+                        event,
+                        EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript
+                    );
+                    // A live turn ignores header and transcript refreshes (the
+                    // session redraws after it), so leave its prompt and view alone.
+                    let untouched = edits_queue || (refresh && self.turn.is_some());
+                    // Idle toggles and refreshes only repaint the transcript and
+                    // print a status: draw them into this iteration's frame, so the
+                    // erase, transcript, status and prompt reach the terminal together.
+                    let staged = !untouched
+                        && (refresh
+                            || matches!(
+                                event,
+                                EditorEvent::ToggleThinking | EditorEvent::ExpandTools
+                            ));
+                    if !untouched
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
                             event,
                             EditorEvent::RefreshHeader | EditorEvent::Debug | EditorEvent::CopyMessage
                         )
+                        // Fullscreen keeps its view and replaces the messages; the
+                        // loop then draws it at the prompt's real height.
+                        && !(staged && self.term.is_fullscreen())
                     {
                         self.viewport = None;
                     }
                     // Queue edits stay in the live viewport. Only an inline dequeue
                     // prints its status outside the frame, above the draft.
-                    if !edits_queue || (event == EditorEvent::Dequeue && self.viewport.is_none()) {
-                        frame.clear(&mut self.term.output)?;
+                    if !untouched || (event == EditorEvent::Dequeue && self.viewport.is_none()) {
+                        if staged {
+                            frame.clear(&mut self.paint)?;
+                        } else {
+                            frame.clear(&mut self.term.output)?;
+                        }
                         frame = crate::editor_layout::Frame::default();
                     }
                     let history_len = self.history.len();
@@ -2588,7 +2705,10 @@ impl Editor {
                     } else {
                         (pastes.expand(&before), pastes.expand(&after))
                     };
-                    let changes = on_event(self, event, left, right)?;
+                    self.staging = staged;
+                    let changes = on_event(self, event, left, right);
+                    self.staging = false;
+                    let changes = changes?;
                     if history_len != self.history.len() {
                         index = self.history.len();
                     }
@@ -2714,7 +2834,8 @@ impl Editor {
                     if self.turn.is_some() {
                         // The idle editor starts a fresh frame; erase the one
                         // this read still owns instead of leaving its rows.
-                        frame.clear(&mut self.term.output)?;
+                        // `finish_turn_output` sends this with the turn's end.
+                        self.release_turn_frame(&frame)?;
                     }
                     return Ok(None);
                 }
@@ -3176,6 +3297,21 @@ fn wheel_now_millis() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_buffer_drops_an_oversized_allocation_after_presenting() {
+        let mut paint = SYNC_BEGIN.to_vec();
+        paint.extend_from_slice(&[b'x'; 4096]);
+        let normal = paint.capacity();
+        reset_paint(&mut paint);
+        assert_eq!(paint, SYNC_BEGIN);
+        assert_eq!(paint.capacity(), normal, "a normal frame's buffer is reused");
+
+        paint.resize(PAINT_RETAIN * 4, b'x');
+        reset_paint(&mut paint);
+        assert_eq!(paint, SYNC_BEGIN, "the next frame still starts synchronized");
+        assert!(paint.capacity() <= PAINT_RETAIN, "capacity {}", paint.capacity());
+    }
 
     #[cfg(windows)]
     #[test]

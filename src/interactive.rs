@@ -4022,6 +4022,9 @@ pub fn run(
                 }
                 #[cfg(any(unix, windows))]
                 let edited = if let Some(command) = pending_commands.pop_front() {
+                    // No prompt draw follows: clear a finished turn's frame
+                    // before the command prints where it stood.
+                    editor.flush_erase();
                     Some(command)
                 } else {
                     editor.read(
@@ -4154,15 +4157,17 @@ pub fn run(
                                     };
                                     editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
                                     crate::sound::play_max(crate::sound::Cue::Toggle);
+                                    // The editor sends the transcript, this status and
+                                    // the prompt as one frame, in this order.
                                     if fullscreen {
                                         editor.show_status(status);
                                     } else {
-                                        println!("{status}");
+                                        editor.print_line(status);
                                     }
                                     Ok(())
                                 })();
                                 if let Err(e) = changed {
-                                    eprintln!("{}", printable(&e.to_string()));
+                                    editor.print_error(&printable(&e.to_string()));
                                 }
                             }
                             crate::terminal::EditorEvent::UpdateReady => {
@@ -4182,8 +4187,14 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::RefreshHeader => {
-                                if let Err(e) = editor.update_header(viewport_messages(&agent, fullscreen)) {
-                                    eprintln!("{}", printable(&e.to_string()));
+                                // A live view only needs its messages replaced; the
+                                // editor then draws it with the prompt in one frame.
+                                if editor.has_viewport() {
+                                    editor.set_transcript(viewport_messages(&agent, fullscreen));
+                                } else if let Err(e) =
+                                    editor.update_header(viewport_messages(&agent, fullscreen))
+                                {
+                                    editor.print_error(&printable(&e.to_string()));
                                 }
                             }
                             crate::terminal::EditorEvent::TerminalColors => {
@@ -4205,7 +4216,7 @@ pub fn run(
                             crate::terminal::EditorEvent::RefreshTranscript => {
                                 if let Err(e) = editor.redraw_transcript(viewport_messages(&agent, fullscreen))
                                 {
-                                    eprintln!("{}", printable(&e.to_string()));
+                                    editor.print_error(&printable(&e.to_string()));
                                 }
                             }
                             crate::terminal::EditorEvent::LoadTranscript => {

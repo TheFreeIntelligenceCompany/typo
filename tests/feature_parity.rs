@@ -8,7 +8,8 @@
 //! - Interactive PTY tour (`/sound`, `/freehand`, `/tutorial`, `/journal`, `/shells`,
 //!   `/workflow`, `/login` search + custom provider, `Ctrl+T`, `/help`) with allowlisted env
 //! - Fullscreen PTY `PageUp` / `PageDown` transcript scrolling over a chained multi-turn session,
-//!   with live redraws (typing, scrolling, resize) sent as DEC synchronized-output frames
+//!   with live redraws (typing, scrolling, `Ctrl+O` expand, resize) sent as DEC
+//!   synchronized-output frames
 
 use json::object;
 use std::{
@@ -718,6 +719,13 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     os.close(s)
     buf = bytearray()
+    # Prompt frame at 80 columns: 80 U+2500 border cells followed by the SGR
+    # reset a styled frame always appends. A wider border's suffix still contains
+    # BORDER_80, so BORDER_81 rejects every run of 81+ cells.
+    BORDER_80 = b"\xe2\x94\x80" * 80 + b"\x1b"
+    BORDER_81 = b"\xe2\x94\x80" * 81 + b"\x1b"
+    # Draft "h" with the cursor's reverse-video cell right after it.
+    DRAFT_H = b"h\x1b[7m "
 
     def drain(secs=0.5):
         end = time.monotonic() + secs
@@ -735,6 +743,31 @@ with tempfile.TemporaryDirectory() as tmp:
         end = time.monotonic() + timeout
         while needle not in buf:
             assert time.monotonic() < end, (needle, p.poll(), bytes(buf[-1600:]))
+            drain(0.1)
+
+    def wait_for_frame(offset, needles, bans=(), timeout=10.0):
+        # Poll until a complete ?2026h..?2026l frame beginning at/after `offset`
+        # carries every needle and none of the bans.
+        end = time.monotonic() + timeout
+        while True:
+            data = bytes(buf[offset:])
+            i, h = 0, -1
+            while (i := data.find(b"\x1b[", i)) >= 0:
+                j = i + 2
+                while j < len(data) and not 0x40 <= data[j] <= 0x7E:
+                    j += 1
+                seq = data[i:j + 1]
+                if seq == b"\x1b[?2026h":
+                    h = i
+                elif seq == b"\x1b[?2026l" and h >= 0:
+                    frame = data[h:j + 1]
+                    h = -1
+                    if all(n in frame for n in needles) and all(
+                        n not in frame for n in bans
+                    ):
+                        return frame
+                i = j + 1
+            assert time.monotonic() < end, (needles, p.poll(), data[-1600:])
             drain(0.1)
 
     try:
@@ -755,17 +788,31 @@ with tempfile.TemporaryDirectory() as tmp:
             drain(0.08)
         wait_for(b"Answer number 11")
 
-        # Typing, deleting, scrolling and resizing repaint live. Every erase must sit
-        # inside a DEC synchronized-output frame, or the terminal can show a blank
-        # prompt or screen before the repaint arrives (flicker).
+        # Typing, deleting, scrolling, Ctrl+O and resizing repaint live. Every
+        # erase must sit inside a DEC synchronized-output frame, or the terminal
+        # can show a blank prompt or screen before the repaint arrives (flicker).
         drain(0.5)
         buf.clear()
         for key in [b"h", b"i", b"\x7f", b"\x1b[5~", b"\x1b[6~"]:
             os.write(m, key)
             drain(0.15)
+
+        # Ctrl+O expands tool output while the draft is open: the status note and
+        # the live draft must land inside the same synchronized frame; the global
+        # scan below asserts no erase is emitted outside one.
+        ctrl_o = len(buf)
+        os.write(m, b"\x0f")  # Ctrl+O: toggle tool output expansion.
+        wait_for_frame(ctrl_o, [b"Tool output: expanded", DRAFT_H])
+
+        # Resize to 20x80. Only a synchronized frame completed after this offset
+        # can prove the resize redrew the screen; the earlier typing frames
+        # cannot. The redrawn frame must carry exactly the 80-column top border
+        # and the surviving draft "h".
+        pre_resize = len(buf)
         fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 80, 0, 0))
         p.send_signal(signal.SIGWINCH)
-        drain(0.6)
+        wait_for_frame(pre_resize, [BORDER_80, DRAFT_H], [BORDER_81])
+        drain(0.2)
         out = bytes(buf)
         i, inside, frames = 0, False, 0
         while (i := out.find(b"\x1b[", i)) >= 0:

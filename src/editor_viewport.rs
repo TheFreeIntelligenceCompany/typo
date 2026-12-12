@@ -464,6 +464,16 @@ impl Viewport {
         self.dirty = true;
     }
 
+    /// A frame's write or flush failed, so the terminal may hold any part of
+    /// it. Repaint everything next time, and forget the Kitty uploads that
+    /// frame carried: the next draw deletes all images and transmits again
+    /// instead of placing an image the terminal may never have received.
+    pub fn presentation_failed(&mut self) {
+        self.dirty = true;
+        self.kitty = KittyCache::default();
+        self.kitty_started = false;
+    }
+
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
         self.has_live_tail = false;
         self.messages = if std::mem::take(&mut self.keep_notes) {
@@ -2528,6 +2538,44 @@ mod tests {
         assert!(
             evicted.starts_with("\x1b_Ga=d,d=I,i="),
             "offscreen images over the limit are deleted: {evicted:?}"
+        );
+    }
+
+    #[test]
+    fn kitty_upload_is_resent_after_a_failed_terminal_write() {
+        let line = tall_kitty_lines("kitty-write-failure").remove(0);
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        let (first, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(first[0].contains("a=T"), "first paint transmits: {:?}", first[0]);
+        let (repaint, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(
+            repaint[0].contains("a=p") && !repaint[0].contains("a=T"),
+            "a normal repaint reuses the upload: {:?}",
+            repaint[0]
+        );
+
+        // An ordinary repaint request keeps the uploads.
+        viewport.mark_dirty();
+        let (dirty, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(
+            dirty[0].contains("a=p") && !dirty[0].contains("a=T"),
+            "mark_dirty still reuses the upload: {:?}",
+            dirty[0]
+        );
+
+        // `Editor::present` calls this when the frame's write or flush fails,
+        // so the terminal may never have received the transmission above.
+        // State after a successful draw: images started, nothing to repaint.
+        viewport.kitty_started = true;
+        viewport.dirty = false;
+        viewport.presentation_failed();
+        assert!(viewport.dirty, "the whole view is repainted");
+        assert!(!viewport.kitty_started, "the next draw deletes every image first");
+        let (recovery, _) = viewport.kitty.prepare(vec![line]);
+        assert!(
+            recovery[0].contains("a=T"),
+            "recovery after a failed write transmits the image again: {:?}",
+            recovery[0]
         );
     }
 

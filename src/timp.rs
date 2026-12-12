@@ -59,13 +59,28 @@ pub(crate) fn proxy_root_url() -> String {
     url.strip_suffix("/v1").unwrap_or(&url).to_owned()
 }
 
-/// Bearer token sent to the local TIMP proxy (`TIMP_API_KEY` if set, else `"timp-local"`).
+/// Bearer token sent to the local TIMP proxy:
+/// `TIMP_API_KEY` env var if set, else `~/.typo/timp/proxy.token` if present, else `"timp-local"`.
 pub(crate) fn api_key() -> String {
-    std::env::var("TIMP_API_KEY")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_API_KEY.to_owned())
+    if let Ok(raw) = std::env::var("TIMP_API_KEY") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let token_path = std::path::PathBuf::from(home)
+            .join(".typo")
+            .join("timp")
+            .join("proxy.token");
+        if let Ok(raw) = std::fs::read_to_string(&token_path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    DEFAULT_API_KEY.to_owned()
 }
 
 /// Base Sepolia JSON-RPC URL (`TIMP_RPC_URL` if set, else `https://sepolia.base.org`).
@@ -75,6 +90,23 @@ pub(crate) fn rpc_url() -> String {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_RPC_URL.to_owned())
+}
+
+/// Redact embedded API keys, credentials, query strings, and paths from an RPC URL,
+/// returning only `scheme://host` (preserving port if present).
+pub(crate) fn redact_rpc_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = authority
+            .rsplit_once('@')
+            .map(|(_, h)| h)
+            .unwrap_or(authority);
+        if !scheme.is_empty() && !host.is_empty() {
+            return format!("{scheme}://{host}");
+        }
+    }
+    "<redacted-rpc-url>".to_owned()
 }
 
 /// Build a catalog model entry for the TIMP OpenAI-compatible proxy.
@@ -94,7 +126,7 @@ pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
             cacheWrite: 0.0,
         },
         contextWindow: 131_072,
-        maxTokens: 16_384,
+        maxTokens: 4_096,
         compat: {
             supportsStore: false,
             supportsDeveloperRole: false,

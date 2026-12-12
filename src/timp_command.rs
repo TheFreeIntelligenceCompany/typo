@@ -57,6 +57,148 @@ fn wallet_key_path() -> Result<PathBuf, Error> {
     Ok(wallet_dir()?.join("wallet.key"))
 }
 
+fn wallet_addr_path() -> Result<PathBuf, Error> {
+    Ok(wallet_dir()?.join("wallet.addr"))
+}
+
+fn sha256(data: &[u8]) -> [u8; 32] {
+    const H_INIT: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+
+    let mut h = H_INIT;
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for (i, word) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    encode_hex(&sha256(data))
+}
+
+fn read_cached_wallet_addr(key_bytes: &[u8]) -> Result<Option<String>, Error> {
+    let path = wallet_addr_path()?;
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Failed to read {}: {e}", path.display()).into()),
+    };
+    let expected_hash = sha256_hex(key_bytes);
+
+    let mut parts = raw.split_whitespace();
+    let (Some(addr), Some(stored_hash), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Ok(None);
+    };
+    if is_valid_eth_address(addr)
+        && stored_hash.len() == 64
+        && stored_hash.eq_ignore_ascii_case(&expected_hash)
+    {
+        Ok(Some(addr.to_owned()))
+    } else {
+        Ok(None)
+    }
+}
+
+fn write_cached_wallet_addr(addr: &str, key_hash: &str) -> Result<(), Error> {
+    let dir = wallet_dir()?;
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    let path = dir.join("wallet.addr");
+    let content = format!("{addr} {key_hash}\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&path, content)
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn encode_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -76,6 +218,12 @@ fn normalize_private_key(raw: &str) -> Result<String, Error> {
     Ok(format!("0x{}", hex.to_ascii_lowercase()))
 }
 
+fn normalize_private_key_bytes(key_bytes: &[u8]) -> Result<String, Error> {
+    let raw = std::str::from_utf8(key_bytes)
+        .map_err(|_| "Invalid wallet private key (expected UTF-8 hex characters)")?;
+    normalize_private_key(raw)
+}
+
 fn is_valid_eth_address(addr: &str) -> bool {
     let Some(hex) = addr.strip_prefix("0x").or_else(|| addr.strip_prefix("0X")) else {
         return false;
@@ -83,14 +231,16 @@ fn is_valid_eth_address(addr: &str) -> bool {
     hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn load_or_create_wallet_key() -> Result<(PathBuf, String, bool), Error> {
+fn load_or_create_wallet_key_bytes() -> Result<(PathBuf, Vec<u8>, bool), Error> {
     let dir = wallet_dir()?;
     let path = dir.join("wallet.key");
-    if path.exists() {
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-        let key = normalize_private_key(&raw)?;
-        return Ok((path, key, false));
+    match fs::read(&path) {
+        Ok(key_bytes) => {
+            let _ = normalize_private_key_bytes(&key_bytes)?;
+            return Ok((path, key_bytes, false));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Failed to read {}: {e}", path.display()).into()),
     }
 
     fs::create_dir_all(&dir)
@@ -105,6 +255,7 @@ fn load_or_create_wallet_key() -> Result<(PathBuf, String, bool), Error> {
     getrandom::getrandom(&mut entropy)
         .map_err(|e| format!("Failed to generate random wallet key: {e}"))?;
     let key = format!("0x{}", encode_hex(&entropy));
+    let key_bytes = format!("{key}\n").into_bytes();
 
     #[cfg(unix)]
     {
@@ -115,48 +266,66 @@ fn load_or_create_wallet_key() -> Result<(PathBuf, String, bool), Error> {
             .mode(0o600)
             .open(&path)
             .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-        writeln!(file, "{key}")?;
+        file.write_all(&key_bytes)
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     }
     #[cfg(not(unix))]
     {
-        fs::write(&path, format!("{key}\n"))
+        fs::write(&path, &key_bytes)
             .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     }
 
-    Ok((path, key, true))
+    Ok((path, key_bytes, true))
 }
 
-fn load_existing_wallet_key() -> Result<Option<(PathBuf, String)>, Error> {
+fn load_existing_wallet_key_bytes() -> Result<Option<(PathBuf, Vec<u8>)>, Error> {
     let path = wallet_key_path()?;
-    if !path.exists() {
-        return Ok(None);
+    match fs::read(&path) {
+        Ok(key_bytes) => Ok(Some((path, key_bytes))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Failed to read {}: {e}", path.display()).into()),
     }
-    let raw = fs::read_to_string(&path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-    Ok(Some((path, normalize_private_key(&raw)?)))
+}
+
+/// Read the cached public Ethereum address from `~/.typo/timp/wallet.addr` when
+/// its recorded `sha256(wallet.key)` matches the current `wallet.key` (avoiding
+/// spawning Python). Falls back to deriving from `wallet.key` when `wallet.addr`
+/// is missing, invalid, or bound to a different key, and overwrites the cache.
+fn load_existing_wallet_address() -> Result<Option<(PathBuf, String)>, Error> {
+    let Some((key_path, key_bytes)) = load_existing_wallet_key_bytes()? else {
+        return Ok(None);
+    };
+    if let Some(addr) = read_cached_wallet_addr(&key_bytes)? {
+        return Ok(Some((key_path, addr)));
+    }
+    let key_hash = sha256_hex(&key_bytes);
+    let addr = derive_address_from_key_bytes(&key_bytes)?;
+    let _ = write_cached_wallet_addr(&addr, &key_hash);
+    Ok(Some((key_path, addr)))
+}
+
+/// Return the wallet key path, public address, and whether the wallet was newly created.
+/// Reads `~/.typo/timp/wallet.addr` when present and bound to the current `wallet.key`
+/// via `sha256(wallet.key)` (avoiding spawning Python).
+fn load_or_create_wallet_address() -> Result<(PathBuf, String, bool), Error> {
+    let (key_path, key_bytes, created) = load_or_create_wallet_key_bytes()?;
+    if !created
+        && let Some(addr) = read_cached_wallet_addr(&key_bytes)?
+    {
+        return Ok((key_path, addr, false));
+    }
+    let key_hash = sha256_hex(&key_bytes);
+    let addr = derive_address_from_key_bytes(&key_bytes)?;
+    let _ = write_cached_wallet_addr(&addr, &key_hash);
+    Ok((key_path, addr, created))
 }
 
 fn candidate_pythons() -> Vec<String> {
     let mut candidates = Vec::new();
     if let Ok(py) = std::env::var("TIMP_PYTHON") {
         let py = py.trim().to_owned();
-        if !py.is_empty() {
+        if !py.is_empty() && Path::new(&py).is_absolute() {
             candidates.push(py);
-        }
-    }
-    if let Ok(dir) = std::env::var("TIMP_DIR") {
-        let p = PathBuf::from(dir.trim()).join("protocol/.venv/bin/python3");
-        if p.exists() {
-            candidates.push(p.to_string_lossy().into_owned());
-        }
-    }
-    for rel in [
-        "protocol/.venv/bin/python3",
-        ".venv/bin/python3",
-    ] {
-        let p = Path::new(rel);
-        if p.exists() {
-            candidates.push(p.to_string_lossy().into_owned());
         }
     }
     if let Ok(home) = home_dir() {
@@ -165,7 +334,15 @@ fn candidate_pythons() -> Vec<String> {
             candidates.push(p.to_string_lossy().into_owned());
         }
     }
-    candidates.push("python3".to_owned());
+    for sys_py in [
+        "/usr/bin/python3",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+    ] {
+        if Path::new(sys_py).exists() {
+            candidates.push(sys_py.to_owned());
+        }
+    }
     candidates
 }
 
@@ -173,7 +350,10 @@ fn run_python_helper(script: &str, stdin_payload: &str) -> Result<String, Error>
     let mut last_err = String::new();
     for python in candidate_pythons() {
         let mut cmd = crate::process_env::command(&python);
-        cmd.args(["-c", script])
+        cmd.args(["-I", "-c", script])
+            .current_dir("/")
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONSTARTUP")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -209,6 +389,36 @@ fn derive_eth_address(private_key: &str) -> Result<String, Error> {
     Ok(addr)
 }
 
+fn derive_address_from_key_bytes(key_bytes: &[u8]) -> Result<String, Error> {
+    let key = normalize_private_key_bytes(key_bytes)?;
+    derive_eth_address(&key)
+}
+
+fn curl_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn redact_in_text(text: &str, rpc_url: &str) -> String {
+    if rpc_url.is_empty() {
+        return text.to_owned();
+    }
+    let redacted = timp::redact_rpc_url(rpc_url);
+    text.replace(rpc_url, &redacted)
+}
+
 fn http_json_rpc(rpc_url: &str, method: &str, params: Value) -> Result<Value, Error> {
     let body = object! {
         jsonrpc: "2.0",
@@ -216,6 +426,11 @@ fn http_json_rpc(rpc_url: &str, method: &str, params: Value) -> Result<Value, Er
         method: method,
         params: params,
     };
+    let curl_config = format!(
+        "url = {}\nheader = \"Content-Type: application/json\"\ndata-raw = {}\n",
+        curl_quote(rpc_url),
+        curl_quote(&body.dump()),
+    );
     let mut cmd = crate::process_env::command("curl");
     cmd.args([
         "--disable",
@@ -223,39 +438,45 @@ fn http_json_rpc(rpc_url: &str, method: &str, params: Value) -> Result<Value, Er
         "--show-error",
         "--max-time",
         "10",
-        "-H",
-        "Content-Type: application/json",
-        "--data-binary",
-        "@-",
-        rpc_url,
+        "-K",
+        "-",
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(body.dump().as_bytes())?;
+        stdin.write_all(curl_config.as_bytes())?;
     }
     let output = child.wait_with_output()?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("RPC request failed: {}", stderr.trim()).into());
+        let stderr = redact_in_text(String::from_utf8_lossy(&output.stderr).trim(), rpc_url);
+        return Err(format!("RPC request failed: {stderr}").into());
     }
     let parsed = json::parse(&String::from_utf8_lossy(&output.stdout))?;
+    if !parsed.is_object() {
+        return Err(format!("Malformed RPC response for {method}: expected JSON object").into());
+    }
     if !parsed["error"].is_null() {
         return Err(format!("RPC error: {}", parsed["error"].dump()).into());
+    }
+    if !parsed.has_key("result") || parsed["result"].is_null() {
+        return Err(format!("Malformed RPC response for {method}: missing `result`").into());
     }
     Ok(parsed["result"].clone())
 }
 
 fn parse_hex_u128(hex: &str) -> Result<u128, Error> {
-    let s = hex
-        .trim()
+    let trimmed_raw = hex.trim();
+    let s = trimmed_raw
         .strip_prefix("0x")
-        .or_else(|| hex.trim().strip_prefix("0X"))
-        .unwrap_or(hex.trim());
+        .or_else(|| trimmed_raw.strip_prefix("0X"))
+        .unwrap_or(trimmed_raw);
     if s.is_empty() {
-        return Ok(0);
+        return Err(format!("Empty hex integer \"{hex}\"").into());
+    }
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("Invalid hex integer \"{hex}\"").into());
     }
     let trimmed = s.trim_start_matches('0');
     if trimmed.is_empty() {
@@ -263,6 +484,19 @@ fn parse_hex_u128(hex: &str) -> Result<u128, Error> {
     }
     u128::from_str_radix(trimmed, 16)
         .map_err(|e| format!("Invalid hex integer \"{hex}\": {e}").into())
+}
+
+fn parse_rpc_hex_u128(val: &Value, method: &str) -> Result<u128, Error> {
+    let Some(raw) = val.as_str() else {
+        return Err(format!("Malformed RPC result for {method}: expected hex string").into());
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("0x") {
+        return Err(
+            format!("Malformed RPC result for {method}: empty hex value \"{trimmed}\"").into(),
+        );
+    }
+    parse_hex_u128(trimmed)
 }
 
 fn format_units(amount: u128, decimals: u32, precision: usize) -> String {
@@ -281,7 +515,7 @@ struct Balances {
 
 fn fetch_balances(rpc_url: &str, address: &str) -> Result<Balances, Error> {
     let eth_res = http_json_rpc(rpc_url, "eth_getBalance", json::array![address, "latest"])?;
-    let eth_wei = parse_hex_u128(eth_res.as_str().unwrap_or("0x0"))?;
+    let eth_wei = parse_rpc_hex_u128(&eth_res, "eth_getBalance")?;
 
     let addr_hex = address
         .strip_prefix("0x")
@@ -300,7 +534,7 @@ fn fetch_balances(rpc_url: &str, address: &str) -> Result<Balances, Error> {
             "latest"
         ],
     )?;
-    let usdc_units = parse_hex_u128(usdc_res.as_str().unwrap_or("0x0"))?;
+    let usdc_units = parse_rpc_hex_u128(&usdc_res, "eth_call")?;
     Ok(Balances {
         eth_wei,
         usdc_units,
@@ -317,6 +551,14 @@ fn http_get_json_auth(
     timeout_secs: u32,
 ) -> Result<(u16, Value, String), Error> {
     let timeout = timeout_secs.to_string();
+    let mut curl_config = format!("url = {}\n", curl_quote(url));
+    if let Some(token) = bearer.map(str::trim).filter(|t| !t.is_empty()) {
+        let clean_token = token.replace(['\r', '\n'], "");
+        curl_config.push_str(&format!(
+            "header = {}\n",
+            curl_quote(&format!("Authorization: Bearer {clean_token}"))
+        ));
+    }
     let mut cmd = crate::process_env::command("curl");
     cmd.args([
         "--disable",
@@ -324,16 +566,19 @@ fn http_get_json_auth(
         "--show-error",
         "--max-time",
         &timeout,
-    ]);
-    if let Some(token) = bearer.filter(|t| !t.trim().is_empty()) {
-        cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+        "--write-out",
+        "\n%{http_code}",
+        "-K",
+        "-",
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(curl_config.as_bytes())?;
     }
-    let output = cmd
-        .args(["--write-out", "\n%{http_code}", url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
+    let output = child.wait_with_output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("{}", stderr.trim()).into());
@@ -348,9 +593,9 @@ fn http_get_json_auth(
 }
 
 fn run_setup() -> Result<ExitCode, Error> {
-    let (key_path, key, created) = load_or_create_wallet_key()?;
-    let address = derive_eth_address(&key)?;
+    let (key_path, address, created) = load_or_create_wallet_address()?;
     let rpc_url = timp::rpc_url();
+    let rpc_display = timp::redact_rpc_url(&rpc_url);
 
     println!("TIMP Wallet Setup (Base Sepolia)");
     println!("================================");
@@ -375,13 +620,13 @@ fn run_setup() -> Result<ExitCode, Error> {
     match fetch_balances(&rpc_url, &address) {
         Ok(b) => {
             println!(
-                "Live balances ({rpc_url}):\n  ETH:  {} ETH\n  USDC: {} USDC",
+                "Live balances ({rpc_display}):\n  ETH:  {} ETH\n  USDC: {} USDC",
                 format_units(b.eth_wei, 18, 6),
                 format_units(b.usdc_units, 6, 6),
             );
         }
         Err(e) => {
-            println!("Live balances ({rpc_url}): unavailable ({e})");
+            println!("Live balances ({rpc_display}): unavailable ({e})");
         }
     }
 
@@ -403,37 +648,34 @@ fn run_setup() -> Result<ExitCode, Error> {
 
 fn run_status() -> Result<ExitCode, Error> {
     let rpc_url = timp::rpc_url();
+    let rpc_display = timp::redact_rpc_url(&rpc_url);
     let proxy_root = timp::proxy_root_url();
     let proxy_v1 = timp::base_url();
 
     println!("TIMP Status");
     println!("===========");
-    match load_existing_wallet_key()? {
-        Some((path, key)) => {
+    match load_existing_wallet_address() {
+        Ok(Some((path, address))) => {
             println!("Wallet key:   {}", path.display());
-            match derive_eth_address(&key) {
-                Ok(address) => {
-                    println!("Address:      {address}");
-                    match fetch_balances(&rpc_url, &address) {
-                        Ok(b) => {
-                            println!("RPC:          {rpc_url}");
-                            println!("ETH balance:  {} ETH", format_units(b.eth_wei, 18, 6));
-                            println!("USDC balance: {} USDC", format_units(b.usdc_units, 6, 6));
-                        }
-                        Err(e) => {
-                            println!("RPC:          {rpc_url} (unreachable: {e})");
-                        }
-                    }
+            println!("Address:      {address}");
+            match fetch_balances(&rpc_url, &address) {
+                Ok(b) => {
+                    println!("RPC:          {rpc_display}");
+                    println!("ETH balance:  {} ETH", format_units(b.eth_wei, 18, 6));
+                    println!("USDC balance: {} USDC", format_units(b.usdc_units, 6, 6));
                 }
                 Err(e) => {
-                    println!("Address:      unavailable ({e})");
+                    println!("RPC:          {rpc_display} (unreachable: {e})");
                 }
             }
         }
-        None => {
+        Ok(None) => {
             println!(
                 "Wallet:       not initialized (run `typo timp setup` to create ~/.typo/timp/wallet.key)"
             );
+        }
+        Err(e) => {
+            println!("Address:      unavailable ({e})");
         }
     }
 
@@ -513,23 +755,38 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
         .into());
     }
 
-    let Some((key_path, key)) = load_existing_wallet_key()? else {
+    let Some((key_path, key_bytes)) = load_existing_wallet_key_bytes()? else {
         return Err("No TIMP wallet found at ~/.typo/timp/wallet.key. Run `typo timp setup` first.".into());
     };
-    let source = derive_eth_address(&key)?;
+    let key = normalize_private_key_bytes(&key_bytes)?;
+    let key_hash = sha256_hex(&key_bytes);
+    let source = derive_address_from_key_bytes(&key_bytes)?;
+    let _ = write_cached_wallet_addr(&source, &key_hash);
     let rpc_url = timp::rpc_url();
+    let rpc_display = timp::redact_rpc_url(&rpc_url);
+
+    // Verify the RPC is actually Base Sepolia (84532) before reclaiming or signing.
+    let chain_res = http_json_rpc(&rpc_url, "eth_chainId", json::array![])?;
+    let chain_id = parse_rpc_hex_u128(&chain_res, "eth_chainId")?;
+    if chain_id != u128::from(timp::BASE_SEPOLIA_CHAIN_ID) {
+        return Err(format!(
+            "Refusing to withdraw: RPC ({rpc_display}) returned chain_id {chain_id}, expected {} (Base Sepolia).",
+            timp::BASE_SEPOLIA_CHAIN_ID
+        )
+        .into());
+    }
 
     println!("TIMP Withdraw");
     println!("=============");
     println!("From wallet:  {source} ({})", key_path.display());
     println!("Destination:  {destination}");
-    println!("RPC:          {rpc_url}");
+    println!("RPC:          {rpc_display} (chain_id {chain_id})");
     if dry_run {
         println!("Mode:         dry-run (no on-chain transaction will be sent)");
     }
     println!();
 
-    // Step 1: Attempt `timp reclaim` via Python module if installed, to pull back any open/expired escrow.
+    // Step 1: Attempt `timp reclaim` via Python module if installed, using the exact single-read key buffer.
     let reclaim_script = r#"
 import os, subprocess, sys
 try:
@@ -537,28 +794,56 @@ try:
 except Exception:
     print("SKIP:timp package not installed")
     sys.exit(0)
+key = sys.stdin.read().strip()
+rpc_url = os.environ["TIMP_RPC_URL"]
+contract = os.environ["TIMP_CONTRACT"]
 if os.environ.get("TIMP_DRY_RUN") == "1":
-    print("DRY_RUN:would run `python -m timp reclaim`")
+    print(f"DRY_RUN:would run `python -I -m timp reclaim --contract {contract}` using loaded wallet key")
     sys.exit(0)
-proc = subprocess.run([sys.executable, "-m", "timp", "reclaim"], capture_output=True, text=True)
+env = os.environ.copy()
+env["TIMP_BUYER_PRIVATE_KEY"] = key
+cmd = [
+    sys.executable, "-I", "-m", "timp", "reclaim",
+    "--rpc-url", rpc_url,
+    "--contract", contract,
+]
+proc = subprocess.run(cmd, capture_output=True, text=True, cwd="/", env=env)
 if proc.returncode == 0:
     out = (proc.stdout or "").strip()
     print("OK:" + (out if out else "reclaim checked"))
 else:
-    err = (proc.stderr or proc.stdout or "").strip()
-    print("WARN:" + err)
+    err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+    print("ERR:" + err)
 "#;
-    if let Ok(reclaim_out) = run_python_helper_with_env(
+    let mut reclaim_err: Option<String> = None;
+    match run_python_helper_with_env(
         reclaim_script,
-        "",
-        &[("TIMP_DRY_RUN", if dry_run { "1" } else { "0" })],
+        &key,
+        &[
+            ("TIMP_DRY_RUN", if dry_run { "1" } else { "0" }),
+            ("TIMP_RPC_URL", &rpc_url),
+            ("TIMP_CONTRACT", timp::BASE_SEPOLIA_DELIVERY_CHANNEL),
+        ],
     ) {
-        if let Some(msg) = reclaim_out.strip_prefix("OK:") {
-            println!("Channel reclaim: {msg}");
-        } else if let Some(msg) = reclaim_out.strip_prefix("DRY_RUN:") {
-            println!("Channel reclaim: {msg}");
-        } else if let Some(msg) = reclaim_out.strip_prefix("WARN:") {
-            println!("Channel reclaim: skipped/warning ({msg})");
+        Ok(reclaim_out) => {
+            if let Some(msg) = reclaim_out.strip_prefix("OK:") {
+                println!("Channel reclaim: {}", redact_in_text(msg, &rpc_url));
+            } else if let Some(msg) = reclaim_out.strip_prefix("DRY_RUN:") {
+                println!("Channel reclaim: {}", redact_in_text(msg, &rpc_url));
+            } else if let Some(msg) = reclaim_out.strip_prefix("SKIP:") {
+                println!("Channel reclaim: skipped ({msg})");
+            } else if let Some(msg) = reclaim_out.strip_prefix("ERR:") {
+                let redacted = redact_in_text(msg, &rpc_url);
+                eprintln!("Channel reclaim failed: {redacted}");
+                reclaim_err = Some(redacted);
+            } else if !reclaim_out.is_empty() {
+                println!("Channel reclaim: {}", redact_in_text(&reclaim_out, &rpc_url));
+            }
+        }
+        Err(e) => {
+            let redacted = redact_in_text(&e.to_string(), &rpc_url);
+            eprintln!("Channel reclaim failed: {redacted}");
+            reclaim_err = Some(redacted);
         }
     }
 
@@ -570,6 +855,12 @@ else:
         format_units(balances.usdc_units, 6, 6),
     );
     if balances.usdc_units == 0 {
+        if let Some(err) = reclaim_err {
+            return Err(format!(
+                "Channel reclaim failed ({err}) and wallet USDC balance is 0. Resolve the reclaim error before withdrawing."
+            )
+            .into());
+        }
         println!("Nothing to withdraw (USDC balance is 0).");
         return Ok(ExitCode::SUCCESS);
     }
@@ -597,26 +888,46 @@ rpc = os.environ["TIMP_RPC_URL"]
 usdc_addr = Web3.to_checksum_address(os.environ["TIMP_USDC_ADDR"])
 dest = Web3.to_checksum_address(os.environ["TIMP_DEST"])
 amount = int(os.environ["TIMP_AMOUNT"])
+expected_chain_id = int(os.environ["TIMP_EXPECTED_CHAIN_ID"])
 
 w3 = Web3(Web3.HTTPProvider(rpc))
+actual_chain_id = w3.eth.chain_id
+if actual_chain_id != expected_chain_id:
+    raise RuntimeError(
+        f"Refusing to sign: RPC returned chain_id {actual_chain_id}, expected {expected_chain_id} (Base Sepolia)"
+    )
+
 acct = Account.from_key(key)
 abi = [{"name":"transfer","type":"function","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]}]
 contract = w3.eth.contract(address=usdc_addr, abi=abi)
 tx = contract.functions.transfer(dest, amount).build_transaction({
     "from": acct.address,
     "nonce": w3.eth.get_transaction_count(acct.address),
-    "chainId": w3.eth.chain_id,
+    "chainId": expected_chain_id,
     "gas": 100000,
     "gasPrice": w3.eth.gas_price,
 })
 signed = acct.sign_transaction(tx)
 raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
 tx_hash = w3.eth.send_raw_transaction(raw)
-print(tx_hash.hex())
+tx_hex = tx_hash.hex()
+if not tx_hex.startswith("0x"):
+    tx_hex = "0x" + tx_hex
+try:
+    receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+    status = receipt.get("status", None) if isinstance(receipt, dict) else getattr(receipt, "status", None)
+    block = receipt.get("blockNumber", "") if isinstance(receipt, dict) else getattr(receipt, "blockNumber", "")
+    if status == 1:
+        print(f"CONFIRMED|{tx_hex}|{block}")
+    else:
+        print(f"REVERTED|{tx_hex}|{block}")
+except Exception as e:
+    print(f"PENDING|{tx_hex}|{e}")
 "#;
 
     let amount_str = balances.usdc_units.to_string();
-    let tx_hash = run_python_helper_with_env(
+    let expected_chain_str = timp::BASE_SEPOLIA_CHAIN_ID.to_string();
+    let result_line = run_python_helper_with_env(
         transfer_script,
         &key,
         &[
@@ -624,18 +935,49 @@ print(tx_hash.hex())
             ("TIMP_USDC_ADDR", timp::BASE_SEPOLIA_USDC),
             ("TIMP_DEST", &destination),
             ("TIMP_AMOUNT", &amount_str),
+            ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
         ],
-    )?;
-    let tx_display = if tx_hash.starts_with("0x") {
-        tx_hash
-    } else {
-        format!("0x{tx_hash}")
-    };
-    println!(
-        "Submitted USDC transfer ({} USDC -> {destination}):",
-        format_units(balances.usdc_units, 6, 6)
-    );
-    println!("  tx: https://sepolia.basescan.org/tx/{tx_display}");
+    )
+    .map_err(|e| Error::from(redact_in_text(&e.to_string(), &rpc_url)))?;
+
+    let mut parts = result_line.splitn(3, '|');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("CONFIRMED"), Some(tx_hex), Some(block)) => {
+            let tx_display = normalize_tx_hash(tx_hex);
+            println!(
+                "Confirmed USDC transfer ({} USDC -> {destination}) in block {block}:",
+                format_units(balances.usdc_units, 6, 6)
+            );
+            println!("  tx hash: {tx_display}");
+            println!("  BaseScan: https://sepolia.basescan.org/tx/{tx_display}");
+        }
+        (Some("REVERTED"), Some(tx_hex), Some(block)) => {
+            let tx_display = normalize_tx_hash(tx_hex);
+            return Err(format!(
+                "USDC transfer reverted on-chain in block {block} (tx: {tx_display}, https://sepolia.basescan.org/tx/{tx_display})"
+            )
+            .into());
+        }
+        (Some("PENDING"), Some(tx_hex), Some(reason)) => {
+            let tx_display = normalize_tx_hash(tx_hex);
+            println!(
+                "Submitted USDC transfer ({} USDC -> {destination}); receipt pending ({}):",
+                format_units(balances.usdc_units, 6, 6),
+                redact_in_text(reason, &rpc_url)
+            );
+            println!("  tx hash: {tx_display}");
+            println!("  BaseScan: https://sepolia.basescan.org/tx/{tx_display}");
+        }
+        _ => {
+            let tx_display = normalize_tx_hash(&result_line);
+            println!(
+                "Submitted USDC transfer ({} USDC -> {destination}):",
+                format_units(balances.usdc_units, 6, 6)
+            );
+            println!("  tx hash: {tx_display}");
+            println!("  BaseScan: https://sepolia.basescan.org/tx/{tx_display}");
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -647,7 +989,10 @@ fn run_python_helper_with_env(
     let mut last_err = String::new();
     for python in candidate_pythons() {
         let mut cmd = crate::process_env::command(&python);
-        cmd.args(["-c", script])
+        cmd.args(["-I", "-c", script])
+            .current_dir("/")
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONSTARTUP")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1122,27 +1467,38 @@ fn format_micro_usdc(micro: u128) -> String {
     format!("${} USDC", format_units(micro, 6, 6))
 }
 
-fn format_usdc_value(obj: &Value, micro_key: &str, usdc_key: &str, plain_key: &str) -> String {
-    if let Some(micro) = json_u128(&obj[micro_key]) {
-        return format!("{} USDC", format_units(micro, 6, 6));
-    }
-    if !obj[usdc_key].is_null() {
-        if let Some(s) = obj[usdc_key].as_str() {
-            return format!("{s} USDC");
-        }
-        if let Some(f) = obj[usdc_key].as_f64() {
-            return format!("{f:.6} USDC");
-        }
-    }
-    if !obj[plain_key].is_null() {
-        if let Some(s) = obj[plain_key].as_str() {
-            return format!("{s} USDC");
-        }
-        if let Some(micro) = json_u128(&obj[plain_key]) {
+fn format_usdc_keys(
+    obj: &Value,
+    micro_keys: &[&str],
+    usdc_keys: &[&str],
+    plain_keys: &[&str],
+) -> String {
+    for &k in micro_keys {
+        if let Some(micro) = json_u128(&obj[k]) {
             return format!("{} USDC", format_units(micro, 6, 6));
         }
-        if let Some(f) = obj[plain_key].as_f64() {
-            return format!("{f:.6} USDC");
+    }
+    for &k in usdc_keys {
+        if !obj[k].is_null() {
+            if let Some(s) = obj[k].as_str() {
+                return format!("{s} USDC");
+            }
+            if let Some(f) = obj[k].as_f64() {
+                return format!("{f:.6} USDC");
+            }
+        }
+    }
+    for &k in plain_keys {
+        if !obj[k].is_null() {
+            if let Some(s) = obj[k].as_str() {
+                return format!("{s} USDC");
+            }
+            if let Some(micro) = json_u128(&obj[k]) {
+                return format!("{} USDC", format_units(micro, 6, 6));
+            }
+            if let Some(f) = obj[k].as_f64() {
+                return format!("{f:.6} USDC");
+            }
         }
     }
     "n/a".to_owned()
@@ -1177,35 +1533,24 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
 
             let mut out = String::new();
             let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Status (Base Sepolia)"));
-            match load_existing_wallet_key() {
-                Ok(Some((path, key))) => {
+            match load_existing_wallet_address() {
+                Ok(Some((path, address))) => {
                     let _ = writeln!(out, "  Wallet key:   {}", path.display());
-                    match derive_eth_address(&key) {
-                        Ok(address) => {
-                            let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(&address));
-                            match fetch_balances(&rpc_url, &address) {
-                                Ok(b) => {
-                                    let _ = writeln!(
-                                        out,
-                                        "  Balances:     {} ETH  |  {} USDC",
-                                        format_units(b.eth_wei, 18, 6),
-                                        format_units(b.usdc_units, 6, 6),
-                                    );
-                                }
-                                Err(e) => {
-                                    let _ = writeln!(
-                                        out,
-                                        "  Balances:     {}",
-                                        crate::canvas::warning(&format!("RPC unavailable ({e})"))
-                                    );
-                                }
-                            }
+                    let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(&address));
+                    match fetch_balances(&rpc_url, &address) {
+                        Ok(b) => {
+                            let _ = writeln!(
+                                out,
+                                "  Balances:     {} ETH  |  {} USDC",
+                                format_units(b.eth_wei, 18, 6),
+                                format_units(b.usdc_units, 6, 6),
+                            );
                         }
                         Err(e) => {
                             let _ = writeln!(
                                 out,
-                                "  Address:      {}",
-                                crate::canvas::warning(&format!("unavailable ({e})"))
+                                "  Balances:     {}",
+                                crate::canvas::warning(&format!("RPC unavailable ({e})"))
                             );
                         }
                     }
@@ -1290,21 +1635,10 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
         "fund" | "qr" => {
             let mut out = String::new();
             let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Funding (Base Sepolia)"));
-            let (key_path, key, created) = match load_or_create_wallet_key() {
+            let (key_path, address, created) = match load_or_create_wallet_address() {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = writeln!(out, "  {}", crate::canvas::error(&format!("Failed to load wallet: {e}")));
-                    return out.trim_end().to_owned();
-                }
-            };
-            let address = match derive_eth_address(&key) {
-                Ok(a) => a,
-                Err(e) => {
-                    let _ = writeln!(
-                        out,
-                        "  {}",
-                        crate::canvas::error(&format!("Failed to derive address: {e}"))
-                    );
                     return out.trim_end().to_owned();
                 }
             };
@@ -1495,14 +1829,42 @@ pub(crate) fn render_tui_proof() -> String {
     } else {
         for ch in channels {
             let cid = json_str_or(&ch["channel_id"], "n/a");
-            let deposited = format_usdc_value(ch, "deposited_micro_usdc", "deposited_usdc", "deposited");
-            let spent = format_usdc_value(ch, "spent_micro_usdc", "spent_usdc", "spent");
-            let remaining = format_usdc_value(ch, "remaining_micro_usdc", "remaining_usdc", "remaining");
-            let _ = writeln!(out, "  Channel ID:      {cid}");
-            let _ = writeln!(
-                out,
-                "  Balance:         deposited {deposited}  |  spent {spent}  |  remaining {remaining}"
+            let deposit = format_usdc_keys(
+                ch,
+                &["deposit_micro_usdc", "deposited_micro_usdc"],
+                &["deposit_usdc", "deposited_usdc"],
+                &["deposit", "deposited"],
             );
+            let reserved = format_usdc_keys(
+                ch,
+                &["reserved_micro_usdc"],
+                &["reserved_usdc"],
+                &["reserved"],
+            );
+            let spent = format_usdc_keys(
+                ch,
+                &["spent_micro_usdc"],
+                &["spent_usdc"],
+                &["spent"],
+            );
+            let remaining = format_usdc_keys(
+                ch,
+                &["remaining_micro_usdc"],
+                &["remaining_usdc"],
+                &["remaining"],
+            );
+            let _ = writeln!(out, "  Channel ID:      {cid}");
+            if remaining == "n/a" {
+                let _ = writeln!(
+                    out,
+                    "  Balance:         deposit {deposit}  |  reserved {reserved}  |  spent {spent}"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  Balance:         deposit {deposit}  |  reserved {reserved}  |  spent {spent}  |  remaining {remaining}"
+                );
+            }
         }
     }
 
@@ -1655,6 +2017,7 @@ pub(crate) fn render_tui_keeper() -> String {
 
     // Fallback when TIMP_KEEPER_STATUS_URL is not configured: query Base Sepolia RPC.
     let rpc_url = timp::rpc_url();
+    let rpc_display = timp::redact_rpc_url(&rpc_url);
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -1666,53 +2029,53 @@ pub(crate) fn render_tui_keeper() -> String {
         "  DeliveryChannel: {}",
         timp::BASE_SEPOLIA_DELIVERY_CHANNEL
     );
-    let _ = writeln!(out, "  RPC:             {rpc_url}");
+    let _ = writeln!(out, "  RPC:             {rpc_display}");
 
-    match http_json_rpc(&rpc_url, "eth_blockNumber", json::array![]) {
-        Ok(res) => {
-            if let Ok(block_num) = parse_hex_u128(res.as_str().unwrap_or("0x0")) {
-                let _ = writeln!(out, "  Latest block:    {block_num}");
-                let code_ok = http_json_rpc(
-                    &rpc_url,
-                    "eth_getCode",
-                    json::array![timp::BASE_SEPOLIA_DELIVERY_CHANNEL, "latest"],
-                )
-                .ok()
-                .and_then(|v| v.as_str().map(|s| s.len() > 2))
-                .unwrap_or(false);
-                if code_ok {
-                    let _ = writeln!(
-                        out,
-                        "  Contract status: {}",
-                        crate::canvas::success("deployed & active on Base Sepolia")
-                    );
-                }
-                let from_block = block_num.saturating_sub(2_000);
-                let filter = object! {
-                    address: timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
-                    fromBlock: format!("0x{from_block:x}"),
-                    toBlock: "latest",
-                };
-                if let Ok(logs) = http_json_rpc(&rpc_url, "eth_getLogs", json::array![filter])
-                    && logs.is_array()
-                {
-                    let mut seen_txs: Vec<String> = Vec::new();
-                    for log in logs.members().rev() {
-                        if let Some(tx) = log["transactionHash"].as_str() {
-                            let tx_norm = normalize_tx_hash(tx);
-                            if !seen_txs.contains(&tx_norm) {
-                                seen_txs.push(tx_norm);
-                                if seen_txs.len() >= 3 {
-                                    break;
-                                }
+    match http_json_rpc(&rpc_url, "eth_blockNumber", json::array![])
+        .and_then(|res| parse_rpc_hex_u128(&res, "eth_blockNumber"))
+    {
+        Ok(block_num) => {
+            let _ = writeln!(out, "  Latest block:    {block_num}");
+            let code_ok = http_json_rpc(
+                &rpc_url,
+                "eth_getCode",
+                json::array![timp::BASE_SEPOLIA_DELIVERY_CHANNEL, "latest"],
+            )
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.len() > 2))
+            .unwrap_or(false);
+            if code_ok {
+                let _ = writeln!(
+                    out,
+                    "  Contract status: {}",
+                    crate::canvas::success("deployed & active on Base Sepolia")
+                );
+            }
+            let from_block = block_num.saturating_sub(2_000);
+            let filter = object! {
+                address: timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+                fromBlock: format!("0x{from_block:x}"),
+                toBlock: "latest",
+            };
+            if let Ok(logs) = http_json_rpc(&rpc_url, "eth_getLogs", json::array![filter])
+                && logs.is_array()
+            {
+                let mut seen_txs: Vec<String> = Vec::new();
+                for log in logs.members().rev() {
+                    if let Some(tx) = log["transactionHash"].as_str() {
+                        let tx_norm = normalize_tx_hash(tx);
+                        if !seen_txs.contains(&tx_norm) {
+                            seen_txs.push(tx_norm);
+                            if seen_txs.len() >= 3 {
+                                break;
                             }
                         }
                     }
-                    if !seen_txs.is_empty() {
-                        let _ = writeln!(out, "  Recent contract txs (last ~2000 blocks):");
-                        for tx in seen_txs {
-                            let _ = writeln!(out, "    https://sepolia.basescan.org/tx/{tx}");
-                        }
+                }
+                if !seen_txs.is_empty() {
+                    let _ = writeln!(out, "  Recent contract txs (last ~2000 blocks):");
+                    for tx in seen_txs {
+                        let _ = writeln!(out, "    https://sepolia.basescan.org/tx/{tx}");
                     }
                 }
             }

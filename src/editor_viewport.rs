@@ -1541,10 +1541,10 @@ impl Viewport {
             write!(out, "{clear}{deletion}")?;
         }
         // Repaint every row in place rather than blanking the screen first
-        // (`ESC[2J`), so a live update never shows an empty screen. Canvas
-        // rows erase themselves in `paint_line`; other rows are erased only
-        // past their text. Full-width text needs no erase, and a trailing
-        // erase there would wipe the last column under a pending wrap.
+        // (`ESC[2J`), so a live update never shows an empty screen. Every row
+        // is erased from column 1 before its text is written (canvas rows do
+        // this in `paint_line`), so an erase can never wipe the last column
+        // under a pending wrap, whatever width the terminal gives a character.
         let canvas_rows = self.fullscreen && crate::canvas::current().has_canvas();
         let erase = format!("{}\x1b[K", crate::canvas::reset_seq());
         let blank = if canvas_rows {
@@ -1572,10 +1572,7 @@ impl Viewport {
                         let painted = crate::canvas::paint_line(&normalized);
                         write!(out, "\x1b[{row};1H{painted}")?;
                     } else {
-                        write!(out, "\x1b[{row};1H{normalized}")?;
-                        if crate::width::visible_width(&normalized) < width {
-                            write!(out, "{erase}")?;
-                        }
+                        write!(out, "\x1b[{row};1H{erase}{normalized}")?;
                     }
                 }
                 None => write!(out, "\x1b[{row};1H{blank}")?,
@@ -2235,7 +2232,8 @@ mod tests {
         let final_frame = String::from_utf8(output).unwrap();
         assert!(final_frame.contains("\x1b[2;1H"), "{final_frame:?}");
         assert!(final_frame.contains("Hi! What can I help you with?"), "{final_frame:?}");
-        assert!(!final_frame.contains("\x1b[3;1H Hi!"), "must not duplicate on row 3: {final_frame:?}");
+        let row3 = final_frame.split("\x1b[3;1H").nth(1).and_then(|r| r.split("\x1b[4;1H").next());
+        assert!(!row3.unwrap_or("").contains("Hi!"), "must not duplicate on row 3: {final_frame:?}");
     }
 
     /// A streamed token must repaint the view in place. Blanking the whole
@@ -2264,7 +2262,9 @@ mod tests {
             };
             assert!(!frame.contains("\x1b[2J"), "fullscreen={fullscreen}: {frame:?}");
             assert!(!frame.contains("help"), "stale suffix, fullscreen={fullscreen}: {frame:?}");
-            assert!(row(2).contains("Hi!") && row(2).contains("\x1b[K"), "{:?}", row(2));
+            // The row is erased before its text, never after it.
+            let (erase, text) = (row(2).find("\x1b[K"), row(2).find("Hi!"));
+            assert!(matches!((erase, text), (Some(e), Some(t)) if e < t), "{:?}", row(2));
             assert!(row(18).contains("\x1b[K"), "last row not erased: {:?}", row(18));
             assert!(frame.ends_with("\x1b[19;1H"), "fullscreen={fullscreen}: {frame:?}");
         }

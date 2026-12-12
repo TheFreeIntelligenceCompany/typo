@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def collect_redraw():
         screen=bytearray()
         deadline=time.monotonic()+30
-        while b"\x1b[H\x1b[2J" not in screen or b"ab\x1b[7mc\x1b[0m" not in screen:
+        while b"\x1b[1;1H" not in screen or b"ab\x1b[7mc\x1b[0m" not in screen:
             assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(screen,proc.poll())
             screen.extend(os.read(master,32768))
         return bytes(screen)
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.read(master,32768)
             os.write(master,keys)
         screen=collect_redraw()
-        rows=screen.split(b"\x1b[H\x1b[2J")[-1]
+        rows=screen.split(b"\x1b[1;1H")[-1]
         assert (b"typo 0." in rows) == header, rows
         assert f"row-{first:02}".encode() in rows and f"row-{last:02}".encode() in rows,rows
         if first: assert f"row-{first-1:02}".encode() not in rows,rows
@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # the jump indicator and the scrolled transcript remain.
         time.sleep(1.15)
         hidden=collect_redraw()
-        hidden_rows=hidden.split(b"\x1b[H\x1b[2J")[-1]
+        hidden_rows=hidden.split(b"\x1b[1;1H")[-1]
         assert "│".encode() not in hidden_rows and "┃".encode() not in hidden_rows,hidden_rows
         assert b"Jump to latest message" in hidden_rows,hidden_rows
         assert b"row-12" in hidden_rows and b"row-15" in hidden_rows,hidden_rows

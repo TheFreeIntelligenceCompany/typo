@@ -1093,18 +1093,27 @@ impl Editor {
     /// transcript before its repaint. Terminals without the mode ignore it.
     /// `paint` always starts with `SYNC_BEGIN`; an empty frame is not sent.
     fn present(&mut self) -> std::io::Result<()> {
-        if self.paint.len() > SYNC_BEGIN.len() {
-            self.paint.extend_from_slice(SYNC_END);
-            let written = self.term.output.write_all(&self.paint);
-            self.paint.truncate(SYNC_BEGIN.len());
-            if written.is_err() {
-                // Best effort: a partly written frame must not leave the
-                // terminal holding its display.
-                let _ = self.term.output.write_all(SYNC_END);
-            }
-            written?;
+        if self.paint.len() <= SYNC_BEGIN.len() {
+            return self.term.output.flush();
         }
-        self.term.output.flush()
+        self.paint.extend_from_slice(SYNC_END);
+        let result = self
+            .term
+            .output
+            .write_all(&self.paint)
+            .and_then(|()| self.term.output.flush());
+        self.paint.truncate(SYNC_BEGIN.len());
+        if result.is_err() {
+            // Some callers log and ignore this error, so repaint the whole view
+            // next time. Best effort: a partly written frame must not leave the
+            // terminal holding its display.
+            if let Some(viewport) = self.viewport.as_mut() {
+                viewport.mark_dirty();
+            }
+            let _ = self.term.output.write_all(SYNC_END);
+            let _ = self.term.output.flush();
+        }
+        result
     }
 
     /// Publish the last transcript update before the terminal progress indicator

@@ -210,25 +210,25 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 assert (b"Plugin complete new persisted tool output" if custom else b"13 lines") in rest
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"draft\x0f")
-                expanded=until(b"Tool output: expanded").rsplit(b"\x1b[H\x1b[2J",1)[-1]
+                expanded=until(b"Tool output: expanded").rsplit(b"\x1b[1;1H",1)[-1]
                 until(b"draft\x1b[7m \x1b[0m")
                 assert b"tool-line-11" in expanded and b"more lines)" not in expanded,expanded
                 if custom:
                     assert b"Notice 1 true" in expanded and b"Audit 2 true" in expanded,expanded
                     os.write(master,b"\x1b[17~")
-                    until(b"\x1b[H\x1b[2J")
+                    until(b"\x1b[1;1H")
                     compact=until(b"draft\x1b[7m \x1b[0m")
                     assert b"persisted tool output" in compact and b"tool-line-11" not in compact,compact
                     os.write(master,b"\x1b[17~")
-                    until(b"\x1b[H\x1b[2J")
+                    until(b"\x1b[1;1H")
                     assert b"tool-line-11" in until(b"draft\x1b[7m \x1b[0m")
                     assert (root/"expansion").read_text().splitlines()==["true:false","false:true"]
                     os.write(master,b"\x1b[18~")
-                    until(b"\x1b[H\x1b[2J")
+                    until(b"\x1b[1;1H")
                     relabeled=until(b"draft\x1b[7m \x1b[0m")
                     assert b"Reasoning hidden by plugin" in relabeled and b"Thinking..." not in relabeled,relabeled
                     os.write(master,b"\x1b[18~")
-                    until(b"\x1b[H\x1b[2J")
+                    until(b"\x1b[1;1H")
                     assert b"Thinking..." in until(b"draft\x1b[7m \x1b[0m")
                     (root/"broken-renderer").touch()
                 os.write(master,b"\x14")

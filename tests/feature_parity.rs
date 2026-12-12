@@ -7,7 +7,8 @@
 //! - Subtle interface sounds (`SoundLevel`, non-interactive silence, embedded CAF cues)
 //! - Interactive PTY tour (`/sound`, `/freehand`, `/tutorial`, `/journal`, `/shells`,
 //!   `/workflow`, `/login` search + custom provider, `Ctrl+T`, `/help`) with allowlisted env
-//! - Fullscreen PTY `PageUp` / `PageDown` transcript scrolling over a chained multi-turn session
+//! - Fullscreen PTY `PageUp` / `PageDown` transcript scrolling over a chained multi-turn session,
+//!   with live redraws (typing, scrolling, resize) sent as DEC synchronized-output frames
 
 use json::object;
 use std::{
@@ -661,7 +662,7 @@ with tempfile.TemporaryDirectory() as tmp:
 #[test]
 fn fullscreen_pty_pageup_pagedown_scroll_and_exit() {
     let script = r#"
-import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, select, signal, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
 exe = sys.argv[1]
@@ -753,6 +754,38 @@ with tempfile.TemporaryDirectory() as tmp:
             os.write(m, b"\x1b[6~")
             drain(0.08)
         wait_for(b"Answer number 11")
+
+        # Typing, deleting, scrolling and resizing repaint live. Every erase must sit
+        # inside a DEC synchronized-output frame, or the terminal can show a blank
+        # prompt or screen before the repaint arrives (flicker).
+        drain(0.5)
+        buf.clear()
+        for key in [b"h", b"i", b"\x7f", b"\x1b[5~", b"\x1b[6~"]:
+            os.write(m, key)
+            drain(0.15)
+        fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 80, 0, 0))
+        p.send_signal(signal.SIGWINCH)
+        drain(0.6)
+        out = bytes(buf)
+        i, inside, frames = 0, False, 0
+        while (i := out.find(b"\x1b[", i)) >= 0:
+            j = i + 2
+            while j < len(out) and not 0x40 <= out[j] <= 0x7E:
+                j += 1
+            seq, near = out[i:j + 1], out[max(0, i - 60):j + 60]
+            if seq == b"\x1b[?2026h":
+                assert not inside, ("nested frame", near)
+                inside = True
+            elif seq == b"\x1b[?2026l":
+                assert inside, ("frame end without start", near)
+                inside, frames = False, frames + 1
+            elif seq[-1:] in (b"J", b"K"):
+                assert inside, ("erase outside a synchronized frame", near)
+            i = j + 1
+        assert not inside, "unclosed synchronized frame"
+        assert frames >= 3, ("expected live redraws as synchronized frames", frames, out[-1600:])
+        os.write(m, b"\x7f")  # Empty the prompt ("h") before /exit.
+        drain(0.2)
 
         # Exit cleanly.
         os.write(m, b"/exit\r")

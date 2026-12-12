@@ -741,6 +741,10 @@ pub(crate) struct SuiteState {
     pub providers: Vec<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
 }
 
+/// DEC synchronized output (mode 2026) brackets around each presented frame.
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -795,6 +799,8 @@ pub struct Editor {
     crons: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>>,
     last_subagent_fp: (usize, usize, usize, u64),
     next_subagent_frame: std::time::Instant,
+    /// The frame being drawn; `present` sends it to the terminal in one write.
+    paint: Vec<u8>,
     #[cfg(test)]
     suite: Option<SuiteState>,
 }
@@ -905,6 +911,7 @@ impl Editor {
             crons: None,
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
+            paint: SYNC_BEGIN.to_vec(),
             #[cfg(test)]
             suite: None,
         })
@@ -964,6 +971,7 @@ impl Editor {
             crons: None,
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
+            paint: SYNC_BEGIN.to_vec(),
             suite: Some(SuiteState::default()),
         }
     }
@@ -1066,22 +1074,37 @@ impl Editor {
 
     /// Place finished lines from a live turn. A fullscreen transcript view owns
     /// the screen, so they join it and survive repaints, scrolling and
-    /// selection. Otherwise they go straight to the terminal.
-    pub(crate) fn write_turn_output(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+    /// selection. Otherwise they join the frame being drawn, ahead of the prompt.
+    fn write_turn_output(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
-            return Ok(());
+            return;
         }
         match &mut self.viewport {
             Some(viewport) => {
                 viewport.append(&String::from_utf8_lossy(bytes));
                 self.viewport_pending = true;
             }
-            None => {
-                self.term.output.write_all(bytes)?;
-                self.term.output.flush()?;
-            }
+            None => self.paint.extend_from_slice(bytes),
         }
-        Ok(())
+    }
+
+    /// Send the drawn frame in one write, wrapped in DEC synchronized output
+    /// (`?2026h` … `?2026l`), so the terminal never shows an erased prompt or
+    /// transcript before its repaint. Terminals without the mode ignore it.
+    /// `paint` always starts with `SYNC_BEGIN`; an empty frame is not sent.
+    fn present(&mut self) -> std::io::Result<()> {
+        if self.paint.len() > SYNC_BEGIN.len() {
+            self.paint.extend_from_slice(SYNC_END);
+            let written = self.term.output.write_all(&self.paint);
+            self.paint.truncate(SYNC_BEGIN.len());
+            if written.is_err() {
+                // Best effort: a partly written frame must not leave the
+                // terminal holding its display.
+                let _ = self.term.output.write_all(SYNC_END);
+            }
+            written?;
+        }
+        self.term.output.flush()
     }
 
     /// Publish the last transcript update before the terminal progress indicator
@@ -1090,24 +1113,15 @@ impl Editor {
         &mut self,
         turn: &crate::turn_input::Hooks,
     ) -> std::io::Result<()> {
-        self.apply_turn_output(turn, true)?;
+        self.apply_turn_output(turn, true);
         if let Some(viewport) = &mut self.viewport {
-            viewport.draw(
-                self.term.width,
-                viewport.height(),
-                None,
-                &mut self.term.output,
-            )?;
-            self.term.output.flush()?;
+            let height = viewport.height();
+            viewport.draw(self.term.width, height, None, &mut self.paint)?;
         }
-        Ok(())
+        self.present()
     }
 
-    fn apply_turn_output(
-        &mut self,
-        turn: &crate::turn_input::Hooks,
-        finish: bool,
-    ) -> std::io::Result<()> {
+    fn apply_turn_output(&mut self, turn: &crate::turn_input::Hooks, finish: bool) {
         crate::interactive::transcript::VIEWPORT_ACTIVE
             .store(self.viewport.is_some(), std::sync::atomic::Ordering::Relaxed);
         let (rewind, output) = turn.take_output(self.viewport.is_some(), finish);
@@ -1116,7 +1130,7 @@ impl Editor {
         {
             viewport.rewind_output(rewind);
         }
-        self.write_turn_output(&output)?;
+        self.write_turn_output(&output);
         if let Some(viewport) = &mut self.viewport {
             for note in turn.take_notes() {
                 viewport.remember_note(&note);
@@ -1132,7 +1146,6 @@ impl Editor {
                 }
             }
         }
-        Ok(())
     }
 
     /// The echo printed on submit lies outside the transcript view, so give the
@@ -1236,9 +1249,9 @@ impl Editor {
         };
         let viewing = self.viewport.is_some();
         if !viewing {
-            frame.clear(&mut self.term.output)?;
+            frame.clear(&mut self.paint)?;
         }
-        self.apply_turn_output(&turn, false)?;
+        self.apply_turn_output(&turn, false);
         if !viewing {
             *frame = crate::editor_layout::Frame::default();
         }
@@ -1292,7 +1305,7 @@ impl Editor {
             let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
             let height = self.layout_viewport_height(rows);
             if let Some(viewport) = &mut self.viewport
-                && viewport.draw(self.term.width, height, None, &mut self.term.output)?
+                && viewport.draw(self.term.width, height, None, &mut self.paint)?
             {
                 *frame = crate::editor_layout::Frame::default();
             }
@@ -1317,21 +1330,21 @@ impl Editor {
             frame,
             &mut self.scroll,
             frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
-            &mut self.term.output,
+            &mut self.paint,
         )?;
         if let Some((row, column)) = self
             .viewport
             .as_ref()
             .and_then(crate::editor_viewport::Viewport::search_cursor)
         {
-            write!(self.term.output, "\x1b[{};{}H", row + 1, column + 1)?;
+            write!(self.paint, "\x1b[{};{}H", row + 1, column + 1)?;
         }
-        self.term.output.write_all(if self.show_hardware_cursor {
+        self.paint.extend_from_slice(if self.show_hardware_cursor {
             b"\x1b[?25h"
         } else {
             b"\x1b[?25l"
-        })?;
-        self.term.output.flush()
+        });
+        self.present()
     }
 
     /// Upstream `ui.setShowHardwareCursor`: the terminal cursor stays parked on
@@ -1703,9 +1716,9 @@ impl Editor {
             let height = self.viewport_height(1);
             if let Some(viewport) = &mut self.viewport {
                 viewport.replace_messages(messages);
-                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+                viewport.draw(self.term.width, height, None, &mut self.paint)?;
             }
-            Ok(())
+            Ok(self.present()?)
         } else {
             self.redraw_transcript(messages)
         }
@@ -1777,7 +1790,8 @@ impl Editor {
             self.scrollbar_styles.clone(),
             self.term.is_fullscreen(),
         )
-        .show_initial(self.term.width, initial_height, &mut self.term.output)?;
+        .show_initial(self.term.width, initial_height, &mut self.paint)?;
+        self.present()?;
         viewport.set_search_styles(self.search_styles.clone());
         self.sync_search_labels(&mut viewport);
         self.viewport = Some(viewport);
@@ -1816,8 +1830,9 @@ impl Editor {
         } else {
             let height = self.viewport_height(1);
             if let Some(viewport) = &mut self.viewport {
-                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+                viewport.draw(self.term.width, height, None, &mut self.paint)?;
             }
+            self.present()?;
         }
         Ok(())
     }
@@ -2178,8 +2193,9 @@ impl Editor {
                 &pastes,
             );
             let height = self.layout_viewport_height(layout.row_count());
+            // Joins the prompt's frame: `draw_draft` presents both together.
             if let Some(viewport) = &mut self.viewport {
-                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+                viewport.draw(self.term.width, height, None, &mut self.paint)?;
             }
         }
         self.draw_draft(&text, before.len(), &pastes, &mut frame, None)?;
@@ -3078,15 +3094,12 @@ impl Editor {
             }
             let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
             self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+            // Turn output and the transcript join the prompt's frame below:
+            // `draw_draft` presents them in one synchronized write.
             self.absorb_turn_output(&mut frame)?;
             let viewport_height = self.layout_viewport_height(layout.row_count());
             if let Some(viewport) = &mut self.viewport
-                && viewport.draw(
-                    self.term.width,
-                    viewport_height,
-                    movement,
-                    &mut self.term.output,
-                )?
+                && viewport.draw(self.term.width, viewport_height, movement, &mut self.paint)?
             {
                 self.viewport_pending = false;
                 frame = crate::editor_layout::Frame::default();

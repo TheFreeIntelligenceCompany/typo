@@ -1537,28 +1537,49 @@ impl Viewport {
         };
         self.kitty_started = true;
 
-        let clear_screen = crate::canvas::clear_screen_seq();
         if kitty {
-            write!(out, "{clear}{clear_screen}{deletion}")?;
-        } else {
-            write!(out, "{clear_screen}")?;
+            write!(out, "{clear}{deletion}")?;
         }
+        // Repaint every row in place rather than blanking the screen first
+        // (`ESC[2J`), so a live update never shows an empty screen. Canvas
+        // rows erase themselves in `paint_line`; other rows are erased only
+        // past their text. Full-width text needs no erase, and a trailing
+        // erase there would wipe the last column under a pending wrap.
+        let canvas_rows = self.fullscreen && crate::canvas::current().has_canvas();
+        let erase = format!("{}\x1b[K", crate::canvas::reset_seq());
+        let blank = if canvas_rows {
+            crate::canvas::paint_line("")
+        } else {
+            erase.clone()
+        };
         // Paint all text & blank spacer rows first, then emit Kitty/iTerm2
         // image placements last so subsequent canvas `paint_line` (`\x1b[K`)
         // calls on spacer rows never erase or cover an inline image.
         let mut deferred_images = Vec::new();
-        for (index, text) in screen.into_iter().enumerate() {
-            if is_image_line(&text) {
-                deferred_images.push((index, text));
-                continue;
+        // Start from default attributes, as the old full-screen clear did.
+        write!(out, "{}", crate::canvas::reset_seq())?;
+        let mut lines = screen.into_iter();
+        for index in 0..visible_height {
+            let row = index + 1;
+            match lines.next() {
+                Some(text) if is_image_line(&text) => {
+                    write!(out, "\x1b[{row};1H{blank}")?;
+                    deferred_images.push((index, text));
+                }
+                Some(text) => {
+                    let normalized = crate::width::normalize_terminal_text(&text);
+                    if canvas_rows {
+                        let painted = crate::canvas::paint_line(&normalized);
+                        write!(out, "\x1b[{row};1H{painted}")?;
+                    } else {
+                        write!(out, "\x1b[{row};1H{normalized}")?;
+                        if crate::width::visible_width(&normalized) < width {
+                            write!(out, "{erase}")?;
+                        }
+                    }
+                }
+                None => write!(out, "\x1b[{row};1H{blank}")?,
             }
-            let normalized = crate::width::normalize_terminal_text(&text);
-            let painted = if self.fullscreen {
-                crate::canvas::paint_line(&normalized)
-            } else {
-                normalized.into_owned()
-            };
-            write!(out, "\x1b[{};1H{painted}", index + 1)?;
         }
         for (index, text) in deferred_images {
             let normalized = crate::width::normalize_terminal_text(&text);
@@ -1568,12 +1589,7 @@ impl Viewport {
             if reserve_jump_row {
                 // Clear the dedicated bottom row first so the jump pill never covers
                 // transcript content and preserves the active canvas background.
-                let empty = if self.fullscreen {
-                    crate::canvas::paint_line("")
-                } else {
-                    "\x1b[2K".to_owned()
-                };
-                write!(out, "\x1b[{height};1H{empty}")?;
+                write!(out, "\x1b[{height};1H{blank}")?;
             }
             self.paint_indicator(width, height, out)?;
         }
@@ -1583,7 +1599,9 @@ impl Viewport {
         self.paint_search(width, height, out)?;
         self.paint_flashes(width, out)?;
         self.dirty = false;
-        write!(out, "\x1b[{};1H", height + 1)?;
+        // The prompt below erases from here down (`ESC[J`), which now also clears
+        // rows a shrinking view gave up; reset first so they take the canvas colors.
+        write!(out, "{}\x1b[{};1H", crate::canvas::reset_seq(), height + 1)?;
         Ok(true)
     }
 
@@ -2218,6 +2236,38 @@ mod tests {
         assert!(final_frame.contains("\x1b[2;1H"), "{final_frame:?}");
         assert!(final_frame.contains("Hi! What can I help you with?"), "{final_frame:?}");
         assert!(!final_frame.contains("\x1b[3;1H Hi!"), "must not duplicate on row 3: {final_frame:?}");
+    }
+
+    /// A streamed token must repaint the view in place. Blanking the whole
+    /// screen (`ESC[2J`) first shows an empty screen between the clear and the
+    /// repaint, and on the main screen it also wipes the prompt below the view.
+    #[test]
+    fn live_redraw_repaints_rows_in_place_without_clearing_the_screen() {
+        for fullscreen in [true, false] {
+            let mut output = Vec::new();
+            let messages = vec![(true, " ❯ hello".to_owned())];
+            let mut viewport = Viewport::new(messages, Scrollbar::Auto, styles(), fullscreen)
+                .show_initial(60, 20, &mut output)
+                .unwrap();
+            assert!(viewport.set_live_tail(" Hi! What can I help you with today?"));
+            assert!(viewport.draw(60, 20, None, &mut output).unwrap());
+            // A shorter tail replaces the longer one while the view shrinks.
+            assert!(viewport.set_live_tail(" Hi!"));
+            output.clear();
+            assert!(viewport.draw(60, 18, None, &mut output).unwrap());
+            let frame = String::from_utf8(output).unwrap();
+            // Bytes from the cursor move to row `n` up to the move to row `n + 1`.
+            let row = |n: usize| {
+                let start = frame.find(&format!("\x1b[{n};1H")).unwrap();
+                let end = frame[start..].find(&format!("\x1b[{};1H", n + 1)).unwrap();
+                frame[start..start + end].to_owned()
+            };
+            assert!(!frame.contains("\x1b[2J"), "fullscreen={fullscreen}: {frame:?}");
+            assert!(!frame.contains("help"), "stale suffix, fullscreen={fullscreen}: {frame:?}");
+            assert!(row(2).contains("Hi!") && row(2).contains("\x1b[K"), "{:?}", row(2));
+            assert!(row(18).contains("\x1b[K"), "last row not erased: {:?}", row(18));
+            assert!(frame.ends_with("\x1b[19;1H"), "fullscreen={fullscreen}: {frame:?}");
+        }
     }
 
     #[test]

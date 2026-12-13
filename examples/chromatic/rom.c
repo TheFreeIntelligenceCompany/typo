@@ -7,10 +7,10 @@
 
 enum Screen {
     HOME, PHONE, HELP, CONSENT, LINKING, QR, MIC_OPENING, RECORDING,
-    TRANSCRIBING, EDITING, REVIEW, SENDING, ANSWER, PROBLEM, DISCONNECT, POLICY, OPEN_POLICY
+    TRANSCRIBING, EDITING, REVIEW, SENDING, ANSWER, PROBLEM, DISCONNECT, POLICY, OPEN_POLICY, COST
 };
 enum Request { CONNECT = 1, RECORD, STOP, EDIT, SEND, CANCEL, PREVIOUS, NEXT,
-    SIGN_OUT, RESUME, TERMS, PRIVACY, CLOSE_POLICY };
+    SIGN_OUT, RESUME, TERMS, PRIVACY, CLOSE_POLICY, END_SESSION };
 enum Event { SHOW_QR = 1, LINKED, LISTENING, DRAFT, REPLY, FAILED, BACK, PROCESSING, SHOW_POLICY };
 enum Color { INK, LILAC, MINT, PEACH, PAPER, GREEN, SUBTLE, LIGHT };
 
@@ -160,15 +160,27 @@ static void show(uint8_t screen) {
         line(1, 8, INK, "18 elsewhere.");
         line(1, 10, MINT, "Read on phone");
         line(1, 11, LILAC, "< Terms  > Privacy");
-        line(1, 13, INK, "Sign out or quit");
-        line(1, 14, INK, "to end this chat.");
+        line(1, 13, INK, "Accept for your");
+        line(1, 14, INK, "FreePi account?");
         band(17, GREEN, "A  Accept   B  No");
         break;
     case REVIEW:
         band(0, LIGHT, "Review draft");
         text_page();
         line(1, 16, SUBTLE, "SELECT  Discard");
-        band(17, GREEN, link.signed_in ? "A  Send    B  Edit" : "A  Login   B  Edit");
+        band(17, GREEN, "A  Next    B  Edit");
+        break;
+    case COST:
+        band(0, LIGHT, "FreePi   Confirm");
+        line(1, 2, INK, "FreePi tries a");
+        line(1, 3, INK, "free route first.");
+        line(1, 5, PEACH, "If it fails,");
+        line(1, 6, INK, "FreePi may spend");
+        line(1, 7, INK, "bonus or purchased");
+        line(1, 8, INK, "account credits.");
+        line(1, 12, MINT, link.signed_in ? "Send this prompt?" : "Sign in to send.");
+        line(1, 15, SUBTLE, "B  Back to draft");
+        band(17, GREEN, link.signed_in ? "START   Send once" : "START   Sign in");
         break;
     case ANSWER:
         band(0, GREEN, "Typo   Reply");
@@ -240,16 +252,19 @@ static void press(uint8_t keys) {
         }
     } else if (screen == POLICY || screen == OPEN_POLICY) {
         if (keys & J_B) request(CLOSE_POLICY, CONSENT);
+    } else if (screen == COST) {
+        if (keys & J_B) back();
+        else if (keys & J_START) {
+            if (link.signed_in) request(SEND, SENDING);
+            else show(CONSENT);
+        }
     } else if (screen == REVIEW || screen == ANSWER) {
         if (keys & (J_LEFT | J_UP)) link.request = PREVIOUS;
         else if (keys & (J_RIGHT | J_DOWN)) link.request = NEXT;
         else if (screen == REVIEW) {
             if (keys & J_SELECT) request(CANCEL, HOME);
             else if (keys & J_B) request(EDIT, EDITING);
-            else if (keys & J_A) {
-                if (link.signed_in) request(SEND, SENDING);
-                else show(CONSENT);
-            }
+            else if (keys & J_A) show(COST);
         } else if (keys & J_B) back();
         else if (keys & J_A) request(RECORD, MIC_OPENING);
     } else if (screen == HELP || screen == PHONE || screen == PROBLEM) {
@@ -292,6 +307,11 @@ void main(void) {
         if (host != link.attached) {
             host = link.attached;
             show(HOME);
+        } else if ((down & J_B) && !link.request &&
+            (link.screen == LINKING || link.screen == QR || link.screen == SENDING)) {
+            // Back acts on the visible screen, even if approval just arrived.
+            link.event = 0;
+            request(END_SESSION, HOME);
         } else if (link.event) receive();
         else if (down) press(down);
         else if ((link.screen == LINKING || link.screen == RECORDING ||

@@ -209,7 +209,7 @@ See [examples/README.md](../examples/README.md) for details on each example.
 
 ## 9. Try Typo on Game Boy Color
 
-On an Apple silicon Mac, open the separately built [Typo Chromatic app](../examples/chromatic/README.md). Press **Start** to sign in with your phone. Press **A** to speak or **B** to type. Review the text before you send it. Chat and dictation require the Mac app.
+On an Apple silicon Mac, open the separately built [Typo Chromatic app](../examples/chromatic/README.md). Press **Start** to sign in with your phone. Press **A** to speak or **B** to type. Review the text and press **A** to read the credit notice. **Start** on **Send once** submits the prompt. Chat and dictation require the Mac app.
 
 ## Secrets
 

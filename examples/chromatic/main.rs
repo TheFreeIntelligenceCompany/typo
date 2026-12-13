@@ -15,6 +15,39 @@ fn accepted(input: &Value) -> bool {
     input["op"] == "connect" && input["consent"] == freepi::CONSENT_VERSION
 }
 
+fn can_renew(previous: Option<&str>) -> bool {
+    previous.is_none_or(|version| {
+        matches!((version.parse::<u32>(), freepi::CONSENT_VERSION.parse::<u32>()),
+            (Ok(old), Ok(current)) if old < current)
+    })
+}
+
+fn confirmed_prompt(input: &Value) -> Option<&str> {
+    if input["op"] != "ask" || input["confirmCredits"] != true {
+        return None;
+    }
+    input["text"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 2048)
+}
+
+fn session_expired(raw: &str) -> bool {
+    // The provider appends this hint to a 401, making the complete string
+    // invalid JSON. The catalog API reports errors as HTTP status lines.
+    raw.trim_end()
+        .ends_with("\nRun /login to reconnect to FreePi.")
+        || raw.starts_with("401:")
+        || raw.starts_with("HTTP 401")
+        || freepi::errors::parse_provider_error(raw).is_some_and(|detail| {
+            detail.status == Some(401)
+                || matches!(
+                    detail.code.as_str(),
+                    "unauthorized" | "expired_token" | "consent_required"
+                )
+        })
+}
+
 fn valid_code(code: &str) -> bool {
     code.len() == 9
         && code.bytes().enumerate().all(|(i, b)| {
@@ -116,15 +149,24 @@ fn connect(input: &Receiver<Value>) -> Outcome<String> {
 }
 
 fn conversation(dir: &Path, token: &str) -> Outcome<AgentSession> {
-    let me = api::fetch_me(BASE, token).map_err(|_| "Could not confirm account. Sign in again.")?;
+    let account =
+        || api::fetch_me(BASE, token).map_err(|_| "Could not confirm account. Sign in again.");
+    let mut me = account()?;
+    // This follows explicit acceptance of the current version and phone
+    // approval. Returning accounts can retain their older consent at login.
+    if !me.guest && can_renew(me.consent_version.as_deref()) {
+        api::submit_user_consent(BASE, token, freepi::CONSENT_VERSION)
+            .map_err(|_| "Cannot update consent. Sign in again.")?;
+        me = account()?;
+    }
     if me.guest || me.consent_version.as_deref() != Some(freepi::CONSENT_VERSION) {
-        return Err("Review FreePi consent on your phone before signing in.");
+        return Err("Cannot confirm FreePi consent. Check for updates.");
     }
     let info = catalog::refresh(dir, Some(token)).map_err(|_| "Cannot load models. Try again.")?;
     let model = free_model(&info)?;
     let session = AgentBuilder::new()
         .provider(freepi::PROVIDER_ID).model(model).api_key(token)
-        .working_dir(dir).no_tools().extensions(false).approve_project(false).in_memory()
+        .working_dir(dir).no_tools().no_context_files().extensions(false).approve_project(false).in_memory()
         .thinking("off")
         .system_prompt("You are Typo on Game Boy Color. Answer coding questions in brief plain text. The screen is 18 columns wide. Prefer ASCII, no markdown tables. You have no tools or file access.")
         .build().map_err(|_| "Unable to start Typo.")?;
@@ -144,7 +186,7 @@ fn run() -> Outcome<()> {
     if io::stdout().is_terminal() || io::stdin().is_terminal() || freepi::base_url() != BASE {
         return Err("Open the Typo Chromatic app to sign in.");
     }
-    for name in ["TYPO_AGENT_DIR", "HOME"] {
+    for name in ["TYPO_AGENT_DIR", "HOME", "TMPDIR"] {
         let path = std::env::var_os(name)
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -197,17 +239,21 @@ fn run() -> Outcome<()> {
             }
             continue;
         }
-        let Some(text) = cmd["text"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| cmd["op"] == "ask" && !s.is_empty() && s.chars().count() <= 2048)
-        else {
-            return Err("Invalid prompt. Sign in again.");
+        let text = confirmed_prompt(&cmd).ok_or("Review the prompt and credit notice first.")?;
+        // FreePi can use a paid fallback even for an eligible model. Require
+        // a separate confirmation for every prompt and recheck the catalog.
+        let info = match api::check_client_version(BASE, Some(&token)) {
+            Ok(info) => info,
+            Err(e) if session_expired(&e.to_string()) => {
+                return Err("Session expired. Please sign in again.");
+            }
+            Err(_) => {
+                emit(
+                    json!({"type":"error","text":"Could not check the model. Nothing sent. Try again."}),
+                )?;
+                continue;
+            }
         };
-        // A window may stay open as FreePi rotates the free catalog. Recheck
-        // the pinned model and never switch a conversation to paid access.
-        let info = api::check_client_version(BASE, Some(&token))
-            .map_err(|_| "Unable to check free access. Sign in again.")?;
         free_model(&info)?;
         if !info
             .models
@@ -222,6 +268,12 @@ fn run() -> Outcome<()> {
         banner = ads::fetch_ad_next(BASE, &token, "banner", "turn")
             .ok()
             .flatten();
+        // The CLI can confirm its ad via a completion header. In WebKit a
+        // fetched banner can still be offscreen. Only "shown" may confirm it.
+        freepi::state()
+            .lock()
+            .map_err(|_| "Cannot prepare request.")?
+            .active_ad_token = None;
         if let Some(ad) = &banner {
             emit(
                 json!({"type":"ad","turn":turn,"text":ads::sanitize_text(&format!("{} {}", ad.title, ad.body))}),
@@ -232,13 +284,13 @@ fn run() -> Outcome<()> {
                 emit(json!({"type":"answer","text":response.text}))?;
             }
             Ok(_) => emit(json!({"type":"error","text":"Empty reply. Try again."}))?,
+            Err(e) if session_expired(&e.to_string()) => {
+                return Err("Session expired. Please sign in again.");
+            }
             Err(e) => {
                 let detail = freepi::errors::parse_provider_error(&e.to_string());
                 let code = detail.as_ref().map(|x| x.code.as_str()).unwrap_or("");
                 let message = match code {
-                    "unauthorized" | "expired_token" | "consent_required" => {
-                        return Err("Session expired. Please sign in again.");
-                    }
                     "daily_cap" | "hourly_ceiling" | "rate_limited" => {
                         "Free limit reached. Try later."
                     }
@@ -310,5 +362,38 @@ mod tests {
         assert!(accepted(
             &json!({"op":"connect","consent":freepi::CONSENT_VERSION})
         ));
+    }
+
+    #[test]
+    fn sends_require_explicit_credit_confirmation_on_each_prompt() {
+        let mut cmd = json!({"op":"ask","text":"  Help  "});
+        assert_eq!(confirmed_prompt(&cmd), None);
+        cmd["confirmCredits"] = json!("true");
+        assert_eq!(confirmed_prompt(&cmd), None);
+        cmd["confirmCredits"] = json!(true);
+        assert_eq!(confirmed_prompt(&cmd), Some("Help"));
+        cmd["text"] = json!(" ");
+        assert_eq!(confirmed_prompt(&cmd), None);
+        cmd["text"] = json!("a".repeat(2049));
+        assert_eq!(confirmed_prompt(&cmd), None);
+    }
+
+    #[test]
+    fn only_missing_or_older_consent_can_be_renewed() {
+        assert!(can_renew(None));
+        assert!(can_renew(Some("3")));
+        assert!(!can_renew(Some(freepi::CONSENT_VERSION)));
+        assert!(!can_renew(Some("999")));
+        assert!(!can_renew(Some("unknown")));
+    }
+
+    #[test]
+    fn reauthenticate_on_provider_and_catalog_401_but_keep_transient_failures() {
+        assert!(session_expired(
+            "401: Unauthorized\nRun /login to reconnect to FreePi."
+        ));
+        assert!(session_expired("HTTP 401 (unauthorized)"));
+        assert!(!session_expired("HTTP 503"));
+        assert!(!session_expired("Operation timed out"));
     }
 }

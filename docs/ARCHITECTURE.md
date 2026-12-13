@@ -18,7 +18,7 @@ For the built-in HTTP transport, JSON request bodies larger than 32 KiB are pass
 
 For built-in provider adapters, `src/context_budget.rs` resolves a unified model-aware context policy (explicit overrides → shipped model profile → endpoint-scaled fallback) before every turn and compaction call. It measures the complete outbound request (system prompt, tool schemas, messages, images, and parallel tool outputs), shares remaining bytes across tool results with deterministic error/task retention while keeping full results verbatim in the Pi v3 session, fits summarization prompts inside small 16K–32K windows, recognizes `exceed_context_size_error` for bounded single-retry recovery, and optionally emits metadata-only `context_budget` telemetry.
 
-In [Typo Chromatic](../examples/chromatic/README.md), the Game Boy Color ROM draws the screen and reads buttons. The Mac app exchanges commands and screen content through the Binjgb emulator's working memory. It runs Whisper locally and talks to a separate Typo SDK process over private pipes. That process keeps the FreePi credential in memory and disables tools and extensions.
+In [Typo Chromatic](../examples/chromatic/README.md), the Game Boy Color ROM draws the screen and reads buttons. The Mac app exchanges commands and screen content through the Binjgb emulator's working memory. It runs Whisper locally and talks to a separate Typo SDK process over private pipes. That process keeps the FreePi credential in memory and disables tools, extensions and context-file discovery. Each prompt requires confirmation on the cartridge's credit notice.
 
 ## Module Map (`src/`)
 

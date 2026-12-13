@@ -51,7 +51,7 @@ Run the self-contained offline Rust SDK example:
 cargo run --locked --example rust_embed
 ```
 
-The [Typo Chromatic example](../examples/chromatic/README.md) uses `AgentBuilder` in a private child process with tools and extensions disabled. The Mac window exchanges JSON lines with that process over pipes. The example adds no public RPC methods or listening ports.
+The [Typo Chromatic example](../examples/chromatic/README.md) uses `AgentBuilder` in a private child process with tools and extensions disabled. It calls `.no_context_files()` to skip discovery of `AGENTS.md` and `CLAUDE.md`, equivalent to the CLI's `--no-context-files`. This setting is independent of `.approve_project(false)`. The Mac window exchanges JSON lines with that process over pipes. The example adds no public RPC methods or listening ports.
 
 ---
 

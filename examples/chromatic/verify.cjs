@@ -71,6 +71,13 @@ async function run() {
         assert.equal(core.read(0xc808), 2);
         assert.equal(core.read(0xc810), "L".charCodeAt(0));
         tap("A");
+        screen(17, "cost");
+        tap("A");
+        assert.equal(core.read(0xc807), 17, "Repeated A must not authorize a send");
+        tap("B");
+        assert.equal(core.read(0xc807), 10);
+        tap("A");
+        tap("start");
         screen(3, "consent");
         for (const [button, op] of [["left", "terms"], ["right", "privacy"]]) {
             tap(button);
@@ -93,7 +100,7 @@ async function run() {
         assert.equal(core.read(0xc807), 0);
         assert.equal(core.read(0xc80b), 0);
         assert.deepEqual(commands, [], "No sign-in or prompt before explicit consent");
-        console.log("Editing, paging, native QR transfer, consent refusal and discard passed");
+        console.log("Editing, paging, credit disclosure, native QR transfer, consent refusal and discard passed");
 
         // Feed actual recorded speech through the native decoder. This checks
         // review and cancellation without opening anyone's live microphone.

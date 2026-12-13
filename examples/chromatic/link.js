@@ -91,11 +91,10 @@ function createLink(core) {
             if (!signedIn || !draft) { resume(); break; }
             operation = "ask";
             emit("ad", null);
-            post("ask", {text: draft});
+            post("ask", {text: draft, confirmCredits: true});
             break;
         case 6:
-            if (operation === "connect" || operation === "ask") closeSession();
-            else if (operation === "record") post("cancelAudio");
+            if (operation === "record") post("cancelAudio");
             else if (operation === "edit") emit("edit", null);
             else draft = "";
             pending.length = 0;
@@ -112,6 +111,13 @@ function createLink(core) {
             post(operation);
             break;
         case 13: operation = ""; pending.length = 0; break;
+        case 14:
+            // The user cancelled the visible sign-in or send screen. A late
+            // approval may have already cleared operation. Keep the draft.
+            closeSession();
+            pending.length = 0;
+            resume();
+            break;
         }
     }
 

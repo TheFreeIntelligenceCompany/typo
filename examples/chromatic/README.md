@@ -20,24 +20,27 @@ the Mac app's connection to Typo.
    minimum age. Use Left for the [terms](https://freepi.ai/terms) or Right
    for [privacy](https://freepi.ai/privacy). **B** returns from either QR.
 2. If you agree, press **A** on the disclosure. FreePi records consent when
-   the login starts. Scan the new one-time QR, sign in on your phone and
-   compare the confirmation codes before approving. Keep the QR private.
+   the login starts. Scan the one-time QR, sign in on your phone and
+   compare the confirmation codes before approving. Approval also renews
+   older consent on your FreePi account. Keep the QR private.
    Press **B** to cancel. If the code expires, start a new login.
 3. Press **A** to use the Mac's selected sound input. Allow microphone
    access when macOS asks. Wait for **MIC ON**, speak, then press **A**
    again. Recording stops automatically after 30 seconds. **B** cancels.
-4. Read the draft. **B** lets you correct the text. **A** sends it only
-   when the screen says **Send**. If you started from a signed-out draft,
-   **A** opens sign-in first. You return to the draft for a separate send.
+4. Read the draft. **B** lets you correct the text. Press **A** for the
+   credit notice. FreePi can spend bonus or purchased account credits if
+   the free route fails. **Start** on **Send once** confirms this prompt.
+   **B** returns to the draft. If you see **Sign in**, press **Start** to
+   pair first. After approval you return to review your draft.
 5. Page through the answer with the D-pad. Scroll below the controls for
    the complete, selectable text. **B** returns home. The next question
    continues this conversation. **Start** and then **A** signs out here.
 
 | Control | Keyboard | Use |
 | --- | --- | --- |
-| A | Z | Start or stop dictation, accept the displayed choice, send a reviewed draft |
+| A | Z | Start or stop dictation, accept the displayed choice or review costs |
 | B | X or Escape | Open the editor, go back or cancel |
-| Start | Return | Sign in or sign out from home |
+| Start | Return | Sign in or out from home, or confirm one send on the credit screen |
 | Select | Shift | Show help at home or discard a draft on the review screen |
 | D-pad | Arrow keys | Change page or open the terms and privacy codes |
 
@@ -69,17 +72,22 @@ draft. Cancellation cannot retract text that FreePi has received.
   Whisper. Typo sends text to FreePi only after review. Stream dictation
   follows Sandbar's own data handling.
 - `Session.swift` launches the Rust example as a child with a private,
-  temporary home and working directory. `main.rs` uses Typo's FreePi Web
+  temporary home, working directory and `TMPDIR`. This keeps large provider
+  requests in the same directory that is removed on exit or cancellation.
+  `main.rs` uses Typo's FreePi Web
   Connect client and verifies the account and consent version. Only the
   native renderer receives the approval URL. The polling secret and account
   token stay in the worker. There is no saved login or local chat history.
   Quitting or signing out ends this session without revoking other devices.
-- The worker uses an in-memory Typo SDK session with tools, extensions and
-  project access disabled. This build answers coding questions. It cannot
+- The worker uses an in-memory Typo SDK session with tools, extensions,
+  project approval and context-file discovery disabled. This build answers coding questions. It cannot
   edit your checkout or run shell commands. It checks the selected FreePi
   model for `free_unlimited` access before each prompt. If that model loses
-  free access, the app asks you to sign in again. FreePi can show ads and
-  may use conversations for training. The worker opts out of ad context.
+  free access, the app asks you to sign in again. A catalog timeout keeps
+  your draft and chat for a retry. Catalog status cannot guarantee a zero
+  charge. FreePi can show ads and may use conversations for training. The
+  app opts out of ad context and reports an impression only after WebKit
+  sees at least half of a banner in view with the editor closed.
 
 ## Build from the Typo repository root
 
@@ -195,4 +203,4 @@ python3 examples/chromatic/verify.py target/chromatic voice
 These checks do not grant microphone access, accept terms or authorize an
 account. For an end-to-end check, use the first-conversation steps with a
 microphone and your own phone. Verify that a declined login restores the
-draft and that an approved login waits for **Send** before submitting it.
+draft and that an approved login waits for **Send once** before submitting it.

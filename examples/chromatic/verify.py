@@ -8,7 +8,7 @@ import zxingcpp
 
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("target/chromatic")
 links = {"phone": "sign-in", "terms": "terms", "privacy": "privacy"}
-for name in ("home", "phone", "help", "attached", "review", "consent", "terms", "privacy", *sys.argv[2:]):
+for name in ("home", "phone", "help", "attached", "review", "cost", "consent", "terms", "privacy", *sys.argv[2:]):
     frame = Image.frombytes("RGBA", (160, 144), (out / (name + ".rgba")).read_bytes())
     if name in links:
         symbol = zxingcpp.read_barcode(frame.convert("RGB"))

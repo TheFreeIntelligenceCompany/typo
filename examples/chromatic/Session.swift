@@ -20,7 +20,9 @@ final class Session {
                                                 attributes: [.posixPermissions: 0o700])
         child.currentDirectoryURL = folder
         child.executableURL = executable
-        child.environment = ["PATH": "/usr/bin:/bin", "HOME": folder.path,
+        // The provider can spill large request bodies to TMPDIR. Include
+        // them in the same cleanup even when a user terminates the worker.
+        child.environment = ["PATH": "/usr/bin:/bin", "HOME": folder.path, "TMPDIR": folder.path,
                              "TYPO_AGENT_DIR": folder.path, "FREEPI_NO_GRAVITY_PIXEL": "1"]
         child.standardInput = input
         child.standardOutput = output

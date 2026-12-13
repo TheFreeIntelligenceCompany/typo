@@ -269,6 +269,14 @@ impl AgentBuilder {
         self
     }
 
+    /// Skip discovery of AGENTS.md and CLAUDE.md in the agent directory and
+    /// working directory ancestry, just like `--no-context-files`. Project
+    /// approval controls other resources independently of this setting.
+    pub fn no_context_files(mut self) -> Self {
+        self.args.no_context_files = true;
+        self
+    }
+
     /// Set the hot-reload approval policy (`"ask"`, `"auto"`, or `"deny"`).
     pub fn hot_reload_policy(mut self, policy: impl Into<String>) -> Self {
         self.args.hot_reload_policy = Some(policy.into());
@@ -566,5 +574,17 @@ impl Drop for AgentSession {
             json::object! {"type": "session_shutdown", "reason": "quit"},
             &sink,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_discovery_can_be_disabled_independently_of_project_approval() {
+        let builder = AgentBuilder::new().approve_project(false);
+        assert!(!builder.args.no_context_files);
+        assert!(builder.no_context_files().args.no_context_files);
     }
 }

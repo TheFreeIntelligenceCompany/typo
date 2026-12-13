@@ -4026,7 +4026,7 @@ pub fn run(
                 // command, send it with the resumed draft instead of clearing the
                 // screen separately. Extension commands own their own terminal I/O.
                 #[cfg(any(unix, windows))]
-                if !fullscreen && pending_commands.len() == 1
+                if !fullscreen && initial.len() == 0 && pending_commands.len() == 1
                     && pending_commands.front().is_some_and(|line| builtin_help(line, &agent))
                 {
                     pending_commands.pop_front();
@@ -4169,13 +4169,9 @@ pub fn run(
                                     };
                                     editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
                                     crate::sound::play_max(crate::sound::Cue::Toggle);
-                                    // The editor sends the transcript, this status and
-                                    // the prompt as one frame, in this order.
-                                    if fullscreen {
-                                        editor.show_status(status);
-                                    } else {
-                                        editor.print_line(status);
-                                    }
+                                    // The final viewport repaint must include the notice
+                                    // in both modes, or it can paint over a printed line.
+                                    editor.show_status(status);
                                     Ok(())
                                 })();
                                 if let Err(e) = changed {
@@ -4202,7 +4198,7 @@ pub fn run(
                                 // A live view only needs its messages replaced; the
                                 // editor then draws it with the prompt in one frame.
                                 if editor.has_viewport() {
-                                    editor.set_transcript(viewport_messages(&agent, fullscreen));
+                                    editor.replace_header(viewport_messages(&agent, fullscreen));
                                 } else if let Err(e) =
                                     editor.update_header(viewport_messages(&agent, fullscreen))
                                 {

@@ -1151,6 +1151,8 @@ impl Editor {
             }
             let _ = self.term.output.write_all(SYNC_END);
             let _ = self.term.output.flush();
+        } else if let Some(viewport) = self.viewport.as_mut() {
+            viewport.presentation_succeeded();
         }
         result
     }
@@ -1950,6 +1952,12 @@ impl Editor {
         }
         Ok(())
     }
+    pub fn replace_header(&mut self, messages: Vec<(bool, String)>) {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.keep_notes = true;
+            viewport.replace_messages(messages);
+        }
+    }
     pub fn set_transcript(&mut self, messages: Vec<(bool, String)>) {
         if let Some(viewport) = &mut self.viewport {
             viewport.replace_messages(messages);
@@ -2083,7 +2091,8 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
-                if let Some(host) = &editor.widget_host {
+                // The live handler cannot rebuild from the agent until it settles.
+                if editor.turn.is_none() && let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();
                     if *display != editor.last_display {
                         editor.last_display = display.clone();
@@ -2132,7 +2141,7 @@ impl Editor {
                     }
                 }
                 let widgets_changed = editor.refresh_widgets();
-                if std::mem::take(&mut editor.header_changed) {
+                if editor.turn.is_none() && std::mem::take(&mut editor.header_changed) {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
                 }
                 if widgets_changed {
@@ -2673,7 +2682,7 @@ impl Editor {
                                 ));
                     let refresh = matches!(
                         event,
-                        EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript
+                        EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript | EditorEvent::TerminalColors
                     );
                     // A live turn ignores header and transcript refreshes (the
                     // session redraws after it), so leave its prompt and view alone.
@@ -2692,7 +2701,7 @@ impl Editor {
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
                             event,
-                            EditorEvent::RefreshHeader | EditorEvent::Debug | EditorEvent::CopyMessage
+                            EditorEvent::RefreshHeader | EditorEvent::TerminalColors | EditorEvent::Debug | EditorEvent::CopyMessage
                         )
                         // Fullscreen keeps its view and replaces the messages; the
                         // loop then draws it at the prompt's real height.

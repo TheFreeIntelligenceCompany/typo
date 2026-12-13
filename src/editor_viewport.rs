@@ -16,6 +16,8 @@ use unicode_segmentation::UnicodeSegmentation;
 const SCROLLBAR_HIDE_DELAY: Duration = Duration::from_secs(1);
 /// Upstream `AltScreenFlashContainer.DEFAULT_DURATION_MS`.
 pub const FLASH_DURATION: Duration = Duration::from_millis(1000);
+/// Matches the terminal image metadata registry's maximum number of live IDs.
+const KITTY_RECOVERY_ID_LIMIT: usize = 1000;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scrollbar {
@@ -278,10 +280,20 @@ struct CachedKittyImage {
 struct KittyCache {
     uploaded: HashMap<u64, CachedKittyImage>,
     order: Vec<u64>,
+    recovery_ids: Vec<u64>,
+    deletes_in_frame: Vec<u64>,
 }
 
 impl KittyCache {
     fn prepare(&mut self, lines: Vec<String>) -> (Vec<String>, String) {
+        // Multiple draws can share a frame. Retire deletes only after the
+        // editor confirms the entire frame reached the terminal.
+        let mut deletion = String::new();
+        for image_id in self.recovery_ids.drain(..) {
+            deletion.push_str(&delete_kitty_image(image_id));
+            self.deletes_in_frame.push(image_id);
+        }
+
         let mut visible = std::collections::HashSet::new();
         let lines = lines
             .into_iter()
@@ -324,7 +336,6 @@ impl KittyCache {
             offscreen_decoded_bytes += cached.estimated_decoded_bytes;
         }
 
-        let mut deletion = String::new();
         for image_id in self.order.clone() {
             if offscreen_count <= 16
                 && offscreen_transmission_bytes <= 32 * 1024 * 1024
@@ -340,6 +351,7 @@ impl KittyCache {
             };
             self.order.retain(|id| *id != image_id);
             deletion.push_str(&delete_kitty_image(image_id));
+            self.deletes_in_frame.push(image_id);
             offscreen_count -= 1;
             offscreen_transmission_bytes =
                 offscreen_transmission_bytes.saturating_sub(cached.transmission_bytes);
@@ -464,13 +476,22 @@ impl Viewport {
         self.dirty = true;
     }
 
-    /// A frame's write or flush failed, so the terminal may hold any part of
-    /// it. Repaint everything next time, and forget the Kitty uploads that
-    /// frame carried: the next draw deletes all images and transmits again
-    /// instead of placing an image the terminal may never have received.
+    pub fn presentation_succeeded(&mut self) {
+        self.kitty.deletes_in_frame.clear();
+    }
+
+    /// A failed write may have lost both image uploads and eviction commands.
+    /// Delete even offscreen IDs before retrying visible transmissions.
     pub fn presentation_failed(&mut self) {
         self.dirty = true;
-        self.kitty = KittyCache::default();
+        let kitty = &mut self.kitty;
+        for id in kitty.uploaded.keys().copied().chain(kitty.deletes_in_frame.drain(..)) {
+            if kitty.recovery_ids.len() < KITTY_RECOVERY_ID_LIMIT && !kitty.recovery_ids.contains(&id) {
+                kitty.recovery_ids.push(id);
+            }
+        }
+        kitty.uploaded.clear();
+        kitty.order.clear();
         self.kitty_started = false;
     }
 
@@ -1538,7 +1559,11 @@ impl Viewport {
                 clear = delete_all_kitty_placements();
             }
         }
-        let deletion = if kitty && (has_images || !self.kitty.uploaded.is_empty()) {
+        let deletion = if kitty
+            && (has_images
+                || !self.kitty.uploaded.is_empty()
+                || !self.kitty.recovery_ids.is_empty())
+        {
             let (prepared, deletion) = self.kitty.prepare(screen);
             screen = prepared;
             deletion
@@ -2577,6 +2602,46 @@ mod tests {
             "recovery after a failed write transmits the image again: {:?}",
             recovery[0]
         );
+    }
+
+    #[test]
+    fn kitty_failed_frame_recovers_offscreen_and_evicted_upload_ids() {
+        let lines: Vec<_> = (0..18)
+            .map(|index| tall_kitty_lines(&format!("failed-evict-{index}"))[0].clone())
+            .collect();
+        let ids: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                crate::terminal_image::get_kitty_image_metadata(line)
+                    .expect("registered Kitty image")
+                    .image_id
+            })
+            .collect();
+
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        viewport.kitty.prepare(lines.clone());
+        let (_, evicted) = viewport.kitty.prepare(Vec::new());
+        assert!(evicted.contains(&format!("i={}", ids[0])));
+        assert!(evicted.contains(&format!("i={}", ids[1])));
+
+        // The terminal may have received only part of the frame, including
+        // neither these eviction deletes nor transmissions from the first draw.
+        viewport.presentation_failed();
+        let (recovery, cleanup) = viewport.kitty.prepare(vec![lines[17].clone()]);
+        for id in &ids {
+            assert!(
+                cleanup.contains(&format!("i={id}")),
+                "recovery deletes possibly retained image {id}: {cleanup:?}"
+            );
+        }
+        assert!(recovery[0].contains("a=T"), "visible image is uploaded again");
+        viewport.kitty.prepare(vec![lines[17].clone()]);
+        viewport.presentation_failed();
+        let (_, retried) = viewport.kitty.prepare(vec![lines[17].clone()]);
+        assert!(retried.contains(&format!("i={}", ids[0])));
+        viewport.presentation_succeeded();
+        assert!(viewport.kitty.deletes_in_frame.is_empty());
+        assert!(viewport.kitty.prepare(vec![lines[17].clone()]).1.is_empty());
     }
 
     #[test]

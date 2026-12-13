@@ -779,8 +779,14 @@ pub(crate) fn run(
     hooks.finish();
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
-    editor.finish_turn_output(&hooks)?;
-    sink.frame_terminal_progress(false)?;
+    // A failed write must not bypass progress cleanup or lose queued commands.
+    let output = editor.finish_turn_output(&hooks);
+    let progress = sink.frame_terminal_progress(false);
+    let result = result.and_then(|reply| {
+        output?;
+        progress?;
+        Ok(reply)
+    });
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();

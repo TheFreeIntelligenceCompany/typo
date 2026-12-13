@@ -80,8 +80,9 @@ export default pi=>{
             expect(b"first header 64 1 false")
             expect(b"draft\x1b[7m \x1b[0m")
             os.write(m,b"\x0f")
-            expect(b"first header 64 1 true")
-            expect(b"draft\x1b[7m \x1b[0m")
+            toggle=expect(b"first header 64 1 true")+expect(b"draft\x1b[7m \x1b[0m")
+            # Only the last absolute repaint survives on the display.
+            assert b"Tool output: expanded" in toggle.rsplit(b"\x1b[1;1H",1)[-1],(mode,toggle[-1200:])
             os.write(m,b"\x03")
             send("/replace")
             expect(b"second header 64")

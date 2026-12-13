@@ -15,6 +15,10 @@ Typo includes FreePi and personal providers in one harness. The [startup prefere
   - Immediately reverts to standard Typo theme colors, welcome card, and footer.
   - Zero ads, zero `/me` or `/ads/next` requests, zero FreePi system prompt rules, zero FreePi tools, and zero FreePi headers or ad-context capture — inference is completely private to your own provider.
 
+In the [Typo Chromatic Mac app](../examples/chromatic/README.md), accept the current terms if you agree, scan the one-time Web Connect QR code and match the code on your phone. Approval renews outdated consent on your account. Sign-out ends the local session and leaves other devices signed in. The standalone cartridge's public QR signs in the phone only.
+
+Chromatic checks for `free_unlimited` access before each turn. FreePi can still spend bonus or purchased credits if its free route fails. Read the credit notice and press **Start** on **Send once** to confirm each prompt.
+
 ## Architecture Overview
 
 All FreePi harness logic lives under `src/freepi/`:

@@ -29,18 +29,20 @@ editor to open. The install telemetry preference is stored locally.
 | `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-musl.tar.gz` | Static Linux ARM64 (Alpine & minimal containers) |
 | `x86_64-pc-windows-msvc` | `windows-2025` (X64) | `typo-<version>-x86_64-pc-windows-msvc.zip` | Native Windows X64 |
 
-Every archive is built on its native runner architecture — no emulation is claimed as native evidence. `.github/workflows/distribution.yml` runs on `v*` tag pushes and manual `workflow_dispatch`:
+Every archive is built on its native runner architecture — no emulation is claimed as native evidence. `.github/workflows/distribution.yml` runs on `freepi-v*` tag pushes and manual `workflow_dispatch`:
 
 1. Builds, tests, packages, and clean-install-verifies each target archive with `.sha256` and `.manifest.json`.
 2. Runs `scripts/assemble_release_manifest.py` to generate the aggregate `manifest.json` (`kind: "typo-managed-release"`, consumed by `install.sh`, `install.ps1`, and `typo update --self`) plus `SHA256SUMS.txt`.
-3. Runs `scripts/render_homebrew_formula.py` to generate `typo-code.rb` from the verified digests (template in `packaging/homebrew/typo-code.rb`).
-4. Publishes the GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `typo-code.rb`, and all target archives), and pushes `Formula/typo-code.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
+3. Runs `scripts/render_homebrew_formula.py` to generate `free-typo-code.rb` from the verified digests (template in `packaging/homebrew/typo-code.rb`).
+4. Publishes the `freepi-v<version>` GitHub Release (including `install.sh`, `install.ps1`, `manifest.json`, `SHA256SUMS.txt`, `free-typo-code.rb`, and all target archives), and pushes `Formula/free-typo-code.rb` to `TheFreeIntelligenceCompany/homebrew-tap` automatically when `HOMEBREW_TAP_TOKEN` is configured.
 5. Publishes `free-typo-code` to npm automatically via OIDC Trusted Publishing (`publish-npm` job, `id-token: write`, `npm publish --provenance --access public`) once `TheFreeIntelligenceCompany/typo` (`distribution.yml`) is linked under Trusted Publisher on npmjs.com. Existing GitHub Releases can also be published to npm via `workflow_dispatch` with `npm_only_tag=freepi-vX.Y.Z`.
-6. `[package.metadata.binstall]` in `Cargo.toml` describes the release archives for `cargo binstall`. `cargo binstall typo-code` works only after the crate is published to crates.io, which has not happened.
+6. `[package.metadata.binstall]` in `Cargo.toml` describes the release archives for `cargo binstall`. `cargo binstall free-typo-code` works only after the crate is published to crates.io.
 
 **Windows coverage:** the `acp_and_mcp_server`, `context_budget` and `features_v2` integration suites use script-based fake `curl` fixtures and run on Unix only.
 
-**Naming:** the Cargo package and Homebrew formula are `typo-code`, because `typo` belongs to unrelated projects on crates.io and npm. The command, the Rust library crate, and release archive names stay `typo`.
+**Naming:** the Cargo package, npm package, and Homebrew formula are `free-typo-code`, because `typo` belongs to unrelated projects on crates.io and npm. The command, Rust library crate, and release archive names stay `typo`.
+
+The installer and managed updater accept both legacy `v<version>` and current `freepi-v<version>` release tags. A bare semantic-version pin tries the current `freepi-v<version>` URL, then the legacy `v<version>` URL if no manifest is available. A pin containing either tag prefix uses that release tag directly. Custom installer API bases continue to receive the semantic version as their path segment.
 
 Staged layout (the layout `src/package_docs.rs` discovers, `bin/` form):
 

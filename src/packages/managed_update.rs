@@ -375,17 +375,21 @@ fn parse_latest(body: &[u8], host: &str) -> Result<String, Error> {
         .ok()
         .and_then(|body| json::parse(body).ok())
         .ok_or_else(|| unusable(""))?;
-    let Some(version) = payload["version"]
+    let Some(reference) = payload["version"]
         .as_str()
-        .or_else(|| payload["tag_name"].as_str()?.strip_prefix('v'))
+        .or_else(|| payload["tag_name"].as_str())
         .map(str::trim)
         .filter(|value| !value.is_empty())
     else {
         let detail = payload["message"].as_str().map(|m| format!(" (it said: {})", m.chars().take(200).collect::<String>())).unwrap_or_default();
         return Err(unusable(&detail).into());
     };
+    let version = reference
+        .strip_prefix("freepi-v")
+        .or_else(|| reference.strip_prefix('v'))
+        .unwrap_or(reference);
     Version::parse(version)
-        .map_err(|error| format!("Invalid managed release version {version:?}: {error}"))?;
+        .map_err(|error| format!("Invalid managed release version {reference:?}: {error}"))?;
     Ok(version.to_owned())
 }
 
@@ -396,20 +400,29 @@ pub(crate) fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
     Ok(latest > current)
 }
 
-fn release_base(version: &str, api_base: Option<&str>) -> Result<String, Error> {
-    let version_segment = if api_base.is_some() {
-        version.to_owned()
+/// Default GitHub releases now use `freepi-v<version>`; try the old `v<version>`
+/// location second so existing releases and explicit older-version updates still work.
+/// A custom installer base retains its established `<base>/<version>` layout.
+fn release_bases(version: &str, api_base: Option<&str>) -> Result<Vec<String>, Error> {
+    Version::parse(version)
+        .map_err(|error| format!("Invalid managed release version {version:?}: {error}"))?;
+    let segments = if api_base.is_some() {
+        vec![version.to_owned()]
     } else {
-        format!("v{version}")
+        vec![format!("freepi-v{version}"), format!("v{version}")]
     };
-    let mut release_url = url::Url::parse(api_base.unwrap_or(GITHUB_RELEASES))
+    let release_url = url::Url::parse(api_base.unwrap_or(GITHUB_RELEASES))
         .map_err(|error| format!("Invalid managed installer API base: {error}"))?;
-    release_url
-        .path_segments_mut()
-        .map_err(|_| "Invalid managed installer API base")?
-        .pop_if_empty()
-        .push(&version_segment);
-    Ok(release_url.as_str().trim_end_matches('/').to_string())
+    let mut bases = Vec::with_capacity(segments.len());
+    for segment in segments {
+        let mut base = release_url.clone();
+        base.path_segments_mut()
+            .map_err(|_| "Invalid managed installer API base")?
+            .pop_if_empty()
+            .push(&segment);
+        bases.push(base.as_str().trim_end_matches('/').to_string());
+    }
+    Ok(bases)
 }
 
 fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
@@ -417,24 +430,25 @@ fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
         .ok()
         .map(|value| value.trim().trim_end_matches('/').to_owned())
         .filter(|value| !value.is_empty());
-    let release_base = release_base(version, api_base.as_deref())?;
     let target = env!("PI_PORT_TARGET");
-    let urls = [
-        format!("{release_base}/manifest.json"),
-        format!("{release_base}/typo-{version}-{target}.manifest.json"),
-    ];
-
+    let release_bases = release_bases(version, api_base.as_deref())?;
     let mut errors = Vec::new();
-    for url in urls {
-        match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
-            Ok(body) => {
-                let body = std::str::from_utf8(&body)
-                    .map_err(|_| format!("Managed release manifest {url} is not UTF-8"))?;
-                let manifest = json::parse(body)
-                    .map_err(|error| format!("Invalid managed release manifest {url}: {error}"))?;
-                return parse_manifest(&manifest, version, target, &release_base);
+    for release_base in release_bases {
+        let urls = [
+            format!("{release_base}/manifest.json"),
+            format!("{release_base}/typo-{version}-{target}.manifest.json"),
+        ];
+        for url in urls {
+            match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
+                Ok(body) => {
+                    let body = std::str::from_utf8(&body)
+                        .map_err(|_| format!("Managed release manifest {url} is not UTF-8"))?;
+                    let manifest = json::parse(body)
+                        .map_err(|error| format!("Invalid managed release manifest {url}: {error}"))?;
+                    return parse_manifest(&manifest, version, target, &release_base);
+                }
+                Err(error) => errors.push(format!("{url}: {error}")),
             }
-            Err(error) => errors.push(format!("{url}: {error}")),
         }
     }
     Err(format!(
@@ -1012,13 +1026,41 @@ mod tests {
     #[test]
     fn release_urls_select_the_project_and_preserve_custom_layouts() {
         assert_eq!(
-            release_base("1.2.3", None).unwrap(),
-            "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v1.2.3"
+            release_bases("1.2.3", None).unwrap()[0],
+            "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/freepi-v1.2.3"
         );
         assert_eq!(
-            release_base("1.2.3", Some("https://example.test/artifacts/")).unwrap(),
+            release_bases("1.2.3", Some("https://example.test/artifacts/")).unwrap()[0],
             "https://example.test/artifacts/1.2.3"
         );
+        assert_eq!(
+            release_bases("1.2.3", None).unwrap(),
+            [
+                "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/freepi-v1.2.3",
+                "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v1.2.3",
+            ]
+        );
+        assert_eq!(
+            release_bases("1.2.3", Some("https://example.test/artifacts/")).unwrap(),
+            ["https://example.test/artifacts/1.2.3"]
+        );
+    }
+
+    #[test]
+    fn latest_release_tag_supports_legacy_and_freepi_prefixes() {
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"v1.2.3"}"#, "api.github.com").unwrap(),
+            "1.2.3"
+        );
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"freepi-v1.2.3"}"#, "api.github.com").unwrap(),
+            "1.2.3"
+        );
+        assert_eq!(
+            parse_latest(br#"{"version":"freepi-v1.2.3"}"#, "api.github.com").unwrap(),
+            "1.2.3"
+        );
+        assert!(parse_latest(br#"{"tag_name":"freepi-vlatest"}"#, "api.github.com").is_err());
     }
 
     #[test]

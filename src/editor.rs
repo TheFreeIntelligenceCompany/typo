@@ -759,6 +759,12 @@ fn reset_paint(paint: &mut Vec<u8>) {
     }
 }
 
+// A live inline status would otherwise be printed at the draft's caret.
+fn inline_notice(event: EditorEvent, live: bool, viewing: bool) -> bool {
+    !viewing && (event == EditorEvent::Dequeue
+        || (live && matches!(event, EditorEvent::ToggleThinking | EditorEvent::ExpandTools)))
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -1292,9 +1298,14 @@ impl Editor {
             println!("{text}");
             return;
         }
+        self.queue_line(text);
+        let _ = self.present();
+    }
+
+    /// Include inline output in the next prompt draw, without an erase-only frame.
+    pub(crate) fn queue_line(&mut self, text: &str) {
         self.take_erase();
         let _ = writeln!(self.paint, "{text}");
-        let _ = self.present();
     }
 
     /// Print an app event's error to stderr after sending the frame drawn so
@@ -2670,12 +2681,13 @@ impl Editor {
                     // Idle toggles and refreshes only repaint the transcript and
                     // print a status: draw them into this iteration's frame, so the
                     // erase, transcript, status and prompt reach the terminal together.
-                    let staged = !untouched
+                    let inline = inline_notice(event, self.turn.is_some(), self.viewport.is_some());
+                    let staged = inline || (!untouched
                         && (refresh
                             || matches!(
                                 event,
                                 EditorEvent::ToggleThinking | EditorEvent::ExpandTools
-                            ));
+                            )));
                     if !untouched
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
@@ -2688,9 +2700,9 @@ impl Editor {
                     {
                         self.viewport = None;
                     }
-                    // Queue edits stay in the live viewport. Only an inline dequeue
-                    // prints its status outside the frame, above the draft.
-                    if !untouched || (event == EditorEvent::Dequeue && self.viewport.is_none()) {
+                    // A live viewport renders its own status. Inline, make space
+                    // above the draft and include the status in its next frame.
+                    if !untouched || inline {
                         if staged {
                             frame.clear(&mut self.paint)?;
                         } else {
@@ -3297,6 +3309,16 @@ fn wheel_now_millis() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_turn_notices_share_the_draft_frame() {
+        for event in [EditorEvent::ToggleThinking, EditorEvent::ExpandTools, EditorEvent::Dequeue] {
+            assert!(inline_notice(event, true, false));
+            assert!(!inline_notice(event, true, true));
+        }
+        assert!(!inline_notice(EditorEvent::AbortTurn, true, false));
+        assert!(!inline_notice(EditorEvent::RefreshHeader, true, false));
+    }
 
     #[test]
     fn frame_buffer_drops_an_oversized_allocation_after_presenting() {

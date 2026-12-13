@@ -1302,6 +1302,10 @@ fn reload_notice(agent: &Agent) -> String {
         .collect()
 }
 
+fn builtin_help(line: &str, agent: &Agent) -> bool {
+    matches!(line.trim(), "/help" | "/?") && agent.extension_commands().resolve(line.trim()).is_none()
+}
+
 fn command(
     line: &str,
     agent: &mut Agent,
@@ -1682,9 +1686,7 @@ fn command(
         "/provider" | "/setup" => {
             let _ = provider_setup::run(agent, args, arg, sink)?;
         }
-        "/help" | "/?"
-            if arg.trim().is_empty() && agent.extension_commands().resolve(line).is_none() =>
-        {
+        "/help" | "/?" if builtin_help(line, agent) => {
             emit_notice(fullscreen, slash_help_text());
         }
         #[cfg(any(unix, windows))]
@@ -4019,6 +4021,16 @@ pub fn run(
                     editor.set_subagents(agent.subagents.clone());
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
+                }
+                // Built-in help only emits a notice. When it is the last queued
+                // command, send it with the resumed draft instead of clearing the
+                // screen separately. Extension commands own their own terminal I/O.
+                #[cfg(any(unix, windows))]
+                if !fullscreen && pending_commands.len() == 1
+                    && pending_commands.front().is_some_and(|line| builtin_help(line, &agent))
+                {
+                    pending_commands.pop_front();
+                    editor.queue_line(&notice_block(&slash_help_text()));
                 }
                 #[cfg(any(unix, windows))]
                 let edited = if let Some(command) = pending_commands.pop_front() {

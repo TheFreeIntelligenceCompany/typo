@@ -553,6 +553,23 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Welcome to Typo!")
         drain(0.3)
 
+        # The default-on idle checkpoint can be disabled and re-enabled without
+        # changing ordinary auto-compaction.
+        buf.clear()
+        os.write(m, b"/settings\r")
+        wait_for(b"Idle compaction")
+        os.write(m, b"idle compaction")
+        wait_for(b"Idle compaction    true")
+        for value in (False, True):
+            buf.clear()
+            os.write(m, b"\r")
+            wait_for(b"Idle compaction    " + str(value).lower().encode())
+            saved = json.loads((agent / "settings.json").read_text())
+            assert saved["idleCompaction"] is value
+            assert saved.get("compaction", {}).get("enabled", True) is True
+        os.write(m, b"\x1b")
+        drain(0.3)
+
         # 1. /help lists newer commands
         buf.clear()
         os.write(m, b"/help\r")

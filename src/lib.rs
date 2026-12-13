@@ -33,6 +33,8 @@ mod bedrock;
 mod bug_report;
 pub mod bus;
 mod cache_stats;
+mod idle_compaction;
+mod idle_handoff;
 mod cache_warmer;
 mod canvas;
 mod catalog;

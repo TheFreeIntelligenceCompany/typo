@@ -3813,6 +3813,8 @@ pub fn run(
     let mut decisions = TrustDecisions::new();
     // A command submitted mid-turn runs as soon as the turn is over.
     let mut pending_commands = std::collections::VecDeque::<String>::new();
+    #[cfg(any(unix, windows))]
+    let mut idle_plan: Option<crate::idle_compaction::Plan> = None;
     if let Some(draft) = handoff_draft {
         sink.edit_draft(crate::events::EditorChange::Set(draft));
     }
@@ -4044,6 +4046,7 @@ pub fn run(
                     &agent.settings.external_editor.clone(),
                     || sink.shutdown_requested() || crate::terminal::process_signal() != 0,
                     agent.cache_warmer.monitor(),
+                    idle_plan.as_ref().map(|plan| plan.window),
                     |editor, event, before, after| {
                         if event == crate::terminal::EditorEvent::Debug
                             && let Err(error) =
@@ -4187,6 +4190,22 @@ pub fn run(
                                     editor.show_status(&note);
                                 } else {
                                     println!(" {note}");
+                                }
+                            }
+                            crate::terminal::EditorEvent::IdleCompaction => {
+                                // A switch, branch edit or changed setting invalidates the timer.
+                                if let Some(plan) = idle_plan.take()
+                                    && Some(plan) == crate::idle_compaction::Plan::for_turn(&agent)
+                                {
+                                    match agent.compact_idle(&sink) {
+                                        Ok(Some(path)) => editor.show_status(&format!(
+                                            "Compacted idle context. Work log saved to {}", printable(&path)
+                                        )),
+                                        Ok(None) => {}
+                                        Err(error) => editor.show_status(&format!(
+                                            "Idle compaction failed. {}", printable(&error.to_string())
+                                        )),
+                                    }
                                 }
                             }
                             crate::terminal::EditorEvent::CacheWarmed => {
@@ -4754,6 +4773,14 @@ pub fn run(
             crate::sound::play_max(crate::sound::Cue::Click);
             agent.prompt(line, images, &mut sink)
         };
+        #[cfg(any(unix, windows))]
+        if ran_turn {
+            idle_plan = if result.is_ok() && !sink.cancel.aborted() && pending_commands.is_empty() {
+                crate::idle_compaction::Plan::for_turn(&agent)
+            } else {
+                None
+            };
+        }
         let was_cancelled = sink.cancel.aborted();
         if let Err(e) = result {
             if was_cancelled {

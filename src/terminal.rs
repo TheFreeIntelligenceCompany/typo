@@ -1860,6 +1860,7 @@ impl Drop for Terminal {
 pub enum EditorEvent {
     Debug,
     CacheWarmed,
+    IdleCompaction,
     /// A new program is installed or a newer release exists (auto-update).
     UpdateReady,
     Shortcut(usize),

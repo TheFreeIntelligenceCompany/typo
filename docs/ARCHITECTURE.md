@@ -10,6 +10,8 @@ Typo is a standalone Rust coding-agent harness (~117k LOC across ~196 Rust modul
 
 ---
 
+The idle terminal editor schedules one local checkpoint after a cache-backed turn. `src/idle_compaction.rs` uses the cache warmer's model lifetime and deadline calculation, rechecks the selected session, leaf and settings, and keeps the current draft visible when a viewport is active. `src/compaction.rs` shares the normal projected cut point and extension hooks with this path. `src/idle_handoff.rs` extracts a bounded summary for the next prompt and a separate Markdown work log. The agent writes the log before appending the Pi v3 compaction entry. Failed saves leave the active projection unchanged. This timer does not run in RPC, SDK or print mode.
+
 For the built-in HTTP transport, JSON request bodies larger than 32 KiB are passed to curl in a private temporary file. This keeps large tool histories within the configuration-line limit of older curl releases. Typo removes the file when the request ends.
 
 For built-in provider adapters, `src/context_budget.rs` resolves a unified model-aware context policy (explicit overrides → shipped model profile → endpoint-scaled fallback) before every turn and compaction call. It measures the complete outbound request (system prompt, tool schemas, messages, images, and parallel tool outputs), shares remaining bytes across tool results with deterministic error/task retention while keeping full results verbatim in the Pi v3 session, fits summarization prompts inside small 16K–32K windows, recognizes `exceed_context_size_error` for bounded single-retry recovery, and optionally emits metadata-only `context_budget` telemetry.

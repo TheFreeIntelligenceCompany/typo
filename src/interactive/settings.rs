@@ -60,6 +60,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "idle-compaction",
+        path: &["idleCompaction"],
+        label: "Idle compaction",
+        description: "Save a local work log and shorten idle sessions before cache expiry. Requires Auto-compact.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "color-blind",
         path: &["colorBlindFriendly"],
         label: "Color-blind friendly colors",
@@ -401,6 +409,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     let settings = &agent.settings;
     match setting.id {
         "autocompact" => settings.auto_compaction.get().to_string(),
+        "idle-compaction" => settings.idle_compaction.to_string(),
         "color-blind" => settings.color_blind.to_string(),
         "show-images" => settings.show_images.to_string(),
         "image-width" => settings.image_width_cells.to_string(),
@@ -617,6 +626,7 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
     };
     match setting.id {
         "autocompact" => {}
+        "idle-compaction" => agent.settings.idle_compaction = next == "true",
         "color-blind" => agent.settings.color_blind = next == "true",
         "show-images" => agent.settings.show_images = next == "true",
         "image-width" => {
@@ -819,4 +829,32 @@ pub(super) fn theme_command(
 
 pub(super) fn onboarding_theme(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     theme::onboarding_picker(agent, sink, theme_setting())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_compaction_row_persists_a_top_level_boolean() {
+        let setting = SETTINGS
+            .iter()
+            .find(|setting| setting.id == "idle-compaction")
+            .expect("idle compaction setting");
+        assert_eq!(setting.path, &["idleCompaction"]);
+        assert_eq!(setting.label, "Idle compaction");
+        assert!(matches!(setting.kind, Kind::Bool));
+        let Choices::Static(choices) = setting.choices else {
+            panic!("idle compaction must offer static boolean choices")
+        };
+        assert_eq!(choices, BOOLEANS);
+    }
+
+    #[test]
+    fn setting_ids_are_unique() {
+        let mut ids: Vec<_> = SETTINGS.iter().map(|setting| setting.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), SETTINGS.len());
+    }
 }

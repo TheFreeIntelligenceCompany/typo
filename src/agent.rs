@@ -352,6 +352,7 @@ pub struct AgentSettings {
     pub(crate) provider_retries: crate::provider::RetrySettings,
     pub show_terminal_progress: bool,
     pub exit_transcript: bool,
+    pub idle_compaction: bool,
     pub cache_warming_mode: &'static str,
     pub retry: crate::retry::Retry,
     pub queue_modes: crate::rpc::QueueModes,
@@ -542,6 +543,7 @@ impl AgentSettings {
                 .as_ref()
                 .map(|h| h.transcript_display.clone())
                 .unwrap_or_default(),
+            idle_compaction: resources.user_settings["idleCompaction"] != false,
             cache_warming_mode: match resources.user_settings["cacheWarming"].as_str() {
                 Some("off") => "off",
                 Some("idle") => "idle",
@@ -3145,6 +3147,22 @@ impl Agent {
             session.finish_run_journal();
         }
     }
+    pub(crate) fn compact_idle(&mut self, sink: &Events) -> Result<Option<String>, Error> {
+        if sink.cancel.aborted() {
+            return Ok(None);
+        }
+        let mut started = false;
+        let result = self.compact_with(None, sink, "idle", false, false, || {
+            started = true;
+            Ok(())
+        });
+        match result {
+            Ok(data) => Ok(data["details"]["workDocument"].as_str().map(str::to_owned)),
+            Err(failure) if !started || failure.aborted(&sink.cancel) => Ok(None),
+            Err(failure) => Err(failure.into()),
+        }
+    }
+
     pub fn compact(
         &mut self,
         instructions: Option<&str>,
@@ -3223,6 +3241,7 @@ impl Agent {
                 instructions.unwrap_or(""),
                 cancel,
                 crate::compaction::Hooks {
+                    idle: reason == "idle",
                     retry: Some(crate::compaction::SummaryRetry {
                         policy: &self.settings.retry,
                         source: object! {source:"compaction",reason:reason},
@@ -3242,6 +3261,23 @@ impl Agent {
             session.sync_run_journal();
             if cancel.aborted() {
                 return Err("Compaction cancelled".into());
+            }
+            // Save the work document before committing a smaller projection.
+            // A failed save must leave the original session and prompt intact.
+            if reason == "idle" {
+                let document = result.remove("workDocument");
+                let path = crate::idle_compaction::save(
+                    &crate::resources::agent_dir()?,
+                    document.as_str().ok_or("Missing idle work document")?,
+                )?;
+                // The projection only includes the summary. Use a relative
+                // reference so provider requests don't expose the home path.
+                let name = path.file_name().unwrap().to_string_lossy();
+                let summary = result["summary"].as_str().unwrap_or_default();
+                result["summary"] = format!(
+                    "{summary}\n\nLocal work log in the Typo agent directory: handoffs/{name}"
+                ).into();
+                result["details"]["workDocument"] = path.to_string_lossy().as_ref().into();
             }
             let mut entry = result.clone();
             entry["type"] = "compaction".into();
@@ -3273,7 +3309,12 @@ impl Agent {
                 }
             }
             entry["fromHook"] = from_extension.into();
-            session.append_entry(entry)?;
+            if let Err(error) = session.append_entry(entry) {
+                if reason == "idle" && let Some(path) = result["details"]["workDocument"].as_str() {
+                    return Err(format!("{error}. Work log saved separately at {path}").into());
+                }
+                return Err(error);
+            }
             self.cache_warmer.cancel("conversation context changed");
             self.messages = messages;
             self.estimate = estimate;

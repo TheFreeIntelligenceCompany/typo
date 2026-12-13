@@ -87,8 +87,10 @@ fn describe_row(source: &JsonValue, message: &JsonValue, concise: bool) -> Vec<S
         MESSAGE_LIMIT
     };
 
-    if source["type"] == "bashExecution" {
-        lines.push(shell_execution(source));
+    if role == "bashExecution" {
+        if message["excludeFromContext"] != true {
+            lines.push(shell_execution(message));
+        }
     } else {
         match role {
             "user" => add_text_line(&mut lines, "User", content_text(&message["content"]), max),
@@ -346,6 +348,21 @@ mod tests {
         assert!(document.contains("next I will check startup behavior"));
         assert!(document.contains("Recent retained messages"));
         assert!(!summary.contains("Recent retained messages"));
+    }
+
+    #[test]
+    fn records_shell_outcomes_without_command_or_excluded_output() {
+        let source = object! {"type":"message", id:"shell"};
+        let message =
+            crate::user_bash::message("exit 2", &object! {exitCode:2,output:"private"}, None);
+        let excluded = crate::user_bash::message("exit 3", &object! {exitCode:3}, Some(true));
+        let (summary, document) = build(None, &[(&source, message), (&source, excluded)], &[]);
+        for text in [summary, document] {
+            assert!(text.contains("exited with code 2"));
+            assert!(
+                !text.contains("code 3") && !text.contains("private") && !text.contains("exit 2")
+            );
+        }
     }
 
     #[test]

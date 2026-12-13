@@ -32,7 +32,11 @@ fn decision(model: &Value, tokens: u64, idle: bool) -> Value {
     object! {phase:if idle{"idle"}else{"streaming"},warmCost:warm,missCost:miss_cost,continuationProbability:probability,expectedSavings:savings,economicsAvailable:tokens>0 &&(read>0.||miss>0.),action:if savings>=0.05{"warm"}else{"stop"}}
 }
 pub(crate) fn lifetime(descriptor: &Value) -> u64 {
-    let tier = if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
+    lifetime_for(descriptor, std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long"))
+}
+
+fn lifetime_for(descriptor: &Value, long: bool) -> u64 {
+    let tier = if long && descriptor["compat"]["supportsLongCacheRetention"] != false {
         "long"
     } else {
         "short"
@@ -477,6 +481,16 @@ pub(crate) fn entry_text(entry: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_lifetime_respects_the_requested_tier_and_model_support() {
+        let mut descriptor = object! {promptCache:{short:300,long:3600},compat:{}};
+        assert_eq!(lifetime_for(&descriptor, true), 3_600_000);
+        assert_eq!(lifetime_for(&descriptor, false), 300_000);
+        descriptor["compat"]["supportsLongCacheRetention"] = false.into();
+        assert_eq!(lifetime_for(&descriptor, true), 300_000);
+        assert_eq!(lifetime_for(&Value::Null, false), 0);
+    }
 
     #[test]
     fn refresh_delay_and_decisions_match_the_source_thresholds() {

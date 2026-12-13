@@ -461,6 +461,7 @@ pub fn checkpoint(
     let rows: Vec<_> = projection
         .into_iter()
         .skip_while(|r| r.0["type"] == "compaction")
+        .filter(|(_, m)| !idle || m["role"] != "bashExecution" || m["excludeFromContext"] != true)
         .filter(|(_, message)| message["role"] != "system")
         .collect();
     let candidates: Vec<_> = rows

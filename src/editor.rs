@@ -761,6 +761,7 @@ pub struct Editor {
     completion_pending: bool,
     header_changed: bool,
     last_display: crate::interactive::transcript::Display,
+    last_input: std::time::Instant,
     widget_data: json::JsonValue,
     footer: Option<crate::footer::Footer>,
     widgets: crate::editor_layout::Widgets,
@@ -876,6 +877,7 @@ impl Editor {
             completion_pending: false,
             header_changed: false,
             last_display: Default::default(),
+            last_input: std::time::Instant::now(),
             widget_data: json::JsonValue::Null,
             footer: None,
             widgets: Default::default(),
@@ -935,6 +937,7 @@ impl Editor {
             completion_pending: false,
             header_changed: false,
             last_display: Default::default(),
+            last_input: std::time::Instant::now(),
             widget_data: json::JsonValue::Null,
             footer: None,
             widgets: Default::default(),
@@ -1893,7 +1896,6 @@ impl Editor {
         mut on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
     ) -> Result<Option<String>, Error> {
         use std::time::{Duration, Instant};
-        let mut last_input = Instant::now();
         let branch_interval = Duration::from_secs(1);
         let mut next_branch_check = Instant::now() + branch_interval;
         let mut next_cron_check = Instant::now();
@@ -1923,6 +1925,7 @@ impl Editor {
                         // A fast continuous stream must still yield to a pending
                         // key before requesting another frame.
                         if let Some(key) = editor.term.poll_key()? {
+                            editor.last_input = Instant::now();
                             return Ok(turn.intercept(key));
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -1951,7 +1954,7 @@ impl Editor {
                         editor.next_subagent_frame =
                             Instant::now() + Duration::from_millis(120);
                         if let Some(key) = editor.term.poll_key()? {
-                            last_input = Instant::now();
+                            editor.last_input = Instant::now();
                             return Ok(key);
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -2020,10 +2023,10 @@ impl Editor {
                     let now = crate::session::millis();
                     if window.expired(now) {
                         idle = None;
-                    } else if window.ready(now, last_input.elapsed().as_millis() as u64) {
+                    } else if window.ready(now, editor.last_input.elapsed().as_millis() as u64) {
                         // Give physical input priority over background work.
                         if let Some(key) = editor.term.poll_key()? {
-                            last_input = Instant::now();
+                            editor.last_input = Instant::now();
                             return Ok(key);
                         }
                         idle = None;
@@ -2040,7 +2043,7 @@ impl Editor {
                 {
                     next_cron_check = Instant::now() + Duration::from_millis(500);
                     if let Some(key) = editor.term.poll_key()? {
-                        last_input = Instant::now();
+                        editor.last_input = Instant::now();
                         return Ok(key);
                     }
                     if editor
@@ -2069,10 +2072,12 @@ impl Editor {
                 } else if watch_branch {
                     next_branch_check.saturating_duration_since(Instant::now())
                 } else {
-                    return editor.term.key();
+                    let key = editor.term.key()?;
+                    editor.last_input = Instant::now();
+                    return Ok(key);
                 };
                 if let Some(key) = editor.term.wait_key(interval)? {
-                    last_input = Instant::now();
+                    editor.last_input = Instant::now();
                     return Ok(match &editor.turn {
                         Some(turn) => turn.intercept(key),
                         None => key,

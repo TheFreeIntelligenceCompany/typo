@@ -3270,6 +3270,13 @@ impl Agent {
                     &crate::resources::agent_dir()?,
                     document.as_str().ok_or("Missing idle work document")?,
                 )?;
+                // The projection only includes the summary. Use a relative
+                // reference so provider requests don't expose the home path.
+                let name = path.file_name().unwrap().to_string_lossy();
+                let summary = result["summary"].as_str().unwrap_or_default();
+                result["summary"] = format!(
+                    "{summary}\n\nLocal work log in the Typo agent directory: handoffs/{name}"
+                ).into();
                 result["details"]["workDocument"] = path.to_string_lossy().as_ref().into();
             }
             let mut entry = result.clone();
@@ -3302,7 +3309,12 @@ impl Agent {
                 }
             }
             entry["fromHook"] = from_extension.into();
-            session.append_entry(entry)?;
+            if let Err(error) = session.append_entry(entry) {
+                if reason == "idle" && let Some(path) = result["details"]["workDocument"].as_str() {
+                    return Err(format!("{error}. Work log saved separately at {path}").into());
+                }
+                return Err(error);
+            }
             self.cache_warmer.cancel("conversation context changed");
             self.messages = messages;
             self.estimate = estimate;

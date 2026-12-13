@@ -18,7 +18,7 @@ impl Window {
     }
 
     pub(crate) fn expired(self, now: u64) -> bool {
-        now >= self.expires
+        now > self.expires.saturating_sub(10_000)
     }
 
     pub(crate) fn ready(self, now: u64, quiet_ms: u64) -> bool {
@@ -169,6 +169,16 @@ mod tests {
         assert_eq!(checkpoint["type"], "compaction");
         assert_eq!(checkpoint["details"]["workDocument"], log.as_str());
         let messages = reopened.projected_messages().unwrap();
+        let filename = std::path::Path::new(&log)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m["summary"].as_str().is_some_and(|s| s.contains(filename)))
+        );
         assert_eq!(
             messages.last().unwrap()["content"],
             "Keep the final request"
@@ -205,6 +215,8 @@ mod tests {
         assert!(!window.ready(270_999, 200_000));
         assert!(!window.ready(271_000, 59_999));
         assert!(window.ready(271_000, 60_000));
+        assert!(window.ready(291_000, 60_000));
+        assert!(!window.ready(291_001, 60_000));
         assert!(!window.ready(301_000, 300_000));
         assert_eq!(Window::new(0, 3_600_000).unwrap().due, 3_240_000);
         assert!(Window::new(0, 0).is_none());

@@ -187,6 +187,7 @@ See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-b
 ## 7. Refresh Models, Track Goals/Loops, Classify Data & Set Permissions
 
 - **Refresh entitled models live:** `/model refresh` (or `/model refresh chatgpt` / `typo update --models`) syncs your account's actual model list.
+- **Idle compaction** saves a Markdown work log and shortens large conversations near a known cache expiry. To disable it, open `/settings` and turn off **Idle compaction**. [See how timing and retention work](CONFIGURATION.md#idle-compaction).
 - **Response speed & timestamps:** Completed responses show `tok/s · duration · finish date/time` (toggle via `/settings` → `Show response stats`).
 - **Verified autonomous goals & recurring loops:** Start a checklist-verified run with `/goal <objective>`, inspect tasks with `/todo`, or schedule recurring in-session checks with `/loop 5m check git status and CI`.
 - **Scripted System-1 decision models:** Pipe bulk lines or JSONL through `typo classify --questions '<json>'` or call the `classify` tool directly.

@@ -24,6 +24,9 @@ argument starts a turn. Piped stdin and @file attachments go into the first turn
 For programmatic/agent discovery, run `typo --describe` to print a complete
 machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 
+Interactive idle compaction saves a local work log and shortens large contexts
+before known cache expiry. Toggle Idle compaction in /settings (default on).
+
 Output & automation
   -p, --print [message]       Run non-interactively, print the final reply, and exit
       --mode text|json|rpc    text (final reply), json (JSONL event stream), or

@@ -810,6 +810,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
             external,
             || hooks.finished(),
             || (false, false),
+            None,
             |editor, event, before, after| match event {
                 EditorEvent::AbortTurn => {
                     if hooks.cancel.retry_pending() {

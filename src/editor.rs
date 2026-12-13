@@ -1889,9 +1889,11 @@ impl Editor {
         external_editor: &str,
         shutdown_requested: impl Fn() -> bool,
         warm_status: impl Fn() -> (bool, bool),
+        mut idle: Option<crate::idle_compaction::Window>,
         mut on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
     ) -> Result<Option<String>, Error> {
         use std::time::{Duration, Instant};
+        let mut last_input = Instant::now();
         let branch_interval = Duration::from_secs(1);
         let mut next_branch_check = Instant::now() + branch_interval;
         let mut next_cron_check = Instant::now();
@@ -2013,6 +2015,20 @@ impl Editor {
                 if pending {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::CacheWarmed)));
                 }
+                if let Some(window) = idle {
+                    let now = crate::session::millis();
+                    if window.expired(now) {
+                        idle = None;
+                    } else if window.ready(now, last_input.elapsed().as_millis() as u64) {
+                        // Give physical input priority over background work.
+                        if let Some(key) = editor.term.poll_key()? {
+                            last_input = Instant::now();
+                            return Ok(key);
+                        }
+                        idle = None;
+                        return Ok(Key::Edit(EditKey::App(EditorEvent::IdleCompaction)));
+                    }
+                }
                 let has_crons = editor
                     .crons
                     .as_ref()
@@ -2023,6 +2039,7 @@ impl Editor {
                 {
                     next_cron_check = Instant::now() + Duration::from_millis(500);
                     if let Some(key) = editor.term.poll_key()? {
+                        last_input = Instant::now();
                         return Ok(key);
                     }
                     if editor
@@ -2043,7 +2060,7 @@ impl Editor {
                     || editor.viewport_flash_pending().is_some()
                 {
                     Duration::from_millis(80)
-                } else if has_crons
+                } else if has_crons || idle.is_some()
                     || editor.binary_watch.is_some()
                     || (crate::auto_update::active() && !editor.update_notified)
                 {
@@ -2054,6 +2071,7 @@ impl Editor {
                     return editor.term.key();
                 };
                 if let Some(key) = editor.term.wait_key(interval)? {
+                    last_input = Instant::now();
                     return Ok(match &editor.turn {
                         Some(turn) => turn.intercept(key),
                         None => key,
@@ -2545,7 +2563,7 @@ impl Editor {
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
                             event,
-                            EditorEvent::RefreshHeader | EditorEvent::Debug | EditorEvent::CopyMessage
+                            EditorEvent::RefreshHeader | EditorEvent::IdleCompaction | EditorEvent::Debug | EditorEvent::CopyMessage
                         )
                     {
                         self.viewport = None;

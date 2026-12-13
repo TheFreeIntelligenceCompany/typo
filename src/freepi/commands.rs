@@ -19,6 +19,10 @@ fn active_jwt() -> Result<String, Error> {
 /// Dispatch a FreePi slash command. Returns `Ok(Some(output))` if handled,
 /// or `Ok(None)` if `name` is not a FreePi command.
 pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
+    handle_for_mode(name, arg, true)
+}
+
+pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Option<String>, Error> {
     let base = freepi::base_url();
     match name {
         "buy-credits" => {
@@ -131,11 +135,13 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
             }
         }
         "update" => {
-            let jwt = active_jwt().ok();
-            let info = api::check_client_version(&base, jwt.as_deref()).ok();
             let current = freepi::typo_version();
-            let mut lines = vec![format!("Typo v{current} (FreePi protocol v{})", freepi::client_version())];
-            if let Some(ref info) = info {
+            let mut lines = vec![format!("Typo v{current}")];
+            if !free && arg.trim().eq_ignore_ascii_case("--check") {
+                let latest = crate::packages::latest_version()?;
+                lines.push(format!("Latest Typo release: v{latest}"));
+            }
+            if free && let Ok(info) = api::check_client_version(&base, active_jwt().ok().as_deref()) {
                 if let Some(ref typo_latest) = info.typo_latest {
                     lines.push(format!("Latest Typo release: v{typo_latest}"));
                 }

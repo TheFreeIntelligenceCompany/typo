@@ -512,31 +512,8 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         freepi::set_session_id(id);
     }
-    if agent
-        .connection
-        .as_ref()
-        .is_some_and(|c| freepi::is_freepi_provider(&c.provider))
-        && !resources::offline(args.offline)
-        && let Ok(agent_dir) = resources::agent_dir()
-        && let Some(cred) =
-            freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
-    {
-        let token = cred.token.clone();
-        let base = freepi::base_url();
-        let _ = std::thread::Builder::new()
-            .name("freepi-me".into())
-            .spawn(move || {
-                if let Ok(me) = freepi::api::fetch_me(&base, &token)
-                    && let Ok(mut st) = freepi::state().lock()
-                {
-                    st.is_guest = me.guest;
-                    st.consent_current =
-                        me.consent_version.as_deref() == Some(freepi::CONSENT_VERSION);
-                    st.latest_me = Some(me);
-                    freepi::bump_ui_revision();
-                }
-                freepi::ads::refresh_banner_background(token);
-            });
+    if agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider)) {
+        freepi::refresh_session_async(args.offline);
     }
     if args.mode.as_deref() == Some("rpc") {
         catalog::refresh_background(&agent.prompt_resources.providers, args.offline);
@@ -555,7 +532,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         std::mem::take(&mut args.messages),
     );
     if interactive {
-        freepi::catalog::refresh_background(args.offline);
         #[cfg(any(unix, windows))]
         if !deprecation_warnings.is_empty() {
             for warning in deprecation_warnings {
@@ -1466,7 +1442,6 @@ pub fn describe_cli() -> JsonValue {
             "FREEPI_API_KEY": "FreePi bearer token override",
             "FREEPI_DEVICE_LOGIN": "Set to 1 to force GitHub device-code sign-in",
             "FREEPI_NO_GRAVITY_PIXEL": "Set to 1 to disable ad context (sends x-ad-context: none)",
-            "FREEPI_KEEP_ENV_PROVIDERS": "Set to 1 to keep non-FreePi environment providers in the picker",
             "FREEPI_REF": "Default FreePi referral code",
             "FREEPI_SRC": "Default FreePi signup source",
             "OPENROUTER_API_KEY": "OpenRouter API key",

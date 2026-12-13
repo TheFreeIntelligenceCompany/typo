@@ -22,6 +22,7 @@ Common keys:
 - `maxSubagentDepth`: how deeply subagents may start subagents.
 - `shellPath`, `shellCommandPrefix`, `shellToolTimeoutSeconds`, `httpProxy`: how commands and requests run.
 - `idleCompaction` defaults to true globally. In the terminal, **Idle compaction** saves a local Markdown work log in the agent folder under `handoffs/` and shortens large idle contexts before a known cache expiry. It requires **Auto-compact**.
+- `freeModeAtStartup` defaults to true globally. **Free Mode at startup** allows automatic FreePi selection when no personal default is set. Explicit models and restored sessions take priority. Use `/free` to switch a live session.
 - `retry`, `compaction`, `images`: objects of related options.
 
 Other files in the folder: `models.json` (custom providers), `mcp.json` (`typo guide mcp`), `permissions.json`, `keybindings.json`, and the `skills/`, `prompts/`, `agents/`, `extensions/` and `themes/` folders.

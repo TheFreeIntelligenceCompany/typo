@@ -68,6 +68,14 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "free-mode-at-startup",
+        path: &["freeModeAtStartup"],
+        label: "Free Mode at startup",
+        description: "Allow FreePi when no personal model is selected. Use /free to switch now.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "color-blind",
         path: &["colorBlindFriendly"],
         label: "Color-blind friendly colors",
@@ -410,6 +418,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     match setting.id {
         "autocompact" => settings.auto_compaction.get().to_string(),
         "idle-compaction" => settings.idle_compaction.to_string(),
+        "free-mode-at-startup" => settings.free_mode_at_startup.to_string(),
         "color-blind" => settings.color_blind.to_string(),
         "show-images" => settings.show_images.to_string(),
         "image-width" => settings.image_width_cells.to_string(),
@@ -627,6 +636,7 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
     match setting.id {
         "autocompact" => {}
         "idle-compaction" => agent.settings.idle_compaction = next == "true",
+        "free-mode-at-startup" => agent.settings.free_mode_at_startup = next == "true",
         "color-blind" => agent.settings.color_blind = next == "true",
         "show-images" => agent.settings.show_images = next == "true",
         "image-width" => {
@@ -846,6 +856,21 @@ mod tests {
         assert!(matches!(setting.kind, Kind::Bool));
         let Choices::Static(choices) = setting.choices else {
             panic!("idle compaction must offer static boolean choices")
+        };
+        assert_eq!(choices, BOOLEANS);
+    }
+
+    #[test]
+    fn free_mode_at_startup_row_persists_a_top_level_boolean() {
+        let setting = SETTINGS
+            .iter()
+            .find(|setting| setting.id == "free-mode-at-startup")
+            .expect("free mode at startup setting");
+        assert_eq!(setting.path, &["freeModeAtStartup"]);
+        assert_eq!(setting.label, "Free Mode at startup");
+        assert!(matches!(setting.kind, Kind::Bool));
+        let Choices::Static(choices) = setting.choices else {
+            panic!("free mode at startup must offer static boolean choices")
         };
         assert_eq!(choices, BOOLEANS);
     }

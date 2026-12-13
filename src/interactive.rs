@@ -1348,7 +1348,11 @@ fn command(
         | "/update"
         | "/tools" => {
             let bare = name.strip_prefix('/').unwrap_or(name);
-            if let Some(output) = crate::freepi::commands::handle_slash(bare, arg)? {
+            let free = agent.connection.as_ref()
+                .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+            if !free && !matches!(bare, "update" | "tools") {
+                emit_notice(fullscreen, "This command requires FreePi. Use /free to switch accounts.");
+            } else if let Some(output) = crate::freepi::commands::handle_for_mode(bare, arg, free)? {
                 emit_notice(fullscreen, output);
             }
         }
@@ -2064,7 +2068,9 @@ fn command(
             emit_notice(fullscreen, format!("Session name set: {}", printable(&name)));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
-            if name == "/usage" {
+            if name == "/usage"
+                && agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+            {
                 // Say why credits are missing instead of silently showing only /session.
                 match crate::freepi::commands::live_usage_report() {
                     Ok(Some(freepi_usage)) => emit_notice(fullscreen, freepi_usage),
@@ -3243,7 +3249,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "FreePi");
-    row(&mut out, "/free [on|off|model]", "Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)");
+    row(&mut out, "/free [on|off|model]", "Switch between FreePi and your own provider for this session");
     row(&mut out, "/usage, /buy-credits", "Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals");
     row(&mut out, "/whats-new, /gift", "FreePi release notes, gift codes, /close-other-session");
     row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
@@ -3292,6 +3298,8 @@ fn builtin_header(agent: &Agent) -> String {
         });
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
+    } else if agent.settings.free_mode_at_startup {
+        "/login free-pi for Free Mode or /provider for your account."
     } else {
         "Run /provider or /login to get started."
     };

@@ -54,6 +54,8 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 
 ## Quick Start
 
+Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free Mode with FreePi** (ad-supported, conversations may be used for training) or **Use my own account**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi ads, hosted tools and background refreshes out of that session. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
+
 ### Install (Prebuilt Binary)
 
 **macOS & Linux** (managed `releases-v1` install with built-in `typo update --self`):
@@ -71,22 +73,22 @@ irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/insta
 **Homebrew (macOS & Linux)**:
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo-code
+brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```
 
 **npm** (downloads the prebuilt program):
 
 ```sh
-npm i -g typo-code
+npm i -g free-typo-code
 ```
 
-**Cargo** (builds from source):
+**Cargo** (from a source checkout):
 
 ```sh
-cargo install --locked typo-code
+cargo install --locked --path .
 ```
 
-The package is named `typo-code` and installs the `typo` command. Prebuilt
+The package is named `free-typo-code` and installs the `typo` command. Prebuilt
 builds cover Apple Silicon macOS and Linux (x86-64 and ARM64). Intel
 Macs need to build from source.
 

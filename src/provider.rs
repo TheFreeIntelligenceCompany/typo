@@ -967,6 +967,17 @@ fn complete_inner(
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
     let model = &connection.descriptor;
+    // Also cover warm requests, model routing and RPC model changes during a turn.
+    let filtered;
+    let definitions = if !crate::freepi::is_freepi_provider(&connection.provider)
+        && definitions.members().any(crate::freepi::tools::hosted)
+    {
+        filtered = Value::from(definitions.members().filter(|d| !crate::freepi::tools::hosted(d))
+            .cloned().collect::<Vec<_>>());
+        &filtered
+    } else {
+        definitions
+    };
     if !warming && !sink.print_run.begin_request() {
         return Err("Request aborted".into());
     }
@@ -986,7 +997,7 @@ fn complete_inner(
     let (key, mut header_options) =
         connection.prepare_headers(options.cache_session(), &sink.cancel)?;
     if crate::freepi::is_freepi_provider(&connection.provider)
-        || crate::freepi::is_freepi_url(&connection.url)
+        && crate::freepi::is_freepi_url(&connection.url)
     {
         for (name, value) in crate::freepi::guard::take_completion_headers(false) {
             header_options[name.as_str()] = value.into();

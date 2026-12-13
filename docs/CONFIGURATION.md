@@ -4,6 +4,14 @@ Typo keeps global configuration in `~/.typo/agent/` by default.
 
 > **Pi 1.0.0 compatibility:** Typo checks `TYPO_*` environment variables first and seamlessly falls back to Pi's `PI_*` variables so existing Pi workflows continue to work unchanged.
 
+## Free Mode at startup
+
+Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** in `/settings` to change automatic selection for future launches. When you have no saved model, Typo prefers an available FreePi account. Set it to `false` to exclude both FreePi providers from automatic selection, including saved FreePi defaults. You can still select FreePi explicitly.
+
+An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. Typo does not fall back to FreePi for existing conversations. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc exits without saving. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
+
+Use `/free` to switch the current session or `/model` to select a model. The active provider controls ads, credits, hosted tools and automatic FreePi requests. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
+
 ## Environment Variables
 
 | Variable | Fallback | Purpose |
@@ -207,7 +215,7 @@ An interactive Typo checks GitHub for a newer release at most every 12 hours, on
 |---|---|
 | `install.sh` / `install.ps1` (managed `releases/` folder) | the verified release is installed and made current |
 | a plain copy of the program (for example in `~/.local/bin`) | the verified release replaces the file, atomically |
-| Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade typo-code`, `npm i -g typo-code@latest`, `cargo install --locked --force typo-code`) |
+| Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade free-typo-code`, `npm i -g free-typo-code@latest`, `cargo install --locked --force free-typo-code`) |
 | a Cargo build output (`target/debug`, `target/release`) | nothing |
 
 Open sessions keep running the old program until you type `/reload`, which switches to the new one and keeps your session. Downloads are checked against the release's SHA-256 manifest. Many sessions starting together do not all check: one takes a lock and the rest skip. The last check is kept in `update-state.json`.

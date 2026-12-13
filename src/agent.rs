@@ -353,6 +353,7 @@ pub struct AgentSettings {
     pub show_terminal_progress: bool,
     pub exit_transcript: bool,
     pub idle_compaction: bool,
+    pub free_mode_at_startup: bool,
     pub cache_warming_mode: &'static str,
     pub retry: crate::retry::Retry,
     pub queue_modes: crate::rpc::QueueModes,
@@ -544,6 +545,7 @@ impl AgentSettings {
                 .map(|h| h.transcript_display.clone())
                 .unwrap_or_default(),
             idle_compaction: resources.user_settings["idleCompaction"] != false,
+            free_mode_at_startup: resources.user_settings["freeModeAtStartup"] != false,
             cache_warming_mode: match resources.user_settings["cacheWarming"].as_str() {
                 Some("off") => "off",
                 Some("idle") => "idle",
@@ -683,6 +685,7 @@ impl PromptResources {
         resources: &resources::Resources,
         selected: &[String],
         scope: &[crate::model_scope::ScopedModel],
+        freepi_active: bool,
     ) -> Result<
         (
             Self,
@@ -744,27 +747,7 @@ impl PromptResources {
         }
         let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
-        let freepi_tools_active = !args.no_tools
-            && (args
-                .provider
-                .as_deref()
-                .is_some_and(crate::freepi::is_freepi_provider)
-                || crate::resources::agent_dir()
-                    .ok()
-                    .and_then(|d| {
-                        crate::freepi::credentials::load_credential(&d, &crate::freepi::base_url())
-                    })
-                    .is_some());
-        if freepi_tools_active {
-            for def in crate::freepi::tools::definitions() {
-                let name = def["function"]["name"].as_str().unwrap_or("");
-                if !args.exclude_tools.iter().any(|ex| ex == name)
-                    && (!args.tool_allowlist || selected.iter().any(|s| s == name))
-                {
-                    let _ = definitions.push(def);
-                }
-            }
-        }
+        crate::freepi::tools::set_active(&mut definitions, args, freepi_active);
         let initialization = crate::extensions::Extensions::initialize(
             resources,
             args,
@@ -1136,14 +1119,19 @@ impl Agent {
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
         let existing = session.as_ref().is_some_and(|s| !s.history.is_empty());
+        let allow_free = resources.user_settings["freeModeAtStartup"] != false && !existing;
+        let default_provider = resources.setting("defaultProvider").as_str();
         let initial = if args.model.is_none() && args.provider.is_none() && !existing {
-            scope
-                .iter()
-                .find(|s| {
-                    s.model["provider"] == *resources.setting("defaultProvider")
-                        && s.model["id"] == *resources.setting("defaultModel")
-                })
-                .or(scope.first())
+            let free_in_scope = !args.models.is_empty()
+                || crate::catalog::allow_automatic_freepi(default_provider, allow_free);
+            let mut eligible = scope.iter().filter(|s| {
+                free_in_scope
+                    || !s.model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider)
+            });
+            eligible.clone().find(|s| {
+                s.model["provider"] == *resources.setting("defaultProvider")
+                    && s.model["id"] == *resources.setting("defaultModel")
+            }).or_else(|| eligible.next())
         } else {
             None
         };
@@ -1208,10 +1196,11 @@ impl Agent {
             let chosen = restored
                 .map(|(p, id)| (p.to_owned(), id.to_owned()))
                 .or_else(|| {
-                    crate::catalog::startup_default(
-                        &models,
+                    crate::catalog::automatic_model(
+                        models,
                         resources.setting("defaultProvider").as_str(),
                         resources.setting("defaultModel").as_str(),
+                        allow_free,
                     )
                 });
             if restored.is_none()
@@ -1276,7 +1265,10 @@ impl Agent {
         }
         let selected = resources.initial_tool_names(args);
         let (prompt_resources, mut mcp, extensions, mut definitions) =
-            PromptResources::load(args, &resources, &selected, &scope)?;
+            PromptResources::load(
+                args, &resources, &selected, &scope,
+                connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+            )?;
         if let Some(system) = session
             .as_ref()
             .and_then(|s| session_message::current_system(s.history.iter()))
@@ -2294,7 +2286,10 @@ impl Agent {
         );
         selected.extend(self.mcp.active_names());
         let (next, mut mcp, extensions, mut definitions) =
-            PromptResources::load(args, &resources, &selected, &scope)?;
+            PromptResources::load(
+                args, &resources, &selected, &scope,
+                self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+            )?;
         Self::attach_runtime_tools(
             self.subagents.config(),
             args,
@@ -2892,6 +2887,19 @@ impl Agent {
     pub fn set_thinking(&mut self, requested: &str) -> Result<Option<Value>, Error> {
         self.selection().set_thinking(requested)
     }
+    fn sync_provider_tools(&mut self) -> Result<(), Error> {
+        let active = self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        let mut next = self.definitions.clone();
+        crate::freepi::tools::set_active(&mut next, &self.args, active);
+        if next != self.definitions {
+            let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+            self.estimate.replace_system(prompt, &self.definitions, prompt, &next);
+            self.definitions = next;
+            self.extensions.update_tools(&self.definitions)?;
+        }
+        Ok(())
+    }
+
     pub fn switch_model(
         &mut self,
         model: &Value,
@@ -2901,6 +2909,7 @@ impl Agent {
         let events = self.selection().switch_model(model, level, source)?;
         if events.iter().any(|e| e["type"] == "model_select") {
             self.cache_warmer.cancel("conversation context changed");
+            self.sync_provider_tools()?;
         }
         Ok(events)
     }
@@ -2915,6 +2924,7 @@ impl Agent {
         };
         if events.iter().any(|event| event["type"] == "model_select") {
             self.cache_warmer.cancel("conversation context changed");
+            self.sync_provider_tools()?;
         }
         Ok(Some((self.model_description(), events)))
     }
@@ -3130,6 +3140,11 @@ impl Agent {
             let update = std::mem::take(&mut *changes.lock().unwrap());
             if let Some(model) = update.model {
                 self.connection = Some(model);
+                // This path also runs at shutdown, when the extension host can
+                // already be gone. The local registry is updated before notifying it.
+                if let Err(error) = self.sync_provider_tools() {
+                    eprintln!("Could not notify extensions of the model change: {error}");
+                }
             }
             if let (Some(level), Some(connection)) = (update.thinking, self.connection.as_mut()) {
                 connection.thinking = level;
@@ -3758,7 +3773,9 @@ impl Agent {
             return Err(reason.into());
         }
         if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute(name, &args, &self.settings.shell.cwd)?;
+            let output = crate::freepi::tools::execute_for(
+                &self.selected()?.provider, name, &args, &self.settings.shell.cwd,
+            )?;
             return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
         }
         let connection = self.selected()?;
@@ -5179,7 +5196,9 @@ impl Agent {
             return Err(reason.into());
         }
         if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute(name, args, &shell.cwd)?;
+            let output = crate::freepi::tools::execute_for(
+                model["provider"].as_str().unwrap_or_default(), name, args, &shell.cwd,
+            )?;
             return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
         }
         if !matches!(name, "bash" | "powershell") {
@@ -9681,27 +9700,10 @@ impl Agent {
                 );
                 let response_started = std::time::Instant::now();
                 let res = sink.run_with_message_updates(|| {
-                    let filtered_defs;
-                    let active_defs = if crate::freepi::is_freepi_provider(&conn.provider) {
-                        definitions
-                    } else {
-                        filtered_defs = Value::from(
-                            definitions
-                                .members()
-                                .filter(|d| {
-                                    !d["function"]["name"]
-                                        .as_str()
-                                        .is_some_and(crate::freepi::tools::is_freepi_tool)
-                                })
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                        );
-                        &filtered_defs
-                    };
                     provider::complete(
                         &conn,
                         &messages,
-                        active_defs,
+                        definitions,
                         &self.provider_options(output_limit, observer.as_ref(), Some(&start)),
                         &mut stream,
                         sink,

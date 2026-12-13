@@ -302,21 +302,12 @@ fn freepi_consent(term: &mut Terminal) -> Result<bool, Error> {
     }
 }
 
-/// Whether a successful login to `provider` should also select its model.
-/// Pi parity: only when no model was active. FreePi additionally takes over
-/// from a non-FreePi model that was picked automatically (a saved default or
-/// an env key such as a stale `ANTHROPIC_API_KEY`), so that model cannot keep
-/// every request failing after `/login`. A model chosen explicitly on the
-/// command line (`explicit`: `--model`, `--provider` or `--models`) stays.
+/// Logging into the other mode should make it usable immediately. An
+/// explicit CLI selection always stays, as does a model in the same mode.
 fn switch_after_login(provider: &str, current: Option<&str>, explicit: bool) -> bool {
-    match current {
-        None => true,
-        Some(current) => {
-            !explicit
-                && crate::freepi::is_freepi_provider(provider)
-                && !crate::freepi::is_freepi_provider(current)
-        }
-    }
+    current.is_none_or(|current| {
+        !explicit && crate::freepi::is_freepi_provider(provider) != crate::freepi::is_freepi_provider(current)
+    })
 }
 
 /// Whether switching to `provider` after a login must first ask the FreePi
@@ -505,9 +496,6 @@ pub(super) fn login(
         Some(&provider.id),
         args.offline,
     );
-    if crate::freepi::is_freepi_provider(&provider.id) {
-        crate::freepi::refresh_session_async(args.offline);
-    }
     crate::sound::play(crate::sound::Cue::Success);
     if provider.id == crate::llama::ID && !resources::offline(args.offline) {
         crate::llama::refresh_stored(&agent.prompt_resources.providers)?;
@@ -560,6 +548,14 @@ pub(super) fn login(
             }
             Err(reason) => guidance = Some(reason),
         }
+    }
+    if agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+        && crate::freepi::is_freepi_provider(&provider.id)
+        && (current.as_deref().is_some_and(crate::freepi::is_freepi_provider)
+            || current.is_none() && !agent.has_conversation_turns())
+    {
+        // A confirmed switch with existing history already refreshed the account.
+        crate::freepi::refresh_session_async(args.offline);
     }
     let selection = selected
         .map(|id| format!(" Selected {id}."))
@@ -671,12 +667,14 @@ mod tests {
     }
 
     #[test]
-    fn freepi_login_replaces_a_non_freepi_model() {
+    fn logging_into_the_other_mode_preserves_explicit_models() {
         assert!(switch_after_login("free-pi", Some("anthropic"), false));
         assert!(switch_after_login("free-pi", None, false));
         assert!(!switch_after_login("free-pi", Some("free-pi"), false));
         assert!(!switch_after_login("free-pi", Some("free-pi-defense"), false));
-        // Pi parity: other providers only select a model when none was active.
+        assert!(switch_after_login("anthropic", Some("free-pi"), false));
+        assert!(!switch_after_login("anthropic", Some("free-pi"), true));
+        // Signing into another personal account keeps a personal selection.
         assert!(!switch_after_login("anthropic", Some("openai"), false));
         assert!(switch_after_login("anthropic", None, false));
         // A model chosen with --model/--provider/--models is never overridden.

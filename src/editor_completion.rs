@@ -97,8 +97,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("exit", "Exit typo"),
     ("quit", "Quit typo"),
     // FreePi account commands last: on equal match scores Pi's own commands rank first.
-    ("free", "[on|off|<model>] — Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)"),
-    ("usage", "Show FreePi credits and session usage"),
+    ("free", "[on|off|<model>] — Switch between FreePi and your own provider for this session"),
+    ("usage", "Show session usage and cost"),
     ("buy-credits", "Open FreePi credit top-up page and pack pricing"),
     ("dashboard", "Open FreePi account dashboard"),
     ("tos", "Show FreePi Terms of Service URL"),

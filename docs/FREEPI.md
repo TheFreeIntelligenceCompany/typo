@@ -1,6 +1,6 @@
-# FreePi Harness (`freepi` branch)
+# FreePi in Typo
 
-This protected `freepi` branch makes **FreePi** (`free-pi` / `free-pi-defense`) a first-class provider in **Typo**, with strict visual and privacy separation between **FreePi Mode** and **Normal (Own-Provider) Mode**:
+Typo includes FreePi and personal providers in one harness. The [startup preference](CONFIGURATION.md#free-mode-at-startup) is on by default. Choosing a personal model switches off FreePi behavior for that session, regardless of the preference.
 
 - **Switching modes live:**
   - FreePi models (`🔥 free-pi/... · Free (ads)`) are pinned to the top of `/model`.
@@ -53,5 +53,4 @@ All FreePi harness logic lives under `src/freepi/`:
 - `FREEPI_API_KEY` — Direct bearer token override.
 - `FREEPI_DEVICE_LOGIN=1` — Force GitHub device-code sign-in.
 - `FREEPI_NO_GRAVITY_PIXEL=1` — Opt out of ad context (sends `x-ad-context: none`).
-- `FREEPI_KEEP_ENV_PROVIDERS=1` — Keep non-FreePi environment providers visible.
 - `FREEPI_REF` / `FREEPI_SRC` — Default referral code / signup channel.

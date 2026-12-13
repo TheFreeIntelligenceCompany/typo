@@ -9,9 +9,11 @@ Typo supports **four** embedding & protocol models depending on your host editor
 
 ---
 
+RPC and SDK clients never open the interactive startup chooser or run the terminal idle compaction timer. An explicit model takes priority over the global `freeModeAtStartup` preference. See [provider selection](CONFIGURATION.md#free-mode-at-startup).
+
 ## Mode 0: In-Process Rust Library SDK
 
-Add the package to your `Cargo.toml` (`typo = { package = "typo-code", git = "https://github.com/TheFreeIntelligenceCompany/typo" }`) and create an `AgentSession` via `AgentBuilder`:
+Add the package to your `Cargo.toml` (`typo = { package = "free-typo-code", git = "https://github.com/TheFreeIntelligenceCompany/typo" }`) and create an `AgentSession` via `AgentBuilder`:
 
 ```rust
 use typo::{AgentBuilder, CustomTool, StreamEvent, object};

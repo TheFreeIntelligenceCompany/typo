@@ -385,6 +385,24 @@ pub(crate) fn default_model(provider: &str) -> Option<&'static str> {
         .map(|(_, id)| *id)
 }
 
+/// A private default that went missing must never silently switch to
+/// FreePi. A restored session and explicit CLI model are resolved first.
+pub(crate) fn allow_automatic_freepi(provider: Option<&str>, enabled: bool) -> bool {
+    enabled && provider.is_none_or(crate::freepi::is_freepi_provider)
+}
+
+pub(crate) fn automatic_model(
+    mut models: Vec<Value>,
+    provider: Option<&str>,
+    id: Option<&str>,
+    allow_free: bool,
+) -> Option<(String, String)> {
+    if !allow_automatic_freepi(provider, allow_free) {
+        models.retain(|m| !m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider));
+    }
+    startup_default(&models, provider, id)
+}
+
 pub fn startup_default(
     models: &[Value],
     provider: Option<&str>,
@@ -1492,9 +1510,13 @@ pub(crate) fn refresh_providers_with_counts(
     errors.extend(crate::radius_catalog::refresh_scoped(
         &dir, providers, registry, cancel,
     )?);
-    errors.extend(crate::freepi::catalog::refresh_scoped(
-        &dir, providers, registry, cancel,
-    )?);
+    // The active FreePi connection starts its own refresh. A generic
+    // background scan must never contact FreePi on an own-account session.
+    if force || providers.is_some() {
+        errors.extend(crate::freepi::catalog::refresh_scoped(
+            &dir, providers, registry, cancel,
+        )?);
+    }
     Ok((refreshed_counts, errors))
 }
 
@@ -1700,6 +1722,19 @@ pub fn exact_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_model_respects_own_accounts_and_the_startup_preference() {
+        let own = object! {provider:"anthropic", id:"claude-opus-4-8"};
+        let free = object! {provider:"free-pi", id:crate::freepi::DEFAULT_MODEL_ID};
+        let defense = object! {provider:"free-pi-defense", id:"defense"};
+        let models = vec![free.clone(), defense.clone(), own];
+        assert_eq!(automatic_model(models.clone(), None, None, true).unwrap().0, "free-pi");
+        assert_eq!(automatic_model(models.clone(), Some("anthropic"), Some("claude-opus-4-8"), true).unwrap().0, "anthropic");
+        assert_eq!(automatic_model(models, Some("free-pi"), Some(crate::freepi::DEFAULT_MODEL_ID), false).unwrap().0, "anthropic");
+        assert_eq!(automatic_model(vec![free.clone(), defense], None, None, false), None);
+        assert_eq!(automatic_model(vec![free], Some("anthropic"), Some("missing"), true), None);
+    }
 
     #[test]
     fn startup_prefers_freepi_over_env_providers_even_without_its_default_model() {

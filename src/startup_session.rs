@@ -134,6 +134,46 @@ fn select(args: &mut Args, launch_cwd: &Path) -> Result<bool, Error> {
     Ok(true)
 }
 
+// Ask before creating a connection or starting provider background work.
+// This preference never grants account consent or changes an existing session.
+#[cfg(any(unix, windows))]
+fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
+    if args.model.is_some() || args.provider.is_some() || !args.models.is_empty()
+        || args.session.is_some() || args.session_id.is_some() || args.no_session
+        || args.continue_session || args.resume || args.fork.is_some() || args.session_dir.is_some()
+        || args.offline || args.agent.is_some() || !args.extension.is_empty()
+        || !args.messages.is_empty() || !args.file_args.is_empty()
+        || std::env::var_os("TYPO_SKIP_ONBOARDING").is_some()
+        || std::env::var_os("PI_CODING_AGENT_DIR").is_some()
+    {
+        return Ok(true);
+    }
+    let Ok(settings) = resources::config(&resources::agent_dir()?, "settings.json") else {
+        // A malformed file is reported by the loader. Never overwrite it.
+        return Ok(true);
+    };
+    if !settings.is_object() || settings["freeModeAtStartup"].as_bool().is_some()
+        || settings["defaultProvider"].is_string() || !settings["enabledModels"].is_empty()
+    {
+        return Ok(true);
+    }
+    const FREE: &str = "Free Mode with FreePi";
+    let Some(choice) = session_picker::select_dialog_with_message(
+        "How should Typo start?",
+        Some("FreePi shows ads and may use conversations for training. Your own account skips FreePi. Change this in /settings."),
+        &[FREE, "Use my own account"],
+        None,
+        false,
+    )? else {
+        return Ok(false);
+    };
+    resources::update_global_settings(|global| {
+        global["freeModeAtStartup"] = (choice == FREE).into();
+        Ok(())
+    })?;
+    Ok(true)
+}
+
 pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
     let launch_cwd = std::env::current_dir()?;
     resolve_launch_paths(args, &launch_cwd)?;
@@ -174,6 +214,10 @@ pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
             .as_mut()
             .expect("initialized session")
             .rename(typo::normalize_session_name(name).ok_or("Empty session name")?)?;
+    }
+    #[cfg(any(unix, windows))]
+    if tui && session.as_ref().is_some_and(|s| s.history.is_empty()) && !choose_startup_mode(args)? {
+        return Ok(None);
     }
     resources::initialize_auth_storage();
     Agent::load_in(args, session, &runtime_cwd).map(Some)

@@ -1951,6 +1951,7 @@ impl Editor {
                         editor.next_subagent_frame =
                             Instant::now() + Duration::from_millis(120);
                         if let Some(key) = editor.term.poll_key()? {
+                            last_input = Instant::now();
                             return Ok(key);
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -2554,6 +2555,9 @@ impl Editor {
                 Key::Edit(EditKey::App(event)) => {
                     let edits_queue =
                         matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue)
+                            // Like queue edits, an idle notice in a viewport can
+                            // redraw in place without first erasing the draft.
+                            || (event == EditorEvent::IdleCompaction && self.viewport.is_some())
                             || (self.turn.is_some()
                                 && matches!(
                                     event,
@@ -2563,7 +2567,7 @@ impl Editor {
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
                             event,
-                            EditorEvent::RefreshHeader | EditorEvent::IdleCompaction | EditorEvent::Debug | EditorEvent::CopyMessage
+                            EditorEvent::RefreshHeader | EditorEvent::Debug | EditorEvent::CopyMessage
                         )
                     {
                         self.viewport = None;
@@ -2576,7 +2580,7 @@ impl Editor {
                     }
                     let history_len = self.history.len();
                     // Queue restoration uses the visible editor text, including paste labels.
-                    let (left, right) = if edits_queue {
+                    let (left, right) = if edits_queue && event != EditorEvent::IdleCompaction {
                         (before.clone(), after.clone())
                     } else {
                         (pastes.expand(&before), pastes.expand(&after))

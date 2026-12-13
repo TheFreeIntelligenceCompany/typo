@@ -563,14 +563,70 @@ function reportError(path,event,err,ctx,update) {
     else console.error("Extension error (" + path + "): " + error);
 }
 
+// Pi writes `appendEntry` at any time, including from a timer or an unawaited
+// promise after the handler returned. Rust services session writes only while a
+// request is in flight, so such entries go out, in call order, through the newest
+// running request that can write session entries, or else at the start of the
+// next one. `session_shutdown` is always sent to the host, and an in-place restart
+// sends `flush_entries`, so entries waiting at the end of a session are written
+// into it. Each late write names the session the extension saw; Rust refuses it
+// in another session, and the refusal is reported. Rust parents a written entry
+// to the leaf at that moment.
+// ponytail: a process killed without session_shutdown loses waiting entries; a
+// standalone write channel from the host would remove that window.
+const lateEntries = [];
+// Requests that can write session entries, while they run, oldest first.
+const liveSessionStores = new Set();
+function hideEntry(view, entry, previousLeaf) {
+    if (!view || !Array.isArray(view.entries)) return;
+    view.entries = view.entries.filter(item => item !== entry);
+    if (view.leafId === entry.id) view.leafId = previousLeaf;
+    const projectedIds = view.projection?.ids;
+    const index = Array.isArray(projectedIds) ? projectedIds.lastIndexOf(entry.id) : -1;
+    if (index >= 0) projectedIds.splice(index, 1);
+}
+function flushLateEntries(context, data) {
+    if (!lateEntries.length || !context?.sessionActions || !controllers.has(context.requestId)
+        || !Array.isArray(data?.entries)) return;
+    const {ctx, update, requestId} = context;
+    for (const {path, entry, view, expect} of lateEntries.splice(0)) {
+        const shown = !data.entries.some(item => item.id === entry.id);
+        const previousLeaf = data.leafId;
+        if (shown) {
+            data.entries.push(entry);
+            if (Object.hasOwn(data, "leafId")) data.leafId = entry.id;
+            const projectedIds = data.projection?.ids;
+            if (Array.isArray(projectedIds) && !projectedIds.includes(entry.id)) projectedIds.push(entry.id);
+        }
+        void registryOperation("session.appendEntry", {...entry, expect}).then(saved => {
+            Object.assign(entry, saved);
+        }).catch(error => {
+            if (shown) hideEntry(data, entry, previousLeaf);
+            // The view of the callback that made the call no longer shows it either.
+            if (view !== data) hideEntry(view, entry, expect.parentId);
+            // The flushing request may have finished; stderr still shows the loss.
+            if (controllers.has(requestId)) reportError(path,"append_entry",error,ctx,update);
+            else reportError(path,"append_entry",error,{mode:"print"},()=>{});
+        });
+    }
+}
+
 function appendExtensionEntry(path, fields) {
     requireRuntime();
     const context = extensionContext.getStore();
     if (!context?.sessionActions) {
         throw Error("Session entries are unavailable in this extension callback");
     }
-    assertActive(context.requestId);
+    let late = false;
+    try { assertActive(context.requestId); }
+    catch (error) {
+        // A captured `pi` after session replacement or reload stays stale.
+        if (staleMessage) throw error;
+        late = true;
+    }
     const session = context.sessionData;
+    // Entries that waited while this request was already running go first.
+    if (!late) flushLateEntries(context, session);
     let id;
     do { id = randomBytes(4).toString("hex"); }
     while (session.entries.some(entry => entry.id === id));
@@ -581,6 +637,16 @@ function appendExtensionEntry(path, fields) {
     // Labels, session names and custom entries extend the leaf without adding messages.
     const projectedIds = session.projection?.ids;
     if (Array.isArray(projectedIds) && !projectedIds.includes(id)) projectedIds.push(id);
+    if (late) {
+        lateEntries.push({path, entry, view:session, expect:{sessionId:session.header?.id, parentId:entry.parentId}});
+        // A running request's result has not been sent while it is in `controllers`,
+        // so Rust reads this append before that result. The newest one is the one
+        // Rust is waiting on when requests nest (a session switch inside a command).
+        const live = [...liveSessionStores].reverse()
+            .find(store => store.sessionData && controllers.has(store.requestId));
+        if (live) extensionContext.run(live, () => flushLateEntries(live, live.sessionData));
+        return entry;
+    }
     void registryOperation("session.appendEntry", entry).then(saved => {
         Object.assign(entry, saved);
     }).catch(error => {
@@ -3445,6 +3511,7 @@ function commandContext(data,signal,update,terminalDialog) {
     }
     const active = extensionContext.getStore();
     if (active) Object.assign(active,{ctx,update,sessionData:data});
+    flushLateEntries(active, data);
     return ctx;
 }
 function buildCommandContext(data, signal, update, terminalDialog) {
@@ -4277,6 +4344,7 @@ async function handle(request) {
             const active = new AbortController();
             if (request.aborted) active.abort();
             controllers.set(requestId, active);
+            if (request.sessionActions === true) liveSessionStores.add(extensionContext.getStore());
             if ((request.context || request.contextId) && pendingProviderRefreshes.size && !active.signal.aborted) {
                 await refreshPendingProviders(undefined, active.signal);
             }
@@ -4420,6 +4488,12 @@ async function handle(request) {
                     }
                 }
                 send({result:decision});
+                return;
+            }
+            if (request.op === "flush_entries") {
+                // Writes waiting late `appendEntry` calls before an in-place restart.
+                commandContext(request.context,active.signal,update,terminalDialog);
+                send({result:true});
                 return;
             }
             if (request.op === "lifecycle" || request.op === "notification") {
@@ -4725,6 +4799,7 @@ async function handle(request) {
         send({error:error.message ?? String(error)});
     } finally {
         controllers.delete(requestId);
+        liveSessionStores.delete(extensionContext.getStore());
         for (const [id,pending] of managedToolRequests) {
             if (pending.requestId !== requestId) continue;
             managedToolRequests.delete(id);
@@ -4735,6 +4810,19 @@ async function handle(request) {
             // Compaction is fire-and-forget: ctx.compact() returns before its
             // callbacks run, so let it finish after the originating hook returns.
             if (operation.name === "session.compact") continue;
+            // Rust answers an append before it reads this request's result, so
+            // wait for the real outcome instead of reporting a false failure. If
+            // no answer comes in 30 s (Rust abandoned the request, or a slow
+            // listener holds it), stop waiting without reporting either way.
+            if (operation.name === "session.appendEntry") {
+                setTimeout(() => {
+                    if (modelOperations.get(id) !== operation) return;
+                    modelOperations.delete(id);
+                    operation.cleanup();
+                    operation.resolve(undefined);
+                }, 30000).unref();
+                continue;
+            }
             modelOperations.delete(id);
             operation.cleanup();
             operation.reject(Error("Extension context is no longer active"));

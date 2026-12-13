@@ -193,7 +193,7 @@ parse_release_ref() {
     case "$release_ref" in
         freepi-v*) RELEASE_PREFIX="freepi-v"; VERSION="${release_ref#freepi-v}"; FALLBACK_RELEASE_TAG="" ;;
         v*) RELEASE_PREFIX="v"; VERSION="${release_ref#v}"; FALLBACK_RELEASE_TAG="" ;;
-        *) RELEASE_PREFIX="freepi-v"; VERSION="$release_ref"; FALLBACK_RELEASE_TAG="v${release_ref}" ;;
+        *) RELEASE_PREFIX="v"; VERSION="$release_ref"; FALLBACK_RELEASE_TAG="freepi-v${release_ref}" ;;
     esac
     case "$VERSION" in
         ''|*[!0-9A-Za-z.+-]*) echo "Error: invalid release version '$release_ref'" >&2; exit 1 ;;
@@ -318,7 +318,7 @@ try_release_base() {
     return 0
 }
 
-# An explicit tag stays exact. Bare versions try current FreePi tags before legacy v-tags.
+# An explicit tag stays exact. Bare versions try the legacy family before FreePi tags.
 if try_release_base "$RELEASE_BASE"; then
     :
 elif [ "$CANDIDATE_MANIFEST_FOUND" -eq 0 ] \

@@ -336,6 +336,15 @@ fn ambient_key(provider: &str, descriptor: &Value) -> String {
     .unwrap_or_default()
 }
 
+// FreePi credentials belong to the configured service. A model override
+// or a provider route must not silently change the receiving origin.
+fn check_freepi_origin(provider: &str, url: &str) -> Result<(), Error> {
+    if crate::freepi::is_freepi_provider(provider) && !crate::freepi::is_freepi_url(url) {
+        return Err("The FreePi endpoint must match the configured FreePi origin".into());
+    }
+    Ok(())
+}
+
 fn key_spec(
     provider: &str,
     supplied: Option<&str>,
@@ -346,6 +355,9 @@ fn key_spec(
         return Ok((key.into(), KeySource::Literal));
     }
     if crate::freepi::is_freepi_provider(provider) {
+        if let Some(url) = descriptor["baseUrl"].as_str() {
+            check_freepi_origin(provider, url)?;
+        }
         if let Ok(dir) = crate::resources::agent_dir()
             && let Some(cred) =
                 crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
@@ -797,6 +809,7 @@ impl Connection {
         } else {
             url
         };
+        check_freepi_origin(provider, &url)?;
         let definition = descriptor["models"].members().find(|m| m["id"] == model);
         let mut headers = BTreeMap::new();
         for src in [
@@ -1052,6 +1065,7 @@ impl Connection {
         session: Option<&str>,
         cancel: &crate::provider::Cancellation,
     ) -> Result<(String, Value), Error> {
+        check_freepi_origin(&self.provider, &self.url)?;
         let mut options = Value::new_object();
         let key = match &self.vertex_credentials {
             Some(credentials) => {
@@ -1379,6 +1393,15 @@ impl Connection {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freepi_session_stays_on_the_configured_origin() {
+        let url = crate::freepi::completions_base_url(&crate::freepi::base_url());
+        assert!(check_freepi_origin("free-pi", &url).is_ok());
+        assert!(check_freepi_origin("free-pi-defense", &url).is_ok());
+        assert!(check_freepi_origin("free-pi", "https://different.invalid/v1").is_err());
+        assert!(check_freepi_origin("openai", "https://api.openai.com/v1").is_ok());
+    }
 
     #[test]
     fn credential_commands_require_nonempty_successful_output_before_deadline() {

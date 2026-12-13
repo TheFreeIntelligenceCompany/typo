@@ -257,8 +257,18 @@ pub fn set_session_id(session_id: &str) {
     if session_id.trim().is_empty() {
         return;
     }
-    if let Ok(mut guard) = state().lock() {
+    if let Ok(mut guard) = state().lock()
+        && guard.session_id != session_id
+    {
         guard.session_id = session_id.to_owned();
+        guard.turn_id = new_uuid();
+        guard.turn_count = 0;
+        guard.last_user_text = None;
+        guard.last_assistant_text = None;
+        guard.pending_tool_meta.clear();
+        guard.pending_tool_errors.clear();
+        guard.pending_compacted = None;
+        guard.active_ad_token = None;
     }
 }
 

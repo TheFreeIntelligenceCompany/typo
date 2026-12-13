@@ -1119,14 +1119,14 @@ impl Agent {
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
         let existing = session.as_ref().is_some_and(|s| !s.history.is_empty());
-        let allow_free = resources.user_settings["freeModeAtStartup"] != false && !existing;
+        let startup_preference = resources.user_settings["freeModeAtStartup"].as_bool();
         let default_provider = resources.setting("defaultProvider").as_str();
         let initial = if args.model.is_none() && args.provider.is_none() && !existing {
-            let free_in_scope = !args.models.is_empty()
-                || crate::catalog::allow_automatic_freepi(default_provider, allow_free);
+            let mode = crate::catalog::startup_mode(default_provider, startup_preference);
             let mut eligible = scope.iter().filter(|s| {
-                free_in_scope
-                    || !s.model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider)
+                !args.models.is_empty() || mode.is_none_or(|free| {
+                    s.model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
+                })
             });
             eligible.clone().find(|s| {
                 s.model["provider"] == *resources.setting("defaultProvider")
@@ -1193,16 +1193,17 @@ impl Agent {
                     .iter()
                     .any(|m| m["provider"] == *provider && m["id"] == *id)
             });
-            let chosen = restored
-                .map(|(p, id)| (p.to_owned(), id.to_owned()))
-                .or_else(|| {
-                    crate::catalog::automatic_model(
-                        models,
-                        resources.setting("defaultProvider").as_str(),
-                        resources.setting("defaultModel").as_str(),
-                        allow_free,
-                    )
-                });
+            let chosen = if let Some((provider, id)) = resumed {
+                crate::catalog::restored_model(models, provider, id)
+            } else {
+                // History without a provider must not be silently shared with FreePi.
+                crate::catalog::automatic_model(
+                    models,
+                    resources.setting("defaultProvider").as_str(),
+                    resources.setting("defaultModel").as_str(),
+                    if existing { Some(false) } else { startup_preference },
+                )
+            };
             if restored.is_none()
                 && let Some((p, id)) = resumed
             {
@@ -2179,6 +2180,9 @@ impl Agent {
         let mode = self.permissions.mode;
         let was_freehand = self.freehand.enabled;
         *self = next;
+        if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
+            crate::freepi::set_session_id(id);
+        }
         self.permissions.mode = mode;
         self.interactive_prompt_available = interactive;
         self.permission_prompter = prompter;

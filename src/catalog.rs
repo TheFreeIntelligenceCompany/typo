@@ -385,22 +385,36 @@ pub(crate) fn default_model(provider: &str) -> Option<&'static str> {
         .map(|(_, id)| *id)
 }
 
-/// A private default that went missing must never silently switch to
-/// FreePi. A restored session and explicit CLI model are resolved first.
-pub(crate) fn allow_automatic_freepi(provider: Option<&str>, enabled: bool) -> bool {
-    enabled && provider.is_none_or(crate::freepi::is_freepi_provider)
+/// A saved personal account wins even with Free Mode enabled. A positive
+/// choice without a saved account means FreePi only, never a paid fallback.
+/// Before onboarding, preserve the usual configured-provider discovery.
+pub(crate) fn startup_mode(provider: Option<&str>, preference: Option<bool>) -> Option<bool> {
+    match (provider, preference) {
+        (_, Some(false)) => Some(false),
+        (Some(provider), _) => Some(crate::freepi::is_freepi_provider(provider)),
+        (None, choice) => choice,
+    }
 }
 
 pub(crate) fn automatic_model(
     mut models: Vec<Value>,
     provider: Option<&str>,
     id: Option<&str>,
-    allow_free: bool,
+    preference: Option<bool>,
 ) -> Option<(String, String)> {
-    if !allow_automatic_freepi(provider, allow_free) {
-        models.retain(|m| !m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider));
+    if let Some(free) = startup_mode(provider, preference) {
+        models.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free);
     }
     startup_default(&models, provider, id)
+}
+
+pub(crate) fn restored_model(
+    mut models: Vec<Value>,
+    provider: &str,
+    id: &str,
+) -> Option<(String, String)> {
+    models.retain(|m| m["provider"] == provider);
+    startup_default(&models, Some(provider), Some(id))
 }
 
 pub fn startup_default(
@@ -1402,7 +1416,7 @@ pub(crate) fn refresh_providers(
     registry: &ProviderRegistrations,
     cancel: &crate::provider::Cancellation,
 ) -> Result<BTreeMap<String, String>, Error> {
-    let (_, errors) = refresh_providers_with_counts(providers, force, registry, cancel)?;
+    let (_, errors) = refresh_providers_with_counts(providers, force, registry, cancel, false)?;
     Ok(errors)
 }
 
@@ -1411,6 +1425,7 @@ pub(crate) fn refresh_providers_with_counts(
     force: bool,
     registry: &ProviderRegistrations,
     cancel: &crate::provider::Cancellation,
+    active_freepi: bool,
 ) -> Result<(BTreeMap<String, usize>, BTreeMap<String, String>), Error> {
     let mut refreshed_counts = BTreeMap::new();
     let mut errors = BTreeMap::new();
@@ -1512,7 +1527,7 @@ pub(crate) fn refresh_providers_with_counts(
     )?);
     // The active FreePi connection starts its own refresh. A generic
     // background scan must never contact FreePi on an own-account session.
-    if force || providers.is_some() {
+    if active_freepi || providers.is_some() {
         errors.extend(crate::freepi::catalog::refresh_scoped(
             &dir, providers, registry, cancel,
         )?);
@@ -1724,16 +1739,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explicit_free_choice_does_not_use_personal_credit() {
+        let own = object! {provider:"openai", id:"gpt-4o-mini"};
+        assert_eq!(automatic_model(vec![own.clone()], None, None, Some(true)), None);
+        assert_eq!(automatic_model(vec![own.clone()], None, None, None).unwrap().0, "openai");
+        assert_eq!(restored_model(vec![own.clone()], "free-pi", "missing"), None);
+        let free = crate::freepi::catalog::fallback_model(crate::freepi::DEFAULT_BASE_URL, None);
+        assert_eq!(restored_model(vec![own.clone(), free], "free-pi", "missing").unwrap().0, "free-pi");
+        assert_eq!(automatic_model(vec![own], Some("free-pi"), Some("missing"), Some(true)), None);
+    }
+
+    #[test]
     fn automatic_model_respects_own_accounts_and_the_startup_preference() {
         let own = object! {provider:"anthropic", id:"claude-opus-4-8"};
         let free = object! {provider:"free-pi", id:crate::freepi::DEFAULT_MODEL_ID};
         let defense = object! {provider:"free-pi-defense", id:"defense"};
         let models = vec![free.clone(), defense.clone(), own];
-        assert_eq!(automatic_model(models.clone(), None, None, true).unwrap().0, "free-pi");
-        assert_eq!(automatic_model(models.clone(), Some("anthropic"), Some("claude-opus-4-8"), true).unwrap().0, "anthropic");
-        assert_eq!(automatic_model(models, Some("free-pi"), Some(crate::freepi::DEFAULT_MODEL_ID), false).unwrap().0, "anthropic");
-        assert_eq!(automatic_model(vec![free.clone(), defense], None, None, false), None);
-        assert_eq!(automatic_model(vec![free], Some("anthropic"), Some("missing"), true), None);
+        assert_eq!(automatic_model(models.clone(), None, None, Some(true)).unwrap().0, "free-pi");
+        assert_eq!(automatic_model(models.clone(), Some("anthropic"), Some("claude-opus-4-8"), Some(true)).unwrap().0, "anthropic");
+        assert_eq!(automatic_model(models, Some("free-pi"), Some(crate::freepi::DEFAULT_MODEL_ID), Some(false)).unwrap().0, "anthropic");
+        assert_eq!(automatic_model(vec![free.clone(), defense], None, None, Some(false)), None);
+        assert_eq!(automatic_model(vec![free], Some("anthropic"), Some("missing"), Some(true)), None);
     }
 
     #[test]

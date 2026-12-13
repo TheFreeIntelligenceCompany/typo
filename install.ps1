@@ -58,8 +58,8 @@ if ($ReleaseRef.StartsWith("freepi-v", [System.StringComparison]::Ordinal)) {
     $Version = $ReleaseRef.Substring(1)
     $ReleaseTagExplicit = $true
 } else {
-    # A bare version tries current FreePi tags and then legacy v-tags.
-    $ReleasePrefix = "freepi-v"
+    # A bare version tries legacy v-tags before current FreePi tags.
+    $ReleasePrefix = "v"
     $Version = $ReleaseRef
     $ReleaseTagExplicit = $false
 }
@@ -74,7 +74,7 @@ if ($env:PI_INSTALLER_API_BASE) {
 } else {
     $ReleaseBases = @("$DefaultDownloadBase/$ReleaseTag")
     if (-not $ReleaseTagExplicit) {
-        $ReleaseBases += "$DefaultDownloadBase/v$Version"
+        $ReleaseBases += "$DefaultDownloadBase/freepi-v$Version"
     }
 }
 

@@ -42,7 +42,9 @@ Every archive is built on its native runner architecture — no emulation is cla
 
 **Naming:** the Cargo package, npm package, and Homebrew formula are `free-typo-code`, because `typo` belongs to unrelated projects on crates.io and npm. The command, Rust library crate, and release archive names stay `typo`.
 
-The installer and managed updater accept both legacy `v<version>` and current `freepi-v<version>` release tags. A bare semantic-version pin tries the current `freepi-v<version>` URL, then the legacy `v<version>` URL if no manifest is available. A pin containing either tag prefix uses that release tag directly. Custom installer API bases continue to receive the semantic version as their path segment.
+The installers and managed updater accept both legacy `v<version>` and current `freepi-v<version>` release tags. When the latest-release response includes `tag_name`, the updater uses that exact tag. A bare semantic-version pin tries legacy `v<version>` first, then `freepi-v<version>` if no manifest is found; a pin containing either tag prefix uses that tag exactly. Custom installer API bases continue to receive the semantic version as their path segment. `cargo binstall free-typo-code` uses the current `freepi-v<version>` release family.
+
+Managed binaries shipped before tag-aware updates, including `v0.1.4`, cannot repair this transition themselves. Rerun the current installer to replace them; the old executable is not retroactively fixed.
 
 Staged layout (the layout `src/package_docs.rs` discovers, `bin/` form):
 

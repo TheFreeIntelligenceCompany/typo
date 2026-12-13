@@ -5,6 +5,7 @@ Typo includes FreePi and personal providers in one harness. The [startup prefere
 - **Switching modes live:**
   - FreePi models (`🔥 free-pi/... · Free (ads)`) are pinned to the top of `/model`.
   - Run `/free` (`[on|off|<model>]`) inside any session to pick a FreePi model or toggle back to your own provider.
+  - Keyboard model cycling stays in the current mode. A bare `/model refresh` on a personal account skips FreePi.
   - Whenever you switch from a private provider to FreePi, Typo shows an ad/training disclosure and (if the session has existing messages) asks whether to **Continue this session**, **Start a fresh session**, or **Cancel**.
 - **FreePi Mode** (`free-pi` / `free-pi-defense`):
   - Keeps Typo's standard welcome card at the top (with an optional `Update Available` banner underneath), while visually distinguishing Free Mode with a lavender prompt frame (`#a798e2`), above-editor meter notice & 5-row hoverable clickable ad card, and footer credits meter.

@@ -994,7 +994,12 @@ fn toggle_free_mode(
                     .find(|m| m["provider"] == p.as_str() && m["id"] == id.as_str())
             })
             .or_else(|| {
-                let (p, id) = crate::catalog::startup_default(&non_freepi, None, None)?;
+                let settings = crate::resources::runtime_settings(&crate::resources::agent_dir().ok()?);
+                let (p, id) = crate::catalog::startup_default(
+                    &non_freepi,
+                    settings["defaultProvider"].as_str(),
+                    settings["defaultModel"].as_str(),
+                )?;
                 non_freepi
                     .iter()
                     .find(|m| m["provider"] == p.as_str() && m["id"] == id.as_str())
@@ -1052,6 +1057,7 @@ fn select_model(
             true,
             &agent.prompt_resources.providers,
             &cancel,
+            agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
         )?;
         let _ = agent.update_footer_providers();
         if !counts.is_empty() {
@@ -2898,29 +2904,27 @@ fn journal_command(
 
     let run_now = |window_text: &str, cfg: &crate::journal::JournalConfig| -> Result<(crate::journal::JournalSummary, std::path::PathBuf), Error> {
         let (window_ms, window_label) = crate::journal::parse_window(window_text)?;
-        let mut stats = if let Ok(dir) = crate::resources::agent_dir() {
-            crate::journal::collect_from_sessions(&dir.join("sessions"), window_ms)
-        } else {
-            crate::journal::ActivityStats::default()
-        };
-        if stats.turns == 0 && agent.has_conversation_turns() {
-            stats = crate::journal::collect_from_messages(
-                &agent.messages_snapshot(),
-                &agent.settings.shell.cwd,
-            );
-        }
-        let pref_prov = agent.connection.as_ref().map(|c| c.provider.as_str());
-        let fallback = agent
-            .connection
-            .as_ref()
+        let session = agent.session.as_ref().ok_or("Missing session")?;
+        let account = agent.connection.as_ref()
+            .filter(|_| !session.path.as_os_str().is_empty())
             .map(|c| (c.provider.as_str(), c.model.as_str()));
+        let stats = if let Some((provider, _)) = account {
+            crate::journal::collect_for_provider(&session.path, window_ms, provider)
+        } else {
+            // An in-memory session has no reliable record of provider boundaries.
+            crate::journal::collect_from_messages(&agent.messages_snapshot(), &agent.settings.shell.cwd)
+        };
+        let mut config = cfg.clone();
+        if account.is_none() {
+            config.model = None;
+        }
         crate::journal::generate_and_save(
             stats,
             &window_label,
             None,
-            cfg,
-            pref_prov,
-            fallback,
+            &config,
+            account.map(|(provider, _)| provider),
+            account,
             &agent.prompt_resources.providers,
             cancel,
         )
@@ -2933,7 +2937,7 @@ fn journal_command(
             } else {
                 "OFF (optional)".to_owned()
             };
-            let model = cfg.model.as_deref().unwrap_or("auto (cheapest available)");
+            let model = cfg.model.as_deref().unwrap_or("auto (active provider)");
             let mut text = format!(
                 "{}\n{}",
                 crate::canvas::bold_accent(&format!("Journal: {state} · model: {model}")),
@@ -2961,7 +2965,7 @@ fn journal_command(
                 crate::canvas::success(&format!(
                     "✓ Periodic journal enabled (every {}m · model: {}). Run `/journal now` anytime or `/journal off` to disable.",
                     cfg.interval_minutes,
-                    cfg.model.as_deref().unwrap_or("auto cheapest")
+                    cfg.model.as_deref().unwrap_or("auto on active provider")
                 )),
             );
         }
@@ -2990,7 +2994,7 @@ fn journal_command(
                 fullscreen,
                 crate::canvas::success(&format!(
                     "✓ Journal summary model set to: {}",
-                    cfg.model.as_deref().unwrap_or("auto (cheapest available)")
+                    cfg.model.as_deref().unwrap_or("auto (active provider)")
                 )),
             );
         }
@@ -3555,7 +3559,11 @@ fn cycle_model(
     direction: crate::model_scope::Direction,
     sink: &Events,
 ) -> Result<(), Error> {
-    let available = crate::catalog::available(&agent.prompt_resources.providers)?;
+    // Cycling stays in the same mode. Entering FreePi requires the
+    // explicit disclosure in /model or /free. Leaving may incur paid usage.
+    let free = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+    let mut available = crate::catalog::available(&agent.prompt_resources.providers)?;
+    available.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free);
     let current = agent
         .connection
         .as_ref()
@@ -3885,12 +3893,13 @@ pub fn run(
         println!(" {notice}");
     }
     let mut last_journal_tick = std::time::Instant::now();
-    let mut last_journal_msg_len = agent.messages_snapshot().len();
-    let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+    let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
+    let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<(std::path::PathBuf, String)>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
         if let Ok(mut slot) = journal_bg_notice.lock()
-            && let Some(msg) = slot.take()
+            && let Some((path, msg)) = slot.take()
+            && agent.session.as_ref().is_some_and(|s| s.path == path)
         {
             #[cfg(any(unix, windows))]
             if fullscreen {
@@ -3903,51 +3912,43 @@ pub fn run(
         }
         {
             let jcfg = crate::journal::JournalConfig::load();
-            let cur_len = agent.messages_snapshot().len();
-            if jcfg.enabled
-                && cur_len > last_journal_msg_len
+            if jcfg.enabled && !crate::resources::offline(args.offline)
+                && let Some(session) = agent.session.as_ref()
+                && !session.path.as_os_str().is_empty()
+                && let Some(conn) = agent.connection.as_ref()
+                && last_journal_entry.as_ref() != Some(session.leaf_id())
                 && last_journal_tick.elapsed()
                     >= std::time::Duration::from_secs(jcfg.interval_minutes.saturating_mul(60))
             {
                 last_journal_tick = std::time::Instant::now();
-                last_journal_msg_len = cur_len;
-                let snap = agent.messages_snapshot();
-                let cwd = agent.settings.shell.cwd.clone();
+                last_journal_entry = Some(session.leaf_id().clone());
+                let path = session.path.clone();
                 let providers = agent.prompt_resources.providers.clone();
-                let pref = agent.connection.as_ref().map(|c| c.provider.clone());
-                let fallback = agent
-                    .connection
-                    .as_ref()
-                    .map(|c| (c.provider.clone(), c.model.clone()));
+                let (provider, model) = (conn.provider.clone(), conn.model.clone());
                 let notice_slot = std::sync::Arc::clone(&journal_bg_notice);
                 let win_label = format!("{}m", jcfg.interval_minutes);
                 let win_ms = Some(jcfg.interval_minutes.saturating_mul(60_000));
                 std::thread::spawn(move || {
-                    let mut stats = crate::resources::agent_dir()
-                        .map(|d| crate::journal::collect_from_sessions(&d.join("sessions"), win_ms))
-                        .unwrap_or_default();
+                    let stats = crate::journal::collect_for_provider(&path, win_ms, &provider);
                     if stats.turns == 0 {
-                        stats = crate::journal::collect_from_messages(&snap, &cwd);
+                        return;
                     }
-                    let cancel = crate::provider::Cancellation::default();
-                    let fb_ref = fallback
-                        .as_ref()
-                        .map(|(p, m)| (p.as_str(), m.as_str()));
                     if let Ok((summary, _)) = crate::journal::generate_and_save(
                         stats,
                         &win_label,
                         None,
                         &jcfg,
-                        pref.as_deref(),
-                        fb_ref,
+                        Some(&provider),
+                        Some((&provider, &model)),
                         &providers,
-                        &cancel,
+                        &crate::provider::Cancellation::default(),
                     ) && let Ok(mut slot) = notice_slot.lock()
                     {
-                        *slot = Some(crate::canvas::muted(&format!(
+                        let msg = crate::canvas::muted(&format!(
                             "Journal updated ({}) — {} · run /journal to view",
                             summary.model_used, summary.headline
-                        )));
+                        ));
+                        *slot = Some((path, msg));
                     }
                 });
             }

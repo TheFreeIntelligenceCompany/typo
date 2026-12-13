@@ -6,11 +6,11 @@ Typo keeps global configuration in `~/.typo/agent/` by default.
 
 ## Free Mode at startup
 
-Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** in `/settings` to change automatic selection for future launches. When you have no saved model, Typo prefers an available FreePi account. Set it to `false` to exclude both FreePi providers from automatic selection, including saved FreePi defaults. You can still select FreePi explicitly.
+Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** in `/settings` to change automatic selection for future launches. When you have no saved model, Typo prefers an available FreePi account. If you explicitly choose Free Mode and FreePi is unavailable, Typo waits for you to sign in or choose a personal account. It never substitutes a personal key for that choice. Set it to `false` to exclude both FreePi providers from automatic selection, including saved FreePi defaults. You can still select FreePi explicitly.
 
-An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. Typo does not fall back to FreePi for existing conversations. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc exits without saving. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
+An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc exits without saving. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
 
-Use `/free` to switch the current session or `/model` to select a model. The active provider controls ads, credits, hosted tools and automatic FreePi requests. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
+Use `/free` to switch the current session or `/model` to select a model. The active provider controls ads, credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
 
 ## Environment Variables
 
@@ -100,11 +100,17 @@ Common settings:
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
 
+### Journals
+
+Periodic model-generated journals are off by default. Use `/journal on` to enable them, or `/journal off` to stop. They may incur charges. The terminal uses only the current saved session and the active provider for these summaries. This is separate from the automatic local checkpoint below.
+
+The standalone journal command covers all saved sessions in the requested time window. It runs locally by default. Supplying a personal model with `--model` can send excerpts from those sessions to that provider.
+
 ### Idle compaction
 
 In the terminal, **Idle compaction** is on by default. Switch it off in `/settings` or set `"idleCompaction": false` in the global settings file. This leaves ordinary context-limit compaction alone. Turning off **Auto-compact** disables both.
 
-After a successful turn that reports a cache read or write, Typo uses the selected model's `promptCache.short` or `promptCache.long` lifetime in seconds. It checks once near 90% of that lifetime, at least ten seconds before expiry, after a minute without terminal input, including time spent waiting for a reply. If the model rejects extended retention, Typo uses its short lifetime. With a five-minute lifetime, the check becomes eligible four minutes and thirty seconds after the request started. Typo skips expired or unknown lifetimes, in-memory sessions, Freehand, and sessions configured for idle cache warming.
+After a successful turn that reports a cache read or write, Typo uses the selected model's `promptCache.short` or `promptCache.long` lifetime in seconds. It checks once near 90% of that lifetime, at least ten seconds before expiry, after a minute without terminal input, including time spent waiting for a reply. If the model rejects extended retention, Typo uses its short lifetime. With a five-minute lifetime, the check becomes eligible four minutes and thirty seconds after the request started. Typo skips expired or unknown lifetimes, in-memory sessions, Freehand, and sessions configured for idle cache warming. The built-in FreePi models currently have no published cache lifetime in the catalog, so they skip idle compaction.
 
 Typo keeps the normal recent context budget and only compacts when the older part contains at least 4,096 estimated tokens. It saves a Markdown work log under `handoffs/` in the agent directory and displays its path. The checkpoint includes the relative log filename so later turns can locate it. The log includes excerpts of requests and responses, file paths, tool outcomes and recent work. Shell commands excluded with `!!` do not count toward compaction or appear in the log. Treat it as private session data. It can omit details from long conversations. The original session entries remain in the JSONL file.
 

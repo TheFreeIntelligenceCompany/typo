@@ -27,7 +27,7 @@ Common keys:
 
 Other files in the folder: `models.json` (custom providers), `mcp.json` (`typo guide mcp`), `permissions.json`, `keybindings.json`, and the `skills/`, `prompts/`, `agents/`, `extensions/` and `themes/` folders.
 
-- `journal`: periodic & on-demand session summaries (`{"enabled": true, "intervalMinutes": 15, "model": "openrouter/anthropic/claude-haiku-4.5"}`). On by default (every 15m); disable anytime with `/journal off` or `"enabled": false`. Omits `model` to auto-pick the cheapest model on your active provider (falling back to the current model). Manage interactively via `/journal [now|on|off|15m|model <p/m>|html]` or CLI `typo journal [--since 15m|1h|24h] [--html]`.
+- `journal`: periodic & on-demand session summaries (`{"enabled": true, "intervalMinutes": 15, "model": "openrouter/anthropic/claude-haiku-4.5"}`). Periodic journals are off by default. Enable with `/journal on` (every 15 minutes). They can use billable tokens on the active provider and cover only that provider in the current saved session. The local idle checkpoint works independently. Manage interactively via `/journal [now|on|off|15m|model <p/m>|html]` or CLI `typo journal [--since 15m|1h|24h] [--html]`.
 - `sound`: subtle interface audio cues (`"off"`, `"on"`, or `"max"`). Defaults to `"on"` on macOS (startup, turn end, error, cancel, attention) and `"off"` on other platforms. Silent in non-interactive runs (`-p`, RPC, JSON) and under `CI`. Toggle interactively with `/sound [on|off|max]` (bare `/sound` toggles on/off) or override with `TYPO_SOUND`.
 
 Set one-off values for a single run with command-line flags instead (`typo --help`).

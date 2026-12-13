@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Choosing Free Mode no longer falls back to a paid provider. Model cycling stays in the current mode, and a restored session only looks for replacement models on its original provider.
+- Periodic journals now require opt-in and stay with the active session and provider. The separate idle checkpoint is local and remains on by default.
 - Typo now offers FreePi and personal accounts on first launch. A personal model runs without FreePi ads, hosted tools or background account refreshes. Change **Free Mode at startup** in `/settings`.
 - **Idle compaction** saves a private Markdown work log and reduces large terminal sessions before a known cache deadline. This local operation is enabled by default and can be disabled in `/settings`.
 - Terminal redraws keep the draft visible during updates and retry inline images after a failed write.

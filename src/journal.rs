@@ -1,8 +1,8 @@
 //! Optional periodic & on-demand session journal with cheap-model summarization
 //! and terminal-native ANSI + HTML visualization.
 //!
-//! Enabled by default (every 15 minutes). Disable anytime with `/journal off` or in `settings.json`
-//! (`"journal": {"enabled": false}`), or run on demand via `/journal now`, `/journal html`,
+//! Disabled by default. Enable with `/journal on` or in `settings.json`, or run on demand
+//! via `/journal now`, `/journal html`,
 //! or from the CLI via `typo journal [--since 15m|1h|24h|7d] [--model P/M] [--html [FILE]]`.
 
 use crate::{
@@ -25,13 +25,13 @@ use std::{
 
 const HELP: &str = "typo journal [--since 15m|1h|24h|7d|all] [--model PROVIDER/MODEL] [--html [FILE]] [--json] [--dir SESSIONS]
 
-Summarize recent Typo session activity using the cheapest available model (or a configured
-`journal.model`), save a concise journal entry under `~/.typo/agent/journal/`, and render a
-terminal-native visual status card (or export a self-contained HTML dashboard with `--html`).
+Read recent activity from all sessions in the selected window. Without `--model`, create a local
+summary. With `--model`, send session excerpts to that explicitly selected provider. Save the
+journal entry under `~/.typo/agent/journal/` and render a terminal status card (or HTML dashboard).
 
 Options:
   --since WINDOW     Time window to summarize: e.g. 15m, 30m, 1h, 24h, 7d, all (default: 1h)
-  --model P/M        Override summary model (default: journal.model -> cheapest model -> current)
+  --model P/M        Explicitly send session excerpts to PROVIDER/MODEL; FreePi requires an active FreePi session
   --html [FILE]      Also export a self-contained HTML dashboard (default: ~/.typo/agent/journal/latest.html)
   --json             Print the structured journal snapshot as JSON
   --dir SESSIONS     Override sessions directory
@@ -82,7 +82,7 @@ pub struct JournalConfig {
 impl Default for JournalConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             interval_minutes: 15,
             model: None,
         }
@@ -92,7 +92,7 @@ impl Default for JournalConfig {
 impl JournalConfig {
     pub fn from_settings(settings: &Value) -> Self {
         let j = &settings["journal"];
-        let enabled = j["enabled"].as_bool().unwrap_or(true);
+        let enabled = j["enabled"].as_bool().unwrap_or(false);
         let interval_minutes = j["intervalMinutes"]
             .as_u64()
             .filter(|&m| (1..=1440).contains(&m))
@@ -347,6 +347,24 @@ fn extract_content_text(content: &Value) -> String {
 /// Collect activity statistics and a compact transcript excerpt from session `.jsonl` files
 /// within `window_ms` (or all sessions if `None`).
 pub fn collect_from_sessions(dir: &Path, window_ms: Option<u64>) -> ActivityStats {
+    collect_from_files(session_files(dir), window_ms, None)
+}
+
+/// Collect only messages attributed to `provider` from one persisted session.
+/// Entries without provider attribution are omitted to avoid crossing accounts.
+pub(crate) fn collect_for_provider(
+    path: &Path,
+    window_ms: Option<u64>,
+    provider: &str,
+) -> ActivityStats {
+    collect_from_files(vec![path.to_owned()], window_ms, Some(provider))
+}
+
+fn collect_from_files(
+    paths: Vec<PathBuf>,
+    window_ms: Option<u64>,
+    only_provider: Option<&str>,
+) -> ActivityStats {
     let now = crate::bus::now_ms();
     let cutoff = window_ms.map(|w| now.saturating_sub(w));
     let mut stats = ActivityStats::default();
@@ -355,7 +373,7 @@ pub fn collect_from_sessions(dir: &Path, window_ms: Option<u64>) -> ActivityStat
     let mut excerpt_lines: Vec<String> = Vec::new();
     let mut excerpt_chars = 0usize;
 
-    for path in session_files(dir) {
+    for path in paths {
         if let Some(cut) = cutoff
             && let Ok(meta) = fs::metadata(&path)
             && let Ok(modified) = meta.modified()
@@ -369,6 +387,8 @@ pub fn collect_from_sessions(dir: &Path, window_ms: Option<u64>) -> ActivityStat
         };
         let mut session_had_activity = false;
         let mut session_cwd = String::new();
+        let mut current_provider: Option<String> = None;
+        let mut pending_user: Option<String> = None;
 
         for line in text.lines() {
             let Ok(entry) = json::parse(line) else {
@@ -380,18 +400,47 @@ pub fn collect_from_sessions(dir: &Path, window_ms: Option<u64>) -> ActivityStat
                 }
                 continue;
             }
-            let ts = entry["timestamp"].as_u64().unwrap_or(0);
+            if entry["type"].as_str() == Some("model_change") {
+                current_provider = entry["provider"].as_str().map(str::to_owned);
+                pending_user = None;
+                continue;
+            }
+            let ts = entry["timestamp"]
+                .as_u64()
+                .or_else(|| {
+                    entry["timestamp"]
+                        .as_str()
+                        .and_then(crate::session::parse_timestamp)
+                })
+                .unwrap_or(0);
             if let Some(cut) = cutoff
                 && ts > 0
                 && ts < cut
             {
                 continue;
             }
+            let msg = &entry["message"];
+            let role = msg["role"].as_str().unwrap_or("");
+            if role == "assistant" {
+                current_provider = msg["provider"].as_str().map(str::to_owned);
+            }
+            if role == "user" && only_provider.is_some() {
+                // A router can change providers without recording model_change.
+                // Wait for the reply to identify which provider saw this prompt.
+                let body = extract_content_text(&msg["content"]);
+                let trimmed = body.trim();
+                pending_user = (!trimmed.is_empty()).then(|| short_text(trimmed, 240));
+                continue;
+            }
+            if only_provider.is_some_and(|wanted| current_provider.as_deref() != Some(wanted)) {
+                if role == "assistant" {
+                    pending_user = None;
+                }
+                continue;
+            }
             if ts > stats.latest_ts_ms {
                 stats.latest_ts_ms = ts;
             }
-            let msg = &entry["message"];
-            let role = msg["role"].as_str().unwrap_or("");
             match role {
                 "user" => {
                     let body = extract_content_text(&msg["content"]);
@@ -408,6 +457,14 @@ pub fn collect_from_sessions(dir: &Path, window_ms: Option<u64>) -> ActivityStat
                 }
                 "assistant" => {
                     session_had_activity = true;
+                    if let Some(user) = pending_user.take() {
+                        stats.turns += 1;
+                        let snippet = format!("USER: {user}");
+                        if excerpt_chars + snippet.len() < MAX_TRANSCRIPT_CHARS {
+                            excerpt_chars += snippet.len() + 1;
+                            excerpt_lines.push(snippet);
+                        }
+                    }
                     stats.input_tokens += msg["usage"]["input"].as_u64().unwrap_or(0);
                     stats.output_tokens += msg["usage"]["output"].as_u64().unwrap_or(0);
                     let body = extract_content_text(&msg["content"]);
@@ -523,10 +580,21 @@ pub fn collect_from_messages(messages: &Value, cwd: &Path) -> ActivityStats {
     stats
 }
 
-/// Resolve the cheapest available model for journal summarization:
-/// 1. Explicit `override_model` or `config.model` (`provider/model`)
-/// 2. Cheapest known model on `preferred_provider` (or any authenticated provider)
-/// 3. Fallback to `fallback_current` (`(provider, model)`) if provided.
+/// Resolve a summary model without selecting a provider other than the active one.
+/// A CLI override is explicit, but FreePi is reserved for an explicitly active FreePi session.
+fn summary_model_allowed(spec: &str, active_provider: Option<&str>, explicit_cli: bool) -> bool {
+    let Some((provider, _)) = spec.split_once('/') else {
+        return false;
+    };
+    let provider = provider.trim();
+    if crate::freepi::is_freepi_provider(provider)
+        && !active_provider.is_some_and(crate::freepi::is_freepi_provider)
+    {
+        return false;
+    }
+    active_provider == Some(provider) || (explicit_cli && active_provider.is_none())
+}
+
 pub fn resolve_summary_connection(
     override_model: Option<&str>,
     config: &JournalConfig,
@@ -534,40 +602,48 @@ pub fn resolve_summary_connection(
     fallback_current: Option<(&str, &str)>,
     providers: &ProviderRegistrations,
 ) -> Option<(Connection, String)> {
-    // 1. Explicit model override (`provider/model`)
-    if let Some(spec) = override_model.or(config.model.as_deref())
-        && let Some((prov, model)) = spec.split_once('/')
-        && let Ok(conn) = Connection::load(prov.trim(), model.trim(), None, providers)
-    {
-        return Some((conn, format!("{}/{}", prov.trim(), model.trim())));
+    let active_provider = preferred_provider;
+    if let Some(spec) = override_model {
+        if !summary_model_allowed(spec, active_provider, true) {
+            return None;
+        }
+        let (prov, model) = spec.split_once('/')?;
+        let prov = prov.trim();
+        let model = model.trim();
+        if let Ok(conn) = Connection::load(prov, model, None, providers) {
+            return Some((conn, format!("{prov}/{model}")));
+        }
+        return None;
+    }
+    if let Some(spec) = config.model.as_deref() {
+        if !summary_model_allowed(spec, active_provider, false) {
+            return None;
+        }
+        let (prov, model) = spec.split_once('/')?;
+        let prov = prov.trim();
+        let model = model.trim();
+        if let Ok(conn) = Connection::load(prov, model, None, providers) {
+            return Some((conn, format!("{prov}/{model}")));
+        }
+        return None;
     }
 
-    // 2. Cheapest model on preferred provider first, then any configured provider
+    // Without a known active provider, do not probe other configured accounts.
+    let preferred = active_provider?;
     let available = catalog::available(providers).unwrap_or_default();
-    let mut provider_order: Vec<&str> = Vec::new();
-    if let Some(p) = preferred_provider {
-        provider_order.push(p);
-    }
-    for &(p, _) in CHEAP_CANDIDATES {
-        if !provider_order.contains(&p) {
-            provider_order.push(p);
-        }
-    }
-    for prov in provider_order {
-        if let Some((_, candidates)) = CHEAP_CANDIDATES.iter().find(|(p, _)| *p == prov) {
-            for &cand in *candidates {
-                let known = available.iter().any(|m| {
-                    m["provider"].as_str() == Some(prov) && m["id"].as_str() == Some(cand)
-                });
-                if known && let Ok(conn) = Connection::load(prov, cand, None, providers) {
-                    return Some((conn, format!("{prov}/{cand}")));
-                }
+    if let Some((_, candidates)) = CHEAP_CANDIDATES.iter().find(|(p, _)| *p == preferred) {
+        for &cand in *candidates {
+            let known = available.iter().any(|m| {
+                m["provider"].as_str() == Some(preferred) && m["id"].as_str() == Some(cand)
+            });
+            if known && let Ok(conn) = Connection::load(preferred, cand, None, providers) {
+                return Some((conn, format!("{preferred}/{cand}")));
             }
         }
     }
 
-    // 3. Fallback to current active model
-    if let Some((prov, model)) = fallback_current
+    // Fall back only to the active provider's current model.
+    if let Some((prov, model)) = fallback_current.filter(|(p, _)| *p == preferred)
         && let Ok(conn) = Connection::load(prov, model, None, providers)
     {
         return Some((conn, format!("{prov}/{model}")));
@@ -1165,8 +1241,103 @@ mod tests {
     use super::*;
 
     #[test]
+    fn periodic_journal_is_opt_in_by_default() {
+        assert!(!JournalConfig::default().enabled);
+        assert!(!JournalConfig::from_settings(&Value::new_object()).enabled);
+        assert!(
+            JournalConfig::from_settings(&json::parse(r#"{"journal":{"enabled":true}}"#).unwrap())
+                .enabled
+        );
+    }
+
+    #[test]
+    fn provider_scoped_collection_uses_only_matching_messages_from_one_session() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "typo-journal-scope-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("active.jsonl");
+        let timestamp = crate::session::timestamp(crate::session::millis());
+        let entries = [
+            object! {"type":"session","cwd":"/project"},
+            object! {"type":"message","timestamp":timestamp.as_str(),"message":{"role":"user","content":"personal request"}},
+            object! {"type":"message","timestamp":timestamp.as_str(),"message":{"role":"assistant","provider":"openai","model":"gpt-4.1","content":[{"type":"text","text":"personal result"}],"usage":{"input":3,"output":4}}},
+            object! {"type":"model_change","provider":"free-pi","modelId":"particle"},
+            object! {"type":"message","timestamp":timestamp.as_str(),"message":{"role":"user","content":"freepi request"}},
+            object! {"type":"message","timestamp":timestamp.as_str(),"message":{"role":"assistant","provider":"free-pi","model":"particle","content":[{"type":"text","text":"freepi result"}]}},
+            // A routed turn can switch providers without an explicit model_change.
+            object! {"type":"message","timestamp":timestamp.as_str(),"message":{"role":"user","content":"private routed prompt"}},
+            object! {"type":"message","timestamp":timestamp.as_str(),"message":{"role":"assistant","provider":"anthropic","model":"claude-opus-4-8","content":"private response"}},
+        ];
+        let contents = entries
+            .iter()
+            .map(Value::dump)
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, contents).unwrap();
+        fs::write(
+            dir.join("other.jsonl"),
+            r#"{"type":"message","timestamp":5,"message":{"role":"user","content":"other session"}}"#,
+        )
+        .unwrap();
+
+        let stats = collect_for_provider(&path, None, "openai");
+
+        let free = collect_for_provider(&path, None, "free-pi");
+        assert!(free.transcript_excerpt.contains("freepi request"));
+        assert!(!free.transcript_excerpt.contains("private routed prompt"));
+        assert_eq!(stats.sessions, 1);
+        assert_eq!(stats.turns, 1);
+        assert!(stats.transcript_excerpt.contains("personal request"));
+        assert!(stats.transcript_excerpt.contains("personal result"));
+        assert!(!stats.transcript_excerpt.contains("freepi"));
+        assert!(!stats.transcript_excerpt.contains("other session"));
+        assert_eq!(stats.input_tokens, 3);
+        assert_eq!(stats.output_tokens, 4);
+        assert_eq!(
+            stats.latest_ts_ms,
+            crate::session::parse_timestamp(&timestamp).unwrap()
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn summary_model_scope_rejects_other_accounts_and_freepi_personal_sessions() {
+        assert!(summary_model_allowed(
+            "openai/gpt-4.1",
+            Some("openai"),
+            false
+        ));
+        assert!(!summary_model_allowed(
+            "free-pi/particle",
+            Some("openai"),
+            false
+        ));
+        assert!(!summary_model_allowed(
+            "free-pi-defense/particle",
+            Some("openai"),
+            false
+        ));
+        assert!(!summary_model_allowed(
+            "anthropic/claude-haiku",
+            Some("openai"),
+            false
+        ));
+        assert!(!summary_model_allowed("free-pi/particle", None, true));
+        assert!(summary_model_allowed("anthropic/claude-haiku", None, true));
+    }
+
+    #[test]
     fn parses_minutes_hours_days_and_all() {
-        assert_eq!(parse_window("15m").unwrap(), (Some(15 * MIN_MS), "15m".into()));
+        assert_eq!(
+            parse_window("15m").unwrap(),
+            (Some(15 * MIN_MS), "15m".into())
+        );
         assert_eq!(parse_window("1h").unwrap(), (Some(HOUR_MS), "1h".into()));
         assert_eq!(parse_window("7d").unwrap(), (Some(7 * DAY_MS), "7d".into()));
         assert_eq!(parse_window("all").unwrap(), (None, "all".into()));

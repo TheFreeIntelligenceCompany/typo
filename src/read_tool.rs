@@ -20,6 +20,18 @@ pub fn read(
     resize: bool,
     cancel: &Cancellation,
 ) -> Result<Value, Error> {
+    let agent_dir = crate::resources::agent_dir().ok();
+    read_in(cwd, args, model, resize, cancel, agent_dir.as_deref())
+}
+
+fn read_in(
+    cwd: &std::path::Path,
+    args: &Value,
+    model: &Value,
+    resize: bool,
+    cancel: &Cancellation,
+    agent_dir: Option<&std::path::Path>,
+) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -36,6 +48,11 @@ pub fn read(
     }
     let mut file =
         fs::File::open(&path).map_err(|error| tools::fs_error(error, "open", Some(&path)))?;
+    // The permission check approved a path; it may have been swapped for a link to a credential
+    // file since. Check what was actually opened.
+    if crate::permissions::is_credential_handle(&file, agent_dir) {
+        return Err("Blocked by hard safety floor: direct access to a credential file".into());
+    }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .map_err(|error| tools::fs_error(error, "read", None))?;
@@ -235,5 +252,26 @@ mod tests {
             text("a\n", "doc.txt", 1.0, None).unwrap()["content"][0]["text"],
             "a\n"
         );
+    }
+
+    /// `read` is called after the permission check approved `link`. If `link` now points at a
+    /// credential file (swapped in between), the opened file must still be refused.
+    #[cfg(unix)]
+    #[test]
+    fn read_refuses_a_path_swapped_to_a_credential_file_after_approval() {
+        let root = std::env::temp_dir().join(format!("typo-read-swap-{}-{}", std::process::id(), crate::session::millis()));
+        let agent = root.join("agent");
+        fs::create_dir_all(&agent).unwrap();
+        fs::write(agent.join("auth.json"), "SYNTH_TOKEN_123\n").unwrap();
+        fs::write(root.join("notes.txt"), "plain\n").unwrap();
+        std::os::unix::fs::symlink(root.join("notes.txt"), root.join("link")).unwrap();
+        let cancel = Cancellation::default();
+        let args = object! {path:"link"};
+        assert!(read_in(&root, &args, &Value::Null, false, &cancel, Some(&agent)).is_ok());
+        fs::remove_file(root.join("link")).unwrap();
+        std::os::unix::fs::symlink(agent.join("auth.json"), root.join("link")).unwrap();
+        let error = read_in(&root, &args, &Value::Null, false, &cancel, Some(&agent)).unwrap_err().to_string();
+        assert!(error.contains("credential"), "{error}");
+        let _ = fs::remove_dir_all(&root);
     }
 }

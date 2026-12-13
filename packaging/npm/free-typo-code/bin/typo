@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+"use strict";
+// Used on Windows, and elsewhere when npm skipped the install script.
+const { spawn } = require("node:child_process");
+const { install, program } = require("../lib/install.js");
+const { writeShim } = require("../lib/postinstall.js");
+
+install().then(
+  (directory) => {
+    // Later runs go straight to the native program.
+    if (process.platform !== "win32") {
+      try {
+        writeShim(directory);
+      } catch {
+        // The package folder is read-only; keep using this launcher.
+      }
+    }
+    const child = spawn(program(directory), process.argv.slice(2), {
+      stdio: "inherit",
+      env: { ...process.env, PI_PACKAGE_DIR: directory },
+    });
+    // The terminal sends Ctrl+C to both processes; let Typo decide what it means.
+    process.on("SIGINT", () => {});
+    for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+    child.on("error", (error) => fail(error));
+    child.on("exit", (code, signal) => {
+      if (!signal) process.exit(code);
+      process.removeAllListeners(signal);
+      process.kill(process.pid, signal);
+    });
+  },
+  (error) => fail(error),
+);
+
+function fail(error) {
+  console.error(`free-typo-code: ${error.message}`);
+  process.exit(1);
+}

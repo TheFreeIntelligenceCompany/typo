@@ -359,7 +359,8 @@ fn rpc_lifecycle_and_transcript_queries() {
     assert_eq!(after_last["data"]["leafId"], entries[4]["id"]);
     assert_eq!(after_last["data"]["entries"].len(), 0);
     c.send(object! {"type":"get_entries",since:Value::Null});
-    let invalid = c.next();
+    // Skip any event frame that lands first; the reply to this id-less request is the error.
+    let invalid = c.until("error", "Entry not found: null");
     assert_eq!(invalid["error"], "Entry not found: null");
     assert!(!invalid.has_key("id"));
     let tree = c.cmd("get_tree");

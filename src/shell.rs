@@ -325,6 +325,9 @@ pub(crate) fn test_settings(
 }
 
 impl Settings {
+    pub fn shell_path(&self) -> Option<&str> {
+        self.shell.as_deref()
+    }
     pub fn prefixed<'a>(&self, script: &'a str) -> std::borrow::Cow<'a, str> {
         match &self.prefix {
             Some(prefix) => std::borrow::Cow::Owned(format!("{prefix}\n{script}")),
@@ -647,9 +650,20 @@ fn run_command(
     }
     let bin_dir = crate::resources::agent_dir()?.join("bin");
     let inherited = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(path) = prepend_agent_bin(&bin_dir, &inherited) {
-        cmd.env("PATH", path);
+    let mut path = prepend_agent_bin(&bin_dir, &inherited).unwrap_or(inherited);
+    // Built-in prompts (/dream, the typo skill) tell the model to run `typo …`;
+    // put this binary's folder last so that works when typo isn't installed on
+    // PATH, without shadowing anything the user's PATH already provides.
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        let mut parts: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+        if !parts.contains(&exe_dir) {
+            parts.push(exe_dir);
+            if let Ok(joined) = std::env::join_paths(parts) {
+                path = joined;
+            }
+        }
     }
+    cmd.env("PATH", path);
     let (pipe, writer) = io::pipe()?;
     let drain = output_pipe::OutputDrain::default();
     let mut pipe = drain.reader(pipe)?;

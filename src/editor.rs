@@ -741,6 +741,30 @@ pub(crate) struct SuiteState {
     pub providers: Vec<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
 }
 
+/// DEC synchronized output (mode 2026) brackets around each presented frame.
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+/// Largest frame buffer kept between frames. A rare huge frame (a long
+/// transcript replay or a large image) is freed after it is sent instead of
+/// holding its allocation for the rest of the session.
+const PAINT_RETAIN: usize = 1 << 20;
+
+/// Empty `paint` for the next frame, keeping its allocation unless it grew
+/// past `PAINT_RETAIN`.
+fn reset_paint(paint: &mut Vec<u8>) {
+    if paint.capacity() > PAINT_RETAIN {
+        *paint = SYNC_BEGIN.to_vec();
+    } else {
+        paint.truncate(SYNC_BEGIN.len());
+    }
+}
+
+// A live inline status would otherwise be printed at the draft's caret.
+fn inline_notice(event: EditorEvent, live: bool, viewing: bool) -> bool {
+    !viewing && (event == EditorEvent::Dequeue
+        || (live && matches!(event, EditorEvent::ToggleThinking | EditorEvent::ExpandTools)))
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -761,9 +785,13 @@ pub struct Editor {
     completion_pending: bool,
     header_changed: bool,
     last_display: crate::interactive::transcript::Display,
+    last_input: std::time::Instant,
     widget_data: json::JsonValue,
     footer: Option<crate::footer::Footer>,
     widgets: crate::editor_layout::Widgets,
+    freepi_ad_hovered: bool,
+    freepi_ad_rows: Option<std::ops::Range<usize>>,
+    freepi_ui_revision: u64,
     viewport: Option<crate::editor_viewport::Viewport>,
     /// The view must be drawn before the next wait for input: it was just
     /// created, or a turn added lines to it.
@@ -792,6 +820,15 @@ pub struct Editor {
     crons: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>>,
     last_subagent_fp: (usize, usize, usize, u64),
     next_subagent_frame: std::time::Instant,
+    /// The frame being drawn; `present` sends it to the terminal in one write.
+    paint: Vec<u8>,
+    /// While set, `present` keeps the frame so an app event's transcript,
+    /// status and the redrawn prompt reach the terminal as one frame. Only
+    /// set around one `on_event` call inside a single read iteration.
+    staging: bool,
+    /// The cursor sits at the top of a released inline turn frame whose rows
+    /// are still on screen; erase them before anything is written there.
+    erase_pending: bool,
     #[cfg(test)]
     suite: Option<SuiteState>,
 }
@@ -815,10 +852,11 @@ impl Editor {
             frame.clear(&mut self.term.output)?;
             return writeln!(self.term.output, "{rendered}");
         }
-        // In regular (inline) mode, clear the editor frame before opening an
-        // interactive overlay slash command so closing the overlay does not leave
-        // a stale bordered `/settings` box behind in terminal scrollback.
-        if !self.term.is_fullscreen() {
+        // Clear the editor frame before opening an interactive overlay slash
+        // command. Inline, closing the overlay would otherwise leave a stale
+        // bordered `/settings` box in scrollback; fullscreen, the submitted
+        // `/model` text and its cursor would stay visible under the dialog.
+        {
             let cmd = source.trim().split_whitespace().next().unwrap_or("");
             if matches!(
                 cmd,
@@ -842,6 +880,17 @@ impl Editor {
                 return frame.clear(&mut self.term.output);
             }
         }
+        // Other slash commands echo as a `❯` line like prompts, instead of leaving the
+        // editor frame (and its cursor block) behind in scrollback.
+        if let Some(markdown) = &self.markdown
+            && source.starts_with('/')
+            && !self.term.is_fullscreen()
+        {
+            let rendered =
+                markdown.render(source.trim(), crate::interactive::terminal_width(), "user", false);
+            frame.clear(&mut self.term.output)?;
+            return writeln!(self.term.output, "{rendered}");
+        }
         frame.finish(&mut self.term.output)
     }
 
@@ -861,9 +910,13 @@ impl Editor {
             completion_pending: false,
             header_changed: false,
             last_display: Default::default(),
+            last_input: std::time::Instant::now(),
             widget_data: json::JsonValue::Null,
             footer: None,
             widgets: Default::default(),
+            freepi_ad_hovered: false,
+            freepi_ad_rows: None,
+            freepi_ui_revision: 0,
             viewport: None,
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -887,6 +940,9 @@ impl Editor {
             crons: None,
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
+            paint: SYNC_BEGIN.to_vec(),
+            staging: false,
+            erase_pending: false,
             #[cfg(test)]
             suite: None,
         })
@@ -917,9 +973,13 @@ impl Editor {
             completion_pending: false,
             header_changed: false,
             last_display: Default::default(),
+            last_input: std::time::Instant::now(),
             widget_data: json::JsonValue::Null,
             footer: None,
             widgets: Default::default(),
+            freepi_ad_hovered: false,
+            freepi_ad_rows: None,
+            freepi_ui_revision: 0,
             viewport: None,
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -943,6 +1003,9 @@ impl Editor {
             crons: None,
             last_subagent_fp: (0, 0, 0, 0),
             next_subagent_frame: std::time::Instant::now(),
+            paint: SYNC_BEGIN.to_vec(),
+            staging: false,
+            erase_pending: false,
             suite: Some(SuiteState::default()),
         }
     }
@@ -966,6 +1029,11 @@ impl Editor {
 
     pub fn set_subagents(&mut self, subagents: std::sync::Arc<crate::subagent::SubagentManager>) {
         self.subagents = Some(subagents);
+    }
+
+    /// End the goal at once (`/goal clear` typed during a run). False if none was set.
+    pub fn clear_goal(&self) -> bool {
+        self.goal.as_ref().is_some_and(|goal| goal.lock().unwrap().take().is_some())
     }
 
     pub fn set_tasks_and_crons(
@@ -1040,10 +1108,10 @@ impl Editor {
 
     /// Place finished lines from a live turn. A fullscreen transcript view owns
     /// the screen, so they join it and survive repaints, scrolling and
-    /// selection. Otherwise they go straight to the terminal.
-    pub(crate) fn write_turn_output(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+    /// selection. Otherwise they join the frame being drawn, ahead of the prompt.
+    fn write_turn_output(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
-            return Ok(());
+            return;
         }
         match &mut self.viewport {
             Some(viewport) => {
@@ -1051,11 +1119,45 @@ impl Editor {
                 self.viewport_pending = true;
             }
             None => {
-                self.term.output.write_all(bytes)?;
-                self.term.output.flush()?;
+                self.take_erase();
+                self.paint.extend_from_slice(bytes);
             }
         }
-        Ok(())
+    }
+
+    /// Send the drawn frame in one write, wrapped in DEC synchronized output
+    /// (`?2026h` … `?2026l`), so the terminal never shows an erased prompt or
+    /// transcript before its repaint. Terminals without the mode ignore it.
+    /// `paint` always starts with `SYNC_BEGIN`; an empty frame is not sent.
+    /// While `staging`, the frame is kept for the prompt draw that follows.
+    fn present(&mut self) -> std::io::Result<()> {
+        if self.staging {
+            return Ok(());
+        }
+        if self.paint.len() <= SYNC_BEGIN.len() {
+            return self.term.output.flush();
+        }
+        self.paint.extend_from_slice(SYNC_END);
+        let result = self
+            .term
+            .output
+            .write_all(&self.paint)
+            .and_then(|()| self.term.output.flush());
+        reset_paint(&mut self.paint);
+        if result.is_err() {
+            // Some callers log and ignore this error, so repaint the whole view
+            // next time, re-sending any image the lost frame carried. Best
+            // effort: a partly written frame must not leave the terminal
+            // holding its display.
+            if let Some(viewport) = self.viewport.as_mut() {
+                viewport.presentation_failed();
+            }
+            let _ = self.term.output.write_all(SYNC_END);
+            let _ = self.term.output.flush();
+        } else if let Some(viewport) = self.viewport.as_mut() {
+            viewport.presentation_succeeded();
+        }
+        result
     }
 
     /// Publish the last transcript update before the terminal progress indicator
@@ -1064,32 +1166,28 @@ impl Editor {
         &mut self,
         turn: &crate::turn_input::Hooks,
     ) -> std::io::Result<()> {
-        self.apply_turn_output(turn, true)?;
+        self.apply_turn_output(turn, true);
         if let Some(viewport) = &mut self.viewport {
-            viewport.draw(
-                self.term.width,
-                viewport.height(),
-                None,
-                &mut self.term.output,
-            )?;
-            self.term.output.flush()?;
+            let height = viewport.height();
+            viewport.draw(self.term.width, height, None, &mut self.paint)?;
         }
-        Ok(())
+        self.present()
     }
 
-    fn apply_turn_output(
-        &mut self,
-        turn: &crate::turn_input::Hooks,
-        finish: bool,
-    ) -> std::io::Result<()> {
+    fn apply_turn_output(&mut self, turn: &crate::turn_input::Hooks, finish: bool) {
+        crate::interactive::transcript::VIEWPORT_ACTIVE
+            .store(self.viewport.is_some(), std::sync::atomic::Ordering::Relaxed);
         let (rewind, output) = turn.take_output(self.viewport.is_some(), finish);
         if rewind > 0
             && let Some(viewport) = &mut self.viewport
         {
             viewport.rewind_output(rewind);
         }
-        self.write_turn_output(&output)?;
+        self.write_turn_output(&output);
         if let Some(viewport) = &mut self.viewport {
+            for note in turn.take_notes() {
+                viewport.remember_note(&note);
+            }
             if finish {
                 if viewport.clear_live_tail() {
                     self.viewport_pending = true;
@@ -1101,7 +1199,6 @@ impl Editor {
                 }
             }
         }
-        Ok(())
     }
 
     /// The echo printed on submit lies outside the transcript view, so give the
@@ -1129,7 +1226,10 @@ impl Editor {
                 viewport.append(error);
                 self.viewport_pending = true;
             }
-            None => eprintln!("{error}"),
+            None => {
+                self.flush_erase();
+                eprintln!("{error}");
+            }
         }
     }
 
@@ -1146,7 +1246,7 @@ impl Editor {
     /// already keeps it above the next prompt.
     pub(crate) fn show_status(&mut self, text: &str) {
         let Some(viewport) = &mut self.viewport else {
-            println!("{text}");
+            self.print_line(text);
             return;
         };
         let styled = if text.contains('\x1b') {
@@ -1159,7 +1259,12 @@ impl Editor {
         let indented = styled
             .split('\n')
             .map(|line| {
-                if line.is_empty() || line.starts_with(' ') {
+                // `paint` wraps the whole text, so the first line may open with an escape.
+                let mut visible = line;
+                while let Some(rest) = visible.strip_prefix("\x1b[") {
+                    visible = rest.split_once('m').map_or("", |(_, after)| after);
+                }
+                if line.is_empty() || visible.starts_with(' ') {
                     line.to_owned()
                 } else {
                     format!(" {line}")
@@ -1167,7 +1272,7 @@ impl Editor {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        viewport.append(&format!("\n{indented}\n"));
+        viewport.append_note(&format!("\n{indented}\n"));
         self.viewport_pending = true;
     }
 
@@ -1175,7 +1280,7 @@ impl Editor {
     /// it already matches `marker` (e.g. repeated `Shift+Tab` thinking cycles).
     pub(crate) fn show_status_replacing(&mut self, marker: &str, text: &str) {
         let Some(viewport) = &mut self.viewport else {
-            println!("{text}");
+            self.print_line(text);
             return;
         };
         let line = if text.contains('\x1b') {
@@ -1189,6 +1294,66 @@ impl Editor {
         self.viewport_pending = true;
     }
 
+    /// Print a line through the frame buffer, so inline output from an app
+    /// event lands after the transcript it follows and before the prompt
+    /// redrawn below it, all in one frame.
+    /// With no staged frame and no pending erase it prints directly.
+    pub(crate) fn print_line(&mut self, text: &str) {
+        if !self.staging && !self.erase_pending {
+            println!("{text}");
+            return;
+        }
+        self.queue_line(text);
+        let _ = self.present();
+    }
+
+    /// Include inline output in the next prompt draw, without an erase-only frame.
+    pub(crate) fn queue_line(&mut self, text: &str) {
+        self.take_erase();
+        let _ = writeln!(self.paint, "{text}");
+    }
+
+    /// Print an app event's error to stderr after sending the frame drawn so
+    /// far, so the error follows the erase and transcript it came after.
+    pub(crate) fn print_error(&mut self, text: &str) {
+        let staging = std::mem::take(&mut self.staging);
+        self.take_erase();
+        let _ = self.present();
+        self.staging = staging;
+        eprintln!("{text}");
+    }
+
+    pub(crate) fn has_viewport(&self) -> bool {
+        self.viewport.is_some()
+    }
+
+    /// Hand back a live turn's prompt frame as the turn ends, without sending
+    /// a frame that only erases the prompt: the cursor just returns to the
+    /// frame's top. Inline, the old rows are erased from there only when
+    /// something is written over them (the turn's last lines, a status or
+    /// error line); otherwise the next prompt draw erases and redraws them in
+    /// one frame. A transcript view repaints its own rows.
+    fn release_turn_frame(&mut self, frame: &crate::editor_layout::Frame) -> std::io::Result<()> {
+        frame.move_to_top(&mut self.paint)?;
+        self.erase_pending = self.viewport.is_none();
+        Ok(())
+    }
+
+    /// Erase a released turn frame's rows before writing over them.
+    fn take_erase(&mut self) {
+        if std::mem::take(&mut self.erase_pending) {
+            self.paint.extend_from_slice(b"\x1b[J");
+        }
+    }
+
+    /// Send a pending erase before a line printed outside the frame buffer.
+    pub(crate) fn flush_erase(&mut self) {
+        if self.erase_pending {
+            self.take_erase();
+            let _ = self.present();
+        }
+    }
+
     /// Move the turn's pending lines above the prompt frame. Returns whether the
     /// transcript view received them and needs to be drawn.
     fn absorb_turn_output(
@@ -1200,9 +1365,9 @@ impl Editor {
         };
         let viewing = self.viewport.is_some();
         if !viewing {
-            frame.clear(&mut self.term.output)?;
+            frame.clear(&mut self.paint)?;
         }
-        self.apply_turn_output(&turn, false)?;
+        self.apply_turn_output(&turn, false);
         if !viewing {
             *frame = crate::editor_layout::Frame::default();
         }
@@ -1256,7 +1421,7 @@ impl Editor {
             let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
             let height = self.layout_viewport_height(rows);
             if let Some(viewport) = &mut self.viewport
-                && viewport.draw(self.term.width, height, None, &mut self.term.output)?
+                && viewport.draw(self.term.width, height, None, &mut self.paint)?
             {
                 *frame = crate::editor_layout::Frame::default();
             }
@@ -1271,6 +1436,8 @@ impl Editor {
             &combined
         };
         let frame_border = self.frame_border(text);
+        // The prompt draw erases from the cursor down itself.
+        self.erase_pending = false;
         crate::editor_layout::Layout::new(text, cursor, width, pastes).draw(
             text,
             cursor,
@@ -1281,21 +1448,21 @@ impl Editor {
             frame,
             &mut self.scroll,
             frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
-            &mut self.term.output,
+            &mut self.paint,
         )?;
         if let Some((row, column)) = self
             .viewport
             .as_ref()
             .and_then(crate::editor_viewport::Viewport::search_cursor)
         {
-            write!(self.term.output, "\x1b[{};{}H", row + 1, column + 1)?;
+            write!(self.paint, "\x1b[{};{}H", row + 1, column + 1)?;
         }
-        self.term.output.write_all(if self.show_hardware_cursor {
+        self.paint.extend_from_slice(if self.show_hardware_cursor {
             b"\x1b[?25h"
         } else {
             b"\x1b[?25l"
-        })?;
-        self.term.output.flush()
+        });
+        self.present()
     }
 
     /// Upstream `ui.setShowHardwareCursor`: the terminal cursor stays parked on
@@ -1479,7 +1646,30 @@ impl Editor {
         // buttons and motion reports without a press are ignored.
         let row = mouse.y;
         let column = mouse.x;
-        if mouse.left_press() && row < viewport.height() {
+        let vp_height = viewport.height();
+        if let Some(ref rel) = self.freepi_ad_rows {
+            let ad_start = vp_height + rel.start;
+            let ad_end = vp_height + rel.end;
+            let over_ad = row >= ad_start && row < ad_end;
+            if over_ad && mouse.left_press() {
+                if let Some(url) = crate::freepi::ads::active_banner_url() {
+                    let _ = crate::freepi::auth::open_browser(&url);
+                }
+                if self.freepi_ad_hovered {
+                    self.freepi_ad_hovered = false;
+                    self.rebuild_widgets();
+                }
+                return Ok(());
+            }
+            if !mouse.release && (mouse.button & 32 != 0 || over_ad != self.freepi_ad_hovered) {
+                if over_ad != self.freepi_ad_hovered {
+                    self.freepi_ad_hovered = over_ad;
+                    self.rebuild_widgets();
+                    return Ok(());
+                }
+            }
+        }
+        if mouse.left_press() && row < vp_height {
             viewport.start_selection(row, column);
         } else if viewport.selecting() {
             if mouse.release && matches!(mouse.button & 3, 0 | 3) {
@@ -1593,6 +1783,19 @@ impl Editor {
         let footer = self.default_footer();
         let mut widgets =
             crate::editor_layout::Widgets::new(&self.widget_data, self.term.width, &footer);
+        if self.footer.as_ref().is_some_and(|f| f.is_freepi()) {
+            let (freepi_rows, ad_range) = crate::freepi::ads::render_above_editor_widget(
+                self.term.width,
+                self.freepi_ad_hovered,
+            );
+            self.freepi_ad_rows = ad_range;
+            if !freepi_rows.is_empty() {
+                widgets = widgets.prepend_above(freepi_rows);
+            }
+        } else {
+            self.freepi_ad_rows = None;
+            self.freepi_ad_hovered = false;
+        }
         if self.term.is_fullscreen() && self.bottom_margin > 0 && self.term.height >= 12 {
             widgets.append_below_margin(self.bottom_margin.min(2));
         }
@@ -1600,18 +1803,27 @@ impl Editor {
     }
 
     fn refresh_widgets(&mut self) -> bool {
-        let Some((revision, data)) = self
+        let mut changed = false;
+        let freepi_rev = crate::freepi::ui_revision();
+        if freepi_rev != self.freepi_ui_revision {
+            self.freepi_ui_revision = freepi_rev;
+            self.header_changed = true;
+            changed = true;
+        }
+        if let Some((revision, data)) = self
             .widget_host
             .as_ref()
             .and_then(|host| host.widget_layout(self.widget_revision))
-        else {
-            return false;
-        };
-        self.widget_revision = revision;
-        self.header_changed |= self.widget_data["header"] != data["header"];
-        self.widget_data = data;
-        self.rebuild_widgets();
-        true
+        {
+            self.widget_revision = revision;
+            self.header_changed |= self.widget_data["header"] != data["header"];
+            self.widget_data = data;
+            changed = true;
+        }
+        if changed {
+            self.rebuild_widgets();
+        }
+        changed
     }
     pub fn sync_header(&mut self) -> bool {
         self.refresh_widgets();
@@ -1622,9 +1834,9 @@ impl Editor {
             let height = self.viewport_height(1);
             if let Some(viewport) = &mut self.viewport {
                 viewport.replace_messages(messages);
-                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+                viewport.draw(self.term.width, height, None, &mut self.paint)?;
             }
-            Ok(())
+            Ok(self.present()?)
         } else {
             self.redraw_transcript(messages)
         }
@@ -1690,13 +1902,15 @@ impl Editor {
         } else {
             self.term.height.saturating_sub(1)
         };
+        self.take_erase();
         let mut viewport = crate::editor_viewport::Viewport::new(
             messages,
             self.scrollbar,
             self.scrollbar_styles.clone(),
             self.term.is_fullscreen(),
         )
-        .show_initial(self.term.width, initial_height, &mut self.term.output)?;
+        .show_initial(self.term.width, initial_height, &mut self.paint)?;
+        self.present()?;
         viewport.set_search_styles(self.search_styles.clone());
         self.sync_search_labels(&mut viewport);
         self.viewport = Some(viewport);
@@ -1712,6 +1926,14 @@ impl Editor {
         self.viewport_pending = self.term.is_fullscreen();
     }
 
+    /// `redraw_transcript` for the same session and branch (after a dialog closed):
+    /// command notices shown before it stay on screen.
+    pub fn redraw_transcript_keeping_notes(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.keep_notes = true;
+        }
+        self.redraw_transcript(messages)
+    }
     pub fn redraw_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
         self.term.refresh_dimensions();
         self.widgets.suggestions.clear();
@@ -1727,10 +1949,17 @@ impl Editor {
         } else {
             let height = self.viewport_height(1);
             if let Some(viewport) = &mut self.viewport {
-                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+                viewport.draw(self.term.width, height, None, &mut self.paint)?;
             }
+            self.present()?;
         }
         Ok(())
+    }
+    pub fn replace_header(&mut self, messages: Vec<(bool, String)>) {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.keep_notes = true;
+            viewport.replace_messages(messages);
+        }
     }
     pub fn set_transcript(&mut self, messages: Vec<(bool, String)>) {
         if let Some(viewport) = &mut self.viewport {
@@ -1752,11 +1981,18 @@ impl Editor {
         self.term.set_shortcuts(shortcuts);
     }
 
-    /// Border for the current prompt: the bash-mode color while it starts with `!`.
+    /// Border for the current prompt: bash-mode color when starting with `!`,
+    /// distinct FreePi lavender when connected to a FreePi provider, or the
+    /// standard theme border in normal (own-provider) mode.
     fn frame_border(&self, text: &str) -> Option<(String, String)> {
         let base = self.border_color.as_ref()?;
         if text.starts_with('!') {
             return Some(crate::canvas::bash_border_pair().unwrap_or_else(|| base.clone()));
+        }
+        if self.footer.as_ref().is_some_and(|f| f.is_freepi())
+            && std::env::var_os("NO_COLOR").is_none()
+        {
+            return Some(("\x1b[38;2;167;152;226m".to_owned(), "\x1b[39m".to_owned()));
         }
         Some(base.clone())
     }
@@ -1765,8 +2001,8 @@ impl Editor {
     pub fn set_border_color(&mut self, color: Option<(String, String)>) {
         self.border_color = color;
     }
-    pub fn print_hotkeys(&self) {
-        self.term.print_hotkeys();
+    pub fn hotkeys_text(&self) -> String {
+        self.term.hotkeys_text()
     }
     pub fn reload_bindings(&mut self) {
         self.term.reload_bindings();
@@ -1793,6 +2029,7 @@ impl Editor {
         external_editor: &str,
         shutdown_requested: impl Fn() -> bool,
         warm_status: impl Fn() -> (bool, bool),
+        mut idle: Option<crate::idle_compaction::Window>,
         mut on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
     ) -> Result<Option<String>, Error> {
         use std::time::{Duration, Instant};
@@ -1825,6 +2062,7 @@ impl Editor {
                         // A fast continuous stream must still yield to a pending
                         // key before requesting another frame.
                         if let Some(key) = editor.term.poll_key()? {
+                            editor.last_input = Instant::now();
                             return Ok(turn.intercept(key));
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -1853,12 +2091,14 @@ impl Editor {
                         editor.next_subagent_frame =
                             Instant::now() + Duration::from_millis(120);
                         if let Some(key) = editor.term.poll_key()? {
+                            editor.last_input = Instant::now();
                             return Ok(key);
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
-                if let Some(host) = &editor.widget_host {
+                // The live handler cannot rebuild from the agent until it settles.
+                if editor.turn.is_none() && let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();
                     if *display != editor.last_display {
                         editor.last_display = display.clone();
@@ -1907,7 +2147,7 @@ impl Editor {
                     }
                 }
                 let widgets_changed = editor.refresh_widgets();
-                if std::mem::take(&mut editor.header_changed) {
+                if editor.turn.is_none() && std::mem::take(&mut editor.header_changed) {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
                 }
                 if widgets_changed {
@@ -1916,6 +2156,20 @@ impl Editor {
                 let (warming, pending) = warm_status();
                 if pending {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::CacheWarmed)));
+                }
+                if let Some(window) = idle {
+                    let now = crate::session::millis();
+                    if window.expired(now) {
+                        idle = None;
+                    } else if window.ready(now, editor.last_input.elapsed().as_millis() as u64) {
+                        // Give physical input priority over background work.
+                        if let Some(key) = editor.term.poll_key()? {
+                            editor.last_input = Instant::now();
+                            return Ok(key);
+                        }
+                        idle = None;
+                        return Ok(Key::Edit(EditKey::App(EditorEvent::IdleCompaction)));
+                    }
                 }
                 let has_crons = editor
                     .crons
@@ -1927,6 +2181,7 @@ impl Editor {
                 {
                     next_cron_check = Instant::now() + Duration::from_millis(500);
                     if let Some(key) = editor.term.poll_key()? {
+                        editor.last_input = Instant::now();
                         return Ok(key);
                     }
                     if editor
@@ -1947,7 +2202,7 @@ impl Editor {
                     || editor.viewport_flash_pending().is_some()
                 {
                     Duration::from_millis(80)
-                } else if has_crons
+                } else if has_crons || idle.is_some()
                     || editor.binary_watch.is_some()
                     || (crate::auto_update::active() && !editor.update_notified)
                 {
@@ -1955,9 +2210,12 @@ impl Editor {
                 } else if watch_branch {
                     next_branch_check.saturating_duration_since(Instant::now())
                 } else {
-                    return editor.term.key();
+                    let key = editor.term.key()?;
+                    editor.last_input = Instant::now();
+                    return Ok(key);
                 };
                 if let Some(key) = editor.term.wait_key(interval)? {
+                    editor.last_input = Instant::now();
                     return Ok(match &editor.turn {
                         Some(turn) => turn.intercept(key),
                         None => key,
@@ -2082,8 +2340,9 @@ impl Editor {
                 &pastes,
             );
             let height = self.layout_viewport_height(layout.row_count());
+            // Joins the prompt's frame: `draw_draft` presents both together.
             if let Some(viewport) = &mut self.viewport {
-                viewport.draw(self.term.width, height, None, &mut self.term.output)?;
+                viewport.draw(self.term.width, height, None, &mut self.paint)?;
             }
         }
         self.draw_draft(&text, before.len(), &pastes, &mut frame, None)?;
@@ -2253,7 +2512,7 @@ impl Editor {
             let last_raw = self.term.take_last_raw();
             let raw = self.term.editor_input.take();
             if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
-                frame.clear(&mut self.term.output)?;
+                self.release_turn_frame(&frame)?;
                 self.continued_input = Some(EditingState {
                     before,
                     after,
@@ -2439,26 +2698,65 @@ impl Editor {
                         && self.viewport.as_mut().is_some_and(|v| v.copy_selection()) => {}
                 Key::Edit(EditKey::App(event)) => {
                     let edits_queue =
-                        matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue);
-                    if !edits_queue
-                        && !matches!(event, EditorEvent::RefreshHeader | EditorEvent::Debug)
+                        matches!(event, EditorEvent::AbortTurn | EditorEvent::Dequeue)
+                            // Like queue edits, an idle notice in a viewport can
+                            // redraw in place without first erasing the draft.
+                            || (event == EditorEvent::IdleCompaction && self.viewport.is_some())
+                            || (self.turn.is_some()
+                                && matches!(
+                                    event,
+                                    EditorEvent::ToggleThinking | EditorEvent::ExpandTools
+                                ));
+                    let refresh = matches!(
+                        event,
+                        EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript | EditorEvent::TerminalColors
+                    );
+                    // A live turn ignores header and transcript refreshes (the
+                    // session redraws after it), so leave its prompt and view alone.
+                    let untouched = edits_queue || (refresh && self.turn.is_some());
+                    // Idle toggles and refreshes only repaint the transcript and
+                    // print a status: draw them into this iteration's frame, so the
+                    // erase, transcript, status and prompt reach the terminal together.
+                    let inline = inline_notice(event, self.turn.is_some(), self.viewport.is_some());
+                    let staged = inline || (!untouched
+                        && (refresh
+                            || matches!(
+                                event,
+                                EditorEvent::ToggleThinking | EditorEvent::ExpandTools
+                            )));
+                    if !untouched
+                        // A copy reports into the live viewport, so its notice survives repaints.
+                        && !matches!(
+                            event,
+                            EditorEvent::RefreshHeader | EditorEvent::TerminalColors | EditorEvent::Debug | EditorEvent::CopyMessage
+                        )
+                        // Fullscreen keeps its view and replaces the messages; the
+                        // loop then draws it at the prompt's real height.
+                        && !(staged && self.term.is_fullscreen())
                     {
                         self.viewport = None;
                     }
-                    // Queue edits stay in the live viewport. Only an inline dequeue
-                    // prints its status outside the frame, above the draft.
-                    if !edits_queue || (event == EditorEvent::Dequeue && self.viewport.is_none()) {
-                        frame.clear(&mut self.term.output)?;
+                    // A live viewport renders its own status. Inline, make space
+                    // above the draft and include the status in its next frame.
+                    if !untouched || inline {
+                        if staged {
+                            frame.clear(&mut self.paint)?;
+                        } else {
+                            frame.clear(&mut self.term.output)?;
+                        }
                         frame = crate::editor_layout::Frame::default();
                     }
                     let history_len = self.history.len();
                     // Queue restoration uses the visible editor text, including paste labels.
-                    let (left, right) = if edits_queue {
+                    let (left, right) = if edits_queue && event != EditorEvent::IdleCompaction {
                         (before.clone(), after.clone())
                     } else {
                         (pastes.expand(&before), pastes.expand(&after))
                     };
-                    let changes = on_event(self, event, left, right)?;
+                    self.staging = staged;
+                    let changes = on_event(self, event, left, right);
+                    self.staging = false;
+                    let changes = changes?;
                     if history_len != self.history.len() {
                         index = self.history.len();
                     }
@@ -2512,20 +2810,25 @@ impl Editor {
                             .as_ref()
                             .and_then(|c| c.lock().unwrap().pop_due(crate::session::millis()))
                     {
-                        let submitted = format!("[loop {id}] {prompt}");
+                        let submitted = crate::tasks_loop::loop_tick_prompt(&id, &prompt);
                         self.finish_prompt(&frame, &submitted)?;
                         return Ok(Some(submitted));
                     }
                     action = previous;
                 }
                 Key::Resize => {
-                    if self.viewport.is_some() {
+                    if let Some(viewport) = &mut self.viewport {
+                        // Same session at a new width: keep command notices.
+                        viewport.keep_notes = true;
                         on_event(
                             self,
                             EditorEvent::LoadTranscript,
                             pastes.expand(&before),
                             pastes.expand(&after),
                         )?;
+                        if let Some(viewport) = &mut self.viewport {
+                            viewport.keep_notes = false;
+                        }
                     }
                     if let Some(host) = &self.widget_host {
                         host.resize_widgets(self.term.width, self.term.height)?;
@@ -2579,7 +2882,8 @@ impl Editor {
                     if self.turn.is_some() {
                         // The idle editor starts a fresh frame; erase the one
                         // this read still owns instead of leaving its rows.
-                        frame.clear(&mut self.term.output)?;
+                        // `finish_turn_output` sends this with the turn's end.
+                        self.release_turn_frame(&frame)?;
                     }
                     return Ok(None);
                 }
@@ -2859,7 +3163,27 @@ impl Editor {
                     let page = matches!(key, Key::PageUp | Key::PageDown);
                     let layout =
                         crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
-                    if !history
+                    // In fullscreen mode, PageUp/PageDown scrolls the transcript viewport
+                    // whenever the composer is single-page (or already at its top/bottom edge).
+                    if page
+                        && self.term.is_fullscreen()
+                        && ((up && layout.at_top()) || (!up && layout.at_bottom()))
+                    {
+                        if self.viewport.is_none() {
+                            on_event(
+                                self,
+                                EditorEvent::LoadTranscript,
+                                pastes.expand(&before),
+                                pastes.expand(&after),
+                            )?;
+                        }
+                        movement = Some(if up {
+                            crate::editor_viewport::Scroll::HalfUp
+                        } else {
+                            crate::editor_viewport::Scroll::HalfDown
+                        });
+                        action = previous;
+                    } else if !history
                         && (page || (up && !layout.at_top()) || (!up && !layout.at_bottom()))
                     {
                         let rows = if page {
@@ -2948,15 +3272,12 @@ impl Editor {
             }
             let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
             self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+            // Turn output and the transcript join the prompt's frame below:
+            // `draw_draft` presents them in one synchronized write.
             self.absorb_turn_output(&mut frame)?;
             let viewport_height = self.layout_viewport_height(layout.row_count());
             if let Some(viewport) = &mut self.viewport
-                && viewport.draw(
-                    self.term.width,
-                    viewport_height,
-                    movement,
-                    &mut self.term.output,
-                )?
+                && viewport.draw(self.term.width, viewport_height, movement, &mut self.paint)?
             {
                 self.viewport_pending = false;
                 frame = crate::editor_layout::Frame::default();
@@ -3024,6 +3345,31 @@ fn wheel_now_millis() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_turn_notices_share_the_draft_frame() {
+        for event in [EditorEvent::ToggleThinking, EditorEvent::ExpandTools, EditorEvent::Dequeue] {
+            assert!(inline_notice(event, true, false));
+            assert!(!inline_notice(event, true, true));
+        }
+        assert!(!inline_notice(EditorEvent::AbortTurn, true, false));
+        assert!(!inline_notice(EditorEvent::RefreshHeader, true, false));
+    }
+
+    #[test]
+    fn frame_buffer_drops_an_oversized_allocation_after_presenting() {
+        let mut paint = SYNC_BEGIN.to_vec();
+        paint.extend_from_slice(&[b'x'; 4096]);
+        let normal = paint.capacity();
+        reset_paint(&mut paint);
+        assert_eq!(paint, SYNC_BEGIN);
+        assert_eq!(paint.capacity(), normal, "a normal frame's buffer is reused");
+
+        paint.resize(PAINT_RETAIN * 4, b'x');
+        reset_paint(&mut paint);
+        assert_eq!(paint, SYNC_BEGIN, "the next frame still starts synchronized");
+        assert!(paint.capacity() <= PAINT_RETAIN, "capacity {}", paint.capacity());
+    }
 
     #[cfg(windows)]
     #[test]

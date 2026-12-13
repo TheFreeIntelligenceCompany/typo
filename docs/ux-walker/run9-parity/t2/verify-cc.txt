@@ -1,0 +1,8 @@
+--- repo tests (-race), before hidden file is added
+ok  	github.com/patrickmn/go-cache	1.410s
+--- hidden (go test -race, hidden file copied in as zz_hidden_test.go)
+ok  	github.com/patrickmn/go-cache	1.852s
+--- diffstat
+ cache.go               |  6 ++--
+ onevicted_race_test.go | 91 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 95 insertions(+), 2 deletions(-)

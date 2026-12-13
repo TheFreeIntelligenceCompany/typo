@@ -1,0 +1,23 @@
+typo: tool calls 49 {'bash': 30, 'read': 9, 'edit': 9, 'write': 1} assistant msgs 50 cost 0.6841
+tool errors: 3
+   ('bash', '{"content": [{"type": "text", "text": "sed: 1: \\"1081,1130\\u30c9\\u30eb\\n\\": invalid command code \\ufffd\\n\\n\\nCommand exited with code 1"}], "structuredContent": {"output": "sed: 1: \\"1081,1130\\u30c9\\u')
+   ('edit', '{"content": [{"type": "text", "text": "Validation failed for tool \\"edit\\":\\n  - edits.0.oldText: must have required properties oldText, newText\\n\\nReceived arguments:\\n{\\n  \\"path\\": \\"lib/help.js\\",')
+   ('bash', '{"content": [{"type": "text", "text": "Checking formatting...\\n[warn] tests/option.deprecated.test.js\\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.\\n\\n\\nCommand ')
+abnormal stops: []
+final text: Everything is clean.
+
+## Summary
+
+Added support for deprecated options in commander.js:
+
+1. **`lib/option.js`**: Added `isDeprecated` (default `false`) and `deprecationMessage` (default `undefined`) properties to `Option`, and a new `Option.prototype.deprecated(message?)` method that sets them and returns `this`.
+
+2. **`lib/command.js`**:
+   - Added `this._deprecatedOptionsWarned` (a `Set`) to track which deprecated options have already warned for the current parse call, reset in `_prepareForParse()` (called once per command instance per `parse()`/`parseAsync()`).
+   - In `addOption()`, the CLI `'option:' + name` listener now writes a one-line warning via `this._outputConfiguration.writeErr` the first time a deprecated option is seen in a parse call: `warning: option '<flags>' is deprecated` plus `: <message>` if set, then continues normal value assignment. Env/default-sourced values never trigger this (the env listener is untouched).
+
+3. **`lib/help.js`**: `optionDescription()` now pushes `'deprecated'` as the first entry in the parenthesised extra info, before choices/default/preset/env.
+
+4. **Typings** (`typings/index.d.ts`): added `isDeprecated: boolean`, `deprecationMessage?: string`, and `deprecated(message?: string): this` to the `Option` class. Added corresponding assertions in `typings/index.test-d.ts`.
+
+5. **Tests**: new `tests/option.deprecated.test.js` (15 cases) covering defaults, message/no-message warnings, correct flags text, value still being set, once-per-pa

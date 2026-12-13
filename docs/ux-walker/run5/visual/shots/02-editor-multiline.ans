@@ -1,0 +1,36 @@
+ [38;2;128;0;128m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[39m
+ [38;2;128;0;128m│[39m  [1m[38;2;128;0;128m▀█▀ █▄█ █▀█ █▀█[0m   [1m[38;2;128;0;128mWelcome to Typo![0m  [2mtypo 0.1.4[0m                                                                    [38;2;128;0;128m│[39m
+ [38;2;128;0;128m│[39m  [38;2;128;0;128m █   █  █▀▀ █▄█[39m   [38;2;114;114;115mFast, lightweight Rust coding-agent harness.[39m                                                    [38;2;128;0;128m│[39m
+ [38;2;128;0;128m│[39m                                                                                                                    [38;2;128;0;128m│[39m
+ [38;2;128;0;128m│[39m  [38;2;114;114;115mDirectory: [39m ~/w                                                                                                   [38;2;128;0;128m│[39m
+ [38;2;128;0;128m│[39m  [38;2;114;114;115mModel:     [39m [38;2;0;128;0m● openrouter/openai/gpt-4o-mini[39m                                                                       [38;2;128;0;128m│[39m
+ [38;2;128;0;128m│[39m  [38;2;114;114;115mTheme:     [39m [38;2;128;0;128msystem[39m  [2m(run /theme to change)[0m                                                                        [38;2;128;0;128m│[39m
+ [38;2;128;0;128m╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[39m
+ [38;2;128;0;128m/provider[39m [2msetup[0m  [38;2;128;0;128m/model[39m [2mswitch/add[0m  [38;2;128;0;128m/theme[39m [2mcolors[0m  [38;2;128;0;128m/help[39m [2mcommands[0m  [38;2;128;0;128m@[39m [2mfiles[0m  [38;2;128;0;128m![39m [2mshell[0m
+
+[38;2;114;114;115m [Prompts][39m
+[38;2;114;114;115m   /dream[39m
+ [48;2;0;0;0m [1m[38;2;128;0;128m❯[0m[48;2;0;0;0m [38;2;229;229;231mLine one of a multi-line prompt                                                                                    [39m[49m
+ Could you please provide more context or specify what you would like me to do with "line one of a multi-line prompt"?
+ Are you looking to edit a file, generate text, or perform another action?
+ [2m30.3 tok/s · 1.4s · 2026-12-05 18:20:16[0m
+ [48;2;0;0;0m [1m[38;2;128;0;128m❯[0m[48;2;0;0;0m [38;2;229;229;231msecond line that is intentionally long so that it wraps across the editor width and we can see how wrapping and    [39m[49m
+ [48;2;0;0;0m   [38;2;229;229;231mthe cursor behave at 120 columns wide                                                                              [39m[49m
+ If you would like to create a multi-line prompt with the lines specified, I can write that to a text file for you.
+ Please confirm if you want to proceed with the following content:
+
+ [38;2;0;128;0m[48;2;0;0;0mLine one of a multi-line prompt[39m                                                                                       [49m
+ [38;2;0;128;0m[48;2;0;0;0mSecond line that is intentionally long so that it wraps across the editor width and we can see how wrapping and the[39m   [49m
+ [38;2;0;128;0m[48;2;0;0;0mcursor behave at 120 columns wide[39m                                                                                     [49m
+
+ Let me know the file name where you would like to save this content.
+ [2m27.9 tok/s · 3.4s · 2026-12-05 18:20:21[0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m first line
+ second line that is intentionally long so that it wraps across the editor width and we can see how wrapping and the
+ cursor behaves
+ third line[7m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [38;2;114;114;115m~/w[39m
+ [2m↑2.9k ↓138 R2.7k CH95.3% $0.001 2.3%/128k (auto)[0m[38;2;128;0;128m                                                    openai/gpt-4o-mini[39m
+

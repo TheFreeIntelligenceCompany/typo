@@ -53,17 +53,21 @@ fn prompt_field_validated(
             buf.push_str(&crate::canvas::paint_line(row));
             buf.push_str("\r\n");
         };
-        push_row(&mut screen, &crate::canvas::bold_accent(&clipped(title, term.width)));
+        let clip = |text: &str| crate::session_picker::clipped_ellipsis(text, term.width.saturating_sub(1).max(1));
+        push_row(&mut screen, &crate::canvas::bold_accent(&clip(title)));
         if !subtitle.is_empty() {
-            push_row(&mut screen, &crate::canvas::muted(&clipped(subtitle, term.width)));
+            push_row(&mut screen, &crate::canvas::muted(&clip(subtitle)));
         }
         push_row(&mut screen, "");
+        // A block cursor marks where typing goes, so an empty field with a dim
+        // placeholder no longer looks already filled in.
+        let cursor = "\x1b[7m \x1b[27m";
         let input_display = if value.is_empty() && !placeholder.is_empty() {
-            crate::canvas::dim(&clipped(placeholder, term.width.saturating_sub(4)))
+            format!("{cursor}{}", crate::canvas::dim(&clipped(&format!("e.g. {placeholder}"), term.width.saturating_sub(5))))
         } else if secret {
-            "•".repeat(value.chars().count().min(term.width.saturating_sub(4)))
+            format!("{}{cursor}", "•".repeat(value.chars().count().min(term.width.saturating_sub(5))))
         } else {
-            clipped(&value, term.width.saturating_sub(4))
+            format!("{}{cursor}", clipped(&value, term.width.saturating_sub(5)))
         };
         push_row(
             &mut screen,
@@ -74,15 +78,15 @@ fn prompt_field_validated(
             push_row(&mut screen, &crate::canvas::error(&clipped(note, term.width)));
         }
         push_row(&mut screen, "");
+        // Wizard steps before the last move on; only the last one saves.
+        let last_step = title.contains("Step 5/5") || !title.contains("Step ");
+        let verb = if last_step { "save" } else { "next" };
         let hint = if allow_blank {
-            "Enter save (or skip if blank)   Esc cancel"
+            format!("Enter {verb} (or leave blank)   Esc cancel")
         } else {
-            "Enter save   Esc cancel"
+            format!("Enter {verb}   Esc cancel")
         };
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped(
-            hint,
-            term.width,
-        ))));
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clip(&hint))));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         match term.key()? {
@@ -295,10 +299,15 @@ pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bo
     };
     let Some(entered_url) = prompt_field_validated(
         &format!("Custom provider ({provider_id}) — Step 2/5: Base URL"),
-        "API base URL (leave blank to use placeholder)",
+        if default_url.contains("example.com") {
+            "API base URL of your server"
+        } else {
+            "API base URL (leave blank for the local default)"
+        },
         default_url,
         false,
-        true,
+        // A blank answer only makes sense when the default is a real local server.
+        !default_url.contains("example.com"),
         |input| {
             if input.is_empty()
                 || input.starts_with("http://")

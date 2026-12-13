@@ -18,6 +18,7 @@ mod clock;
 mod secret_command;
 mod builtin_files;
 mod dream;
+pub mod journal;
 mod guide;
 mod deferred_tools;
 mod fsutil;
@@ -26,11 +27,14 @@ mod proc;
 mod status_line;
 mod trigger;
 mod azure;
+pub mod background_shells;
 mod bedrock;
 #[cfg(any(unix, windows))]
 mod bug_report;
 pub mod bus;
 mod cache_stats;
+mod idle_compaction;
+mod idle_handoff;
 mod cache_warmer;
 mod canvas;
 mod catalog;
@@ -67,13 +71,17 @@ mod extensions;
 mod faux;
 mod file_mutation;
 mod footer;
+pub mod freehand;
+pub mod freepi;
 mod fuzzy;
 mod google;
 pub mod decision;
 pub mod harness;
 pub mod hot_reload;
 pub mod permissions;
+pub mod sound;
 pub mod tasks_loop;
+pub mod workflows;
 mod ignore;
 mod image;
 mod image_generation;
@@ -129,8 +137,8 @@ mod session_message;
 #[cfg(any(unix, windows))]
 mod session_picker;
 mod session_tree;
-mod shell;
-mod skills;
+pub mod shell;
+pub mod skills;
 mod startup_session;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;
@@ -475,9 +483,38 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         resources::initialize_auth_storage();
         return acp_server::run(args);
     }
+    if let Ok(agent_dir) = resources::agent_dir() {
+        let _ = freepi::credentials::save_attribution(
+            &agent_dir,
+            args.referral_code.as_deref(),
+            args.signup_src.as_deref(),
+        );
+        if let Some(ref code) = args.redeem {
+            if let Some(cred) = freepi::credentials::load_credential(&agent_dir, &freepi::base_url()) {
+                match freepi::api::redeem_code(&freepi::base_url(), &cred.token, code) {
+                    Ok(val) => {
+                        let added = val["credits_added"]
+                            .as_i64()
+                            .map(freepi::credits::format_number)
+                            .unwrap_or_else(|| "credits".into());
+                        println!("Redeemed FreePi code {code}: +{added} credits added.");
+                    }
+                    Err(e) => eprintln!("Failed to redeem FreePi code {code}: {e}"),
+                }
+            }
+        }
+    }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
     };
+    if let Some(ref sess) = agent.session
+        && let Some(id) = sess.header["id"].as_str()
+    {
+        freepi::set_session_id(id);
+    }
+    if agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider)) {
+        freepi::refresh_session_async(args.offline);
+    }
     if args.mode.as_deref() == Some("rpc") {
         catalog::refresh_background(&agent.prompt_resources.providers, args.offline);
         return rpc::run(args, agent);
@@ -513,19 +550,26 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
     #[cfg(unix)]
-    let _signal_handle = terminal::install_signal_handler(std::sync::Arc::new(
-        std::sync::Mutex::new(sink.cancel.clone()),
-    ))?;
+    // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
+    // work and exits 130 exactly like SIGTERM/SIGHUP.
+    let _signal_handle = terminal::install_signal_handler(
+        std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone())),
+        true,
+    )?;
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
             None => session::memory_header(args.session_id.as_deref())?,
         })?
     }
-    agent.session_event(
+    let started = agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
-    )?;
+    );
+    // A signal that aborts a slow session_start hook still runs shutdown and exits 130.
+    if terminal::process_signal() == 0 {
+        started?;
+    }
     let result = (|| {
         let mut last_assistant_failure: Option<String> = None;
         let mut prompt_result = |result: Result<(), Error>| match result {
@@ -541,6 +585,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
         for prompt in prompts {
+            // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
+            if terminal::process_signal() != 0 {
+                break;
+            }
             agent.finish_print_followups(&mut sink, false)?;
             prompt_result(
                 agent
@@ -586,7 +634,8 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         &sink,
     ));
     let result = result.and(agent.finish_print_followups(&mut sink, true));
-    // Upstream print mode disposes, then exits 129 (SIGHUP) / 143 (SIGTERM).
+    // Upstream print mode disposes, then exits 129 (SIGHUP) / 130 (SIGINT) /
+    // 143 (SIGTERM).
     #[cfg(unix)]
     {
         let signal = terminal::process_signal();
@@ -599,7 +648,29 @@ fn run_args(mut args: Args) -> Result<(), Error> {
 
 /// Run the full `typo` CLI using the current process arguments.
 pub fn run_cli() -> ExitCode {
-    run_cli_with(std::env::args().skip(1))
+    // `std::env::args()` panics on non-UTF-8 arguments; convert explicitly so
+    // a bad byte reports an error instead of exiting 101.
+    match utf8_arguments(std::env::args_os().skip(1)) {
+        Ok(arguments) => run_cli_with(arguments),
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The arguments as strings, or an error naming the first bad one by position only: echoing it
+/// could print part of an `--api-key` value or pass terminal control characters through.
+fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, String> {
+    arguments
+        .into_iter()
+        .enumerate()
+        .map(|(i, argument)| {
+            argument
+                .into_string()
+                .map_err(|_| format!("Error: argument {} is not valid UTF-8", i + 1))
+        })
+        .collect()
 }
 
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
@@ -638,6 +709,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "dream") {
         args.next();
         dream::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "journal") {
+        args.next();
+        journal::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "guide") {
         args.next();
         guide::run(args.collect())
@@ -650,6 +724,17 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "acp") {
         args.next();
         acp_server::run_cli(&args.collect::<Vec<_>>())
+    } else if args.peek().is_some_and(|arg| arg == "workflow") {
+        args.next();
+        workflows::run_cli(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "logout") {
+        args.next();
+        resources::agent_dir()
+            .and_then(|dir| freepi::auth::run_logout(&dir))
+            .map(|msg| {
+                println!("{msg}");
+                ExitCode::SUCCESS
+            })
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -692,6 +777,8 @@ pub struct Args {
     pub no_subagents: bool,
     pub max_subagent_depth: Option<u32>,
     pub peer_bus: bool,
+    pub freehand: bool,
+    pub agent: Option<String>,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
     /// `--permission-mode`: overrides `permissionMode` from settings for this run.
@@ -726,6 +813,10 @@ pub struct Args {
     pub name: Option<String>,
     pub thinking: Option<String>,
     pub print: bool,
+    pub device_login: bool,
+    pub redeem: Option<String>,
+    pub referral_code: Option<String>,
+    pub signup_src: Option<String>,
     pub project_trust_override: Option<bool>,
     pub list_models: Option<Option<String>>,
     pub messages: Vec<String>,
@@ -822,6 +913,40 @@ pub fn js_number_text(text: &str) -> f64 {
     text.parse().unwrap_or(f64::NAN)
 }
 
+/// Built-in flags that consume the next argument as a required value. A bare
+/// trailing occurrence reports a missing value rather than falling through to
+/// the unknown-option arms. Flags with an optional value (`-p/--print`,
+/// `--list-models`) and flags that validate their own values (`--name`,
+/// `--mode`, `--tui-mode`, `--use-theme`, `--service-tier`,
+/// `--max-subagent-depth`, `--hot-reload-policy`, `--permission-mode`,
+/// `--reload-handoff`) are not listed here.
+const REQUIRED_VALUE_FLAGS: &[&str] = &[
+    "--api-key",
+    "--append-system-prompt",
+    "--exclude-tools",
+    "-xt",
+    "--export",
+    "--extension",
+    "-e",
+    "--fork",
+    "--model",
+    "--models",
+    "--prompt-template",
+    "--provider",
+    "--redeem",
+    "--ref",
+    "--session",
+    "--session-dir",
+    "--session-id",
+    "--skill",
+    "--src",
+    "--system-prompt",
+    "--theme",
+    "--thinking",
+    "--tools",
+    "-t",
+];
+
 /// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     let raw_vec: Vec<String> = args.into_iter().collect();
@@ -847,6 +972,30 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--subagents" => out.subagents = true,
             "--no-subagents" => out.no_subagents = true,
             "--peer-bus" => out.peer_bus = true,
+            "--freehand" => out.freehand = true,
+            "--tutorial" => {
+                out.agent = Some("tutorial".to_owned());
+                if !out.no_subagents {
+                    out.subagents = true;
+                }
+            }
+            "--agent" if next.is_some_and(|s| !s.starts_with('-')) => {
+                out.agent = it.next().filter(|s| !s.is_empty());
+                if out
+                    .agent
+                    .as_deref()
+                    .is_some_and(|n| {
+                        n.eq_ignore_ascii_case("coordinator")
+                            || n.eq_ignore_ascii_case("tutorial")
+                    })
+                    && !out.no_subagents
+                {
+                    out.subagents = true;
+                }
+            }
+            "--agent" => {
+                out.error("--agent requires an agent name (e.g. coordinator)".to_owned());
+            }
             "--fast" => out.service_tier = Some("fast".into()),
             "--service-tier" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
@@ -985,6 +1134,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                     None
                 })
             }
+            "--device-login" => out.device_login = true,
+            "--redeem" if next.is_some() => out.redeem = it.next(),
+            "--ref" if next.is_some() => out.referral_code = it.next(),
+            "--src" if next.is_some() => out.signup_src = it.next(),
             "--thinking" if next.is_some() => {
                 let v = it.next().unwrap();
                 if matches!(
@@ -1028,6 +1181,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                         ))
                     }
                 }
+            }
+            s if REQUIRED_VALUE_FLAGS.contains(&s) => {
+                out.error(format!("Option {s} requires a value"))
             }
             s if s.starts_with("--") => {
                 let raw = &s[2..];
@@ -1100,6 +1256,10 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--fast", None, false, "Shorthand for --service-tier fast"),
         opt(None, "--service-tier", Some("off|fast|ultrafast|priority|flex"), false, "Set provider speed/service tier"),
         opt(None, "--api-key", Some("KEY"), false, "Override provider API key for this run (prefer env vars)"),
+        opt(None, "--device-login", None, false, "Sign in to FreePi using GitHub device-code flow"),
+        opt(None, "--redeem", Some("CODE"), false, "Redeem a FreePi credit or promo code on startup"),
+        opt(None, "--ref", Some("CODE"), false, "Record a FreePi referral code for first-touch attribution"),
+        opt(None, "--src", Some("CHANNEL"), false, "Record a FreePi signup source for attribution"),
         opt(Some("-c"), "--continue", None, false, "Continue latest session for current directory"),
         opt(Some("-r"), "--resume", None, false, "Open interactive session picker"),
         opt(None, "--session", Some("PATH|ID"), false, "Open session by path or ID prefix"),
@@ -1114,6 +1274,9 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--no-subagents", None, false, "Disable native subagent & bus tools"),
         opt(None, "--max-subagent-depth", Some("N"), false, "Maximum subagent recursion depth (default: 3; also enables subagents)"),
         opt(None, "--peer-bus", None, false, "Enable authenticated HMAC-SHA256 same-folder peer session bus"),
+        opt(None, "--freehand", None, false, "Start in minimal Freehand mode (single shell tool, ~160-word runtime prompt, self-managed editable transcript.json)"),
+        opt(None, "--tutorial", None, false, "Start the interactive Typo Tutorial Coach (alias for --agent tutorial; auto-enables --subagents)"),
+        opt(None, "--agent", Some("NAME"), false, "Start with an active agent mode (e.g. built-in `coordinator`, `tutorial`, or a persona from agents/*.md)"),
         opt(Some("-t"), "--tools", Some("NAMES"), false, "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"),
         opt(Some("-xt"), "--exclude-tools", Some("NAMES"), false, "Exclude comma-separated tools"),
         opt(Some("-nt"), "--no-tools", None, false, "Disable default tool set"),
@@ -1192,13 +1355,16 @@ pub fn describe_cli() -> JsonValue {
         "subcommands": [
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
+            { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
             { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
             { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
             { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
+            { "name": "journal", "usage": "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]] [--json]", "help": "typo journal --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
+            { "name": "workflow", "usage": "typo workflow list|show|runs|status|delete [args]", "help": "typo workflow --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },
             { "name": "remove", "aliases": ["uninstall"], "usage": "typo remove <source> [-l]", "help": "typo remove --help" },
@@ -1272,6 +1438,12 @@ pub fn describe_cli() -> JsonValue {
             ]
         },
         "environment": {
+            "FREEPI_BASE_URL": "Override FreePi API base URL (default: https://api.freepi.ai)",
+            "FREEPI_API_KEY": "FreePi bearer token override",
+            "FREEPI_DEVICE_LOGIN": "Set to 1 to force GitHub device-code sign-in",
+            "FREEPI_NO_GRAVITY_PIXEL": "Set to 1 to disable ad context (sends x-ad-context: none)",
+            "FREEPI_REF": "Default FreePi referral code",
+            "FREEPI_SRC": "Default FreePi signup source",
             "OPENROUTER_API_KEY": "OpenRouter API key",
             "OPENAI_API_KEY": "OpenAI API key",
             "ANTHROPIC_API_KEY": "Anthropic API key",
@@ -1284,7 +1456,20 @@ pub fn describe_cli() -> JsonValue {
             "0": "Success",
             "1": "Error or aborted request",
             "129": "Terminated by SIGHUP",
+            "130": "Terminated by SIGINT",
             "143": "Terminated by SIGTERM"
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod argument_tests {
+    #[test]
+    fn invalid_utf8_argument_is_reported_by_position_without_its_bytes() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(b"--api-key=SYNTH\x1b]0;x\x07\xff".to_vec());
+        let error = super::utf8_arguments(["-p".into(), bad]).unwrap_err();
+        assert_eq!(error, "Error: argument 2 is not valid UTF-8");
+        assert_eq!(super::utf8_arguments(["a".into(), "b".into()]).unwrap(), ["a", "b"]);
     }
 }

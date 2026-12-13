@@ -55,21 +55,34 @@ impl Drop for SignalHandler {
 }
 /// Mirror upstream `InteractiveMode.registerSignalHandlers` (and print mode):
 /// SIGTERM/SIGHUP abort in-flight work and unwind through normal shutdown so
-/// the session_shutdown hook runs and the terminal is restored.
+/// the session_shutdown hook runs and the terminal is restored. Print mode
+/// passes `include_sigint` so SIGINT does the same; interactive handles
+/// Ctrl+C itself through raw-mode input and leaves SIGINT unregistered.
 #[cfg(unix)]
 pub(crate) fn install_signal_handler(
     cancel: std::sync::Arc<std::sync::Mutex<crate::provider::Cancellation>>,
+    include_sigint: bool,
 ) -> Result<SignalHandler, Error> {
     use signal_hook::{
-        consts::{SIGHUP, SIGTERM},
+        consts::{SIGHUP, SIGINT, SIGTERM},
         iterator::Signals,
     };
-    let mut signals = Signals::new([SIGTERM, SIGHUP])?;
+    let mut registered = vec![SIGTERM, SIGHUP];
+    if include_sigint {
+        registered.push(SIGINT);
+    }
+    let mut signals = Signals::new(registered)?;
     let handle = signals.handle();
     std::thread::spawn(move || {
+        let mut interrupts = 0usize;
         for signal in signals.forever() {
+            interrupts += usize::from(signal == SIGINT);
             if set_process_signal(signal) {
                 cancel.lock().unwrap().abort();
+            } else if signal == SIGINT && interrupts >= 2 {
+                // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
+                // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
+                std::process::exit(130);
             }
         }
     });
@@ -753,36 +766,83 @@ impl Terminal {
         #[cfg(windows)]
         let foreground_input = crate::windows_console::RawInput::foreground()?;
         let original = ORIGINAL_INPUT.with_borrow(Clone::clone);
-        let result = if let Some(_original) = original {
+        let (result, restored) = if let Some(_original) = original {
             // A dialog can sit on top of another raw terminal. Restore the
             // original input and screen while the foreground process owns them.
             #[cfg(unix)]
-            let parent = rustix::termios::tcgetattr(&self.file)?;
-            let alternate =
-                MODES.with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
-            #[cfg(unix)]
-            Self::restore_input(&self.file, &_original)?;
-            let result = (|| -> Result<T, Error> {
-                write!(self.output, "\x1b[?2004l")?;
-                if alternate {
-                    write!(self.output, "\x1b[?1049l")?;
+            let prepared = rustix::termios::tcgetattr(&self.file)
+                .map_err(Error::from)
+                .and_then(|parent| Self::restore_input(&self.file, &_original).map(|()| parent));
+            #[cfg(not(unix))]
+            let prepared: Result<(), Error> = Ok(());
+            match prepared {
+                Err(error) => (Err(error), Ok(())),
+                Ok(_parent) => {
+                    let alternate = MODES
+                        .with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
+                    let result = (|| -> Result<T, Error> {
+                        write!(self.output, "\x1b[?2004l")?;
+                        if alternate {
+                            write!(self.output, "\x1b[?1049l")?;
+                        }
+                        self.output.flush()?;
+                        Ok(run())
+                    })();
+                    // Attempt every restore step even if one fails, then
+                    // report the first error, so a failure never leaves the
+                    // parent half-restored.
+                    #[cfg(unix)]
+                    let input = Self::restore_input(&self.file, &_parent);
+                    #[cfg(not(unix))]
+                    let input: Result<(), Error> = Ok(());
+                    let screen = if alternate {
+                        write!(self.output, "\x1b[?1049h").map_err(Error::from)
+                    } else {
+                        Ok(())
+                    };
+                    (result, input.and(screen))
                 }
-                self.output.flush()?;
-                Ok(run())
-            })();
-            #[cfg(unix)]
-            Self::restore_input(&self.file, &parent)?;
-            if alternate {
-                write!(self.output, "\x1b[?1049h")?;
             }
-            result?
         } else {
-            self.output.flush()?;
-            run()
+            let flushed = self.output.flush();
+            (Ok(run()), flushed.map_err(Error::from))
         };
         #[cfg(windows)]
         drop(foreground_input);
-        self.enter()?;
+        let entered = self.enter();
+        let result = result?;
+        restored?;
+        entered?;
+        Ok(result)
+    }
+    /// Run `run` with this dialog's output on the terminal's normal screen,
+    /// mouse reporting off and autowrap on, so printed text such as a sign-in
+    /// URL wraps and can be selected and copied natively. Input stays raw, so
+    /// `run` can still poll for Esc and Ctrl+C (including kitty-encoded keys).
+    pub(crate) fn on_main_screen<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
+        let (alternate, fullscreen) = MODES.with_borrow(|modes| {
+            (
+                modes.iter().any(|&mode| mode != Mode::InlineEditor),
+                modes.contains(&Mode::FullscreenEditor),
+            )
+        });
+        let mut leave = String::new();
+        let mut back = String::new();
+        if fullscreen {
+            leave.push_str(MOUSE_DISABLE);
+            leave.push_str("\x1b[?7h");
+            back.push_str("\x1b[?7l");
+            back.push_str(mouse_enable_sequence());
+        }
+        if alternate {
+            leave.push_str("\x1b[?1049l");
+            back.insert_str(0, "\x1b[?1049h");
+        }
+        self.output.write_all(leave.as_bytes())?;
+        self.output.flush()?;
+        let result = run(self);
+        self.output.write_all(back.as_bytes())?;
+        self.output.flush()?;
         Ok(result)
     }
     pub fn key(&mut self) -> Result<Key, Error> {
@@ -980,8 +1040,10 @@ impl Terminal {
             let unfold = self.bindings.label(Key::TreeFold(false), "Ctrl+→");
             let label = self.bindings.label(Key::Text('L'), "Shift+L");
             let timestamp = self.bindings.label(Key::Text('T'), "Shift+T");
+            // Pi's tree help lists the filter key; the header shows which filter is on.
+            let cycle = self.bindings.label(Key::TreeCycle(true), "Ctrl+O");
             hint.push_str(&format!(
-                "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time"
+                "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time   {cycle} filter"
             ));
         }
         if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
@@ -990,7 +1052,7 @@ impl Terminal {
                 self.bindings.label(Key::Sort, "Ctrl+S")
             ));
         }
-        hint
+        fit_hint(&hint, self.width)
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {
@@ -999,8 +1061,8 @@ impl Terminal {
             }
         }
     }
-    pub fn print_hotkeys(&self) {
-        self.bindings.print_hotkeys();
+    pub fn hotkeys_text(&self) -> String {
+        self.bindings.format_hotkeys(crate::interactive::terminal_width())
     }
     pub fn reload_bindings(&mut self) {
         self.bindings = crate::keybindings::Bindings::load(self.mode);
@@ -1798,6 +1860,7 @@ impl Drop for Terminal {
 pub enum EditorEvent {
     Debug,
     CacheWarmed,
+    IdleCompaction,
     /// A new program is installed or a newer release exists (auto-update).
     UpdateReady,
     Shortcut(usize),
@@ -2111,6 +2174,38 @@ mod tests {
     }
 
     #[test]
+    fn main_screen_dialog_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
+        let directory = std::env::temp_dir().join(format!(
+            "pi-main-screen-mouse-{}",
+            crate::session::uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let editor_path = directory.join("editor");
+        let dialog_path = directory.join("dialog");
+        let (_editor, _editor_master) =
+            pty_terminal_output(Mode::FullscreenEditor, editor_path.to_str().unwrap());
+        let (mut dialog, _dialog_master) =
+            pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
+        let during = dialog
+            .on_main_screen(|_| std::fs::read(&dialog_path).unwrap().len())
+            .expect("main screen");
+        let written = std::fs::read(&dialog_path).unwrap();
+        drop(dialog);
+        std::fs::remove_dir_all(&directory).ok();
+        let (before, after) = written.split_at(during);
+        let (before, after) = (
+            String::from_utf8_lossy(before),
+            String::from_utf8_lossy(after),
+        );
+        let disabled = before.rfind(MOUSE_DISABLE).expect("mouse disabled");
+        assert!(before[disabled..].contains("\x1b[?7h"), "{before:?}");
+        assert!(before[disabled..].contains("\x1b[?1049l"), "{before:?}");
+        assert!(after.contains("\x1b[?1049h"), "{after:?}");
+        assert!(after.contains(mouse_enable_sequence()), "{after:?}");
+        assert!(after.contains("\x1b[?7l"), "{after:?}");
+    }
+
+    #[test]
     fn inline_editor_never_touches_mouse_reporting() {
         let written = pty_output(Mode::InlineEditor);
         assert!(!written.contains("\x1b[?100"), "{written:?}");
@@ -2334,5 +2429,40 @@ mod tests {
             assert!(decode_escape_sequence(b"\x1b[1;1:3A", mode) == Key::Release);
             assert!(decode_escape_sequence(b"\x1b[1;1:3B", mode) == Key::Release);
         }
+    }
+}
+
+/// Fit a hint to a narrow terminal before any caller clips it: drop the
+/// arrow-keys part (obvious in a list) and tighten the gaps, so the confirm
+/// and cancel keys survive instead of being cut mid-word.
+fn fit_hint(hint: &str, width: usize) -> String {
+    let fits = |line: &str| crate::width::visible_width(line) < width.max(1);
+    hint.split("\r\n")
+        .map(|line| {
+            if fits(line) {
+                return line.to_owned();
+            }
+            let mut line = line.to_owned();
+            if let Some((_, rest)) = line.split_once(" select   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
+                line = rest.to_owned();
+            }
+            if !fits(&line) {
+                // Two spaces instead of three: one column back per gap.
+                line = line.replace("   ", "  ");
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
+#[cfg(test)]
+mod fit_hint_tests {
+    #[test]
+    fn narrow_hints_keep_confirm_and_cancel() {
+        let hint = "↑↓ select   Enter confirm   Esc cancel";
+        assert_eq!(super::fit_hint(hint, 80), hint);
+        assert_eq!(super::fit_hint(hint, 30), "Enter confirm   Esc cancel");
+        assert_eq!(super::fit_hint(hint, 26), "Enter confirm  Esc cancel");
     }
 }

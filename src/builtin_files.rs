@@ -7,20 +7,40 @@ use std::{
 };
 
 const SKILL: &str = include_str!("builtin_skills/typo/SKILL.md");
+const BROWSER_SKILL: &str = include_str!("builtin_skills/browser/SKILL.md");
+const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
+const TUTORIAL_AGENT: &str = include_str!("builtin_agents/tutorial.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
+/// Program text, not secrets: readable by others, writable only by the owner.
+#[cfg(unix)]
+const MODE: u32 = 0o644;
 
 pub(crate) struct Builtin {
     pub skill: PathBuf,
+    pub browser_skill: PathBuf,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub coordinator_agent: PathBuf,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub tutorial_agent: PathBuf,
     pub dream: PathBuf,
 }
 
-/// Write any file that is missing or out of date and return the two entry points. Failure (for
+/// Write any file that is missing or out of date and return the entry points. Failure (for
 /// example a read-only home) means the built-ins are simply not offered.
 pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let root = agent_dir.join("builtin");
     let skill = root.join("skills/typo/SKILL.md");
+    let browser_skill = root.join("skills/browser/SKILL.md");
+    let coordinator_agent = root.join("agents/coordinator.md");
+    let tutorial_agent = root.join("agents/tutorial.md");
     let dream = root.join("prompts/dream.md");
-    let mut files = vec![(skill.clone(), SKILL), (dream.clone(), DREAM)];
+    let mut files = vec![
+        (skill.clone(), SKILL),
+        (browser_skill.clone(), BROWSER_SKILL),
+        (coordinator_agent.clone(), COORDINATOR_AGENT),
+        (tutorial_agent.clone(), TUTORIAL_AGENT),
+        (dream.clone(), DREAM),
+    ];
     let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
     files.extend(topics);
     for (path, text) in files {
@@ -29,11 +49,32 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
             // Whole-file replacement, so a reader never sees half a file. No `fsync`: these are copies
             // of text inside the program and are rewritten if lost, and a first start writes fourteen.
             let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
-            fs::write(&temporary, text).ok()?;
+            let _ = fs::remove_file(&temporary);
+            let mut options = fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            // An explicit mode, not whatever umask the process started with (0002 gave 0664).
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, MODE);
+            std::io::Write::write_all(&mut options.open(&temporary).ok()?, text.as_bytes()).ok()?;
             fs::rename(&temporary, &path).ok()?;
+        } else {
+            // A copy written by an older version under a loose umask is tightened in place.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o777 != MODE) {
+                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(MODE));
+                }
+            }
         }
     }
-    Some(Builtin { skill, dream })
+    Some(Builtin {
+        skill,
+        browser_skill,
+        coordinator_agent,
+        tutorial_agent,
+        dream,
+    })
 }
 
 #[cfg(test)]
@@ -42,9 +83,21 @@ mod tests {
     fn every_file_is_written_once_and_left_alone_after() {
         let dir = std::env::temp_dir().join(format!("typo-builtin-{}", std::process::id()));
         let built = super::sync(&dir).expect("written");
-        assert!(built.skill.is_file() && built.dream.is_file());
-        // Both are found by their frontmatter, so a file that does not parse would silently vanish.
-        for (path, name) in [(&built.skill, "typo"), (&built.dream, "dream")] {
+        assert!(
+            built.skill.is_file()
+                && built.browser_skill.is_file()
+                && built.coordinator_agent.is_file()
+                && built.tutorial_agent.is_file()
+                && built.dream.is_file()
+        );
+        // All are found by their frontmatter, so a file that does not parse would silently vanish.
+        for (path, name) in [
+            (&built.skill, "typo"),
+            (&built.browser_skill, "browser"),
+            (&built.coordinator_agent, "coordinator"),
+            (&built.tutorial_agent, "tutorial"),
+            (&built.dream, "dream"),
+        ] {
             let (fields, body) = crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(fields["description"].as_str().is_some_and(|d| d.len() > 20), "{name} has no description");
             assert!(body.len() > 100, "{name} is empty");
@@ -56,5 +109,112 @@ mod tests {
         assert_eq!(std::fs::metadata(&built.skill).unwrap().modified().unwrap(), before, "an unchanged file is not rewritten");
         assert_ne!(std::fs::read_to_string(dir.join("builtin/skills/typo/guide/hooks.md")).unwrap(), "stale");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Built-in skills and guide topics must stay in sync with the live harness so
+    /// shipping a new mode, tool, or guide topic never leaves the `typo` skill stale.
+    #[test]
+    fn typo_skill_and_guides_match_the_harness() {
+        let index = crate::guide::topic("index").expect("guide index");
+        let tools_guide = crate::guide::topic("tools").expect("guide tools");
+        let skills_guide = crate::guide::topic("skills").expect("guide skills");
+
+        // 1. Every guide topic is listed in both the `typo` skill and `guide/index.md`.
+        for name in crate::guide::names() {
+            assert!(
+                super::SKILL.contains(&format!("{name}.md")),
+                "builtin typo SKILL.md is missing guide topic `{name}.md`"
+            );
+            if name != "index" {
+                assert!(
+                    index.contains(&format!("`{name}`")),
+                    "guide/index.md is missing topic `{name}`"
+                );
+            }
+        }
+
+        // 2. Core harness modes, commands, and built-in skills are documented in `typo` SKILL.md.
+        for required in [
+            "/freehand",
+            "--freehand",
+            "/workflow",
+            "/tutorial",
+            "--tutorial",
+            "/journal",
+            "/agent coordinator",
+            "replace_system_prompt",
+            "/shells",
+            "/reload",
+            "/settings",
+            "/dream",
+            "/login",
+            "/usage",
+            "browser",
+            "Freepi",
+        ] {
+            assert!(
+                super::SKILL.contains(required),
+                "builtin typo SKILL.md is missing `{required}`"
+            );
+        }
+
+        // 3. `guide/tools.md` lists every live Freepi hosted tool, deferred workflow tools, and Freehand/shells modes.
+        for tool in crate::freepi::tools::TOOL_NAMES {
+            assert!(
+                tools_guide.contains(&format!("`{tool}`")),
+                "guide/tools.md is missing Freepi tool `{tool}`"
+            );
+        }
+        for required in ["--freehand", "/shells", "`workflow_save`", "`workflow_run`"] {
+            assert!(
+                tools_guide.contains(required),
+                "guide/tools.md is missing `{required}`"
+            );
+        }
+
+        // 4. `guide/skills.md` lists built-in skills, `.agents/skills/`, custom agent frontmatter, and tutorial mode.
+        for required in [
+            "`typo`",
+            "`browser`",
+            ".agents/skills/",
+            "replace_system_prompt",
+            "/tutorial",
+            "coordinator",
+            "tutorial",
+        ] {
+            assert!(
+                skills_guide.contains(required),
+                "guide/skills.md is missing `{required}`"
+            );
+        }
+    }
+
+    /// Modes come from the code, not the umask: a umask of 0002 once left a guide topic at 0664.
+    #[cfg(unix)]
+    #[test]
+    fn files_are_0644_whatever_the_umask_and_loose_copies_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "TYPO_TEST_BUILTIN_UMASK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            // The umask is per process, so this half runs alone in a child.
+            rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o002));
+            let dir = std::path::PathBuf::from(std::env::var_os("TYPO_TEST_BUILTIN_DIR").unwrap());
+            super::sync(&dir).expect("written");
+            let secrets = dir.join("builtin/skills/typo/guide/secrets.md");
+            assert_eq!(std::fs::metadata(&secrets).unwrap().permissions().mode() & 0o777, 0o644);
+            std::fs::set_permissions(&secrets, std::fs::Permissions::from_mode(0o664)).unwrap();
+            super::sync(&dir).expect("synced again");
+            assert_eq!(std::fs::metadata(&secrets).unwrap().permissions().mode() & 0o777, 0o644);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-builtin-umask-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "builtin_files::tests::files_are_0644_whatever_the_umask_and_loose_copies_are_tightened"])
+            .env(CHILD, "1")
+            .env("TYPO_TEST_BUILTIN_DIR", &dir)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
     }
 }

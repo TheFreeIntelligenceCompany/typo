@@ -313,6 +313,9 @@ sys.exit(int(text == "retain"))
                     assert body["messages"][-1]["content"][0]["text"] == expected
                 # Undo restores the abbreviated paste and the cursor that preceded it.
                 os.write(master, b"prefix" + b"\x1b[200~" + pasted.encode() + b"\x1b[201~\x02\x07")
+                # "edited prompt!" from the last turn is already on screen; wait for
+                # typo to take the terminal back from the editor before typing.
+                until(b"\x1b[?2004h")
                 until(b"edited prompt")
                 os.write(master, b"\x1f!\r")
                 next_answer()

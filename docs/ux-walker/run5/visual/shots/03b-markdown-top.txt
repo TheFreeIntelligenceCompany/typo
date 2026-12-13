@@ -1,0 +1,36 @@
+ /provider setup  /model switch/add  /theme colors  /help commands  @ files  ! shell
+
+ [Prompts]
+   /dream
+  ❯ Line one of a multi-line prompt
+ Could you please provide more context or specify what you would like me to do with "line one of a multi-line prompt"?
+ Are you looking to edit a file, generate text, or perform another action?
+ 30.3 tok/s · 1.4s · 2026-12-05 18:20:16
+  ❯ second line that is intentionally long so that it wraps across the editor width and we can see how wrapping and
+    the cursor behave at 120 columns wide
+ If you would like to create a multi-line prompt with the lines specified, I can write that to a text file for you.
+ Please confirm if you want to proceed with the following content:
+
+ Line one of a multi-line prompt
+ Second line that is intentionally long so that it wraps across the editor width and we can see how wrapping and the
+ cursor behave at 120 columns wide
+
+ Let me know the file name where you would like to save this content.
+ 27.9 tok/s · 3.4s · 2026-12-05 18:20:21
+  ❯ Reply with markdown only, no tools: an H1 heading, an H2 heading, a 3-item bullet list with one nested item, a
+    numbered list of 2, a rust code block of 6 lines, a table with 3 columns and 3 rows, a blockquote, and inline code
+    and bold.
+ H1 Heading
+
+ H2 Heading
+
+ - Item 1
+ - Item 2
+     - Nested Item
+                                             ↓ Jump to latest message · End
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑3.1k ↓315 R5.5k CH94.1% $0.001 2.5%/128k (auto)                                                    openai/gpt-4o-mini
+

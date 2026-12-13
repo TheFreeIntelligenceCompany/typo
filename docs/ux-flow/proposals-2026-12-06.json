@@ -1,0 +1,200 @@
+[
+  {
+    "id": "P1",
+    "journey": "1",
+    "problem": "A prompt typed with no model configured prints login help text, while /model with no models opens provider setup. New users hit the prompt path first.",
+    "evidence": "src/agent.rs:2590-2594 (selected() error); src/interactive.rs:1100-1110 (/model auto-opens setup)",
+    "proposal": "When a prompt is submitted and no model exists, open provider setup (as /model does) and rerun the prompt after a model is chosen.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P2",
+    "journey": "1",
+    "problem": "Four different hints for the same fix (/provider, /setup or /provider, /provider or /login).",
+    "evidence": "src/interactive.rs:1110, 2735-2760, 3924, 3996-4008",
+    "proposal": "Use one wording everywhere: `/provider`. Keep /setup and /login working.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none; /login stays (Pi)"
+  },
+  {
+    "id": "P3",
+    "journey": "1",
+    "problem": "Default permission mode is unrestricted and nothing on the welcome card says so, so a new user never meets the approval dialog.",
+    "evidence": "src/permissions.rs:369; src/interactive.rs:2735-2780",
+    "proposal": "Show the current permission mode on the welcome card or footer (for example 'Tools: run without asking, /permissions ask to change').",
+    "size": "needs a product decision",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P4",
+    "journey": "1",
+    "problem": "Provider menu lists five paths; new users need two.",
+    "evidence": "src/interactive/provider_setup.rs:817-830",
+    "proposal": "Show API key and OAuth first, put custom, add-model and CLI harnesses under a 'More' item when no provider exists.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P5",
+    "journey": "1",
+    "problem": "Model name shown on the welcome card and again in the footer; key hints repeated under the card.",
+    "evidence": "src/interactive.rs:2725-2780; wa-report 075",
+    "proposal": "Drop the repeated hint line or the Model row from the card.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P6",
+    "journey": "2",
+    "problem": "/permissions status prints about 14 rows on every call and scrolls the last reply away.",
+    "evidence": "src/interactive.rs:1773",
+    "proposal": "Print the mode and rule counts on one or two lines; show the mode list only for `/permissions help`.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none (/permissions is typo-only)"
+  },
+  {
+    "id": "P7",
+    "journey": "2",
+    "problem": "Same approval choice has two wordings: 'Allow <tool> for this session' vs 'Allow for this session'; neither says it ends when typo exits.",
+    "evidence": "src/permissions.rs:1676; src/agent.rs:5318",
+    "proposal": "Use one wording and add 'until typo exits'.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P8",
+    "journey": "2",
+    "problem": "/tree has no key to return to the current leaf; Up/Down wraps with no Home/End.",
+    "evidence": "src/interactive/tree.rs:311, 514-520; wa-report 059/060",
+    "proposal": "Add a 'jump to current' key and show it in the hint bar.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "Adds a key to /tree; Pi has /tree, so check Pi's key map before choosing the key"
+  },
+  {
+    "id": "P9",
+    "journey": "2",
+    "problem": "In ask mode, write and edit dialogs with hidden lines may still start on Allow once (only bash/powershell start on Deny).",
+    "evidence": "src/permissions.rs:1665-1669",
+    "proposal": "Apply the hidden-lines rule to all tools whose preview is cut.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P10",
+    "journey": "3",
+    "problem": "Esc in the /resume search closes the picker instead of clearing the query; /tree clears first.",
+    "evidence": "src/session_picker.rs:2059; src/interactive/tree.rs:444-448",
+    "proposal": "Clear the query on Esc when it is not empty, then close on the second Esc.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "Changes /resume behaviour, which Pi has; Pi's session-selector clears the query first, so this moves toward parity (not checked in detail)"
+  },
+  {
+    "id": "P11",
+    "journey": "3",
+    "problem": "Missing-folder dialog uses Yes/No with a long message; the non-session path uses Continue/Cancel.",
+    "evidence": "src/interactive.rs:675-678",
+    "proposal": "Use 'Continue in <cwd>' and 'Cancel' for both.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P12",
+    "journey": "3",
+    "problem": "Session list scope, sort and name filters are three independent toggles shown only in the header; at 50 columns the folder column disappears.",
+    "evidence": "src/session_picker.rs:1941; wb-report STORY-077",
+    "proposal": "Keep the header; at narrow width keep the folder column and drop the counts instead.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P13",
+    "journey": "4",
+    "problem": "Guard-rail settings are split across /permissions (session), /settings permissionMode (saved), /hooks (read-only), /shells and the status line, with no pointers between them.",
+    "evidence": "src/interactive.rs:1491, 1773-1783",
+    "proposal": "Add `/permissions save` (writes permissionMode) and a one-line 'see /hooks, /shells' footer in /permissions status.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "none (/permissions is typo-only)"
+  },
+  {
+    "id": "P14",
+    "journey": "4",
+    "problem": "Trust prompt has five options, including a rarely useful parent-folder option.",
+    "evidence": "src/session_picker.rs:561-574",
+    "proposal": "Hide the parent-folder option unless the parent is a known workspace root, or move it behind 'More'.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "/trust is Pi; the prompt is Pi's too, so keep Pi's option set unless Pi lacks it (not checked)"
+  },
+  {
+    "id": "P15",
+    "journey": "4",
+    "problem": "/todo add prints the list and the persistent panel shows it again.",
+    "evidence": "src/tasks_loop.rs:272, 336; wb F-05",
+    "proposal": "Print a one-line 'Added t1' notice when the panel is visible.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P16",
+    "journey": "4",
+    "problem": "/shells detail hint always says 'left arrow to go back', even with one shell.",
+    "evidence": "wb F-12",
+    "proposal": "Show the hint only when a list exists.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  },
+  {
+    "id": "P17",
+    "journey": "R",
+    "problem": "Typo-only duplicates: /setup, /mode, /subagents, /todos, /status, /rename, /exit, /q, /hot-reload, /reexec.",
+    "evidence": "src/editor_completion.rs:11-100; src/interactive.rs:1464,1502,1505,1626,1646,1960,1976,3598",
+    "proposal": "Hide them from completion and help; keep dispatching them so nothing breaks.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none; none of them is in Pi's list (/clear also is not, handled in P18)"
+  },
+  {
+    "id": "P18",
+    "journey": "R",
+    "problem": "/clear is described in code as Pi's alias for /new, but Pi's command list has no /clear. An extension can override /clear.",
+    "evidence": "src/interactive.rs:1918-1921; Pi dist core/slash-commands.js",
+    "proposal": "Correct the comment; decide whether to hide /clear from completion.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "/new must stay; /clear is typo-only"
+  },
+  {
+    "id": "P19",
+    "journey": "R",
+    "problem": "/reload swaps in a newer binary, /reload-app does the same on request, and /hot-reload and /reexec are undocumented aliases.",
+    "evidence": "src/interactive.rs:1505, 1810-1822; src/editor_completion.rs:88-91",
+    "proposal": "Decide whether /reload-app is needed beside /reload; document the binary swap under /reload.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "/reload must stay (Pi)"
+  },
+  {
+    "id": "P20",
+    "journey": "R",
+    "problem": "/whats-new prints 'Typo FreePi Harness v0.6.28' while the banner shows typo 0.1.4.",
+    "evidence": "src/freepi/commands.rs:189; wb F-13",
+    "proposal": "Print one version number, or label them 'typo' and 'FreePi harness'.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "/changelog (Pi) is untouched"
+  },
+  {
+    "id": "P21",
+    "journey": "R",
+    "problem": "/tos and /privacy-policy, and /invite and /referrals, are one-line commands that could each be a single command.",
+    "evidence": "src/interactive.rs:1334-1349; src/editor_completion.rs:42-52",
+    "proposal": "Fold them into /legal and /invite.",
+    "size": "needs a product decision",
+    "pi_parity_impact": "none (FreePi-only)"
+  },
+  {
+    "id": "P22",
+    "journey": "R",
+    "problem": "Picker keys differ: first-run theme picker supports j/k and 1-5; /theme supports only arrows.",
+    "evidence": "catalog.md section 5 #5",
+    "proposal": "Reuse one key handler.",
+    "size": "small (1-2 files, no design decision)",
+    "pi_parity_impact": "none"
+  }
+]

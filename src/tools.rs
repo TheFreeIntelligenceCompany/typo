@@ -24,6 +24,14 @@ static BUILTINS: std::sync::LazyLock<JsonValue> = std::sync::LazyLock::new(|| {
 });
 
 pub fn validate(name: &str, args: JsonValue) -> Result<JsonValue, Error> {
+    if crate::freepi::tools::is_freepi_tool(name) {
+        if let Some(def) = crate::freepi::tools::definitions()
+            .into_iter()
+            .find(|d| d["function"]["name"] == name)
+        {
+            return crate::tool_arguments::validate(name, args, &def["function"]["parameters"]);
+        }
+    }
     if !BUILTINS.has_key(name) {
         return Err(format!("Tool {name} not found").into());
     }
@@ -194,6 +202,22 @@ pub(crate) fn execute_prepared(
         "find" => return crate::search::find(&shell.cwd, args, cancel),
         "grep" => return crate::search::grep(&shell.cwd, args, cancel),
         "bash" | "powershell" => {
+            if args["background"] == true {
+                let snap = crate::background_shells::manager().spawn(
+                    name == "powershell",
+                    shell,
+                    string(args, "command")?,
+                    args["label"].as_str(),
+                )?;
+                let msg = format!(
+                    "Started background shell {} ({}) — status: running. Inspect or stop anytime with /shells.",
+                    snap.id, snap.label
+                );
+                return Ok(object! {
+                    content: [object! { "type": "text", text: msg.as_str() }],
+                    details: object! { shellId: snap.id.as_str(), label: snap.label.as_str(), background: true },
+                });
+            }
             return crate::shell::tool(
                 name == "powershell",
                 shell,

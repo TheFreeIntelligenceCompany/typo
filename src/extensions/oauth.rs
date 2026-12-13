@@ -7,7 +7,8 @@ use std::path::Path;
 pub fn supported(provider: &str, registration: &Value) -> bool {
     matches!(
         provider,
-        "openai"
+        "free-pi"
+            | "openai"
             | "openai-codex"
             | "kimi-coding"
             | "meta"

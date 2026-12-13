@@ -1,0 +1,54 @@
+[
+ {
+  "id": "F2-031-1",
+  "story_id": "STORY-031",
+  "severity": "high",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": "F-031-001",
+  "description": "Startup warnings are fixed, but /reload with a still-broken models.json shows only 'Reloaded keybindings, ... context files' and no models.json error, so the user is told everything reloaded while custom models stay broken (story step 5 expects the error again). Unverified whether /reload reads models.json at all.",
+  "expected": "models.json error reported again",
+  "actual": "No error",
+  "evidence": "screens-run2/reload.txt",
+  "suggested_fix": "Re-parse models.json on /reload and report the error."
+ },
+ {
+  "id": "F2-031-2",
+  "story_id": "STORY-031",
+  "severity": "high",
+  "category": "error-handling",
+  "status": "fixed",
+  "prev_id": "F-031-002",
+  "description": "Layout collapse / garbled error on settings toggle",
+  "expected": "Intact layout",
+  "actual": "Layout intact, file unchanged, one-line error",
+  "evidence": "screens-run2/settings-toggle.txt",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-031-3",
+  "story_id": "STORY-031",
+  "severity": "low",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": null,
+  "description": "Toggling a setting with corrupt settings.json closes /settings and shows only '<path>: Unexpected end of JSON' with no hint to fix the file.",
+  "expected": "Say what to do and stay in menu",
+  "actual": "Bare message, menu closed",
+  "evidence": "screens-run2/settings-toggle.txt",
+  "suggested_fix": "Add 'Fix or delete the file, then retry'."
+ },
+ {
+  "id": "F2-031-4",
+  "story_id": "STORY-031",
+  "severity": "low",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": null,
+  "description": "Corrupt auth.json makes typo exit 1 at startup (non-interactive print of the parse error), unlike settings/models which fall back.",
+  "expected": "Graceful warning or clear guidance",
+  "actual": "Exit 1 with bare error",
+  "evidence": "walk-report-run2.md",
+  "suggested_fix": "Print 'fix or remove auth.json'."
+ }
+]

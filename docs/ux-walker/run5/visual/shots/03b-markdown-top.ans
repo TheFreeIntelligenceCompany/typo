@@ -1,0 +1,36 @@
+ [38;2;128;0;128m/provider[39m [2msetup[0m  [38;2;128;0;128m/model[39m [2mswitch/add[0m  [38;2;128;0;128m/theme[39m [2mcolors[0m  [38;2;128;0;128m/help[39m [2mcommands[0m  [38;2;128;0;128m@[39m [2mfiles[0m  [38;2;128;0;128m![39m [2mshell[0m
+
+[38;2;114;114;115m [Prompts][39m
+[38;2;114;114;115m   /dream[39m
+ [48;2;0;0;0m [1m[38;2;128;0;128m❯[0m[48;2;0;0;0m [38;2;229;229;231mLine one of a multi-line prompt                                                                                    [39m[49m
+ Could you please provide more context or specify what you would like me to do with "line one of a multi-line prompt"?
+ Are you looking to edit a file, generate text, or perform another action?
+ [2m30.3 tok/s · 1.4s · 2026-12-05 18:20:16[0m
+ [48;2;0;0;0m [1m[38;2;128;0;128m❯[0m[48;2;0;0;0m [38;2;229;229;231msecond line that is intentionally long so that it wraps across the editor width and we can see how wrapping and    [39m[49m
+ [48;2;0;0;0m   [38;2;229;229;231mthe cursor behave at 120 columns wide                                                                              [39m[49m
+ If you would like to create a multi-line prompt with the lines specified, I can write that to a text file for you.
+ Please confirm if you want to proceed with the following content:
+
+ [38;2;0;128;0m[48;2;0;0;0mLine one of a multi-line prompt[39m                                                                                       [49m
+ [38;2;0;128;0m[48;2;0;0;0mSecond line that is intentionally long so that it wraps across the editor width and we can see how wrapping and the[39m   [49m
+ [38;2;0;128;0m[48;2;0;0;0mcursor behave at 120 columns wide[39m                                                                                     [49m
+
+ Let me know the file name where you would like to save this content.
+ [2m27.9 tok/s · 3.4s · 2026-12-05 18:20:21[0m
+ [48;2;0;0;0m [1m[38;2;128;0;128m❯[0m[48;2;0;0;0m [38;2;229;229;231mReply with markdown only, no tools: an H1 heading, an H2 heading, a 3-item bullet list with one nested item, a     [39m[49m
+ [48;2;0;0;0m   [38;2;229;229;231mnumbered list of 2, a rust code block of 6 lines, a table with 3 columns and 3 rows, a blockquote, and inline code [39m[49m
+ [48;2;0;0;0m   [38;2;229;229;231mand bold.                                                                                                          [39m[49m
+ [1;4m[38;2;128;128;0mH1 Heading[0m
+
+ [1m[38;2;128;128;0mH2 Heading[0m
+
+ [38;2;128;0;128m- [39mItem 1
+ [38;2;128;0;128m- [39mItem 2
+     [38;2;128;0;128m- [39mNested Item
+                                            [38;2;229;229;231m[48;2;0;0;0m ↓ Jump to latest message · End [39m[49m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [7m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [38;2;114;114;115m~/w[39m
+ [2m↑3.1k ↓315 R5.5k CH94.1% $0.001 2.5%/128k (auto)[0m[38;2;128;0;128m                                                    openai/gpt-4o-mini[39m
+

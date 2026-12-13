@@ -349,6 +349,7 @@ pub struct Events {
     terminal_output: std::sync::Mutex<()>,
     transcript: Option<std::sync::Mutex<crate::interactive::transcript::Live>>,
     pub hide_thinking: bool,
+    pub hide_thinking_live: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) interrupt_key: String,
     show_cache_miss_notices: std::sync::atomic::AtomicBool,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
@@ -380,6 +381,7 @@ impl Events {
             terminal_output: Default::default(),
             transcript: None,
             hide_thinking: false,
+            hide_thinking_live: None,
             interrupt_key: "escape".into(),
             show_cache_miss_notices: Default::default(),
             transcript_display: Default::default(),
@@ -428,6 +430,7 @@ impl Events {
             fullscreen,
             transcript: Some(Default::default()),
             hide_thinking,
+            hide_thinking_live: None,
             show_cache_miss_notices: show_cache_miss_notices.into(),
             ..Self::new(false)
         }
@@ -618,10 +621,14 @@ impl Events {
                 }
                 if let Some(renderer) = &self.transcript {
                     let display = self.transcript_display.lock().unwrap().clone();
+                    let hide_thinking = self
+                        .hide_thinking_live
+                        .as_ref()
+                        .map_or(self.hide_thinking, |flag| flag.load(std::sync::atomic::Ordering::SeqCst));
                     renderer.lock().unwrap().render(
                         &v,
                         self.fullscreen,
-                        self.hide_thinking,
+                        hide_thinking,
                         &display,
                         &mut output,
                     )?;

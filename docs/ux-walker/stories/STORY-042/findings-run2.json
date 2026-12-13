@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F2-042-01",
+    "story_id": "STORY-042",
+    "severity": "high",
+    "category": "flow",
+    "status": "open",
+    "prev_id": "F-042-01",
+    "description": "With --offline the delivery picker still defaults to 'Upload Report'; choosing it fails with 'Uploading bug reports requires online mode. Use Export as Zip instead.'",
+    "expected": "Default (or only) option is Export as Zip offline.",
+    "actual": "'\u2192 Upload Report' highlighted.",
+    "evidence": "screens-run2/delivery-offline.txt, upload-offline.txt",
+    "suggested_fix": "Preselect Export when offline."
+  },
+  {
+    "id": "F2-042-02",
+    "story_id": "STORY-042",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-042-02",
+    "description": "Export path no longer clipped.",
+    "expected": "",
+    "actual": "Full .zip path printed.",
+    "evidence": "screens-run2/export.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-042-03",
+    "story_id": "STORY-042",
+    "severity": "medium",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-042-03",
+    "description": "Layout stays intact after /bug completes.",
+    "expected": "",
+    "actual": "36 rows, footer pinned.",
+    "evidence": "screens-run2/upload-offline.txt",
+    "suggested_fix": ""
+  }
+]

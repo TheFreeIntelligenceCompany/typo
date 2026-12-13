@@ -432,6 +432,46 @@ pub(crate) fn terminal_theme_vars(
             false,
         )?
         .into()),
+        None | Some("system") => {
+            // No reported background (tmux, SSH, terminals without OSC 11): keep the css
+            // greys for neutral text, but take signal colours from the terminal's own
+            // palette (ANSI indices) and draw no panel backgrounds, as Pi's system theme
+            // does. Fixed navy/green/maroon ignored the user's palette and read badly.
+            let base = theme_vars(theme, colorfgbg, files)?;
+            let appearance = if light {
+                crate::terminal_palette::Appearance::Light
+            } else {
+                crate::terminal_palette::Appearance::Dark
+            };
+            let generated = crate::system_theme::generate(&Default::default(), appearance);
+            let overrides: std::collections::HashMap<&str, &str> = generated
+                .colors
+                .iter()
+                .filter(|(token, color)| !color.is_empty() || crate::system_theme::is_background_token(token))
+                .map(|(token, color)| (*token, color.as_str()))
+                .collect();
+            // Replace each overridden line in place, so every reader (including the
+            // colour-blind remap, which takes the first declaration) sees one value.
+            let mut css: String = base
+                .lines()
+                .map(|line| {
+                    let key = line.strip_prefix("--").and_then(|l| l.split_once(':')).map(|(k, _)| k);
+                    match key.and_then(|k| overrides.get_key_value(k)) {
+                        Some((token, color)) => crate::system_theme::css_line(token, color),
+                        None => line.to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            css.push('\n');
+            for (token, color) in &overrides {
+                if !base.contains(&format!("--{token}:")) {
+                    css.push_str(&crate::system_theme::css_line(token, color));
+                    css.push('\n');
+                }
+            }
+            Ok(css.into())
+        }
         _ => theme_vars(theme, colorfgbg, files),
     }
 }
@@ -612,6 +652,21 @@ pub(crate) fn branch_jsonl(
 #[cfg(test)]
 mod system_css_tests {
     use super::*;
+
+    #[test]
+    fn fallback_system_themes_keep_panels_visible() {
+        // Used when the terminal does not report its colours (tmux, many SSH
+        // sessions). Panels equal to the background hid code blocks and prompts.
+        for (css, background) in [
+            (include_str!("../assets/export/system-dark.css"), "#000000"),
+            (include_str!("../assets/export/system-light.css"), "#ffffff"),
+        ] {
+            for token in ["selectedBg", "userMessageBg", "customMessageBg", "toolPendingBg", "toolSuccessBg", "toolErrorBg"] {
+                let line = css.lines().find(|l| l.starts_with(&format!("--{token}:"))).unwrap();
+                assert!(!line.contains(background), "{line}");
+            }
+        }
+    }
     use crate::terminal_palette::{Appearance, Rgb, TerminalColors};
 
     fn sample() -> TerminalColors {

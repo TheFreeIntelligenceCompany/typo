@@ -1,0 +1,202 @@
+[
+ {
+  "id": "F-01",
+  "story_id": "STORY-076",
+  "severity": "high",
+  "category": "behavior",
+  "description": "/new keeps the session's permission mode",
+  "expected": "/new keeps the session's permission mode",
+  "actual": "/permissions ask then /new gives mode unrestricted and a bash call runs with no dialog",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-076-new-perm.txt",
+  "suggested_fix": "Carry the session permission mode across /new and /clear",
+  "files_likely_involved": [
+   "src/interactive.rs",
+   "src/agent.rs"
+  ]
+ },
+ {
+  "id": "F-02",
+  "story_id": "STORY-069",
+  "severity": "medium",
+  "category": "visual",
+  "description": "Warning line in the warning colour",
+  "expected": "Warning line in the warning colour",
+  "actual": "Literal text [38;2;128;128;0m shown because printable() strips ESC after canvas::warning()",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-069-step2.txt",
+  "suggested_fix": "Colour after sanitising or keep SGR in printable()",
+  "files_likely_involved": [
+   "src/interactive.rs",
+   "src/canvas.rs"
+  ]
+ },
+ {
+  "id": "F-03",
+  "story_id": "STORY-071",
+  "severity": "medium",
+  "category": "behavior",
+  "description": "/goal --max 3 prints the usage error",
+  "expected": "/goal --max 3 prints the usage error",
+  "actual": "Goal starts with objective '--max 3' and spends model turns",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-071-step2.txt",
+  "suggested_fix": "Reject an empty objective after --max",
+  "files_likely_involved": [
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-04",
+  "story_id": "STORY-071",
+  "severity": "low",
+  "category": "behavior",
+  "description": "Typed /loop lines during a goal run behave like idle ones",
+  "expected": "Typed /loop lines during a goal run behave like idle ones",
+  "actual": "Two loops cron-1 and cron-2 appeared; cause not determined",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-071-goalstop.txt",
+  "suggested_fix": "Investigate queued slash commands during goal runs",
+  "files_likely_involved": [
+   "src/interactive.rs",
+   "src/tasks_loop.rs"
+  ]
+ },
+ {
+  "id": "F-05",
+  "story_id": "STORY-071",
+  "severity": "low",
+  "category": "redundancy",
+  "description": "List shown once",
+  "expected": "List shown once",
+  "actual": "/todo prints the list as a notice and again in the persistent panel",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-071-step1.txt",
+  "suggested_fix": "Show only the panel or only the notice",
+  "files_likely_involved": [
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-06",
+  "story_id": "STORY-074",
+  "severity": "medium",
+  "category": "behavior",
+  "description": "/dream produces a digest",
+  "expected": "/dream produces a digest",
+  "actual": "Model runs bare 'typo dream' and gets 'typo: command not found' when typo is not on PATH",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-074-dream.txt",
+  "suggested_fix": "Use current_exe() path or inline the digest in the prompt",
+  "files_likely_involved": [
+   "src/dream.rs",
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-07",
+  "story_id": "STORY-074",
+  "severity": "low",
+  "category": "docs",
+  "description": "typo skill listed as built-in",
+  "expected": "typo skill listed as built-in",
+  "actual": "Only [Prompts] built-in /dream is shown; Ctrl+O toggles tool output, not a list",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-074-ctrlo.txt",
+  "suggested_fix": "Fix catalog or show built-in skills in the welcome list",
+  "files_likely_involved": [
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-08",
+  "story_id": "STORY-073",
+  "severity": "low",
+  "category": "unverified",
+  "description": "/usage signed out shows a FreePi credits not signed in line",
+  "expected": "/usage signed out shows a FreePi credits not signed in line",
+  "actual": "Visible output starts at Session Info; top may be scrolled off",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-073-usage.txt",
+  "suggested_fix": "Retest with scroll to top or at taller size",
+  "files_likely_involved": [
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-09",
+  "story_id": "STORY-077",
+  "severity": "low",
+  "category": "behavior",
+  "description": "Esc clears the /resume query before closing",
+  "expected": "Esc clears the /resume query before closing",
+  "actual": "Esc closed the picker with query 'goal' typed",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-077-step2.txt",
+  "suggested_fix": "Clear the query on first Esc",
+  "files_likely_involved": [
+   "src/interactive/picker.rs"
+  ]
+ },
+ {
+  "id": "F-10",
+  "story_id": "STORY-077",
+  "severity": "low",
+  "category": "visual",
+  "description": "Aligned folder column in All folders",
+  "expected": "Aligned folder column in All folders",
+  "actual": "Absolute path for non-home cwd, title truncated at a different width",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-077-step4.txt",
+  "suggested_fix": "Tilde-shorten and clip the folder column",
+  "files_likely_involved": [
+   "src/interactive/picker.rs"
+  ]
+ },
+ {
+  "id": "F-11",
+  "story_id": "STORY-072",
+  "severity": "low",
+  "category": "ux",
+  "description": "Active persona visible",
+  "expected": "Active persona visible",
+  "actual": "Only a one-time notice; footer shows no agent mode",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-072-step3.txt",
+  "suggested_fix": "Show active agent mode in the footer",
+  "files_likely_involved": [
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-12",
+  "story_id": "STORY-068",
+  "severity": "low",
+  "category": "visual",
+  "description": "Hint matches the view; notice not clipped",
+  "expected": "Hint matches the view; notice not clipped",
+  "actual": "'\u2190 to go back' shown with one shell; 40x15 start notice clipped under the drawer",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-068-narrow.txt",
+  "suggested_fix": "Hide back hint for one shell; wrap notice",
+  "files_likely_involved": [
+   "src/interactive/shells.rs"
+  ]
+ },
+ {
+  "id": "F-13",
+  "story_id": "STORY-073",
+  "severity": "info",
+  "category": "consistency",
+  "description": "One version string",
+  "expected": "One version string",
+  "actual": "/whats-new says Typo FreePi Harness v0.6.28 while banner says typo 0.1.4",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-073-step1.txt",
+  "suggested_fix": "Use the binary version",
+  "files_likely_involved": [
+   "src/interactive.rs"
+  ]
+ },
+ {
+  "id": "F-14",
+  "story_id": "STORY-072",
+  "severity": "low",
+  "category": "visual",
+  "description": "Footer clipped with ellipsis at 30x10",
+  "expected": "Footer clipped with ellipsis at 30x10",
+  "actual": "Model name clipped to 'openai/gpt' without ellipsis",
+  "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/walk/wb/STORY-072-narrow.txt",
+  "suggested_fix": "Ellipsise footer right segment",
+  "files_likely_involved": [
+   "src/footer.rs"
+  ]
+ }
+]

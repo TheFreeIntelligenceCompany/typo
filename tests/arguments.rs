@@ -987,3 +987,96 @@ fn describe_cli_schema_is_valid_json_and_matches_parser() {
         assert!(help_text.contains(needle), "--help missing {needle}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_arguments_report_an_error_instead_of_panicking() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .arg(std::ffi::OsStr::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("not valid UTF-8"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
+#[test]
+fn list_models_exits_cleanly_when_the_stdout_pipe_closes_early() {
+    use std::io::Read;
+    let dir = std::env::temp_dir().join(format!("typo-list-pipe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--offline", "--list-models"])
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut first = [0_u8; 64];
+    let _ = stdout.read(&mut first);
+    drop(stdout);
+    let status = child.wait().unwrap();
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_values_on_builtin_value_flags_report_named_errors() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .arg("--provider")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"Error: Option --provider requires a value\n");
+
+    for flag in [
+        "--api-key",
+        "--append-system-prompt",
+        "--exclude-tools",
+        "-xt",
+        "--export",
+        "--extension",
+        "-e",
+        "--fork",
+        "--model",
+        "--models",
+        "--prompt-template",
+        "--provider",
+        "--redeem",
+        "--ref",
+        "--session",
+        "--session-dir",
+        "--session-id",
+        "--skill",
+        "--src",
+        "--system-prompt",
+        "--theme",
+        "--thinking",
+        "--tools",
+        "-t",
+    ] {
+        let a = parse_args([flag.to_owned()]);
+        assert_eq!(
+            a.errors,
+            vec![format!("Option {flag} requires a value")],
+            "{flag}"
+        );
+        assert!(a.unknown_flags.is_empty(), "{flag}");
+    }
+}

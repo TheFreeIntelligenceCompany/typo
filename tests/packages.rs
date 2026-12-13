@@ -312,7 +312,8 @@ fn cargo_path_install_self_update_reuses_the_original_source_and_features() {
     fs::write(source.join("src/main.rs"), r#"#[cfg(not(feature="fixture"))] compile_error!("lost original feature"); fn main(){println!("{}",env!("CARGO_PKG_VERSION"));}"#).unwrap();
     let manifest = |version: &str| {
         format!(
-            "[package]\nname='typo-code'\nversion='{version}'\nedition='2021'\n[[bin]]\nname='typo'\npath='src/main.rs'\n[features]\nfixture=[]\n"
+            "[package]\nname='{pkg}'\nversion='{version}'\nedition='2021'\n[[bin]]\nname='typo'\npath='src/main.rs'\n[features]\nfixture=[]\n",
+            pkg = env!("CARGO_PKG_NAME")
         )
     };
     let current = env!("CARGO_PKG_VERSION");
@@ -512,4 +513,15 @@ elif args[:2]==["root","-g"]:
         fs::read_to_string(manifest).unwrap(),
         "{\n  \"name\": \"pi-extensions\",\n  \"private\": true\n}"
     );
+}
+
+#[test]
+fn a_development_build_skips_self_update_and_says_why() {
+    let f = Fixture::new("dev-self-update");
+    let before = fs::read(env!("CARGO_BIN_EXE_typo")).unwrap();
+    let out = f.command().args(["update", "--self"]).output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("development build"), "{stderr}");
+    assert_eq!(fs::read(env!("CARGO_BIN_EXE_typo")).unwrap(), before, "the build output is untouched");
 }

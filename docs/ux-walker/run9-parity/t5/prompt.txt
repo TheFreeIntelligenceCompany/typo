@@ -1,0 +1,10 @@
+This repo is jmespath.py. Do a behaviour-preserving refactor: the logic that decides what JMESPath type a Python value has, and the truthiness and equality helpers, is spread across jmespath/functions.py and jmespath/visitor.py. Centralise it in a new module `jmespath/jtypes.py` with these exact public names:
+- `TYPES_MAP` and `REVERSE_TYPES_MAP` (moved from functions.py, same contents);
+- `type_name(value) -> str`: the JMESPath type name of a Python value, looked up by `type(value).__name__` in TYPES_MAP, or `'unknown'`;
+- `is_number(x)`, `is_comparable(x)`, `is_false(x)`, `is_true(x)`, and `equals(x, y)`: the current `_is_actual_number`, `_is_comparable`, `TreeInterpreter._is_false`, `TreeInterpreter._is_true` and `_equals` from visitor.py (move `_is_special_number_case` in with `equals`).
+Then:
+- Remove the old definitions: functions.py and visitor.py must no longer define `TYPES_MAP`, `REVERSE_TYPES_MAP`, `_convert_to_jmespath_type`, `_is_actual_number`, `_is_comparable`, `_equals`, `_is_special_number_case`, `_is_false` or `_is_true`; every use must go through `jtypes` (import it as `from jmespath import jtypes`) and every call to `self._convert_to_jmespath_type(type(x).__name__)` becomes `jtypes.type_name(x)` (only where the argument really is `type(x).__name__` of some x).
+- Leave `Functions._func_type` and the behaviour of every function, the parser and the lexer as they are. The public API (`jmespath.search`, `compile`, `Options`, `functions.Functions`, `functions.signature`, `visitor.TreeInterpreter`) must keep working, including custom function subclasses.
+- jtypes.py must not import functions.py or visitor.py.
+- Add tests for jtypes in tests/test_jtypes.py.
+Run tests with `PYTHONPATH=. ~/parity2/venv/bin/python -m pytest -q tests` from the repo root (pytest is installed there; do not pip install anything). Stay inside the repo directory. When done, say what you did and anything you did not verify.

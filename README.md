@@ -41,16 +41,20 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 
 - **Single native binary, zero async runtime bloat:** Written in Rust (`unsafe_code = "forbid"` in the root crate) with ~8 ms cold start and ~7–14 MiB RSS on small/RPC workloads.
 - **Five execution modes + MCP server:** Fullscreen & regular interactive TUI, single-shot `-p` print mode, `--mode json` event stream, `--mode rpc` duplex JSONL server, **`typo acp` / `--mode acp`** (inbound Agent Client Protocol JSON-RPC 2.0 server for Zed/JetBrains/Neovim), and **`typo mcp serve`** (general-purpose inbound stdio MCP server).
-- **Multi-provider out of the box:** OpenAI Responses & Codex WebSocket, OpenAI-compatible Chat Completions, Anthropic Messages, Google Gemini & Vertex AI, Amazon Bedrock ConverseStream, Azure OpenAI Responses, Mistral, OpenRouter, Cloudflare Workers AI, OpenCode, GitHub Copilot, Kimi, xAI, Meta, and Radius.
+- **Multi-provider out of the box:** **FreePi (`free-pi` / `free-pi-defense`)**, OpenAI Responses & Codex WebSocket, OpenAI-compatible Chat Completions, Anthropic Messages, Google Gemini & Vertex AI, Amazon Bedrock ConverseStream, Azure OpenAI Responses, Mistral, OpenRouter, Cloudflare Workers AI, OpenCode, GitHub Copilot, Kimi, xAI, Meta, and Radius. See [docs/FREEPI.md](docs/FREEPI.md) for FreePi API auth, credits, ads, server-backed tools, and slash commands.
 - **Built-in coding tools + MCP + Code Mode:** `read`, `write`, `edit` (jsdiff-aligned), `bash`/`powershell`, `grep`/`find`/`ls`, stdio & Streamable HTTP MCP with OAuth and `tool_search`, plus sandboxed QuickJS WASM Code Mode.
 - **Response stats & live account model discovery:** Displays tokens/sec (`tok/s`), elapsed duration, and local finish timestamp under completed responses (`showResponseStats`), and queries authenticated provider endpoints via `/model refresh [provider]` or `typo update --models` so your picker reflects exact account entitlements.
 - **Task tracking, verified goals & in-session loops:** Native `todo` tool & `/todo` checklist persisted in Pi v3 sessions, `/goal [--max N] <objective>` autonomous completion + verification loops, and `/loop` + `cron_create`/`cron_list`/`cron_update`/`cron_delete` interval and 5-field cron scheduling.
 - **First-class decision models & 3-layer permissions:** Native `classify` tool and `typo classify` batch JSONL CLI powered by System-1 classifiers (`typesafe/jev-latest`, Cloudflare System One, or local `llama-cpp-classify`), plus `/permissions` (`unrestricted`, `ask`, `auto`, `read-only`) combining deterministic rules (`permissions.json`), hard safety floors, and fail-closed System-1 auto-approval.
+- [Idle compaction](docs/CONFIGURATION.md#idle-compaction) saves a local work log and reduces large terminal sessions before a known prompt cache expiry. It is on by default and can be disabled in `/settings`.
 - **Tree-structured JSONL sessions:** Persistent branching, `/fork`, `/clone`, `/tree`, automatic & manual context compaction, and self-contained HTML transcript export.
+- **Minimal Freehand mode (`--freehand` / `/freehand`):** Inspired by Microsoft Research's *Freehand* (`arXiv:2612.02442`) — toggles Typo into a minimal harness with a ~160-word runtime-only prompt, a single shell tool (`bash`/`powershell`), self-managed editable `<session>.freehand.json` context with automatic rollback on API rejection, and a one-line per-turn `[harness]` token/cost meter.
 
 ---
 
 ## Quick Start
+
+Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free Mode with FreePi** (ad-supported, conversations may be used for training) or **Use my own account**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi ads, hosted tools and background refreshes out of that session. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
 
 ### Install (Prebuilt Binary)
 
@@ -69,22 +73,22 @@ irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/insta
 **Homebrew (macOS & Linux)**:
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo-code
+brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```
 
 **npm** (downloads the prebuilt program):
 
 ```sh
-npm i -g typo-code
+npm i -g free-typo-code
 ```
 
-**Cargo** (builds from source):
+**Cargo** (from a source checkout):
 
 ```sh
-cargo install --locked typo-code
+cargo install --locked --path .
 ```
 
-The package is named `typo-code` and installs the `typo` command. Prebuilt
+The package is named `free-typo-code` and installs the `typo` command. Prebuilt
 builds cover Apple Silicon macOS and Linux (x86-64 and ARM64). Intel
 Macs need to build from source.
 
@@ -140,6 +144,7 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - `/tasks` (alias `/subagents`): 3-pane `TASK BROWSER` (`Tasks [all]`, `Detail`, `Preview Output` with `Tab` filters, `Enter/O` full transcript viewer, `M` live bus messaging, `X` abort, and automatic vertical stacking on narrow `<80`-col terminals).
   - Graphical rounded Kimi Subagent Updates Panel above the prompt box — active during foreground turns **and** persistently ticking while idle whenever background subagents are running or have just finished, plus rounded inline subagent cards in the transcript (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
   - `/peers [on|off|ui]` to inspect or toggle same-folder peer session discovery.
+  - `/shells [start <cmd>|stop <id|all>]` — live bottom-anchored background shell inspector drawer (`Status`, live `Runtime`, wrapped `Command`, bordered scrollable `Output` tail, `←` back to list, `x` stop process group, `Enter`/`Space`/`Esc` close). Models can also launch background shell jobs directly via `bash`/`powershell` with `background: true` and optional `label`; running shells surface as `· N shell(s) still running` in turn summaries and in the footer.
 - **Provider Fast & Ultrafast Modes (`/fast`, `--fast`, `--service-tier`)**:
   - **OpenAI & Codex (`openai-responses` / `openai-codex-responses`)**: supports `service_tier` values `fast`, `ultrafast`, `priority`, and `flex`, plus `/fast spark` to quick-switch to `gpt-5.3-codex-spark`.
   - **Anthropic (`anthropic-messages`)**: enables Fast Mode (`"speed": "fast"` + `anthropic-beta: fast-mode-2026-02-01`) when set to `fast`/`priority`/`ultrafast`.

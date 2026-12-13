@@ -1,0 +1,41 @@
+[
+  {
+    "id": "F2-049-01",
+    "story_id": "STORY-049",
+    "severity": "medium",
+    "category": "flow",
+    "status": "open",
+    "prev_id": "F-049-001",
+    "description": "Scrolling the mouse wheel up while /hotkeys output is displayed removes that output and shows the Welcome card.",
+    "expected": "Wheel scrolls the transcript; local command output stays in it.",
+    "actual": "After `/hotkeys` Enter then wheel-up, pane top shows the Welcome card box and the editor; no hotkey rows left.",
+    "evidence": "screens-run2/03-hotkeys.txt (before), 04-after-wheel-up.txt (after)",
+    "suggested_fix": "Keep local command output in the scrollable transcript; do not clear it on scroll."
+  },
+  {
+    "id": "F2-049-02",
+    "story_id": "STORY-049",
+    "severity": "low",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": null,
+    "description": "Fullscreen in tmux enables `?1002h` (button-event drag) in addition to `?1000h`; doc/story says button-only `1000h+1006h`.",
+    "expected": "Doc and behavior agree.",
+    "actual": "raw stream contains 1000h, 1002h, 1006h.",
+    "evidence": "raw-b.bin (scratchpad)",
+    "suggested_fix": "Update the doc or drop 1002h in multiplexers."
+  },
+  {
+    "id": "F2-049-03",
+    "story_id": "STORY-049",
+    "severity": "low",
+    "category": "layout",
+    "status": "open",
+    "prev_id": null,
+    "description": "`/th` autocomplete also lists `close-other-session` (fuzzy subsequence match) and that row breaks the two-column alignment because the name is longer than the name column.",
+    "expected": "Aligned columns; fuzzy matches should rank below prefix matches or be hidden.",
+    "actual": "\"   close-other-session  Release another active FreePi session lease\"",
+    "evidence": "screens-run2/01-th-autocomplete.txt",
+    "suggested_fix": "Widen the name column to the longest visible name, or drop weak fuzzy matches."
+  }
+]

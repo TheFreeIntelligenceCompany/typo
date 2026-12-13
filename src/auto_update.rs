@@ -86,9 +86,9 @@ pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
 /// What to tell the user when Typo does not update the program itself.
 fn upgrade_command(kind: Kind) -> Option<&'static str> {
     match kind {
-        Kind::Homebrew => Some("brew upgrade typo-code"),
-        Kind::Npm => Some("npm i -g typo-code@latest"),
-        Kind::Cargo => Some("cargo install --locked --force typo-code"),
+        Kind::Homebrew => Some("brew upgrade free-typo-code"),
+        Kind::Npm => Some("npm i -g free-typo-code@latest"),
+        Kind::Cargo => Some("cargo install --locked --force free-typo-code"),
         Kind::Managed | Kind::Standalone => Some("typo update --self"),
         Kind::Development => None,
     }
@@ -231,8 +231,8 @@ mod tests {
 
     #[test]
     fn package_managers_are_never_updated_behind_their_back() {
-        assert_eq!(upgrade_command(Kind::Homebrew), Some("brew upgrade typo-code"));
-        assert_eq!(upgrade_command(Kind::Npm), Some("npm i -g typo-code@latest"));
+        assert_eq!(upgrade_command(Kind::Homebrew), Some("brew upgrade free-typo-code"));
+        assert_eq!(upgrade_command(Kind::Npm), Some("npm i -g free-typo-code@latest"));
         assert_eq!(upgrade_command(Kind::Development), None);
     }
 

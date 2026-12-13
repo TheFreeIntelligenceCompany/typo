@@ -240,6 +240,14 @@ impl AgentBuilder {
         self
     }
 
+    /// Create or reopen a persistent session by ID.
+    pub fn session_id(mut self, id: impl Into<String>) -> Self {
+        self.args.session_id = Some(id.into());
+        self.in_memory = false;
+        self.args.no_session = false;
+        self
+    }
+
     /// Keep the session purely in memory (default).
     pub fn in_memory(mut self) -> Self {
         self.session_file = None;
@@ -394,6 +402,7 @@ impl AgentBuilder {
                 }
             }
             agent.set_inherited_custom_provider(
+                custom.id,
                 custom.base_url,
                 custom.api,
                 custom.api_key,

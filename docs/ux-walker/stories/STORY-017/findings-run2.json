@@ -1,0 +1,41 @@
+[
+ {
+  "id": "F2-017-001",
+  "story_id": "STORY-017",
+  "severity": "medium",
+  "category": "flow",
+  "status": "fixed",
+  "prev_id": "F-STORY-017-001",
+  "description": "Follow-up prompt not rendered when auto-dispatched",
+  "expected": "User line shown",
+  "actual": "\"\u276f Now say the word PINEAPPLE only.\" rendered before reply",
+  "evidence": "screens-run2/followup-dispatch.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-017-002",
+  "story_id": "STORY-017",
+  "severity": "low",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": "F-STORY-017-002",
+  "description": "Queue hint says Alt+Up",
+  "expected": "Option+Up on macOS",
+  "actual": "\"\u21b3 Alt+Up to edit all queued messages\"",
+  "evidence": "screens-run2/queued.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-017-003",
+  "story_id": "STORY-017",
+  "severity": "medium",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": null,
+  "description": "/session mid-turn shows incorrect counts",
+  "expected": "Same totals as after the turn (3 user, 3 assistant, tokens)",
+  "actual": "Total 1, User 1, Assistant 0, Tokens 0 during streaming; Total 7, User 3, Assistant 3 afterwards",
+  "evidence": "screens-run2/midturn-cmds.txt",
+  "suggested_fix": "Read stats from the full session, not the in-flight turn"
+ }
+]

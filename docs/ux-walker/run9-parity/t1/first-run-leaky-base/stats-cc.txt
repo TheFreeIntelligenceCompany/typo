@@ -1,0 +1,8 @@
+cc: turns 26 cost 0.4125786 dur_ms 128317 is_error False stop completed denials 0
+result: Fix is restored correctly and the full suite passes (996 passed, 1 skipped).
+
+**Root cause:** Commit `0fc153f` changed `reverse()`, `merge()`, `sort()`, and `sort_by()` in `jmespath/functions.py` to mutate their input arguments in place (`arg.sort()`, `arg.reverse()`, `merged = arguments[0]` then `.update()`) and return the same object, instead of returning new lists/dicts. Since the data passed into a JMESPath search is held by reference throughout evaluation (and the compliance test harness, like real-world callers, reuses one `given` data structure across many searches), calling e.g. `sort(numbers)` permanently reordered `numbers` inside the original data. The failing test (`array[].to_number(@)`) shared its fixture block with an earlier `sort(numbers)` test case which sorted `numbers`... — actually the precise corruption came from `sort()`/`sort_by()`/`reverse()` mutating shared input lists earlier in the same `given` block, leaving later expressions in that block operating on silently-altered data. This is a general correctness bug, not specific to one expression: any caller who runs multiple JMESPath searches against the same parsed data (a very normal pattern) could see their source data silently reordered/mutated by `sort`, `sort_by`, `reverse`, or `merge`.
+
+**Fix:** Reverted those four functions to build and return new collections instead of mutating their arguments:
+- `reverse`: `list(reversed(arg))`
+- `merge`: build `merged = {}` and update from all arguments (not 

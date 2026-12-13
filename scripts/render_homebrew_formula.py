@@ -29,7 +29,7 @@ def render_formula(manifest: dict, repo_url: str = DEFAULT_REPO) -> str:
         raise SystemExit("manifest.json must contain non-empty 'version' and 'artifacts' object")
 
     repo_url = repo_url.rstrip("/")
-    base = f"{repo_url}/releases/download/v{version}"
+    base = f"{repo_url}/releases/download/freepi-v{version}"
 
     mac_arm = pick_artifact(artifacts, ["aarch64-apple-darwin"])
     mac_intel = pick_artifact(artifacts, ["x86_64-apple-darwin"])
@@ -40,9 +40,9 @@ def render_formula(manifest: dict, repo_url: str = DEFAULT_REPO) -> str:
         raise SystemExit("manifest.json has no macOS or Linux artifacts for Homebrew")
 
     lines = [
-        "class TypoCode < Formula",
-        '  desc "Fast, standalone Rust coding-agent harness (Pi 1.0.0 compatible)"',
-        f'  homepage "{repo_url}"',
+        "class FreeTypoCode < Formula",
+        '  desc "Fast, standalone Rust coding-agent harness with FreePi built in (Pi 1.0.0 compatible)"',
+        '  homepage "https://freepi.ai/typo"',
         f'  version "{version}"',
         '  license "MIT"',
         "",

@@ -16,12 +16,12 @@ Typo is a standalone Rust coding-agent CLI and RPC harness originally ported fro
   ```
 - **Homebrew**:
   ```sh
-  brew install TheFreeIntelligenceCompany/tap/typo-code
+  brew install TheFreeIntelligenceCompany/tap/free-typo-code
   ```
-- **npm** (downloads the prebuilt program): `npm i -g typo-code`
-- **Cargo** (builds from source): `cargo install --locked typo-code`
+- **npm** (downloads the prebuilt program): `npm i -g free-typo-code`
+- **Cargo** (from a source checkout): `cargo install --locked --path .`
 
-The package is named `typo-code`; the command is `typo`. There is no prebuilt Intel macOS binary yet. The `find` tool needs a recent `fd`: Ubuntu 22.04 ships 8.3, which is too old, so install a newer release or remove the distro package and let Typo download one.
+The package is named `free-typo-code`; the command is `typo`. There is no prebuilt Intel macOS binary yet. The `find` tool needs a recent `fd`: Ubuntu 22.04 ships 8.3, which is too old, so install a newer release or remove the distro package and let Typo download one.
 
 ### Build from Source
 
@@ -42,7 +42,11 @@ typo --version
 typo --help
 ```
 
-## 2. First-Run Color Modes & Interactive Provider Setup
+## 2. Choose an account and color mode
+
+On the first ordinary interactive launch, Typo asks how to start. **Free Mode with FreePi** is selected by default. FreePi shows ads and may use conversations for training. Sign in with `/login free-pi`. The startup choice does not accept the FreePi consent prompt for you.
+
+Choose **Use my own account** to skip automatic FreePi selection. Use `/provider` to connect a provider or `/model` to choose one you already have. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
 
 On your first interactive fullscreen launch, Typo displays a live-preview **Color Mode Picker** (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
 
@@ -86,6 +90,8 @@ typo auth check --provider openai --json
 ```
 
 For interactive subscription/OAuth sign-in (Anthropic, OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`.
+
+In Typo, `/login` → FreePi prints a sign-in URL and code on the normal screen with mouse reporting off, so you can select and copy them (an http(s) URL is also a clickable link); Esc or Ctrl+C cancels the wait. After signing in, if the active model belongs to another provider and was picked automatically (a saved default or an env key such as a stale `ANTHROPIC_API_KEY`), Typo asks the same privacy question as `/model` (continue on FreePi, start fresh, or cancel) and then switches to FreePi's default model and saves it as `defaultProvider`/`defaultModel`. A model chosen with `--model`, `--provider` or `--models` is kept. Signing into a personal provider while FreePi is active selects its available default model unless the command line pinned a model.
 
 For custom OpenAI-compatible servers (vLLM, llama.cpp, Ollama, Morph, LiteLLM, etc.), see [Configuration Reference](CONFIGURATION.md#custom-providers-modelsjson).
 
@@ -185,6 +191,7 @@ See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-b
 ## 7. Refresh Models, Track Goals/Loops, Classify Data & Set Permissions
 
 - **Refresh entitled models live:** `/model refresh` (or `/model refresh chatgpt` / `typo update --models`) syncs your account's actual model list.
+- **Idle compaction** saves a Markdown work log and shortens large conversations near a known cache expiry. To disable it, open `/settings` and turn off **Idle compaction**. [See how timing and retention work](CONFIGURATION.md#idle-compaction).
 - **Response speed & timestamps:** Completed responses show `tok/s · duration · finish date/time` (toggle via `/settings` → `Show response stats`).
 - **Verified autonomous goals & recurring loops:** Start a checklist-verified run with `/goal <objective>`, inspect tasks with `/todo`, or schedule recurring in-session checks with `/loop 5m check git status and CI`.
 - **Scripted System-1 decision models:** Pipe bulk lines or JSONL through `typo classify --questions '<json>'` or call the `classify` tool directly.

@@ -1,0 +1,15 @@
+[1m[38;2;92;225;230m[48;2;0;0;0mTrust this folder?[0m[48;2;0;0;0m
+[38;2;139;149;165m/private/var/folders/rj/kkwbp1c94f5fp93…
+Is this a project you created or trust?[39m
+[38;2;139;149;165mTrusting it lets Typo load what is in[39m
+[38;2;139;149;165mit and run it.[39m
+[1m[38;2;92;225;230mThis folder contains:[0m[48;2;0;0;0m
+[38;2;236;234;228m  [38;2;245;185;113m! settings that run commands (shellCo…
+[38;2;236;234;228m  [38;2;139;149;165m· settings (theme)[39m
+[1m[38;2;92;225;230m[48;2;21;37;54m→   Don't trust this time[0m[48;2;0;0;0m
+[38;2;236;234;228m    Trust this session only[39m
+[38;2;236;234;228m    Always trust this folder[39m
+[38;2;236;234;228m    Trust the parent folder (/private/v…
+    Never trust this folder[39m
+[38;2;96;106;122m↑↓ select   Enter save   Esc cancel[39m
+

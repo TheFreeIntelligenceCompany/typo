@@ -1,0 +1,93 @@
+[
+  {
+    "id": "F2-050-01",
+    "story_id": "STORY-050",
+    "severity": "medium",
+    "category": "layout",
+    "status": "open",
+    "prev_id": "F-050-001",
+    "description": "Narrow pickers hard-clip rows mid-word with no ellipsis; model ids that differ only at the end become identical.",
+    "expected": "Ellipsis at the clip point; keep the distinguishing suffix (clip the middle or the provider prefix).",
+    "actual": "\"│   openrouter/openai/gpt-4o-2024-05 │\" / \"...-08\" / \"...-11\"; \"openrouter/openai/gpt-4o-mini  O\"; \"Color-blind friendly col\"",
+    "evidence": "screens-run2/11-38-model.txt, 09-38-settings.txt",
+    "suggested_fix": "Use the same ellipsis clip as the subtitle; drop the redundant `openrouter/` prefix when the provider tab is already selected."
+  },
+  {
+    "id": "F2-050-02",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "layout",
+    "status": "open",
+    "prev_id": "F-050-002",
+    "description": "At 52 cols the wrapped quick-command line has inconsistent indent (line 1 has a leading space, line 2 starts at column 0).",
+    "expected": "Wrapped line aligned with line 1.",
+    "actual": "\" /provider setup  /model models  /help cmds  @/!\\nfiles/sh\"",
+    "evidence": "screens-run2/14-52x20.txt",
+    "suggested_fix": "Indent the continuation or wrap at command boundaries."
+  },
+  {
+    "id": "F2-050-03",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "hierarchy",
+    "status": "open",
+    "prev_id": "F-050-003",
+    "description": "Model picker hint at 38 cols reads `←→ tab · Enter · Esc cancel`; the action for Enter is missing.",
+    "expected": "`Enter select`.",
+    "actual": "\"│ ←→ tab · Enter · Esc cancel        │\"",
+    "evidence": "screens-run2/11-38-model.txt",
+    "suggested_fix": "Put verbs first when space is short: `Enter select · Esc`."
+  },
+  {
+    "id": "F2-050-04",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "layout",
+    "status": "open",
+    "prev_id": null,
+    "description": "Footer line 1 drops the session name at 38 and 48 cols; the cwd takes all the width.",
+    "expected": "Session name stays visible (it was set with -n).",
+    "actual": "\" /private/tmp/claude-501/s/8387722...\" (no name) at 38 cols",
+    "evidence": "screens-run2/02-48x20-start.txt",
+    "suggested_fix": "Truncate cwd from the left/middle and keep the name."
+  },
+  {
+    "id": "F2-050-05",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "layout",
+    "status": "open",
+    "prev_id": null,
+    "description": "At exactly 52 cols the boxed Welcome card truncates its own title and values (`Welcome to Typo!  typo 0.1…`, `Directory: /private/tmp/claude-501/s/838772…`).",
+    "expected": "Collapse to the compact header until the full card fits, or wrap values.",
+    "actual": "\"│  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1… │\"",
+    "evidence": "screens-run2/14-52x20.txt",
+    "suggested_fix": "Raise the box threshold to about 60 cols."
+  },
+  {
+    "id": "F2-050-06",
+    "story_id": "STORY-050",
+    "severity": "low",
+    "category": "disclosure",
+    "status": "open",
+    "prev_id": null,
+    "description": "With many user-level skills installed, startup prints a long [Skills] list that fills a 48x20 screen and pushes the Welcome card off.",
+    "expected": "Collapsed skill summary (count + `/skills`) on small terminals.",
+    "actual": "first screen is all skill names",
+    "evidence": "screens-run2/01-48x20-with-skills-listing.txt",
+    "suggested_fix": "Show \"N skills loaded\" when the list would exceed a third of the height."
+  },
+  {
+    "id": "F2-050-07",
+    "story_id": "STORY-050",
+    "severity": "suggestion",
+    "category": "layout",
+    "status": "open",
+    "prev_id": null,
+    "description": "At 12x4 the footer disappears completely and the editor shows only a tail; no panic, but no hint that the terminal is too small.",
+    "expected": "A one-line \"terminal too small\" hint below ~20x6.",
+    "actual": "12x4 capture shows \"-mini / ─ ↑ 6 more ─ / again / ────\"",
+    "evidence": "screens-run2/16-12x4.txt",
+    "suggested_fix": "Optional."
+  }
+]

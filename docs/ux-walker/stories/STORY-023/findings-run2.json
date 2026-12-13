@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F2-023-01",
+    "story_id": "STORY-023",
+    "severity": "medium",
+    "category": "visual",
+    "status": "open",
+    "prev_id": "F-STORY-023-04",
+    "description": "After adding a label with Shift+L, no row shows the '*' active-leaf marker in default filter.",
+    "expected": "'*' stays on the active row.",
+    "actual": "Row shows '\u203a assistant: new-branch [baseline]' with no '*' (before label: '... new-branch *').",
+    "evidence": "screens-run2/tree-label.txt",
+    "suggested_fix": "Treat label entries as transparent when picking the leaf marker."
+  },
+  {
+    "id": "F2-023-F1",
+    "story_id": "STORY-023",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-023-01",
+    "description": "Kitty Shift+L / Shift+T work",
+    "expected": "",
+    "actual": "Kitty Shift+L / Shift+T work",
+    "evidence": "screens-run2/tree-label.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-023-F2",
+    "story_id": "STORY-023",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-023-02",
+    "description": "Navigate / Enter on active leaf keep transcript and layout",
+    "expected": "",
+    "actual": "Navigate / Enter on active leaf keep transcript and layout",
+    "evidence": "screens-run2/tree-navigate2.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-023-F3",
+    "story_id": "STORY-023",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-023-03",
+    "description": "Empty session prints 'No entries in session'",
+    "expected": "",
+    "actual": "Empty session prints 'No entries in session'",
+    "evidence": "",
+    "suggested_fix": ""
+  }
+]

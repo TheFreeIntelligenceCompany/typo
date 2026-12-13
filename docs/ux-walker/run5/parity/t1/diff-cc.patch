@@ -1,0 +1,153 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 17c1a19..6fada6a 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -5,6 +5,10 @@ Unreleased
+ 
+ -   Drop support for Python 3.8 and 3.9.
+ -   Remove previously deprecated code.
++-   Add ``TimedSerializer.refresh()``, also available on
++    ``URLSafeTimedSerializer``, to validate a token and reissue it with a
++    fresh timestamp and the current primary key, without changing its
++    payload.
+ 
+ 
+ Version 2.2.0
+diff --git a/docs/timed.rst b/docs/timed.rst
+index 9890f6b..83fd9ec 100644
+--- a/docs/timed.rst
++++ b/docs/timed.rst
+@@ -26,3 +26,27 @@ than a given age.
+ 
+ .. autoclass:: TimedSerializer
+     :members:
++
++
++Refreshing a Token
++-------------------
++
++If a signed value is still valid but is getting close to its
++``max_age``, :meth:`TimedSerializer.refresh` can be used to issue a new
++token carrying the same payload, signed with a fresh timestamp and the
++serializer's current (newest) secret key.
++
++.. code-block:: python
++
++    from itsdangerous import URLSafeTimedSerializer
++    s = URLSafeTimedSerializer("secret-key")
++    token = s.dumps({"id": 5})
++    ...
++    new_token = s.refresh(token, max_age=300)
++
++``refresh`` validates ``token`` exactly like :meth:`~TimedSerializer.loads`
++does, including ``max_age``, the configured salt, and any
++``fallback_signers`` used for key rotation, and raises the same
++:exc:`.BadSignature`, :exc:`.BadTimeSignature`, or
++:exc:`.SignatureExpired` errors if validation fails. The returned token
++is the same type, ``str`` or ``bytes``, as the one passed in.
+diff --git a/src/itsdangerous/timed.py b/src/itsdangerous/timed.py
+index 52deeea..99fbf18 100644
+--- a/src/itsdangerous/timed.py
++++ b/src/itsdangerous/timed.py
+@@ -226,3 +226,30 @@ class TimedSerializer(Serializer[_TSerialized]):
+         salt: str | bytes | None = None,
+     ) -> tuple[bool, t.Any]:
+         return self._loads_unsafe_impl(s, salt, load_kwargs={"max_age": max_age})
++
++    def refresh(
++        self,
++        s: _TSerialized,
++        max_age: int | None = None,
++        salt: str | bytes | None = None,
++    ) -> _TSerialized:
++        """Validates the signature for an expiring signed value, and
++        returns a new timestamped value with the same payload, signed
++        with the current primary key. This is like calling
++        :meth:`loads` followed by :meth:`dumps`.
++
++        If ``s`` is ``str``, the result is also ``str``. Likewise for
++        ``bytes``.
++
++        .. versionadded:: 2.3
++        """
++        value = self.loads(s, max_age=max_age, salt=salt)
++        rv = self.dumps(value, salt=salt)
++
++        if isinstance(s, str) and isinstance(rv, bytes):
++            return rv.decode("utf-8")  # type: ignore[return-value]
++
++        if isinstance(s, bytes) and isinstance(rv, str):
++            return rv.encode("utf-8")  # type: ignore[return-value]
++
++        return t.cast(_TSerialized, rv)
+diff --git a/tests/test_itsdangerous/test_timed.py b/tests/test_itsdangerous/test_timed.py
+index a4c1741..c9b05dc 100644
+--- a/tests/test_itsdangerous/test_timed.py
++++ b/tests/test_itsdangerous/test_timed.py
+@@ -6,6 +6,7 @@ from functools import partial
+ import pytest
+ from freezegun import freeze_time
+ 
++from itsdangerous.exc import BadSignature
+ from itsdangerous.exc import BadTimeSignature
+ from itsdangerous.exc import SignatureExpired
+ from itsdangerous.signer import Signer
+@@ -113,3 +114,58 @@ class TestTimedSerializer(FreezeMixin, TestSerializer):
+     def test_return_payload(self, serializer, value, ts):
+         signed = serializer.dumps(value)
+         assert serializer.loads(signed, return_timestamp=True) == (value, ts)
++
++    def test_refresh(self, serializer, value, ts, freeze):
++        signed = serializer.dumps(value)
++        freeze.tick(timedelta(seconds=10))
++        refreshed = serializer.refresh(signed)
++
++        assert type(refreshed) is type(signed)
++        assert refreshed != signed
++        new_value, new_ts = serializer.loads(refreshed, return_timestamp=True)
++        assert new_value == value
++        assert new_ts == ts + timedelta(seconds=10)
++
++    def test_refresh_bytes(self, serializer, value):
++        signed = serializer.dumps(value)
++        refreshed = serializer.refresh(signed.encode())
++        assert isinstance(refreshed, bytes)
++        assert serializer.loads(refreshed) == value
++
++    def test_refresh_salt(self, serializer_factory, value):
++        serializer = serializer_factory()
++        signed = serializer.dumps(value, salt="other")
++
++        with pytest.raises(BadSignature):
++            serializer.refresh(signed)
++
++        refreshed = serializer.refresh(signed, salt="other")
++        assert serializer.loads(refreshed, salt="other") == value
++
++    def test_refresh_max_age(self, serializer, value, freeze):
++        signed = serializer.dumps(value)
++        freeze.tick(timedelta(seconds=10))
++
++        with pytest.raises(SignatureExpired):
++            serializer.refresh(signed, max_age=5)
++
++        assert serializer.refresh(signed, max_age=20)
++
++    def test_refresh_bad_signature(self, serializer, value):
++        signed = serializer.dumps(value)
++        bad_signed = signed[:-1]
++
++        with pytest.raises(BadSignature):
++            serializer.refresh(bad_signed)
++
++    def test_refresh_key_rotation(self, serializer_factory, value):
++        old_serializer = serializer_factory(secret_key="old-key")
++        signed = old_serializer.dumps(value)
++
++        rotated_serializer = serializer_factory(secret_key=["old-key", "new-key"])
++        refreshed = rotated_serializer.refresh(signed)
++        assert rotated_serializer.loads(refreshed) == value
++
++        # The refreshed token is signed with the newest key only.
++        with pytest.raises(BadSignature):
++            old_serializer.loads(refreshed)

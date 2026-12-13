@@ -1,0 +1,30 @@
+[1m[38;2;92;225;230m[48;2;0;0;0mAllow edit to tests/test_all.py?[0m[48;2;0;0;0m
+[38;2;139;149;165m  - from mylib.stats import mean, median, mode[39m
+[38;2;139;149;165m  + from mylib import mean, median, mode[39m
+
+[38;2;139;149;165mSystem-1 classifier flagged call for review (p(safe)=75% < 85% or risk=local_reversible)[39m
+
+[38;2;92;225;230m→ Allow once[39m
+[38;2;236;234;228m  Allow edit for this session[39m
+[38;2;236;234;228m  Deny[39m
+[38;2;96;106;122m↑↓ select   Enter choose   Esc deny[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

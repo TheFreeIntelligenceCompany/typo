@@ -1,0 +1,24 @@
+  [38;2;128;0;128m╭[1m Select model (439) [0m[38;2;128;0;128m──────────────────────────────────────────────────────╮[39m
+  [38;2;128;0;128m│[39m [1m[38;2;128;0;128m[ OpenRouter ][0m [38;2;114;114;115m + Add provider [39m                                          [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m [38;2;128;0;128mSearch: █                                                               [39m [38;2;128;0;128m│[39m
+  [38;2;128;0;128m├──────────────────────────────────────────────────────────────────────────┤[39m
+  [38;2;128;0;128m│[39m [1m[38;2;128;0;128m[48;2;0;0;0m→ openrouter/openai/gpt-4o-mini              OpenAI: GPT-4o-mini · defa…[0m [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-fable-5        Anthropic: Claude Fable 5   [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-fable-5.1      Anthropic: Claude Fable 5.1 [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-haiku-4.5      Anthropic: Claude Haiku 4.5 [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-4.1       Anthropic: Claude Opus 4.1  [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-4.5       Anthropic: Claude Opus 4.5  [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-4.6       Anthropic: Claude Opus 4.6  [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-4.7       Anthropic: Claude Opus 4.7  [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-4.8       Anthropic: Claude Opus 4.8  [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-5         Anthropic: Claude Opus 5    [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-opus-5.5       Anthropic: Claude Opus 5.5  [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-sonnet-4.5     Anthropic: Claude Sonnet 4… [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-sonnet-4.6     Anthropic: Claude Sonnet 4… [38;2;128;0;128m│[39m
+  [38;2;128;0;128m│[39m   openrouter/anthropic/claude-sonnet-5       Anthropic: Claude Sonnet 5  [38;2;128;0;128m│[39m
+[38;2;0;0;128m─[39m [38;2;128;0;128m│[39m   openrouter/anthropic/claude-sonnet-5.5     Anthropic: Claude Sonnet 5… [38;2;128;0;128m│[39m [38;2;0;0;128m─
+[39m  [38;2;128;0;128m│[39m   openrouter/~anthropic/claude-fable-latest  Anthropic: Claude Fable La… [38;2;128;0;128m│[39m
+[38;2;0;0;128m─[39m [38;2;128;0;128m├──────────────────────────────────────────────────────────────────────────┤[39m [38;2;0;0;128m─
+[39m  [38;2;128;0;128m│[39m [38;2;114;114;115m←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel       [39m [38;2;128;0;128m│[39m
+  [38;2;128;0;128m╰──────────────────────────────────────────────────────────────────────────╯[39m
+

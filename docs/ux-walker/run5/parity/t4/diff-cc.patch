@@ -1,0 +1,91 @@
+diff --git a/tasker/cli.py b/tasker/cli.py
+index 31ecce2..0593b72 100644
+--- a/tasker/cli.py
++++ b/tasker/cli.py
+@@ -14,35 +14,48 @@ def build_parser():
+     i = sub.add_parser("import"); i.add_argument("file")
+     return p
+ 
++def parse_task_id(raw):
++    try:
++        return int(raw)
++    except ValueError:
++        raise ValueError(f"invalid task id '{raw}' (must be an integer)")
++
+ def cmd_add(args, data):
+     if args.priority not in PRIORITIES:
+-        raise ValueError("invalid")
++        raise ValueError(f"invalid priority '{args.priority}' (must be one of: {', '.join(PRIORITIES)})")
+     if args.due:
+         try:
+             datetime.date.fromisoformat(args.due)
+         except ValueError:
+-            raise ValueError("bad date")
++            raise ValueError(f"invalid due date '{args.due}' (expected YYYY-MM-DD)")
+     if not args.title.strip():
+-        raise ValueError("empty")
++        raise ValueError("title cannot be empty")
+     tid = data["next_id"]
+     data["next_id"] += 1
+     data["tasks"][str(tid)] = {"title": args.title, "due": args.due, "priority": args.priority, "done": False}
+     print(f"added {tid}")
+ 
+ def cmd_done(args, data):
+-    t = store.get(data, int(args.id))
++    tid = parse_task_id(args.id)
++    try:
++        t = store.get(data, tid)
++    except KeyError:
++        raise ValueError(f"task {tid} not found")
+     if t["done"]:
+-        raise RuntimeError("error")
++        raise ValueError(f"task {tid} is already done")
+     t["done"] = True
+     print(f"done {args.id}")
+ 
+ def cmd_rm(args, data):
+-    del data["tasks"][str(int(args.id))]
++    tid = parse_task_id(args.id)
++    if str(tid) not in data["tasks"]:
++        raise ValueError(f"task {tid} not found")
++    del data["tasks"][str(tid)]
+     print(f"removed {args.id}")
+ 
+ def cmd_list(args, data):
+     if args.status not in ("all", "open", "done"):
+-        raise ValueError("status")
++        raise ValueError(f"invalid status '{args.status}' (must be one of: all, open, done)")
+     for tid, t in sorted(data["tasks"].items(), key=lambda kv: int(kv[0])):
+         if args.status == "open" and t["done"]: continue
+         if args.status == "done" and not t["done"]: continue
+@@ -51,9 +64,16 @@ def cmd_list(args, data):
+         print(f"{tid:>3} [{mark}] {t['title']} ({t['priority']}){due}")
+ 
+ def cmd_import(args, data):
+-    with open(args.file) as f:
+-        items = json.load(f)
++    try:
++        with open(args.file) as f:
++            items = json.load(f)
++    except FileNotFoundError:
++        raise ValueError(f"import file not found: {args.file}")
++    except json.JSONDecodeError as e:
++        raise ValueError(f"invalid JSON in {args.file}: {e}")
+     for it in items:
++        if "title" not in it:
++            raise ValueError(f"import item missing required 'title' field: {it}")
+         tid = data["next_id"]; data["next_id"] += 1
+         data["tasks"][str(tid)] = {"title": it["title"], "due": it.get("due"), "priority": it.get("priority", "med"), "done": False}
+     print(f"imported {len(items)}")
+@@ -61,7 +81,10 @@ def cmd_import(args, data):
+ def main(argv=None):
+     args = build_parser().parse_args(argv)
+     try:
+-        data = store.load(args.db)
++        try:
++            data = store.load(args.db)
++        except json.JSONDecodeError as e:
++            raise ValueError(f"invalid JSON in database file {args.db}: {e}")
+         globals()["cmd_" + args.cmd](args, data)
+         store.save(args.db, data)
+     except Exception as e:

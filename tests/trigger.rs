@@ -227,3 +227,33 @@ fn a_client_that_drips_its_request_is_cut_off_and_cannot_hold_the_server() {
     }
     assert!(healthy, "the server recovers when the connections go away");
 }
+
+#[test]
+fn removing_a_trigger_removes_only_the_token_it_generated() {
+    let env = Env::new("rm");
+    let secrets = |env: &Env| String::from_utf8_lossy(&env.run(&["secret", "list"]).stdout).into_owned();
+    assert!(env.run(&["trigger", "add", "t9", "x"]).status.success());
+    assert!(secrets(&env).contains("TYPO_TRIGGER_T9_TOKEN"));
+    let removed = env.run(&["trigger", "rm", "t9"]);
+    assert!(removed.status.success(), "{}", String::from_utf8_lossy(&removed.stderr));
+    assert!(String::from_utf8_lossy(&removed.stdout).contains("and its generated token"), "{}", String::from_utf8_lossy(&removed.stdout));
+    assert!(!secrets(&env).contains("TYPO_TRIGGER_T9_TOKEN"), "the generated token is gone");
+
+    // A token the user named stays: they may use it elsewhere.
+    env.secret("MY_TOKEN", "synthetic-user-token");
+    assert!(env.run(&["trigger", "add", "t8", "x", "--token-secret", "MY_TOKEN"]).status.success());
+    let removed = env.run(&["trigger", "rm", "t8"]);
+    assert!(removed.status.success());
+    assert!(!String::from_utf8_lossy(&removed.stdout).contains("token"), "{}", String::from_utf8_lossy(&removed.stdout));
+    assert!(secrets(&env).contains("MY_TOKEN"));
+}
+
+#[test]
+fn a_secret_flag_naming_a_missing_secret_is_refused() {
+    let env = Env::new("nosecret");
+    let out = env.run(&["trigger", "add", "t2", "x", "--token-secret", "NOPE"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("NOPE") && stderr.contains("typo secret set NOPE"), "{stderr}");
+    assert!(!String::from_utf8_lossy(&env.run(&["trigger", "list"]).stdout).contains("t2"), "nothing was saved");
+}

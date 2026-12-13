@@ -32,7 +32,7 @@ const HELP: &str = "Usage:
 (`'0 9 * * 1-5'`). <job> is an id or a name.
 
 Options for add:
-  --name NAME             Short name (default: the first words of the prompt)
+  --name NAME             Short, unique name (default: the prompt's first four words)
   --cwd DIR               Working directory (default: the current one)
   --model PROVIDER/MODEL  Model for this job (default: your default model)
   --permission-mode MODE  unrestricted, ask, auto or read-only (default: auto). Nobody is there to
@@ -50,8 +50,61 @@ pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
 
 pub(crate) fn dir() -> Result<PathBuf, Error> {
     let dir = crate::resources::agent_dir()?.join("automation");
-    fs::create_dir_all(&dir)?;
+    create_private_dir(&dir)?;
     Ok(dir)
+}
+
+/// `create_dir_all`, but the directories it makes are owner-only: run logs hold prompts and
+/// model output (a trigger's payload can be untrusted), so nothing under `automation/` should
+/// be readable by other users. Directories that already exist keep their mode.
+#[cfg(unix)]
+fn create_private_dir(path: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::PermissionsExt;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    // Directories made by older versions were 0755; tighten our own folder on upgrade
+    // (never through a symlink, which may point at something that isn't ours).
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() && meta.permissions().mode() & 0o077 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> Result<(), Error> {
+    fs::create_dir_all(path)?;
+    Ok(())
+}
+
+/// Open `path` for appending, creating it owner-only when it does not exist. An existing file
+/// keeps the mode it has.
+pub(crate) fn private_log(path: &Path) -> Result<fs::File, Error> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    // Logs written by older versions were 0644; tighten them before appending more output
+    // (a symlinked log, e.g. to /dev/null, is left alone).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_file() && meta.permissions().mode() & 0o077 != 0 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(file)
+}
+
+/// The scheduler's own output file. launchd and cron append to it themselves, so create it
+/// owner-only first rather than letting them leave a world-readable file.
+#[cfg(unix)]
+fn tick_log() -> Result<PathBuf, Error> {
+    let path = dir()?.join("tick.log");
+    private_log(&path)?;
+    Ok(path)
 }
 
 fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
@@ -292,7 +345,7 @@ pub(crate) fn execute(spec: &RunSpec) -> Result<RunRecord, Error> {
 /// was skipped because the previous run of the same key is still going.
 pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<PathBuf>)) -> Result<RunRecord, Error> {
     let runs = dir()?.join("runs").join(&spec.key);
-    fs::create_dir_all(&runs)?;
+    create_private_dir(&runs)?;
     let started_ms = crate::session::millis();
     let log_path = runs.join(log_name(started_ms));
     let Some(_running) = lock(&runs.join(".running"), false)? else {
@@ -300,7 +353,7 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
         return Ok(RunRecord { status: "skipped (previous run still going)".into(), exit_code: None, duration_ms: 0, log: log_path });
     };
     started(Some(log_path.clone()));
-    let mut log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+    let mut log = private_log(&log_path)?;
     writeln!(log, "# {} · {} · {}", spec.key, crate::clock::short(started_ms), spec.cwd.display())?;
     writeln!(log, "# permission mode: {} · timeout: {}s", spec.permission_mode, spec.timeout.as_secs())?;
     writeln!(log, "# prompt: {}\n", spec.prompt.lines().next().unwrap_or(""))?;
@@ -525,6 +578,9 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     let [schedule, prompt_parts @ ..] = positional.as_slice() else {
         return Err(format!("Give a schedule and a prompt\n\n{HELP}").into());
     };
+    if name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err("--name is empty. Leave it out to name the job after the prompt's first words.".into());
+    }
     let mut prompt = prompt_parts.join(" ");
     if prompt == "-" {
         prompt = std::io::read_to_string(std::io::stdin())?;
@@ -569,6 +625,10 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
         tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
     };
     with_store(|store| {
+        // `show`, `rm` and the rest accept a name, which must then pick out one job.
+        if let Some(existing) = store.jobs.iter().find(|j| j.name == job.name) {
+            return Err(format!("A job named `{}` already exists ({}). Choose another name with --name.", job.name, existing.id).into());
+        }
         store.jobs.push(job.clone());
         Ok(())
     })?;
@@ -900,7 +960,7 @@ pub(crate) fn xml(text: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn plist(program: &Path) -> Result<String, Error> {
-    let log = dir()?.join("tick.log");
+    let log = tick_log()?;
     let mut environment = format!("<key>PATH</key><string>{}</string>", xml(&std::env::var("PATH").unwrap_or_default()));
     for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"] {
         if let Ok(value) = std::env::var(name) {
@@ -924,7 +984,7 @@ fn crontab_line(program: &Path) -> Result<String, Error> {
             env.push_str(&format!(" {name}={}", quote(&value)));
         }
     }
-    let log = dir()?.join("tick.log");
+    let log = tick_log()?;
     // `%` means a newline to cron, even inside quotes.
     let line = format!("* * * * * {env} {} cron tick >> {} 2>&1 {CRON_MARK}", quote(&scheduled_program()?.to_string_lossy()), quote(&log.to_string_lossy()));
     Ok(line.replace('%', "\\%"))
@@ -1150,6 +1210,53 @@ mod tests {
         assert_eq!(next_fire_in("0 9 * * *", after, Some("America/New_York")).unwrap(), 1_805_029_200_000);
         // A zone without daylight saving is unaffected: 9:00 in Tokyo is 00:00 UTC.
         assert_eq!(next_fire_in("0 9 * * *", after, Some("Asia/Tokyo")).unwrap(), 1_804_982_400_000);
+    }
+
+    /// The agent directory comes from the environment, so this runs in a child process that gets
+    /// a private one (the same pattern as resources::auth_storage_tests).
+    #[cfg(unix)]
+    #[test]
+    fn run_directories_and_logs_are_owner_only() {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_MODES_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            let base = dir().unwrap();
+            assert_eq!(mode(&base), 0o700, "automation dir");
+            let runs = base.join("runs").join("j-x");
+            create_private_dir(&runs).unwrap();
+            assert_eq!(mode(&base.join("runs")), 0o700);
+            assert_eq!(mode(&runs), 0o700);
+            let log = runs.join("r.log");
+            private_log(&log).unwrap();
+            assert_eq!(mode(&log), 0o600);
+            assert_eq!(mode(&tick_log().unwrap()), 0o600);
+            // Files and folders left readable by older versions are tightened on next use.
+            fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
+            private_log(&log).unwrap();
+            assert_eq!(mode(&log), 0o600);
+            fs::set_permissions(&runs, fs::Permissions::from_mode(0o755)).unwrap();
+            create_private_dir(&runs).unwrap();
+            assert_eq!(mode(&runs), 0o700);
+            // A log that is a symlink is written through but its target's mode is left alone.
+            let shared = runs.join("shared.log");
+            fs::write(&shared, "").unwrap();
+            fs::set_permissions(&shared, fs::Permissions::from_mode(0o644)).unwrap();
+            let linked = runs.join("linked.log");
+            std::os::unix::fs::symlink(&shared, &linked).unwrap();
+            private_log(&linked).unwrap();
+            assert_eq!(mode(&shared), 0o644);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-modes-{}", std::process::id()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "automation::tests::run_directories_and_logs_are_owner_only"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

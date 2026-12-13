@@ -1,0 +1,10 @@
+cc: turns 14 cost 0.21019750000000006 dur_ms 78046 is_error False stop completed denials 0
+result: All tests pass. Summary:
+
+**Root cause:** In `BuildMetadata`'s `Ord` impl (`src/impls.rs`), numeric identifier segments were compared by trimming leading zeros and comparing the trimmed value — e.g. `"01"` and `"1"` both trim to `"1"`, so the comparator returned `Ordering::Equal`. But `PartialEq`/`Eq` for `Identifier` (used by the derived `Version: PartialEq`) does an exact string comparison, so `"01" != "1"`. That made `Ord` and `Eq` disagree for any `Version` differing only in zero-padded build metadata (e.g. `1.0.0+01` vs `1.0.0+1`). Since `BTreeSet` relies solely on `Ord` to dedupe, it silently collapsed such distinct-but-"equal-by-Ord" versions into one entry, and because the comparator wasn't a valid total order consistent with equality, sort results depended on input order.
+
+**Fix:** In `src/impls.rs`, `BuildMetadata::cmp`'s numeric-numeric branch now tie-breaks by the original (untrimmed) segment length when the trimmed values are equal, so differently-padded numeric identifiers with the same value no longer compare as `Equal`. This preserves the documented order `0 < 00 < 1 < 01 < 001 < 2 < 02 < 002 < 10`.
+
+**Test added:** `tests/test_ord_eq_consistency.rs` — checks `Ord`/`PartialEq` agreement for `1.0.0+01` vs `1.0.0+1`, confirms a `BTreeSet` keeps both as distinct entries, and confirms sort order is insertion-order-independent and matches the documented ordering for a set of zero-padded build metadata values.
+
+Not verified: I didn't run the `fuzz/sort_version.rs` f

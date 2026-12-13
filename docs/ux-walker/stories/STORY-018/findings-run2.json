@@ -1,0 +1,41 @@
+[
+ {
+  "id": "F2-018-001",
+  "story_id": "STORY-018",
+  "severity": "high",
+  "category": "error-handling",
+  "status": "fixed",
+  "prev_id": "F-STORY-018-001",
+  "description": "Shell outputs vanish",
+  "expected": "Persist in transcript",
+  "actual": "Still visible after later LLM turn",
+  "evidence": "screens-run2/bang2.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-018-002",
+  "story_id": "STORY-018",
+  "severity": "medium",
+  "category": "error-handling",
+  "status": "fixed",
+  "prev_id": "F-STORY-018-002",
+  "description": "cancelled not persisted",
+  "expected": "cancelled:true in JSONL",
+  "actual": "bashExecution entry has \"cancelled\":true",
+  "evidence": "session jsonl line 18",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-018-003",
+  "story_id": "STORY-018",
+  "severity": "medium",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": "F-STORY-018-003",
+  "description": "Bare ! goes to the LLM",
+  "expected": "Inline hint, no model call",
+  "actual": "\"\u276f !\" answered by model",
+  "evidence": "screens-run2/bare-bang.txt",
+  "suggested_fix": "Treat bare ! as an empty command with a hint"
+ }
+]

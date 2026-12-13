@@ -1,0 +1,227 @@
+[
+ {
+  "id": "R3-long-001",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/compact (manual)",
+  "terminal": "120x36 fullscreen system",
+  "description": "During a manual /compact the typed command stays in the editor, the bottom rule and status footer disappear, and no progress text is shown for 5+ s.",
+  "expected": "Editor clears, a 'Compacting...' indicator shows, footer stays.",
+  "actual": "Screen is frozen with '/compact focus on file changes' in the input box and no footer until compaction ends.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s60-compact2.png",
+   "docs/ux-walker/run3/long/s60-compact2.ans"
+  ],
+  "repro": "After ~50 turns type '/compact focus on file changes' Enter; screenshot after 3 s."
+ },
+ {
+  "id": "R3-long-002",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "Resize to 80x24 mid-stream",
+  "terminal": "80x24",
+  "description": "Resizing to 80x24 while a turn finishes left the bottom rule at row 23 and the editor at row 24; the second rule and the cwd/token footer were off screen.",
+  "expected": "Footer (cwd, tokens, model) always visible; idle 80x24 (s24) does render it.",
+  "actual": "Only one rule and an empty editor row at bottom; footer missing. Re-rendering at 100x30 was correct. One capture, may be transient.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s55-rs80-tool.png",
+   "docs/ux-walker/run3/long/s55-rs80-tool.ans",
+   "docs/ux-walker/run3/long/s24-80-done.png"
+  ],
+  "repro": "Send a prompt, tmux resize-window -x 200 -y 50, then -x 80 -y 24 while it streams; capture."
+ },
+ {
+  "id": "R3-long-003",
+  "severity": "medium",
+  "category": "visual",
+  "command_or_area": "Markdown table with emoji",
+  "terminal": "120x36",
+  "description": "In a rendered table the Emoji column right border drifts: separator row has the column divider at col 30 but data rows put it at col 27-29 depending on the emoji (including ZWJ sequence); last column right border sits ~1 col left of the junctions (┤).",
+  "expected": "All row borders on the same column.",
+  "actual": "Borders misaligned in rows containing emoji (🔥, 👩‍💻, 🎉, 🌍).",
+  "evidence": [
+   "docs/ux-walker/run3/long/s07-markdown.png",
+   "docs/ux-walker/run3/long/s07-markdown.ans",
+   "docs/ux-walker/run3/long/s07-markdown.txt"
+  ],
+  "repro": "Ask for a markdown table with emoji column."
+ },
+ {
+  "id": "R3-long-004",
+  "severity": "medium",
+  "category": "consistency",
+  "command_or_area": "Parallel tool results (Read x2)",
+  "terminal": "120x36",
+  "description": "While streaming, results of two parallel reads are listed after both call lines in reverse order and the first is labelled 'main.py · 1 line' while the second has no name ('5 lines'). After scrolling or resume the same transcript renders in call order with no filenames.",
+  "expected": "Live and settled renders identical; each result under its own call.",
+  "actual": "Live order differs from settled order (s02 vs s17); labels inconsistent. Same for failed reads (s05: 'nothing.py · ENOENT' then bare ENOENT).",
+  "evidence": [
+   "docs/ux-walker/run3/long/s02-turn1.png",
+   "docs/ux-walker/run3/long/s17-home.png",
+   "docs/ux-walker/run3/long/s05-toolerr.png"
+  ],
+  "repro": "Ask the model to read two files in one turn; compare while streaming vs after Home."
+ },
+ {
+  "id": "R3-long-005",
+  "severity": "medium",
+  "category": "error-handling",
+  "command_or_area": "Long bash output preview",
+  "terminal": "120x36",
+  "description": "`seq 1 5000` preview shows 3001..3004 and '(+1997 more lines)', implying 2001 lines. Output was silently truncated to the last 2000 lines, and the preview shows the start of that tail, not its end.",
+  "expected": "Indicate truncation (5000 lines total) or show the real tail.",
+  "actual": "Reader cannot tell 3000 lines were dropped.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s03-seq.png",
+   "docs/ux-walker/run3/long/s53-collapsed-end.png"
+  ],
+  "repro": "Run bash: seq 1 5000."
+ },
+ {
+  "id": "R3-long-006",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/session info",
+  "terminal": "120x36",
+  "description": "The 'File:' path is cut at the right edge with no ellipsis or wrapping.",
+  "expected": "Wrap or ellipsize.",
+  "actual": "'...sessions/--private-tmp-claude-501-s-838772252675-l' clipped at col 120.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s28-session.png",
+   "docs/ux-walker/run3/long/s28-session.ans"
+  ],
+  "repro": "/session in a deep working directory."
+ },
+ {
+  "id": "R3-long-007",
+  "severity": "medium",
+  "category": "visual",
+  "command_or_area": "/session and /compact echo",
+  "terminal": "120x36",
+  "description": "Command echo box shows a text cursor in the echoed '/session █' row while a second cursor shows in the new empty editor below, so two cursors are visible. Output block text starts at col 0 while echo is indented 1.",
+  "expected": "One cursor.",
+  "actual": "Two cursors, mixed indentation.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s28-session.png",
+   "docs/ux-walker/run3/long/s30-compacted.png"
+  ],
+  "repro": "/session Enter; screenshot."
+ },
+ {
+  "id": "R3-long-008",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/fork selector",
+  "terminal": "120x36",
+  "description": "Selector shows 10 of 27 messages with no scroll indicator; long prompts are cut at the right edge without an ellipsis ('...import calc;', '...5 rows including'). The '›' marker sits on the title line while 'Message N of 27' lines are indented differently.",
+  "expected": "Ellipsis on truncated rows; visible position indicator.",
+  "actual": "Silent clipping; Down from the initial row appeared to wrap.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s33-fork-down.png",
+   "docs/ux-walker/run3/long/s32-fork.png"
+  ],
+  "repro": "/fork in a 27-message session."
+ },
+ {
+  "id": "R3-long-009",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "Selectors (/tree summarize prompt vs /fork,/tree)",
+  "terminal": "120x36",
+  "description": "'Summarize branch?' list uses '→' as the selection marker; /fork and /tree use '›'. No blank line between the options and the hint row.",
+  "expected": "Same marker and spacing.",
+  "actual": "Inconsistent marker.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s40-tree-nav.png"
+  ],
+  "repro": "Esc Esc, pick an older message, Enter."
+ },
+ {
+  "id": "R3-long-010",
+  "severity": "low",
+  "category": "visual",
+  "command_or_area": "Welcome header vs rules",
+  "terminal": "120x36",
+  "description": "Welcome box is 119 columns wide; the input rules are 120 columns wide, so the box right border (col 119) does not line up with the rule end.",
+  "expected": "Same right edge.",
+  "actual": "1-col mismatch.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s01-start.png",
+   "docs/ux-walker/run3/long/s01-start.txt"
+  ],
+  "repro": "Launch typo at 120x36."
+ },
+ {
+  "id": "R3-long-011",
+  "severity": "low",
+  "category": "visual",
+  "command_or_area": "Welcome header after resume",
+  "terminal": "120x36",
+  "description": "[Prompts] list shows an extra group line 'path' above '/dream' only after `typo -c` (first launch shows '/dream' alone). No such file exists in agent dir, work dir or home.",
+  "expected": "Same header on launch and resume.",
+  "actual": "Unexplained 'path' entry and different indentation.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s50-exp-home.png",
+   "docs/ux-walker/run3/long/s17-home.png"
+  ],
+  "repro": "Launch, quit, `typo -c`, press Home."
+ },
+ {
+  "id": "R3-long-012",
+  "severity": "low",
+  "category": "visual",
+  "command_or_area": "Code block soft wrap",
+  "terminal": "120x36",
+  "description": "Long lines inside fenced code wrap to column 0, losing indentation (comment text after a '#' column wraps under the first column).",
+  "expected": "Hanging indent or horizontal clip.",
+  "actual": "Wrapped remainder starts at col 0.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s27-many-turns.png",
+   "docs/ux-walker/run3/long/s07-markdown.png"
+  ],
+  "repro": "Ask the model to print ls -la in a code block with comments."
+ },
+ {
+  "id": "R3-long-013",
+  "severity": "low",
+  "category": "flow",
+  "command_or_area": "Slash command with arguments",
+  "terminal": "120x36",
+  "description": "'/session Run bash: git diff --stat' was sent to the model as an ordinary prompt instead of running /session or reporting extra arguments.",
+  "expected": "Run the command or show a usage error.",
+  "actual": "Silent fallthrough to the LLM.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s60-compact2.png"
+  ],
+  "repro": "Type '/session foo' Enter."
+ },
+ {
+  "id": "R3-long-014",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "/help /fast row (reported as fixed)",
+  "terminal": "120x36",
+  "description": "In this build the '/fast [off|fast|ultrafast]' description starts at col 28 while the other rows start at col 26. Listed only because it still reproduces here.",
+  "expected": "Aligned.",
+  "actual": "2 col offset.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s63-help.png"
+  ],
+  "repro": "/help"
+ },
+ {
+  "id": "R3-long-015",
+  "severity": "low",
+  "category": "layout",
+  "command_or_area": "Esc abort during stream",
+  "terminal": "120x36",
+  "description": "Aborted stream ends mid-word ('The villagers loved Ast') followed directly by an unstyled 'Operation aborted' line with no spacing.",
+  "expected": "Styled aborted marker.",
+  "actual": "Plain text row.",
+  "evidence": [
+   "docs/ux-walker/run3/long/s14-abort-stream.png",
+   "docs/ux-walker/run3/long/s13-aborted.png"
+  ],
+  "repro": "Send a story prompt, Esc after 2 s."
+ }
+]

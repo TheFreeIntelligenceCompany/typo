@@ -1,0 +1,28 @@
+[
+ {
+  "id": "F2-002-1",
+  "story_id": "STORY-002",
+  "severity": "medium",
+  "category": "consistency",
+  "status": "fixed",
+  "prev_id": "F-002-1",
+  "description": "Welcome Card said obsidian under PI_CODING_AGENT_DIR",
+  "expected": "Label matches inherited palette",
+  "actual": "Card now says 'Theme: system  (run /theme to change)'",
+  "evidence": "screens-run2/runB.txt",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-002-2",
+  "story_id": "STORY-002",
+  "severity": "low",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": null,
+  "description": "Story says settings.json is not created in Run A; the agent dir gets settings.json containing only lastChangelogVersion (and other dirs).",
+  "expected": "No file for pure bypass run",
+  "actual": "settings.json {\"lastChangelogVersion\":\"1.0.0\"} written",
+  "evidence": "ls of agent dir",
+  "suggested_fix": "Update the story or skip writing the version marker."
+ }
+]

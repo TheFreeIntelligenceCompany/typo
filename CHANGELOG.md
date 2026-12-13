@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [Typo Chromatic](examples/chromatic/README.md) pairs a Game Boy Color ROM with an Apple silicon Mac app. It offers English dictation, draft review and FreePi sign-in by phone. Loading the cartridge alone gives you instructions and a phone sign-in link.
 - Choosing Free Mode no longer falls back to a paid provider. Model cycling stays in the current mode, and a restored session only looks for replacement models on its original provider.
 - Periodic journals now require opt-in and stay with the active session and provider. The separate idle checkpoint is local and remains on by default.
 - Typo now offers FreePi and personal accounts on first launch. A personal model runs without FreePi ads, hosted tools or background account refreshes. Change **Free Mode at startup** in `/settings`.

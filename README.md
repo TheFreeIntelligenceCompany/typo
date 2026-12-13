@@ -172,6 +172,7 @@ cargo run --locked --example rust_subagents
 | [RPC & Embedding Guide](docs/RPC_AND_EMBEDDING.md) | Driving Typo programmatically via `--mode rpc` and `--mode json` for automation and cloud sandboxes |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Rust module layout, tool scheduler, session tree, provider transports, and the current JS extension boundary |
 | [Runnable Examples](examples/README.md) | Self-contained offline & live examples covering print mode, tools, JSON streaming, RPC, sessions, HTML export, MCP, and extensions |
+| [Typo Chromatic](examples/chromatic/README.md) | Game Boy Color ROM and Apple silicon Mac app with local dictation, editable prompts and FreePi QR sign-in |
 
 For historical Pi 1.0.0 parity tracking and verification evidence, see [HANDOFF.md](HANDOFF.md), [RELEASE_AUDIT.md](RELEASE_AUDIT.md), and [docs/upstream-case-reconciliation.md](docs/upstream-case-reconciliation.md).
 

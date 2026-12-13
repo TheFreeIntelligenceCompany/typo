@@ -207,6 +207,10 @@ python3 examples/run_all.py
 
 See [examples/README.md](../examples/README.md) for details on each example.
 
+## 9. Try Typo on Game Boy Color
+
+On an Apple silicon Mac, open the separately built [Typo Chromatic app](../examples/chromatic/README.md). Press **Start** to sign in with your phone. Press **A** to speak or **B** to type. Review the text before you send it. Chat and dictation require the Mac app.
+
 ## Secrets
 
 Store tokens and passwords with `typo secret set NAME` (hidden prompt, `--clipboard` or `--stdin`) instead of pasting them into a chat or a config file. See [CONFIGURATION.md](CONFIGURATION.md#secrets-typo-secret-and-typo-guide). `typo guide` prints Typo's built-in guide.

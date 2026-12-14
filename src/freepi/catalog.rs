@@ -144,6 +144,11 @@ pub fn split_catalog_models(
 pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
     let base = freepi::base_url();
     let completions_base = freepi::completions_base_url(&base);
+    // What the server can report holds for every FreePi model, also one only models.json lists. The
+    // main section tells: each refresh writes it, while the defense section can be missing or old.
+    let reports = store[freepi::PROVIDER_ID]["models"]
+        .members()
+        .any(|m| m["freepiCacheReports"] == true);
 
     for provider_id in [freepi::PROVIDER_ID, freepi::DEFENSE_PROVIDER_ID] {
         let saved = &store[provider_id];
@@ -160,6 +165,11 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
             cached.push(fallback_model(&base, None));
         }
         if cached.is_empty() {
+            if reports {
+                for m in config["providers"][provider_id]["models"].members_mut() {
+                    m["freepiCacheReports"] = true.into();
+                }
+            }
             continue;
         }
         let cfg = &mut config["providers"][provider_id];
@@ -169,8 +179,6 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
         if !cfg["api"].is_string() {
             cfg["api"] = "openai-completions".into();
         }
-        // A local entry replaces a model's settings, not what the server can report.
-        let reports = cached.iter().any(|m| m["freepiCacheReports"] == true);
         cached.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
         for m in &mut cached {
             m["provider"] = provider_id.into();
@@ -377,8 +385,21 @@ mod tests {
         restore(Path::new("."), &store, &mut config).unwrap();
         assert_eq!(find(&config)["promptCache"]["short"], 300);
         assert_eq!(find(&config)["freepiCacheReports"], true);
+        // So does a local defense model, whether or not the server lists any defense model.
+        for saved in [Value::Null, json::object! {models:defense}] {
+            let mut config = json::object! {providers:{"free-pi-defense":{models:[{id:"mine",promptCache:{short:300}}]}}};
+            let mut store = store.clone();
+            store["free-pi-defense"] = saved;
+            restore(Path::new("."), &store, &mut config).unwrap();
+            let mine = config["providers"]["free-pi-defense"]["models"]
+                .members()
+                .find(|m| m["id"] == "mine")
+                .unwrap();
+            assert_eq!(mine["freepiCacheReports"], true);
+        }
         let mut config = local();
         restore(Path::new("."), &json::object! {}, &mut config).unwrap();
+        assert!(config["providers"]["free-pi-defense"].is_null());
         assert!(find(&config)["freepiCacheReports"].is_null());
     }
 }

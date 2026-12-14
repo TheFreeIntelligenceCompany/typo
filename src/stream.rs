@@ -75,6 +75,9 @@ pub struct Stream {
     usage: Option<Value>,
     /// Seconds from a FreePi reply's own cache report; 0 means it could not give an expiry.
     cache_seconds: Option<u64>,
+    /// When the attempt now being read was sent. A retry sends again later than the message's own
+    /// timestamp, and the cache lifetime counts from the attempt that was served.
+    pub(super) sent_at: u64,
     raw_stop_reason: Option<String>,
     last_finish_error: Option<String>,
 }
@@ -322,6 +325,7 @@ impl Stream {
         }
         if let Some(seconds) = self.cache_seconds {
             message["cacheSeconds"] = seconds.into();
+            message["cacheSentAt"] = self.sent_at.into();
         }
     }
 
@@ -831,11 +835,16 @@ mod tests {
                 r#"{{"id":"g",{report}"choices":[],"usage":{{"prompt_tokens":9,"completion_tokens":1}}}}"#
             ))
             .unwrap();
-            let mut stream = Stream::default();
+            let mut stream = Stream {
+                sent_at: 7,
+                ..Stream::default()
+            };
             stream.delta(&chunk, &model, &Events::new(false)).unwrap();
             let mut message = json::object! {};
             stream.finish_message(&mut message, &model);
-            message["cacheSeconds"].as_u64()
+            let reported = message["cacheSeconds"].as_u64();
+            assert_eq!(message["cacheSentAt"].as_u64(), reported.map(|_| 7));
+            reported
         };
         let dated = r#""freepi_cache":{"ttl_seconds":300,"expires_at":"2026-12-13T00:05:00.000Z","expiry_estimated":true,"refreshes_on_hit":true},"#;
         let undated = r#""freepi_cache":{"ttl_seconds":300,"expires_at":null},"#;

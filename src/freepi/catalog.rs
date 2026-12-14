@@ -57,9 +57,6 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
         },
     };
     if let Some(ref cache) = m.prompt_cache {
-        // A server that publishes this also reports each reply's cache, and leaves the report out
-        // when it does not know. Such a reply must not fall back to the model's default lifetime.
-        entry["freepiCacheReports"] = true.into();
         for (tier, seconds) in [("short", cache.short), ("long", cache.long)] {
             if let Some(seconds) = seconds {
                 entry["promptCache"][tier] = seconds.into();
@@ -132,6 +129,13 @@ pub fn split_catalog_models(
             .or(info.model.as_deref())
             .or(Some(freepi::DEFAULT_MODEL_ID));
         main.push(fallback_model(base_url, fallback_id));
+    }
+    // A server that publishes cache metadata for any model also reports each reply's cache, and
+    // leaves the report out when it does not know. No model may then fall back to a default.
+    if info.models.iter().any(|m| m.prompt_cache.is_some()) {
+        for entry in main.iter_mut().chain(&mut defense) {
+            entry["freepiCacheReports"] = true.into();
+        }
     }
     (main, defense)
 }
@@ -321,6 +325,7 @@ mod tests {
         assert_eq!(main[0]["baseUrl"], "https://api.freepi.ai/v1");
         assert_eq!(defense[0]["provider"], freepi::DEFENSE_PROVIDER_ID);
         assert!(main[0]["promptCache"].is_null());
+        assert!(main[0]["freepiCacheReports"].is_null());
     }
 
     #[test]
@@ -347,7 +352,8 @@ mod tests {
             assert_eq!(crate::cache_warmer::lifetime(model), 0, "{}", model["id"]);
         }
         assert_eq!(main[2]["freepiCacheReports"], true);
-        assert!(main[3]["freepiCacheReports"].is_null());
+        assert_eq!(main[3]["freepiCacheReports"], true);
+        assert_eq!(defense[0]["freepiCacheReports"], true);
         assert!(main[3]["compat"]["supportsLongCacheRetention"].is_null());
     }
 }

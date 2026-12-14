@@ -46,12 +46,6 @@ impl Plan {
             return None;
         }
         let conn = agent.connection.as_ref()?;
-        // Idle warming never runs on FreePi, so it cannot conflict with the checkpoint there.
-        if agent.settings.cache_warming_mode == "idle"
-            && !crate::freepi::is_freepi_provider(&conn.provider)
-        {
-            return None;
-        }
         let entry = session.branch_entries().find(|e| {
             matches!(
                 e["type"].as_str(),
@@ -67,7 +61,10 @@ impl Plan {
         {
             return None;
         }
-        let window = Window::new(m["timestamp"].as_u64()?, turn_lifetime(m, &conn.descriptor))?;
+        if agent.settings.cache_warming_mode == "idle" && !server_reports(m, &conn.descriptor) {
+            return None;
+        }
+        let window = turn_window(m, &conn.descriptor)?;
         if window.expired(session::millis()) {
             return None;
         }
@@ -77,6 +74,20 @@ impl Plan {
             leaf: session.leaf_id().clone(),
         })
     }
+}
+
+/// Whether the FreePi server behind this turn sends cache reports. Idle warming never runs on
+/// FreePi, so it cannot conflict with the checkpoint there; everywhere else it still turns this off.
+fn server_reports(message: &Value, descriptor: &Value) -> bool {
+    message.has_key("cacheSeconds") || descriptor["freepiCacheReports"] == true
+}
+
+/// Counted from the attempt that was served, or from the turn's start when that is not recorded.
+fn turn_window(message: &Value, descriptor: &Value) -> Option<Window> {
+    let sent = message["cacheSentAt"]
+        .as_u64()
+        .or_else(|| message["timestamp"].as_u64())?;
+    Window::new(sent, turn_lifetime(message, descriptor))
 }
 
 /// The reply's own cache report wins over the catalog: FreePi can serve one model from places
@@ -226,14 +237,26 @@ mod tests {
     fn the_reply_cache_report_wins_over_the_catalog_default() {
         let mut descriptor = json::object! {promptCache:{short:3600}};
         let due = |message: Value, descriptor: &Value| {
-            Window::new(0, turn_lifetime(&message, descriptor)).map(|w| w.due)
+            let mut message = message;
+            message["timestamp"] = 0.into();
+            turn_window(&message, descriptor).map(|w| w.due)
         };
+        assert!(!server_reports(&json::object! {}, &descriptor));
+        assert!(server_reports(&json::object! {cacheSeconds:0}, &descriptor));
         // Personal providers and older FreePi servers send no reports: the model default applies.
         assert_eq!(due(json::object! {}, &descriptor), Some(3_240_000));
         descriptor["freepiCacheReports"] = true.into();
         assert_eq!(
             due(json::object! {cacheSeconds:300}, &descriptor),
             Some(270_000)
+        );
+        // A retry sent a minute later starts the lifetime a minute later.
+        assert_eq!(
+            due(
+                json::object! {cacheSeconds:300, cacheSentAt:60_000},
+                &descriptor
+            ),
+            Some(330_000)
         );
         assert_eq!(due(json::object! {cacheSeconds:0}, &descriptor), None);
         assert_eq!(due(json::object! {}, &descriptor), None);

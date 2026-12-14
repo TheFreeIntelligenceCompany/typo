@@ -62,14 +62,18 @@ fn parse_prompt_cache(value: &Value) -> Option<PromptCache> {
     })
 }
 
+/// A complete `YYYY-MM-DDTHH:MM:SS[.fff]Z` on a real calendar date.
+fn is_utc_timestamp(text: &str) -> bool {
+    text.ends_with('Z')
+        && crate::session::parse_timestamp(text)
+            .is_some_and(|ms| text.get(..19) == crate::session::timestamp(ms).get(..19))
+}
+
 /// Lifetime in seconds reported by a completion's `freepi_cache` object, or 0 when the server
 /// cannot say when this request's cache expires (or the object is malformed). The request's own
 /// report replaces the catalog default, so 0 must not fall back to it.
 pub fn effective_cache_seconds(report: &Value) -> u64 {
-    let dated = report["expires_at"]
-        .as_str()
-        .and_then(crate::session::parse_timestamp)
-        .is_some();
+    let dated = report["expires_at"].as_str().is_some_and(is_utc_timestamp);
     cache_seconds(&report["ttl_seconds"])
         .filter(|_| dated)
         .unwrap_or(0)
@@ -963,12 +967,20 @@ mod tests {
     #[test]
     fn effective_cache_lifetime_needs_a_duration_and_an_expiry() {
         let seconds = |text: &str| effective_cache_seconds(&json::parse(text).unwrap());
-        assert_eq!(seconds(r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00.000Z","expiry_estimated":true}"#), 300);
+        assert_eq!(
+            seconds(
+                r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00.000Z","expiry_estimated":true}"#
+            ),
+            300
+        );
         // A hit on a cache that hits do not refresh: the lifetime is known, the expiry is not.
         for unknown in [
             r#"{"ttl_seconds":300,"expires_at":null,"refreshes_on_hit":false}"#,
             r#"{"ttl_seconds":null,"expires_at":null}"#,
             r#"{"ttl_seconds":300,"expires_at":"soon"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05Z"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-02-31T12:00:00Z"}"#,
             r#"{"ttl_seconds":"300","expires_at":"2026-12-13T15:05:00.000Z"}"#,
             "{}",
             "7",

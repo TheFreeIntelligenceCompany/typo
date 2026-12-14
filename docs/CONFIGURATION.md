@@ -234,6 +234,41 @@ typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
 
 Output is shortened and has vault values replaced by their names. `--no-skills` leaves out the `typo` skill and `--no-prompt-templates` leaves out `/dream`. Both are kept in `<agent folder>/builtin/` and rewritten when Typo is updated, so do not edit them: to change one, create your own skill named `typo` or template named `dream`, which wins.
 
+## Long-term memory with Honcho (`@honcho-ai/pi-honcho`)
+
+Typo does not keep memory between sessions on its own. [Honcho](https://honcho.dev) is a memory service that stores conversations and derives facts about you from them, and its official Pi extension runs on Typo. It needs Node.js 24+, like every JS/TS extension.
+
+```sh
+typo install npm:@honcho-ai/pi-honcho
+```
+
+What the extension does:
+
+- **At session start** it adds what Honcho knows about you (your "peer card") and a summary of earlier sessions to the system prompt.
+- **Before each answer** it asks Honcho about your message and adds the reply under it. This waits at most 30 seconds, then the turn continues without it.
+- **After each run** it saves your messages and the agent's replies to Honcho. Tool output is not saved.
+- **Tools and commands:** the agent gets `honcho_chat` and `honcho_search`; you get `/honcho` (status), `/honcho login`, `/honcho logout`, `/honcho config`, `/honcho on` and `/honcho off`.
+
+Settings are kept in `~/.honcho/config.json` (edit them with `/honcho config`). Environment variables win over that file: `HONCHO_API_KEY`, `HONCHO_BASE_URL`, `HONCHO_WORKSPACE`, `HONCHO_PEER_NAME`, `HONCHO_AI_PEER`, `HONCHO_SESSION_STRATEGY`, `HONCHO_ENABLED=false` and `HONCHO_CONFIG_PATH`. The extension's own README lists every setting.
+
+**Where your conversations go.** By default the extension sends them to Honcho's hosted service (`https://api.honcho.dev`), which is a paid service run by another company; sign in with `/honcho login` and read its privacy policy first. To keep the text on your own machines, run the open-source Honcho server yourself and point the extension at it:
+
+```sh
+export HONCHO_BASE_URL=http://127.0.0.1:8000   # your Honcho server
+export HONCHO_API_KEY=local                    # any value when the server runs with AUTH_USE_AUTH=false
+```
+
+A self-hosted server needs its own chat model with tool calling and an embedding model; local models served through an OpenAI-compatible API work.
+
+Things to know:
+
+- With the default session mapping (`per-directory`), every Typo session started in the same directory shares one Honcho session. Use `chat-instance` for one Honcho session per Typo session.
+- `/honcho` commands show their output in the TUI and in RPC mode. In print mode (`-p`) they print nothing.
+- After `/honcho off`, `/honcho on` does not reconnect until Typo is restarted (extension 1.0.1).
+- Memory quality depends on the model behind the Honcho server. Check what it has stored with `/honcho` and `honcho_search` before relying on it.
+
+Tested with `@honcho-ai/pi-honcho` 1.0.1 against a self-hosted Honcho server 3.8.0: saving, session-start memory, per-turn recall, both tools and recall in a new session all worked. Honcho's hosted service has not been tested with Typo.
+
 ## Context Files, Templates, and Skills
 
 - **Context files:** Loaded automatically from `~/.typo/agent/` and ancestor project directories (`AGENTS.md`, `CLAUDE.md`, etc.). Disable with `--no-context-files` (`-nc`).

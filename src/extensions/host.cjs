@@ -1470,6 +1470,8 @@ export default exports_value;
         ["@mariozechner/pi-agent-core", `export * from "@earendil-works/pi-agent-core";`],
         ["typo:footer-component", request.footerComponent],
         ["@earendil-works/pi-coding-agent", `
+            import {spawn as clipboardSpawn} from "node:child_process";
+            import {Box as TuiBox, Markdown as TuiMarkdown, Text as TuiText} from "@earendil-works/pi-tui";
             export {FooterComponent} from "typo:footer-component";
             export const {Theme,theme}=globalThis[Symbol.for("typo.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("typo.editor-components")];
@@ -1552,6 +1554,95 @@ export default exports_value;
             export const isFindToolResult = e => e.toolName === "find";
             export const isGrepToolResult = e => e.toolName === "grep";
             export const isLsToolResult = e => e.toolName === "ls";
+            export function parseSkillBlock(text) {
+                const match = text.match(/^<skill name="([^"]+)" location="([^"]+)">\\n([\\s\\S]*?)\\n<\\/skill>(?:\\n\\n([\\s\\S]+))?$/);
+                if (!match) return null;
+                return {name:match[1],location:match[2],content:match[3],userMessage:match[4]?.trim()||undefined};
+            }
+            // ponytail: platform commands only, no OSC 52 (host stdout is the protocol pipe); route through Rust crate::clipboard::copy if extensions need SSH/Mosh clipboard
+            const clipboardCommand = (command, args, text) => new Promise(resolve => {
+                const child = clipboardSpawn(command, args, {stdio:["pipe","ignore","ignore"]});
+                let wrote = true;
+                const settle = ok => { clearTimeout(timer); resolve(ok); };
+                const timer = setTimeout(() => { child.kill("SIGKILL"); settle(false); }, 5000);
+                child.once("error", () => settle(false));
+                child.once("close", code => settle(code === 0 && wrote));
+                child.stdin.once("error", () => { wrote = false; });
+                child.stdin.end(text);
+            });
+            // Absolute paths: Node on Windows looks for a bare command name in the working directory (the project) first.
+            const windowsTool = tail => (process.env.SystemRoot || "C:\\\\Windows") + "\\\\System32\\\\" + tail;
+            // Same command as crate::clipboard::copy. Base64 on stdin because clip.exe and PowerShell decode piped bytes with the console code page.
+            const powershellArgs = ["-NoProfile", "-NonInteractive", "-Command",
+                "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())))"];
+            export async function copyToClipboard(text) {
+                const commands = [];
+                const base64 = Buffer.from(text).toString("base64");
+                if (process.platform === "darwin") {
+                    commands.push(["pbcopy", []]);
+                } else if (process.platform === "win32") {
+                    commands.push([windowsTool("WindowsPowerShell\\\\v1.0\\\\powershell.exe"), powershellArgs, base64]);
+                    commands.push([windowsTool("clip.exe"), []]);
+                } else {
+                    if (process.env.TERMUX_VERSION) commands.push(["termux-clipboard-set", []]);
+                    if (process.env.WAYLAND_DISPLAY) commands.push(["wl-copy", []]);
+                    if (process.env.DISPLAY) {
+                        commands.push(["xclip", ["-selection", "clipboard"]]);
+                        commands.push(["xsel", ["--clipboard", "--input"]]);
+                    }
+                    if (process.env.WSL_DISTRO_NAME) commands.push(["powershell.exe", powershellArgs, base64]);
+                }
+                for (const [command, args, input = text] of commands) {
+                    if (await clipboardCommand(command, args, input)) return;
+                }
+                if (process.platform !== "darwin" && process.platform !== "win32") {
+                    if (process.env.TERMUX_VERSION) throw new Error("Clipboard unavailable: install the Termux:API app and \`termux-api\` package");
+                    if (process.env.WAYLAND_DISPLAY) throw new Error("Clipboard unavailable: install \`wl-clipboard\` (\`wl-copy\`) or check Wayland access");
+                    if (process.env.DISPLAY) throw new Error("Clipboard unavailable: install \`xclip\` or \`xsel\`, or check X11 access");
+                }
+                throw new Error("Clipboard unavailable");
+            }
+            // ponytail: built on typo's Box/Markdown, so no click-to-expand (typo's pi-tui has no MouseRegion), no OSC 133 zone marks, and UserMessageComponent ignores Pi's fourth markdownTransformers argument; add them if an extension needs one
+            const tinted = (component, color) => ({
+                render: width => {
+                    // Markdown spans such as inline code end with a foreground reset; reopen the message color after each.
+                    const [open] = theme.fg(color, "\\x00").split("\\x00");
+                    return component.render(width).map(line => theme.fg(color, line.replaceAll("\\x1b[39m", "\\x1b[39m" + open)));
+                },
+                invalidate() { component.invalidate?.(); },
+            });
+            export class UserMessageComponent extends TuiBox {
+                constructor(text, markdownTheme = getMarkdownTheme(), outputPad = 1) {
+                    super(outputPad, 1, line => theme.bg("userMessageBg", line));
+                    this.text = text;
+                    this.markdownTheme = markdownTheme;
+                    this.addChild(tinted(new TuiMarkdown(text, 0, 0, markdownTheme), "userMessageText"));
+                }
+                setOutputPad(padding) { this.paddingX = padding; }
+                render(width) { return this.text.trim() ? super.render(width) : []; }
+            }
+            export class SkillInvocationMessageComponent extends TuiBox {
+                expanded = false;
+                constructor(skillBlock, markdownTheme = getMarkdownTheme()) {
+                    super(1, 1, line => theme.bg("customMessageBg", line));
+                    this.skillBlock = skillBlock;
+                    this.markdownTheme = markdownTheme;
+                    this.updateDisplay();
+                }
+                setExpanded(expanded) { this.expanded = expanded; this.updateDisplay(); }
+                invalidate() { super.invalidate(); this.updateDisplay(); }
+                updateDisplay() {
+                    this.clear();
+                    const label = theme.fg("customMessageLabel", "\\x1b[1m[skill]\\x1b[22m");
+                    if (this.expanded) {
+                        this.addChild(new TuiText(label, 0, 0));
+                        this.addChild(tinted(new TuiMarkdown("**" + this.skillBlock.name + "**\\n\\n" + this.skillBlock.content, 0, 0, this.markdownTheme), "customMessageText"));
+                    } else {
+                        this.addChild(new TuiText(label + " " + theme.fg("customMessageText", this.skillBlock.name)
+                            + theme.fg("dim", " (" + keyText("app.tools.expand") + " to expand)"), 0, 0));
+                    }
+                }
+            }
         `],
         ["@mariozechner/pi-coding-agent", `
             export * from "@earendil-works/pi-coding-agent";

@@ -165,7 +165,9 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
             cached.push(fallback_model(&base, None));
         }
         if cached.is_empty() {
-            if reports {
+            // Indexing a missing section to change it would create it.
+            let local = &config["providers"][provider_id]["models"];
+            if reports && local.is_array() {
                 for m in config["providers"][provider_id]["models"].members_mut() {
                     m["freepiCacheReports"] = true.into();
                 }
@@ -385,6 +387,7 @@ mod tests {
         restore(Path::new("."), &store, &mut config).unwrap();
         assert_eq!(find(&config)["promptCache"]["short"], 300);
         assert_eq!(find(&config)["freepiCacheReports"], true);
+        assert!(config["providers"]["free-pi-defense"].is_null());
         // So does a local defense model, whether or not the server lists any defense model.
         for saved in [Value::Null, json::object! {models:defense}] {
             let mut config = json::object! {providers:{"free-pi-defense":{models:[{id:"mine",promptCache:{short:300}}]}}};

@@ -169,12 +169,19 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
         if !cfg["api"].is_string() {
             cfg["api"] = "openai-completions".into();
         }
+        // A local entry replaces a model's settings, not what the server can report.
+        let reports = cached.iter().any(|m| m["freepiCacheReports"] == true);
         cached.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
         for m in &mut cached {
             m["provider"] = provider_id.into();
             m["baseUrl"] = cfg["baseUrl"].clone();
         }
         cached.extend(cfg["models"].members().cloned());
+        if reports {
+            for m in &mut cached {
+                m["freepiCacheReports"] = true.into();
+            }
+        }
         cfg["models"] = cached.into();
     }
     Ok(())
@@ -355,5 +362,23 @@ mod tests {
         assert_eq!(main[3]["freepiCacheReports"], true);
         assert_eq!(defense[0]["freepiCacheReports"], true);
         assert!(main[3]["compat"]["supportsLongCacheRetention"].is_null());
+
+        // A models.json entry with the same id keeps its own lifetime and the server's capability.
+        let local = || json::object! {providers:{"free-pi":{models:[{id:"unknown",promptCache:{short:300}}]}}};
+        let find = |config: &Value| {
+            config["providers"]["free-pi"]["models"]
+                .members()
+                .find(|m| m["id"] == "unknown")
+                .unwrap()
+                .clone()
+        };
+        let mut config = local();
+        let store = json::object! {"free-pi":{models:main}};
+        restore(Path::new("."), &store, &mut config).unwrap();
+        assert_eq!(find(&config)["promptCache"]["short"], 300);
+        assert_eq!(find(&config)["freepiCacheReports"], true);
+        let mut config = local();
+        restore(Path::new("."), &json::object! {}, &mut config).unwrap();
+        assert!(find(&config)["freepiCacheReports"].is_null());
     }
 }

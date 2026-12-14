@@ -64,7 +64,8 @@ fn parse_prompt_cache(value: &Value) -> Option<PromptCache> {
 
 /// A complete `YYYY-MM-DDTHH:MM:SS[.fff]Z` on a real calendar date.
 fn is_utc_timestamp(text: &str) -> bool {
-    text.ends_with('Z')
+    let fraction = text.get(19..).and_then(|rest| rest.strip_suffix('Z'));
+    fraction.is_some_and(|f| f.is_empty() || (f.starts_with('.') && f.len() > 1))
         && crate::session::parse_timestamp(text)
             .is_some_and(|ms| text.get(..19) == crate::session::timestamp(ms).get(..19))
 }
@@ -979,6 +980,8 @@ mod tests {
             r#"{"ttl_seconds":null,"expires_at":null}"#,
             r#"{"ttl_seconds":300,"expires_at":"soon"}"#,
             r#"{"ttl_seconds":300,"expires_at":"2026-12-13"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00.Z"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00+00:00Z"}"#,
             r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05Z"}"#,
             r#"{"ttl_seconds":300,"expires_at":"2026-02-31T12:00:00Z"}"#,
             r#"{"ttl_seconds":"300","expires_at":"2026-12-13T15:05:00.000Z"}"#,

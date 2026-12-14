@@ -56,6 +56,17 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
             supportsDeveloperRole: false,
         },
     };
+    if let Some(ref cache) = m.prompt_cache {
+        // A server that publishes this also reports each reply's cache, and leaves the report out
+        // when it does not know. Such a reply must not fall back to the model's default lifetime.
+        entry["freepiCacheReports"] = true.into();
+        for (tier, seconds) in [("short", cache.short), ("long", cache.long)] {
+            if let Some(seconds) = seconds {
+                entry["promptCache"][tier] = seconds.into();
+            }
+        }
+        entry["compat"]["supportsLongCacheRetention"] = cache.supports_long_retention.into();
+    }
     if let Some(ref tier) = m.tier {
         entry["freepiTier"] = tier.as_str().into();
     }
@@ -88,6 +99,7 @@ pub fn fallback_model(base_url: &str, model_id: Option<&str>) -> Value {
         free: true,
         note: None,
         unavailable: false,
+        prompt_cache: None,
     };
     catalog_model_to_json(freepi::PROVIDER_ID, base_url, &m)
 }
@@ -267,6 +279,7 @@ mod tests {
                     free: true,
                     note: None,
                     unavailable: false,
+                    prompt_cache: None,
                 },
                 api::CatalogModel {
                     id: "defense/secure".into(),
@@ -281,6 +294,7 @@ mod tests {
                     free: false,
                     note: None,
                     unavailable: false,
+                    prompt_cache: None,
                 },
                 api::CatalogModel {
                     id: "offline/model".into(),
@@ -295,6 +309,7 @@ mod tests {
                     free: false,
                     note: None,
                     unavailable: true,
+                    prompt_cache: None,
                 },
             ],
             ..Default::default()
@@ -305,5 +320,34 @@ mod tests {
         assert_eq!(main[0]["compat"]["supportsDeveloperRole"], false);
         assert_eq!(main[0]["baseUrl"], "https://api.freepi.ai/v1");
         assert_eq!(defense[0]["provider"], freepi::DEFENSE_PROVIDER_ID);
+        assert!(main[0]["promptCache"].is_null());
+    }
+
+    #[test]
+    fn cache_metadata_reaches_the_model_descriptor_of_both_providers() {
+        let info = api::parse_client_version(
+            json::parse(
+                r#"{"models":[
+                    {"id":"short","name":"Short","prompt_cache":{"supported":true,"short":300,"supports_long_retention":false}},
+                    {"id":"long","name":"Long","section":"defense","prompt_cache":{"supported":true,"short":300,"long":3600,"supports_long_retention":true}},
+                    {"id":"none","name":"None","prompt_cache":{"supported":false}},
+                    {"id":"unpublished","name":"Unpublished","prompt_cache":{"supported":true}},
+                    {"id":"unknown","name":"Unknown"}
+                ]}"#,
+            )
+            .unwrap(),
+        );
+        let (main, defense) = split_catalog_models("https://api.freepi.ai", &info);
+        assert_eq!(main[0]["promptCache"]["short"], 300);
+        assert_eq!(main[0]["compat"]["supportsLongCacheRetention"], false);
+        assert_eq!(defense[0]["provider"], freepi::DEFENSE_PROVIDER_ID);
+        assert_eq!(defense[0]["promptCache"]["long"], 3600);
+        assert_eq!(defense[0]["compat"]["supportsLongCacheRetention"], true);
+        for model in &main[1..] {
+            assert_eq!(crate::cache_warmer::lifetime(model), 0, "{}", model["id"]);
+        }
+        assert_eq!(main[2]["freepiCacheReports"], true);
+        assert!(main[3]["freepiCacheReports"].is_null());
+        assert!(main[3]["compat"]["supportsLongCacheRetention"].is_null());
     }
 }

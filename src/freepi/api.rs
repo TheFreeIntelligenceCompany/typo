@@ -25,6 +25,54 @@ pub struct CatalogModel {
     pub free: bool,
     pub note: Option<String>,
     pub unavailable: bool,
+    pub prompt_cache: Option<PromptCache>,
+}
+
+/// Longest cache lifetime accepted from the API. A larger value is treated as malformed.
+const MAX_CACHE_SECONDS: u64 = 7 * 24 * 3600;
+
+/// `prompt_cache` of a `/client-version` model. Absent means the cache behavior is unknown;
+/// `supported` without `short` means caching works but its lifetime is not published.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PromptCache {
+    pub supported: bool,
+    /// Lifetime in seconds.
+    pub short: Option<u64>,
+    /// Extended lifetime in seconds.
+    pub long: Option<u64>,
+    pub supports_long_retention: bool,
+}
+
+fn cache_seconds(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .filter(|s| (1..=MAX_CACHE_SECONDS).contains(s))
+}
+
+fn parse_prompt_cache(value: &Value) -> Option<PromptCache> {
+    let supported = value["supported"].as_bool()?;
+    if !supported {
+        return Some(PromptCache::default());
+    }
+    Some(PromptCache {
+        supported,
+        short: cache_seconds(&value["short"]),
+        long: cache_seconds(&value["long"]),
+        supports_long_retention: value["supports_long_retention"] == true,
+    })
+}
+
+/// Lifetime in seconds reported by a completion's `freepi_cache` object, or 0 when the server
+/// cannot say when this request's cache expires (or the object is malformed). The request's own
+/// report replaces the catalog default, so 0 must not fall back to it.
+pub fn effective_cache_seconds(report: &Value) -> u64 {
+    let dated = report["expires_at"]
+        .as_str()
+        .and_then(crate::session::parse_timestamp)
+        .is_some();
+    cache_seconds(&report["ttl_seconds"])
+        .filter(|_| dated)
+        .unwrap_or(0)
 }
 
 /// Response from `GET /client-version`.
@@ -240,6 +288,7 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
             }),
             note: m["note"].as_str().map(str::to_owned),
             unavailable: m["unavailable"].as_bool().unwrap_or(false),
+            prompt_cache: parse_prompt_cache(&m["prompt_cache"]),
         });
     }
     ClientVersionResponse {
@@ -877,5 +926,54 @@ mod tests {
         assert!(parsed.models[0].free);
         assert_eq!(parsed.models[1].section.as_deref(), Some("defense"));
         assert_eq!(parsed.fusion_planner.as_deref(), Some("claude-opus-4-6"));
+        // An older server sends no cache metadata at all.
+        assert_eq!(parsed.models[0].prompt_cache, None);
+    }
+
+    #[test]
+    fn cache_metadata_separates_unsupported_unknown_and_malformed() {
+        let parse = |text: &str| parse_prompt_cache(&json::parse(text).unwrap());
+        let long = parse(r#"{"supported":true,"short":300,"long":3600,"supports_long_retention":true,"refreshes_on_hit":true}"#).unwrap();
+        assert_eq!(
+            (long.short, long.long, long.supports_long_retention),
+            (Some(300), Some(3600), true)
+        );
+        // Caching works, lifetime not published.
+        assert_eq!(parse(r#"{"supported":true}"#).unwrap().short, None);
+        assert_eq!(
+            parse(r#"{"supported":false,"short":300}"#),
+            Some(PromptCache::default())
+        );
+        for unknown in [
+            "null",
+            "{}",
+            "[]",
+            "5",
+            r#"{"short":300}"#,
+            r#"{"supported":"yes","short":300}"#,
+        ] {
+            assert_eq!(parse(unknown), None, "{unknown}");
+        }
+        for bad in ["0", "-5", "1.5", "\"300\"", "604801", "null"] {
+            let text = format!(r#"{{"supported":true,"short":{bad}}}"#);
+            assert_eq!(parse(&text).unwrap().short, None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn effective_cache_lifetime_needs_a_duration_and_an_expiry() {
+        let seconds = |text: &str| effective_cache_seconds(&json::parse(text).unwrap());
+        assert_eq!(seconds(r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00.000Z","expiry_estimated":true}"#), 300);
+        // A hit on a cache that hits do not refresh: the lifetime is known, the expiry is not.
+        for unknown in [
+            r#"{"ttl_seconds":300,"expires_at":null,"refreshes_on_hit":false}"#,
+            r#"{"ttl_seconds":null,"expires_at":null}"#,
+            r#"{"ttl_seconds":300,"expires_at":"soon"}"#,
+            r#"{"ttl_seconds":"300","expires_at":"2026-12-13T15:05:00.000Z"}"#,
+            "{}",
+            "7",
+        ] {
+            assert_eq!(seconds(unknown), 0, "{unknown}");
+        }
     }
 }

@@ -38,7 +38,6 @@ impl Plan {
         if !agent.settings.idle_compaction
             || !agent.settings.auto_compaction.get()
             || agent.freehand.enabled
-            || agent.settings.cache_warming_mode == "idle"
         {
             return None;
         }
@@ -47,6 +46,12 @@ impl Plan {
             return None;
         }
         let conn = agent.connection.as_ref()?;
+        // Idle warming never runs on FreePi, so it cannot conflict with the checkpoint there.
+        if agent.settings.cache_warming_mode == "idle"
+            && !crate::freepi::is_freepi_provider(&conn.provider)
+        {
+            return None;
+        }
         let entry = session.branch_entries().find(|e| {
             matches!(
                 e["type"].as_str(),
@@ -62,10 +67,7 @@ impl Plan {
         {
             return None;
         }
-        let window = Window::new(
-            m["timestamp"].as_u64()?,
-            crate::cache_warmer::lifetime(&conn.descriptor),
-        )?;
+        let window = Window::new(m["timestamp"].as_u64()?, turn_lifetime(m, &conn.descriptor))?;
         if window.expired(session::millis()) {
             return None;
         }
@@ -74,6 +76,17 @@ impl Plan {
             path: session.path.clone(),
             leaf: session.leaf_id().clone(),
         })
+    }
+}
+
+/// The reply's own cache report wins over the catalog: FreePi can serve one model from places
+/// with different lifetimes. A report of 0 (no known expiry), or no report from a server that
+/// sends them, means unknown and is not replaced by the default.
+fn turn_lifetime(message: &Value, descriptor: &Value) -> u64 {
+    match message["cacheSeconds"].as_u64() {
+        Some(seconds) => seconds.saturating_mul(1000),
+        None if descriptor["freepiCacheReports"] == true => 0,
+        None => crate::cache_warmer::lifetime(descriptor),
     }
 }
 
@@ -207,6 +220,23 @@ mod tests {
         }
         assert!(save(&first, "Cannot write here").is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_reply_cache_report_wins_over_the_catalog_default() {
+        let mut descriptor = json::object! {promptCache:{short:3600}};
+        let due = |message: Value, descriptor: &Value| {
+            Window::new(0, turn_lifetime(&message, descriptor)).map(|w| w.due)
+        };
+        // Personal providers and older FreePi servers send no reports: the model default applies.
+        assert_eq!(due(json::object! {}, &descriptor), Some(3_240_000));
+        descriptor["freepiCacheReports"] = true.into();
+        assert_eq!(
+            due(json::object! {cacheSeconds:300}, &descriptor),
+            Some(270_000)
+        );
+        assert_eq!(due(json::object! {cacheSeconds:0}, &descriptor), None);
+        assert_eq!(due(json::object! {}, &descriptor), None);
     }
 
     #[test]

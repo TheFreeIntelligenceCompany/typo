@@ -126,7 +126,7 @@ pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
             cacheWrite: 0.0,
         },
         contextWindow: 131_072,
-        maxTokens: 4_096,
+        maxTokens: 2_048,
         compat: {
             supportsStore: false,
             supportsDeveloperRole: false,

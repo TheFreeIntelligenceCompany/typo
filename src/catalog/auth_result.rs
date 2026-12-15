@@ -87,7 +87,8 @@ pub(crate) fn provider_auth_result(
     let (cfg, registered) = registry.describe_provider(&dir, id)?;
     let builtin = chat_group(id).is_some() || ADDITIONAL.iter().any(|group| group.provider == id);
     let llama = id == crate::llama::ID && registry.llama && !registered;
-    if cfg.is_null() && !builtin && !llama {
+    let timp = id == crate::timp::ID && !registered;
+    if cfg.is_null() && !builtin && !llama && !timp {
         return Ok((!registry.virtuals.read().unwrap()[id].is_empty())
             .then(|| object! {auth:object!{},source:"virtual"}));
     }
@@ -168,7 +169,16 @@ pub(crate) fn provider_auth_result(
             }),
             _ => None,
         };
-        if llama {
+        if timp {
+            let api_key = key
+                .filter(|k| !k.is_empty())
+                .unwrap_or_else(crate::timp::api_key);
+            let base_url = cfg["baseUrl"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(crate::timp::base_url);
+            object! {auth:object!{apiKey:api_key,baseUrl:base_url},source:"timp"}
+        } else if llama {
             let mut credential = record.clone();
             if let Some(key) = key {
                 credential["key"] = key.into();

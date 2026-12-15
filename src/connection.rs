@@ -365,6 +365,14 @@ fn key_spec(
             return Ok((cred.token, KeySource::Literal));
         }
     }
+    if provider == crate::timp::ID {
+        let key = stored["key"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(crate::timp::api_key);
+        return Ok((key, KeySource::Literal));
+    }
     if provider == crate::llama::ID
         && descriptor["llamaRouter"] == true
         && !descriptor["apiKey"].is_string()

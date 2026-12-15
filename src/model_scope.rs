@@ -145,10 +145,11 @@ pub fn cli_model(
         );
     }
     let known_provider = |candidate: &str| {
+        let normalized = crate::timp::normalize_provider_name(candidate);
         models
             .iter()
             .map(|m| key(m).0)
-            .find(|p| p.eq_ignore_ascii_case(candidate))
+            .find(|p| p.eq_ignore_ascii_case(normalized))
     };
     let (prefix, tail) = input.split_once('/').unwrap_or(("", input));
     let provider = match explicit {

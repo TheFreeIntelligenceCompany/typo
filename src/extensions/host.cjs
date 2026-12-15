@@ -4543,7 +4543,11 @@ async function handle(request) {
                                     rules.push("Use bash for file operations like ls, rg, find");
                             }
                             for (const name of selected) rules.push(...(systemPromptOptions.toolGuidelines[name] ?? []));
-                            rules.push(...systemPromptOptions.promptGuidelines, "Be concise in your responses", "Show file paths clearly when working with files");
+                            rules.push(...systemPromptOptions.promptGuidelines, "Be concise in your responses", "Show file paths clearly when working with files",
+                                // Typo's additions after Pi's rules; mirrors TYPO_RULES in system_prompt.rs.
+                                "When you fix a bug, look for the same pattern in related and sibling code and fix it there too before you finish",
+                                "When you write or change text a user will read (error messages, help, prompts), make it actionable: say what went wrong and what the user can do next, with a concrete example when one helps",
+                                "In your final message, claim only what you verified");
                             sections.rules = tag("rules", [...new Set(rules.map(rule => rule.trim()).filter(Boolean))].map(rule => "- " + rule).join("\n"));
                             sections.docs = event.baseSections.docs;
                         }

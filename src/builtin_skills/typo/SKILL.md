@@ -24,6 +24,15 @@ When asked to make Typo do something new, use the first of these that fits:
 | The user wants | Use |
 |---|---|
 | A different model, theme, mode or screen layout | a setting (`guide/settings.md`) |
+| Minimal bash-only harness with self-managed context | Freehand mode: `/freehand [on\|off\|status]` or `--freehand` (`guide/tools.md`) |
+| Savable, reusable multi-agent DAG workflows | `/workflow` (`/wf`) or `load_tools("workflow")` (`guide/subagents.md`) |
+| Interactive hands-on walkthrough of Typo features | Tutorial mode: `/tutorial [topic\|off]` or `--tutorial` (`guide/skills.md`) |
+| Optional periodic or on-demand session summary & visual dashboard | `/journal [now\|on\|off\|15m\|model <p/m>\|html]` or `typo journal` (`guide/settings.md`) |
+| Pure orchestrator delegating to persistent worker sessions | `/agent coordinator` or `--agent coordinator` (`guide/subagents.md`) |
+| A custom agent with its own system prompt and toolset | `save_capability(kind: "agent")` or `agents/<name>.md` (`replace_system_prompt: true`, `tools:`), then hot-load with `/agent <name>` (`guide/skills.md`) |
+| Inspect, tail, or stop background shell tasks | `/shells` (`guide/tools.md`) |
+| Drive a headless browser against a page or dev server | the built-in `browser` skill (`agent-browser`) |
+| Freepi sign-in, credits, or hosted tools | `/login`, `/usage`, `/dashboard`, `/buy-credits` (`guide/tools.md`) |
 | A tool or data source Typo does not have | an MCP server (`guide/mcp.md`) |
 | Instructions for a kind of task, loaded when relevant | a skill (`guide/skills.md`) |
 | A command to run before or after tools, or when the agent stops | a hook (`guide/hooks.md`) |

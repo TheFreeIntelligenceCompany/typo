@@ -1,0 +1,15 @@
+[
+ {
+  "id": "F2-006-1",
+  "story_id": "STORY-006",
+  "severity": "high",
+  "category": "visual",
+  "status": "fixed",
+  "prev_id": "F-006-1",
+  "description": "Card said obsidian but canvas not painted after switching to fullscreen",
+  "expected": "Obsidian canvas painted",
+  "actual": "Raw output after switch contains ESC[48;2;0;0;0m; settings saved tuiMode fullscreen. (Launch with --tui-mode fullscreen override now says Theme: system, consistent.)",
+  "evidence": "screens-run2/after-switch-fullscreen.txt",
+  "suggested_fix": "none"
+ }
+]

@@ -18,6 +18,8 @@ pub(crate) struct Item {
     pub(crate) search: String,
     pub(crate) modified: u64,
     pub(crate) file_modified: u64,
+    /// Every message entry, tool results included, as Pi counts them.
+    pub(crate) message_count: usize,
 }
 pub(crate) fn clean(s: &str) -> String {
     s.chars()
@@ -53,6 +55,7 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
             .and_then(crate::session::parse_timestamp)
             .unwrap_or(modified),
         file_modified: modified,
+        message_count: 0,
     };
     let mut activity = 0;
     for line in reader.split(b'\n') {
@@ -65,6 +68,12 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
         if entry["type"] != "message" {
             continue;
         }
+        // Typo's snapshot of the system prompt is not a conversation message;
+        // Pi sessions have no such entry, so counting it read "3 msgs" for one prompt.
+        if entry["message"]["role"] == "system" {
+            continue;
+        }
+        item.message_count += 1;
         let m = &entry["message"];
         if !matches!(m["role"].as_str(), Some("user" | "assistant")) || !m.has_key("content") {
             continue;
@@ -88,6 +97,7 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
                 .join(" ")
         });
         if item.first.is_empty() && m["role"] == "user" {
+            // Raw text: MCP and ACP return it. The picker formats goal prompts.
             item.first = clean(&text)
         }
         item.search.push(' ');
@@ -185,4 +195,29 @@ fn scan_in(args: &Args, cwd: &Path, all: bool, prefix: Option<&str>) -> Result<V
         }
     }
     Ok(items)
+}
+
+#[cfg(test)]
+mod count_tests {
+    #[test]
+    fn message_count_includes_tool_results_like_pi() {
+        let dir = std::env::temp_dir().join(format!("typo-count-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"type":"session","version":3,"id":"abc","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/w"}"#, "\n",
+                r#"{"type":"message","id":"0","parentId":null,"timestamp":"2026-01-01T00:00:00.500Z","message":{"role":"system","content":"","timestamp":0}}"#, "\n",
+                r#"{"type":"message","id":"1","parentId":"0","timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hi","timestamp":1}}"#, "\n",
+                r#"{"type":"message","id":"2","parentId":"1","timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"yo"}],"timestamp":2}}"#, "\n",
+                r#"{"type":"message","id":"3","parentId":"2","timestamp":"2026-01-01T00:00:03.000Z","message":{"role":"toolResult","toolCallId":"t","toolName":"ls","content":[{"type":"text","text":"a"}],"timestamp":3}}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let item = super::inspect(path, None).unwrap();
+        assert_eq!(item.message_count, 3);
+        assert_eq!(item.first, "hi");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

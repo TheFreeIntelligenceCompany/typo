@@ -64,6 +64,12 @@ pub(crate) struct Footer {
     provider_count: usize,
     subscription: bool,
     service_tier: Option<String>,
+    /// Shown only when it is not the default (`unrestricted`), so a user sees
+    /// at a glance that tools will ask, be classified, or be refused.
+    permission_mode: Option<&'static str>,
+    freehand: bool,
+    active_agent: Option<String>,
+    subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
 }
@@ -367,7 +373,7 @@ impl Footer {
             context_available,
             context_percent,
             context_window,
-            auto_compact: agent.settings.auto_compaction.get(),
+            auto_compact: !agent.freehand.enabled && agent.settings.auto_compaction.get(),
             subscription: selected.as_ref().is_some_and(|model| {
                 using_subscription(&model.provider, &agent.prompt_resources.providers)
             }),
@@ -375,6 +381,12 @@ impl Footer {
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
+            permission_mode: Some(agent.permissions.mode)
+                .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
+                .map(crate::permissions::PermissionMode::as_str),
+            freehand: agent.freehand.enabled,
+            active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+            subagents: Some(agent.subagents.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
         };
@@ -525,13 +537,9 @@ impl Footer {
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
         }
-        let running_shells = crate::background_shells::manager().running_count();
-        if running_shells > 0 {
-            let noun = if running_shells == 1 { "shell" } else { "shells" };
-            left.push_str(&theme.paint(
-                "dim",
-                &format!(" · {running_shells} {noun} running (/shells)"),
-            ));
+        if let Some(mode) = self.permission_mode {
+            // First on the line: truncation cuts from the end.
+            left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
         }
         let mut left_width = crate::width::visible_width(&left);
         if left_width > width {
@@ -569,6 +577,12 @@ impl Footer {
                 "flex" => right.push_str(" • flex"),
                 _ => {}
             }
+        }
+        if self.freehand {
+            right.push_str(" • freehand");
+        }
+        if let Some(agent_name) = &self.active_agent {
+            right.push_str(&format!(" • agent:{agent_name}"));
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
@@ -614,6 +628,9 @@ impl Footer {
             let styled = theme.paint("dim", &meter);
             lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
         }
+        if let Some(bg_line) = self.background_tasks_line(theme) {
+            lines.push(truncate(&bg_line, width, &theme.paint("dim", "...")));
+        }
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);
             lines.push(truncate(&status, width, &theme.paint("dim", "...")));
@@ -622,6 +639,64 @@ impl Footer {
             lines.push(truncate(line, width, &theme.paint("dim", "...")));
         }
         lines
+    }
+
+    /// Render a dedicated Claude-Code-style status row under the input bar
+    /// whenever background shells or background subagents are actively running.
+    fn background_tasks_line(&self, theme: &Markdown) -> Option<String> {
+        let running_shells: Vec<crate::background_shells::ShellSnapshot> =
+            crate::background_shells::manager()
+                .list()
+                .into_iter()
+                .filter(|s| s.status.is_running())
+                .collect();
+        let running_subagents = self
+            .subagents
+            .as_ref()
+            .map_or(0, |mgr| mgr.running_count());
+
+        if running_shells.is_empty() && running_subagents == 0 {
+            return None;
+        }
+
+        let mut parts = Vec::new();
+        if !running_shells.is_empty() {
+            let latest = &running_shells[0];
+            let label = if !latest.label.trim().is_empty() {
+                latest.label.trim()
+            } else {
+                latest.command.trim()
+            };
+            let short_cmd: String = label.chars().take(36).collect();
+            let short_cmd = if label.chars().count() > 36 {
+                format!("{short_cmd}…")
+            } else {
+                short_cmd
+            };
+            let elapsed = crate::background_shells::format_runtime(latest.elapsed());
+            if running_shells.len() == 1 {
+                parts.push(format!(
+                    "1 background shell: {short_cmd} ({elapsed}) · /shells"
+                ));
+            } else {
+                parts.push(format!(
+                    "{} background shells (latest: {short_cmd}, {elapsed}) · /shells",
+                    running_shells.len()
+                ));
+            }
+        }
+        if running_subagents > 0 {
+            let noun = if running_subagents == 1 {
+                "subagent"
+            } else {
+                "subagents"
+            };
+            parts.push(format!("{running_subagents} {noun} running · /tasks"));
+        }
+
+        let dot = theme.paint("accent", "●");
+        let body = theme.paint("accent", &parts.join("  │  "));
+        Some(format!("{dot} {body}"))
     }
 
     /// Render the footer inset by `padding_x` columns on both the left and right
@@ -907,6 +982,10 @@ mod tests {
             provider_count: 1,
             subscription: false,
             service_tier: None,
+            permission_mode: None,
+            freehand: false,
+            active_agent: None,
+            subagents: None,
             status_line: None,
             custom: Vec::new(),
         }
@@ -1038,6 +1117,17 @@ mod tests {
             line.contains("auto • medium → gpt-5.6-luna • medium"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn non_default_permission_mode_leads_the_stats_line() {
+        let mut footer = sample();
+        assert!(!plain(&footer, 120)[1].contains(" mode"));
+        footer.permission_mode = Some("ask");
+        let line = &plain(&footer, 120)[1];
+        assert!(line.starts_with("ask mode "), "{line}");
+        // Narrow terminals cut from the end, so the badge stays.
+        assert!(plain(&footer, 20)[1].starts_with("ask mode"));
     }
 
     #[test]

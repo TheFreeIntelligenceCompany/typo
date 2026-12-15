@@ -1,0 +1,67 @@
+[
+ {
+  "id": "F2-015-001",
+  "story_id": "STORY-015",
+  "severity": "high",
+  "category": "layout",
+  "status": "fixed",
+  "prev_id": "F-STORY-015-001",
+  "description": "Ctrl+G with invalid EDITOR corrupts viewport",
+  "expected": "Draft kept, error shown, layout intact",
+  "actual": "Draft preserved, one-line error, editor pinned bottom, no truncation",
+  "evidence": "screens-run2/ctrlg-bad-editor.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-015-002",
+  "story_id": "STORY-015",
+  "severity": "medium",
+  "category": "error-handling",
+  "status": "unverified",
+  "prev_id": "F-STORY-015-002",
+  "description": "download notices over editor",
+  "expected": "n/a",
+  "actual": "not reproduced (see STORY-014)",
+  "evidence": "screens-run2/fresh-nopath.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-015-003",
+  "story_id": "STORY-015",
+  "severity": "low",
+  "category": "visual",
+  "status": "open",
+  "prev_id": "F-STORY-015-003",
+  "description": "Paste placeholder counts trailing newline",
+  "expected": "\"+12 lines\" for a 12-line paste",
+  "actual": "\"[paste #1 +13 lines]\" for a 12-line file",
+  "evidence": "screens-run2/paste.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-015-004",
+  "story_id": "STORY-015",
+  "severity": "low",
+  "category": "error-handling",
+  "status": "open",
+  "prev_id": null,
+  "description": "External editor failure message omits the command",
+  "expected": "Name the command that failed to start",
+  "actual": "\"External editor failed: No such file or directory (os error 2)\"",
+  "evidence": "screens-run2/ctrlg-bad-editor.txt",
+  "suggested_fix": "Include $EDITOR value in the message"
+ },
+ {
+  "id": "F2-015-005",
+  "story_id": "STORY-015",
+  "severity": "suggestion",
+  "category": "happy-path",
+  "status": "open",
+  "prev_id": null,
+  "description": "Shift+Enter submits in terminals without kitty keyboard protocol (tmux)",
+  "expected": "Newline hint or fallback shown",
+  "actual": "Submits the draft to the model; /hotkeys lists Ctrl+J as alternative",
+  "evidence": "pane after S-Enter showed \"Working\"",
+  "suggested_fix": "Detect lack of protocol and say Ctrl+J in the editor placeholder"
+ }
+]

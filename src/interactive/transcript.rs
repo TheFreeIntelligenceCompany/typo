@@ -66,6 +66,61 @@ pub(super) fn custom_entry(
     ))
 }
 
+/// Extract a clean human-readable message from provider error strings that
+/// embed raw JSON payloads (e.g. `403: {"message":"...","code":"..."}` or
+/// `OpenAI API error (400): {"error":{"message":"..."}}`), while preserving
+/// any status prefix and trailing hint lines.
+fn humanize_error_detail(raw: &str) -> String {
+    let extract_from_json = |val: &Value| -> Option<String> {
+        let candidates = [
+            val["error"]["message"].as_str(),
+            val["message"].as_str(),
+            val["detail"].as_str(),
+            val["error"].as_str(),
+        ];
+        candidates
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Unknown error".to_owned();
+    }
+
+    // Preserve any non-JSON trailing lines (e.g. "Run /login to reconnect to FreePi.").
+    let (first_line, rest) = match trimmed.split_once('\n') {
+        Some((head, tail)) => (head.trim(), Some(tail.trim()).filter(|t| !t.is_empty())),
+        None => (trimmed, None),
+    };
+
+    let cleaned_head = if let Some(brace) = first_line.find('{') {
+        let prefix = first_line[..brace].trim_end();
+        let json_part = &first_line[brace..];
+        if let Ok(parsed) = json::parse(json_part)
+            && let Some(msg) = extract_from_json(&parsed)
+        {
+            if prefix.is_empty() {
+                msg
+            } else {
+                format!("{prefix} {msg}")
+            }
+        } else {
+            first_line.to_owned()
+        }
+    } else {
+        first_line.to_owned()
+    };
+
+    match rest {
+        Some(tail) => format!("{cleaned_head}\n{tail}"),
+        None => cleaned_head,
+    }
+}
+
 fn message_status(message: &Value) -> Option<String> {
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
@@ -77,7 +132,7 @@ fn message_status(message: &Value) -> Option<String> {
         )),
         "error" => Some(format!(
             "Error: {}",
-            printable(detail.unwrap_or("Unknown error"))
+            printable(&humanize_error_detail(detail.unwrap_or("Unknown error")))
         )),
         _ => None,
     }
@@ -206,13 +261,10 @@ fn format_compact_tokens(n: u64) -> String {
 
 fn short_tool_label(name: &str, args: &Value) -> Option<String> {
     let raw = match name {
-        "read" | "write" | "edit" => args["path"].as_str().map(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(p)
-                .to_owned()
-        }),
+        // The path as the model gave it, not the bare file name: with parallel
+        // calls the results arrive after all the headers, and `src/x.rs` vs
+        // `tests/x.rs` is how a result is matched to its call.
+        "read" | "write" | "edit" => args["path"].as_str().map(str::to_owned),
         "grep" => args["pattern"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -719,7 +771,8 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         "read" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let range = match (args["offset"].as_u64(), args["limit"].as_u64()) {
-                (Some(o), Some(l)) => format!(":{o}..{}", o + l),
+                // Inclusive, like Pi's tree label: offset 1 + limit 10 reads lines 1-10.
+                (Some(o), Some(l)) => format!(":{o}-{}", o.saturating_add(l.max(1) - 1)),
                 (Some(o), None) => format!(":{o}+"),
                 (None, Some(l)) => format!(" (first {l} lines)"),
                 _ => String::new(),
@@ -744,21 +797,45 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             } else {
                 first
             };
-            let clip = crate::session_picker::clipped_ellipsis(&detail, max_w.saturating_sub(9));
+            // Named like the other cards ("● Write"): the header shows before the command
+            // runs and stays when it is denied, so a past-tense "Ran" would be wrong.
+            let title = if name == "powershell" { "● PowerShell" } else { "● Bash" };
+            let clip = crate::session_picker::clipped_ellipsis(
+                &detail,
+                max_w.saturating_sub(title.chars().count() + 3),
+            );
             Some(format!(
                 " {} {}",
-                crate::canvas::accent("● Ran"),
+                crate::canvas::accent(title),
                 crate::canvas::muted(&clip)
             ))
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(11));
-            Some(format!(
+            let mut out = vec![format!(
                 " {} {}",
                 crate::canvas::accent("● Write"),
                 crate::canvas::muted(&clip)
-            ))
+            )];
+            // Like Pi, preview what the write creates, not only the file name.
+            const PREVIEW: usize = 4;
+            let content =
+                super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
+            let lines: Vec<&str> = content.trim_end().lines().collect();
+            for line in lines.iter().take(PREVIEW) {
+                let clipped = crate::session_picker::clipped_ellipsis(line, max_w.saturating_sub(5));
+                out.push(format!("     {}", crate::canvas::dim(&clipped)));
+            }
+            if lines.len() > PREVIEW {
+                out.push(crate::canvas::dim(&format!(
+                    "     … (+{} more {}, {} total)",
+                    lines.len() - PREVIEW,
+                    if lines.len() - PREVIEW == 1 { "line" } else { "lines" },
+                    lines.len()
+                )));
+            }
+            Some(out.join("\n"))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
@@ -1264,7 +1341,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 if body_lines.len() > body_limit {
                     let hidden = body_lines.len() - body_limit;
                     out.push(crate::canvas::dim(&format!(
-                        "     … ({hidden} earlier lines · Ctrl+O to expand)"
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
                     )));
                     for line in &body_lines[hidden..] {
                         let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
@@ -1282,20 +1359,29 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓"),
                     crate::canvas::muted(&crate::session_picker::clipped_ellipsis(l, max_w))
                 ));
-                for line in lines.iter().take(preview_n) {
+                // Like Pi: the end of the output is what matters, so show its last lines.
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(crate::canvas::dim(&format!(
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
+                    )));
+                }
+                for line in &lines[hidden..] {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
                     out.push(format!("     {}", crate::canvas::dim(&clipped)));
                 }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
-                }
             } else {
-                for (i, line) in lines.iter().take(preview_n).enumerate() {
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(format!(
+                        "   {} {}",
+                        crate::canvas::success("✓"),
+                        crate::canvas::dim(&format!("… ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }))
+                    ));
+                }
+                for (i, line) in lines[hidden..].iter().enumerate() {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
-                    if i == 0 {
+                    if i == 0 && hidden == 0 {
                         out.push(format!(
                             "   {} {}",
                             crate::canvas::success("✓"),
@@ -1304,12 +1390,6 @@ pub(crate) fn render_bus_tool_result_labeled(
                     } else {
                         out.push(format!("     {}", crate::canvas::dim(&clipped)));
                     }
-                }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
                 }
             }
             Some(out.join("\n"))
@@ -1431,9 +1511,16 @@ fn generic_header(name: &Value, arguments: &Value) -> String {
     };
     let mut detail = String::new();
     for (key, value) in arguments.entries() {
-        let text = value
-            .as_str()
-            .map_or_else(|| value.dump(), |s| s.lines().next().unwrap_or("").to_owned());
+        // One header line: lists and objects as a size, not as raw JSON.
+        let text = if let Some(s) = value.as_str() {
+            s.lines().next().unwrap_or("").to_owned()
+        } else if value.is_array() {
+            format!("[{}]", value.len())
+        } else if value.is_object() {
+            "{…}".to_owned()
+        } else {
+            value.dump()
+        };
         if !detail.is_empty() {
             detail.push_str("  ");
         }
@@ -1791,7 +1878,10 @@ pub(super) fn saved(
                     lines.push(text);
                 }
             }
-            lines.extend(message_status(message).map(|status| markdown.add_margin(&status)));
+            // Pi paints the status in the error colour after a blank row.
+            lines.extend(message_status(message).map(|status| {
+                format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
+            }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
         }
         "toolResult" => {
@@ -1891,6 +1981,13 @@ pub(super) fn saved(
     }
 }
 
+/// Whether the editor applies turn output to its viewport, which keeps every row. The
+/// editor sets it each time it drains turn output; the render thread reads it.
+// ponytail: a viewport can appear or vanish between a paint and the next drain, so one
+// rewrite may use the stale value; a shared per-turn handle would remove that.
+pub(crate) static VIEWPORT_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 // A later delimiter can change text the terminal has already displayed.
 #[derive(Default)]
 struct StreamText {
@@ -1939,10 +2036,16 @@ impl StreamText {
                 .filter(|&c| c == b'\n')
                 .count();
             let replacement = &next[common_rows..];
-            // Old rows may have scrolled off-screen while a long block streamed.
+            // Old rows may have scrolled off-screen while a long block streamed. The
+            // fullscreen viewport keeps every row, so it can rewrite all of them; a
+            // width change re-wraps old rows, so capping there leaves stale rows.
             let (rows_up, replacement) = {
                 let height = super::terminal_dimensions().1;
-                let reachable = rows_up.min(height - 1);
+                let reachable = if VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                    rows_up
+                } else {
+                    rows_up.min(height - 1)
+                };
                 let skip = rows_up - reachable;
                 let start = if skip == 0 {
                     0
@@ -2019,11 +2122,13 @@ impl Live {
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
+            let clean = humanize_error_detail(detail);
             writeln!(
                 out,
                 "{}",
-                crate::width::normalize_terminal_text(&self.markdown.add_margin(&format!(
-                    "Error: Retry failed after {attempt} attempts: {detail}"
+                crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
+                    "error",
+                    &format!("Error: Retry failed after {attempt} attempts: {clean}")
                 )))
             )?;
             if self.shown_error.is_none() {
@@ -2084,7 +2189,8 @@ impl Live {
             "message_start" if event["message"]["role"] == "user" => {
                 if !self.seen_user_prompt {
                     self.seen_user_prompt = true;
-                } else if fullscreen {
+                } else {
+                    // Steered messages arrive mid-run; the editor never echoed them.
                     let text = crate::session_message::user_text(&event["message"]);
                     if !text.trim().is_empty() {
                         let rendered = self.markdown.render(
@@ -2093,7 +2199,7 @@ impl Live {
                             "user",
                             false,
                         );
-                        writeln!(out, "\n{}", crate::width::normalize_terminal_text(&rendered))?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&rendered))?;
                     }
                 }
             }
@@ -2206,8 +2312,10 @@ impl Live {
                 if let Some(status) = message_status(message) {
                     writeln!(
                         out,
-                        "{}",
-                        crate::width::normalize_terminal_text(&self.markdown.add_margin(&status))
+                        "\n{}",
+                        crate::width::normalize_terminal_text(
+                            &self.markdown.add_margin(&self.markdown.paint("error", &status))
+                        )
                     )?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
                 }
@@ -2691,6 +2799,32 @@ mod renderer_text_tests {
         assert!(output.contains("OUT   A ໍາ"), "{output:?}");
     }
 
+    /// A width change re-wraps rows already shown. In the viewport every changed row
+    /// must be rewritten, even when there are more of them than terminal rows.
+    #[test]
+    fn viewport_rewrite_is_not_capped_at_the_terminal_height() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let rows = super::super::terminal_dimensions().1 + 20;
+        let paint = |viewport| {
+            super::VIEWPORT_ACTIVE.store(viewport, Relaxed);
+            let mut stream = StreamText {
+                // One-cell lines cannot wrap at any width.
+                source: vec!["a"; rows].join("\n\n"),
+                displayed: "z\n".repeat(rows),
+                ..StreamText::default()
+            };
+            let mut output = Vec::new();
+            stream
+                .paint(&Markdown::default(), &mut output, false)
+                .unwrap();
+            super::VIEWPORT_ACTIVE.store(false, Relaxed);
+            String::from_utf8(output).unwrap()
+        };
+        let up = format!("\x1b[{rows}A");
+        assert!(paint(true).contains(&up));
+        assert!(!paint(false).contains(&up));
+    }
+
     #[test]
     fn preserves_complete_terminal_sequences_and_strips_other_controls() {
         assert_eq!(
@@ -2970,5 +3104,32 @@ mod renderer_text_tests {
             let line = super::response_stats_line_for_width(&extreme, &md, 80).expect("line");
             assert!(!line.is_empty());
         }
+    }
+
+    #[test]
+    fn humanize_error_detail_strips_raw_json_and_keeps_status_and_hints() {
+        let freepi_403 = r#"403: {"message":"This model needs premium credits. Get premium credits with /buy-credits.","code":"model_requires_credits","type":"free_pi_error"}"#;
+        assert_eq!(
+            super::humanize_error_detail(freepi_403),
+            "403: This model needs premium credits. Get premium credits with /buy-credits."
+        );
+
+        let nested_503 = r#"503: {"error":{"message":"Service temporarily unavailable","code":503}}"#;
+        assert_eq!(
+            super::humanize_error_detail(nested_503),
+            "503: Service temporarily unavailable"
+        );
+
+        let with_hint = "401: {\"message\":\"invalid or expired token\",\"type\":\"free_pi_error\"}\nRun /login to reconnect to FreePi.";
+        assert_eq!(
+            super::humanize_error_detail(with_hint),
+            "401: invalid or expired token\nRun /login to reconnect to FreePi."
+        );
+
+        let bare_json = r#"{"error":{"message":"Invalid API key"}}"#;
+        assert_eq!(super::humanize_error_detail(bare_json), "Invalid API key");
+
+        let plain = "Connection timed out";
+        assert_eq!(super::humanize_error_detail(plain), "Connection timed out");
     }
 }

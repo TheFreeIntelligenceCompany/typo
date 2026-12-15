@@ -1,0 +1,67 @@
+[
+  {
+    "id": "F2-013-01",
+    "story_id": "STORY-013",
+    "severity": "medium",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": "F-STORY-013-01",
+    "description": "print-api-key --model fails for models.json provider with inline apiKey",
+    "expected": "Prints key like --provider does",
+    "actual": "Error: Model \"inl/m1\" not found. Use --list-models to see available models. while 'auth print-api-key --provider inl' prints the key",
+    "evidence": "terminal",
+    "suggested_fix": "Resolve --model against models.json providers"
+  },
+  {
+    "id": "F2-013-02",
+    "story_id": "STORY-013",
+    "severity": "low",
+    "category": "consistency",
+    "status": "unverified",
+    "prev_id": "F-STORY-013-02",
+    "description": "lastChangelogVersion written on interactive --models launch",
+    "expected": "",
+    "actual": "not walked",
+    "evidence": "",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-013-03",
+    "story_id": "STORY-013",
+    "severity": "low",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": null,
+    "description": "'--list-models nosuch' prints 'No models matching \"nosuch\"' and exits 0",
+    "expected": "Non-zero exit for no match (scripting)",
+    "actual": "exit 0",
+    "evidence": "terminal",
+    "suggested_fix": "Exit 1"
+  },
+  {
+    "id": "F2-013-04",
+    "story_id": "STORY-013",
+    "severity": "low",
+    "category": "flow",
+    "status": "open",
+    "prev_id": null,
+    "description": "'typo -p \"msg\"' waits forever when stdin is an open pipe that never closes (in an agent shell); needed </dev/null",
+    "expected": "Message argument alone should not block",
+    "actual": "Hung 120 s until killed",
+    "evidence": "terminal",
+    "suggested_fix": "Only read stdin when it is a TTY-less pipe with data / document it"
+  },
+  {
+    "id": "F2-013-05",
+    "story_id": "STORY-013",
+    "severity": "low",
+    "category": "happy-path",
+    "status": "fixed",
+    "prev_id": null,
+    "description": "Good: --thinking bogus warns with valid values; unknown provider error is clear; auth check exit codes 0/1/2 and JSON work",
+    "expected": "",
+    "actual": "",
+    "evidence": "terminal",
+    "suggested_fix": "none"
+  }
+]

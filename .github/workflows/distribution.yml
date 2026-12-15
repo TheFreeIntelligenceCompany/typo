@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      npm_only_tag:
+        description: 'Skip binary builds and publish an existing freepi-vX.Y.Z GitHub Release to npm via OIDC'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -34,6 +39,7 @@ env:
 jobs:
   package:
     name: ${{ matrix.label }}
+    if: ${{ inputs.npm_only_tag == '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -186,6 +192,7 @@ jobs:
   publish:
     name: Assemble manifest & publish GitHub Release
     needs: package
+    if: ${{ inputs.npm_only_tag == '' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -252,3 +259,59 @@ jobs:
             git commit -m "free-typo-code ${VERSION}"
             git push origin HEAD
           fi
+
+  publish-npm:
+    name: Publish free-typo-code to npm (OIDC)
+    needs: [publish]
+    if: >-
+      always() && (
+        (inputs.npm_only_tag != '') ||
+        (needs.publish.result == 'success' && (startsWith(github.ref, 'refs/tags/freepi-v') || inputs.publish_release == true))
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download release bundle (full release run)
+        if: ${{ inputs.npm_only_tag == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: typo-release-bundle
+          path: dist
+      - name: Download SHA256SUMS.txt from existing GitHub Release (npm-only run)
+        if: ${{ inputs.npm_only_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.npm_only_tag }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" -p SHA256SUMS.txt -D dist --clobber
+          VERSION="${TAG#freepi-v}"
+          VERSION="$VERSION" python3 -c 'import json,os,pathlib; pathlib.Path("dist/manifest.json").write_text(json.dumps({"version": os.environ["VERSION"]}))'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        shell: bash
+        run: |
+          npm --version
+          npm install -g npm@latest
+          npm --version
+      - name: Prepare, test, and publish free-typo-code
+        shell: bash
+        run: |
+          VERSION="$(python3 -c 'import json,pathlib; print(json.loads(pathlib.Path("dist/manifest.json").read_text())["version"])')"
+          python3 packaging/npm/prepare.py "$VERSION" dist/SHA256SUMS.txt
+          cd packaging/npm/free-typo-code
+          npm test
+          if npm view "free-typo-code@${VERSION}" version >/dev/null 2>&1; then
+            echo "free-typo-code@${VERSION} is already published on npm; skipping."
+            exit 0
+          fi
+          npm publish --provenance --access public

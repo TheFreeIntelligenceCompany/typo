@@ -240,6 +240,14 @@ impl AgentBuilder {
         self
     }
 
+    /// Create or reopen a persistent session by ID.
+    pub fn session_id(mut self, id: impl Into<String>) -> Self {
+        self.args.session_id = Some(id.into());
+        self.in_memory = false;
+        self.args.no_session = false;
+        self
+    }
+
     /// Keep the session purely in memory (default).
     pub fn in_memory(mut self) -> Self {
         self.session_file = None;
@@ -258,6 +266,14 @@ impl AgentBuilder {
     /// Disable all tools (built-in and extension tools).
     pub fn no_tools(mut self) -> Self {
         self.args.no_tools = true;
+        self
+    }
+
+    /// Skip discovery of AGENTS.md and CLAUDE.md in the agent directory and
+    /// working directory ancestry, just like `--no-context-files`. Project
+    /// approval controls other resources independently of this setting.
+    pub fn no_context_files(mut self) -> Self {
+        self.args.no_context_files = true;
         self
     }
 
@@ -394,6 +410,7 @@ impl AgentBuilder {
                 }
             }
             agent.set_inherited_custom_provider(
+                custom.id,
                 custom.base_url,
                 custom.api,
                 custom.api_key,
@@ -557,5 +574,17 @@ impl Drop for AgentSession {
             json::object! {"type": "session_shutdown", "reason": "quit"},
             &sink,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_discovery_can_be_disabled_independently_of_project_approval() {
+        let builder = AgentBuilder::new().approve_project(false);
+        assert!(!builder.args.no_context_files);
+        assert!(builder.no_context_files().args.no_context_files);
     }
 }

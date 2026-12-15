@@ -1,0 +1,8 @@
+cc: turns 12 cost 0.29704020000000003 dur_ms 59108 is_error False stop completed denials 0
+result: All green.
+
+**What I found:** In `cache.go`, both `Delete` and `DeleteExpired` released `c.mu` and *then* read `c.onEvicted` to invoke the callback. Meanwhile `OnEvicted` writes `c.onEvicted` under the lock. That's an unsynchronized read/write on the same field (flagged by `-race`), and because the read happens after the eviction decision was already made (based on `c.onEvicted != nil` inside `delete()`, under the lock), a concurrent `OnEvicted(nil)` landing in that window makes the post-unlock read see `nil`, causing the nil-pointer panic calling `c.onEvicted(k, v)` / `c.onEvicted(v.key, v.value)`.
+
+**What I changed:** In both `Delete` and `DeleteExpired`, I capture the callback into a local `onEvicted := c.onEvicted` while still holding the lock (in the same critical section where eviction was decided), then call that local copy after unlocking. This preserves the documented semantics — callback runs outside the lock, exactly once per evicted item — while eliminating the race and the TOCTOU nil panic. `sharded.go` needed no changes since it delegates to `cache.Delete`/`cache.DeleteExpired`.
+
+**Regression test:** Added `onevicted_race_test.go` with `TestOnEvictedConcurrentSetAndClear`, which runs one goroutine cycling `OnEvicted` through `nil`/no-op/counting-func while two other goroutines concurrently evict via `Set`+`Delete` and via short-TTL `Set`+`DeleteExpired`. Verified it fails before the fix (both a `-race` WARNING: DATA RACE and a nil-pointer panic) and passes repea

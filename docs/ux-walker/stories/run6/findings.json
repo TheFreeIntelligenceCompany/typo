@@ -1,0 +1,137 @@
+[
+  {
+    "id": "F1",
+    "story": "STORY-102",
+    "severity": "medium",
+    "problem": "Running /tasks (also /tasks bogus) erases every earlier notice from the screen.",
+    "expected": "Earlier /permissions, /help and /hotkeys output stays in the transcript (step 4: the notice stays in the transcript).",
+    "actual": "After /permissions, /help and /hotkeys, a /tasks call leaves only the /tasks notice; the earlier notices are gone. Other commands such as /permissions ask kept them.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/tasks-bogus-40x15.png (text capture only for the erase)"
+  },
+  {
+    "id": "F2",
+    "story": "STORY-102",
+    "severity": "medium",
+    "problem": "/shells detail drawer leaves a ghost copy of the old drawer above the new one after a resize.",
+    "expected": "Resize repaints with no ghost rows.",
+    "actual": "After resizing 100x30 -> 40x15 -> 30x10 the top rows still show the old frame (Runtime: 28s / Command: sleep 300) above the rule, and they never refresh.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/shells-ghost-30x10.png"
+  },
+  {
+    "id": "F3",
+    "story": "STORY-098",
+    "severity": "medium",
+    "problem": "Rename Session screen keeps a stale character at the end of the first-message row after a resize.",
+    "expected": "The muted first-message row is clipped with an ellipsis at width-1.",
+    "actual": "After resizing to 40/34/30 columns the row ends in leftover text ('test ins', 'retry ts', 'flaky rets') with no ellipsis. A fresh open at 34 columns is correct ('retry …').",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/rename-30x10.png"
+  },
+  {
+    "id": "F4",
+    "story": "STORY-096",
+    "severity": "medium",
+    "problem": "/permissions argument completions are cut off with no ellipsis at 40 and 30 columns.",
+    "expected": "Clipped text ends in an ellipsis.",
+    "actual": "Descriptions end mid-word ('Reread rules, retu', 'Keep the current m', 'ask before any too'); no ellipsis, and the list gives no (k/7) indicator, so the last two entries are only reachable by scrolling blind.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/perm-list-40x15.png ; /private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/perm-list-30x10.png"
+  },
+  {
+    "id": "F5",
+    "story": "STORY-102",
+    "severity": "low",
+    "problem": "/shells drawer hint at 30 columns keeps 'x to stop' but loses the close keys.",
+    "expected": "Hint keeps how to stop or close (step 2).",
+    "actual": "Hint reads '← to go back · x to stop · …'; Enter/Space/Esc to close are cut.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/shells-ghost-30x10.png"
+  },
+  {
+    "id": "F6",
+    "story": "STORY-098",
+    "severity": "low",
+    "problem": "/resume hint at 30x10 is clipped so Ctrl+D delete is no longer shown.",
+    "expected": "The most important keys stay visible.",
+    "actual": "Row 1 'Enter open  Esc cancel  Tab d…', row 2 'Ctrl+N named  Ctrl+P path  Ct…'; delete and rename are not visible.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/resume-rs-30x10.png"
+  },
+  {
+    "id": "F7",
+    "story": "STORY-102",
+    "severity": "low",
+    "problem": "/theme at 30x10 clips the title to 'Select a theme, or choose aut…' and the hint to 'Esc to go…'.",
+    "expected": "Title and hint stay on screen (step 1).",
+    "actual": "Both are on screen but cut; the word 'Theme' and 'back' are lost.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/theme-30x10.png"
+  },
+  {
+    "id": "F8",
+    "story": "STORY-100",
+    "severity": "low",
+    "problem": "Shift+T label time prints a raw ISO timestamp with milliseconds.",
+    "expected": "[label · <time>] with a readable time.",
+    "actual": "'[before-refactor · 2026-12-06T18:05:01.532Z]'; at 40/30 columns the clipped selected row shows only '[before-refactor · 2026-1…' and the role and text disappear.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/tree-labeled-100x30.png ; /private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/tree-40x15.png"
+  },
+  {
+    "id": "F9",
+    "story": "STORY-096",
+    "severity": "low",
+    "problem": "Wrapped notice lines have no hanging indent for the Unknown /permissions argument.",
+    "expected": "Notice continuation lines align.",
+    "actual": "Second line starts at column 0 ('`ask`, `auto`, or `read-only`.') while the first has a 1-column indent.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/perm-manual-100x30.png"
+  },
+  {
+    "id": "F10",
+    "story": "STORY-096",
+    "severity": "low",
+    "problem": "Notices printed at 100 columns are hard-wrapped, so after resizing to 40 the wrap is ragged.",
+    "expected": "Notice wraps only between sentences with the two-space mode indent (step 3).",
+    "actual": "Mixed indents ('every mode except unrestricted.' indented 3, neighbours at 0). A notice printed fresh at 40 columns wraps cleanly. /hotkeys at 80 then resize to 40 splits its two-column rows ('Slash' / 'commands').",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/perm-manual-resize-40x15.png ; /private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/hotkeys-resized-40x15.png"
+  },
+  {
+    "id": "F11",
+    "story": "STORY-102",
+    "severity": "low",
+    "problem": "/shells drawer shows an empty bordered Output box and the line 'No output yet' together.",
+    "expected": "(Box is dropped only at 30x10.) One empty-state cue.",
+    "actual": "Empty box plus 'No output yet' duplicate each other at 100x30.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/shells-list-100x30.png"
+  },
+  {
+    "id": "F12",
+    "story": "STORY-099",
+    "severity": "low",
+    "problem": "/fork lists user messages from the non-active branch although the header says it copies the active path.",
+    "expected": "Messages belong to the active path.",
+    "actual": "Messages 2 ('Can you make the backoff exponential...') and 4 are on a discarded branch yet are offered as 'Message i of 5'. May match Pi; unverified.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/fork-100x30.png"
+  },
+  {
+    "id": "F13",
+    "story": "STORY-099",
+    "severity": "low",
+    "problem": "Forking at a goal message puts the whole injected '[Goal Mode Active]' prompt in the editor.",
+    "expected": "The message returns to the editor; goals read as one line elsewhere (STORY-101).",
+    "actual": "The editor shows 'Objective: ... Work autonomously ... 1. 2. 3. 4.' as raw multi-line text.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/forked-100x30.png"
+  },
+  {
+    "id": "F14",
+    "story": "STORY-100",
+    "severity": "low",
+    "problem": "In obsidian the role colours for user (92,225,230) and assistant (94,234,212) are almost identical, and no fold marker was seen at the branch point.",
+    "expected": "user accent and assistant success are distinguishable; rows show a fold marker.",
+    "actual": "Both prefixes look cyan; no marker appeared on the node that has two children. Fold behaviour unverified.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/tree-100x30.png"
+  },
+  {
+    "id": "F15",
+    "story": "STORY-103",
+    "severity": "low",
+    "problem": "With NO_COLOR=1 only the chips are plain; the rest of the picker is still full colour and previews recolour the screen.",
+    "expected": "Story only promises plain chips; unclear whether the rest should obey NO_COLOR.",
+    "actual": "Chips have no colour codes, but text, accent and background codes are emitted. Treat as a question for the owner.",
+    "capture": "/private/tmp/claude-501/s/838772252675/scratchpad/vis/walk/onb-nocolor0-100x30.png"
+  }
+]

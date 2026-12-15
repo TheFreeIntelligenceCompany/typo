@@ -403,6 +403,7 @@ pub(crate) fn branch_summary(
 }
 
 pub(crate) struct Hooks<'a, Start, Before, Route> {
+    pub idle: bool,
     pub retry: Option<SummaryRetry<'a>>,
     pub on_start: Start,
     pub before: Option<Before>,
@@ -423,6 +424,7 @@ pub fn checkpoint(
     >,
 ) -> Result<Value, Error> {
     let Hooks {
+        idle,
         mut retry,
         on_start,
         before,
@@ -459,6 +461,7 @@ pub fn checkpoint(
     let rows: Vec<_> = projection
         .into_iter()
         .skip_while(|r| r.0["type"] == "compaction")
+        .filter(|(_, m)| !idle || m["role"] != "bashExecution" || m["excludeFromContext"] != true)
         .filter(|(_, message)| message["role"] != "system")
         .collect();
     let candidates: Vec<_> = rows
@@ -570,6 +573,11 @@ pub fn checkpoint(
     if cut == 0 {
         return Err("Nothing to compact (session too small)".into());
     }
+    // A local summary is capped at 6 KiB. Only replace a materially larger
+    // prefix. The normal cut point already honors keepRecentTokens and tools.
+    if idle && rows[..cut].iter().map(|(_, m)| context::message_tokens(m)).sum::<u64>() < 4096 {
+        return Err("Nothing to compact (session too small)".into());
+    }
     on_start()?;
     if cancel.aborted() {
         return Err("Compaction cancelled".into());
@@ -673,12 +681,27 @@ pub fn checkpoint(
         if let Some(previous) = previous_text {
             preparation["previousSummary"] = previous.into();
         }
-        if let Some(result) = before(preparation, &branch)? {
+        if let Some(mut result) = before(preparation, &branch)? {
+            if idle {
+                let (_, document) = crate::idle_handoff::build(previous_text, &rows[..cut], &rows[cut..]);
+                result["workDocument"] = document.into();
+            }
             return Ok(result);
         }
         if cancel.aborted() {
             return Err("Compaction cancelled".into());
         }
+    }
+    if idle {
+        let (summary, document) = crate::idle_handoff::build(previous_text, &rows[..cut], &rows[cut..]);
+        read.retain(|p| !modified.contains(p));
+        return Ok(object! {
+            summary:summary, firstKeptEntryId:first_kept, tokensBefore:tokens_before,
+            workDocument:document, details:{
+                readFiles:read.into_iter().collect::<Vec<_>>(),
+                modifiedFiles:modified.into_iter().collect::<Vec<_>>()
+            }
+        });
     }
     let connection = connection.ok_or("No model selected")?;
     let mut summary = previous_text.unwrap_or("No prior history.").to_owned();
@@ -826,6 +849,34 @@ mod tests {
     }
 
     #[test]
+    fn idle_checkpoint_preserves_recent_messages_without_a_model() {
+        let mut session = Session::memory(None).unwrap();
+        let old = "Inspect the original work. ".repeat(1200);
+        session.record(&object! {role:"user",content:old}).unwrap();
+        session.record(&object! {role:"user",content:"Keep this recent question"}).unwrap();
+        let recent = session.leaf_id().clone();
+        let result = checkpoint(
+            &session,
+            None,
+            &Settings::from_compaction(object! {keepRecentTokens:1}),
+            "",
+            &provider::Cancellation::default(),
+            Hooks {
+                idle: true,
+                retry: None,
+                on_start: || Ok(()),
+                before: None::<fn(Value, &[&Value]) -> Result<Option<Value>, Error>>,
+                route: |conn: &Connection, _: &Value| Ok(conn.clone()),
+            },
+        ).unwrap();
+        assert_eq!(result["firstKeptEntryId"], recent);
+        assert!(result["summary"].as_str().unwrap().contains("Inspect the original work"));
+        assert!(!result["summary"].as_str().unwrap().contains("Keep this recent question"));
+        assert!(result["workDocument"].as_str().unwrap().contains("Keep this recent question"));
+        assert_eq!(session.leaf_id(), &recent);
+    }
+
+    #[test]
     fn checkpoint_stops_before_hooks_when_cancelled_at_start() {
         let mut session = Session::memory(None).unwrap();
         for content in ["old question", "keep this"] {
@@ -841,6 +892,7 @@ mod tests {
             "",
             &cancel,
             Hooks {
+                idle: false,
                 retry: None,
                 on_start: || {
                     cancel.abort();
@@ -887,6 +939,7 @@ mod tests {
             "",
             &cancel,
             Hooks {
+                idle: false,
                 retry: None,
                 on_start: || Ok(()),
                 before: Some(|preparation: Value, _: &[&Value]| {
@@ -1079,6 +1132,7 @@ mod tests {
             "",
             &cancel,
             Hooks {
+                idle: false,
                 retry: None,
                 on_start: || Ok(()),
                 before: Some(|_: Value, _: &[&Value]| {

@@ -1,0 +1,30 @@
+[38;2;236;234;228m[48;2;0;0;0m [38;2;92;225;230m│[38;2;236;234;228m  [38;2;139;149;165mDirectory: [38;2;236;234;228m /private/var/folders/rj/kkwbp1c94f5fp93lcbwks0yr0000gr/T/tmp.cLhS0UkZAI/w         [38;2;92;225;230m│[39m
+[38;2;236;234;228m [38;2;92;225;230m│[38;2;236;234;228m  [38;2;139;149;165mModel:     [38;2;236;234;228m [38;2;94;234;212m● openrouter/openai/gpt-4.1-mini[38;2;236;234;228m                                                  [38;2;92;225;230m│[39m
+[38;2;236;234;228m [38;2;92;225;230m│[38;2;236;234;228m  [38;2;139;149;165mTheme:     [38;2;236;234;228m [38;2;92;225;230mobsidian[38;2;236;234;228m  [38;2;96;106;122m(run /theme to change)[38;2;236;234;228m                                                  [38;2;92;225;230m│[39m
+[38;2;236;234;228m [38;2;92;225;230m╰────────────────────────────────────────────────────────────────────────────────────────────────╯[39m
+[38;2;236;234;228m [38;2;92;225;230m/provider[38;2;236;234;228m [38;2;96;106;122msetup[38;2;236;234;228m  [38;2;92;225;230m/model[38;2;236;234;228m [38;2;96;106;122mswitch/add[38;2;236;234;228m  [38;2;92;225;230m/theme[38;2;236;234;228m [38;2;96;106;122mcolors[38;2;236;234;228m  [38;2;92;225;230m/help[38;2;236;234;228m [38;2;96;106;122mcommands[38;2;236;234;228m  [38;2;92;225;230m@[38;2;236;234;228m [38;2;96;106;122mfiles[38;2;236;234;228m  [38;2;92;225;230m![38;2;236;234;228m [38;2;96;106;122mshell[39m
+
+[38;2;139;149;165m [Prompts][39m
+[38;2;96;106;122m   /dream[39m
+
+[38;2;236;234;228m [48;2;16;23;34m [1m[38;2;92;225;230m❯[0m[38;2;236;234;228m[48;2;16;23;34m Write a 500 word essay about rivers                                                            [39m[48;2;0;0;0m
+[38;2;236;234;228m Rivers are among the most vital and dynamic natural features on Earth, shaping landscapes,[39m
+[38;2;236;234;228m supporting ecosystems, and sustaining human civilizations for thousands of years. They are[39m
+[38;2;236;234;228m freshwater systems that flow continuously across the surface of the land, moving water from higher[39m
+[38;2;236;234;228m elevations such as mountains and hills to lower areas including lakes, seas, and oceans. Rivers[39m
+[38;2;236;234;228m play critical roles in ecological balance, human culture, economy, and environmental health.[39m
+
+[38;2;236;234;228m One of the fundamental functions of rivers is their ability to shape the geography through which[39m
+[38;2;236;234;228m they flow. Through the processes of erosion and deposition, rivers carve valleys, create[39m
+[38;2;236;234;228m floodplains, and deposit fertile sediments that enrich the soil. Over geological time scales,[39m
+[38;2;236;234;228m rivers can form spectacular landforms such as canyons, gorges, and deltas. The Grand Canyon in the[39m
+[38;2;236;234;228m United States is a prime example of a river's power to sculpt the earth, as it was formed by the[39m
+[38;2;236;234;228m gradual[39m
+
+[38;2;236;234;228m [38;2;248;113;113mOperation aborted[39m
+[38;2;56;67;84m────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;2;236;234;228m [7m [0m[38;2;236;234;228m[48;2;0;0;0m
+[38;2;56;67;84m────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;2;236;234;228m [38;2;139;149;165m/private/var/folders/rj/kkwbp1c94f5fp93lcbwks0yr0000gr/T/tmp.cLhS0UkZAI/w[38;2;92;225;230m (master)[38;2;236;234;228m [39m
+[38;2;236;234;228m [38;2;96;106;122m0.4%/1.0M (auto)[38;2;92;225;230m                                                               openai/gpt-4.1-mini[38;2;236;234;228m
+[39m

@@ -46,11 +46,15 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 - **Response stats & live account model discovery:** Displays tokens/sec (`tok/s`), elapsed duration, and local finish timestamp under completed responses (`showResponseStats`), and queries authenticated provider endpoints via `/model refresh [provider]` or `typo update --models` so your picker reflects exact account entitlements.
 - **Task tracking, verified goals & in-session loops:** Native `todo` tool & `/todo` checklist persisted in Pi v3 sessions, `/goal [--max N] <objective>` autonomous completion + verification loops, and `/loop` + `cron_create`/`cron_list`/`cron_update`/`cron_delete` interval and 5-field cron scheduling.
 - **First-class decision models & 3-layer permissions:** Native `classify` tool and `typo classify` batch JSONL CLI powered by System-1 classifiers (`typesafe/jev-latest`, Cloudflare System One, or local `llama-cpp-classify`), plus `/permissions` (`unrestricted`, `ask`, `auto`, `read-only`) combining deterministic rules (`permissions.json`), hard safety floors, and fail-closed System-1 auto-approval.
+- [Idle compaction](docs/CONFIGURATION.md#idle-compaction) saves a local work log and reduces large terminal sessions before a known prompt cache expiry. It is on by default and can be disabled in `/settings`.
 - **Tree-structured JSONL sessions:** Persistent branching, `/fork`, `/clone`, `/tree`, automatic & manual context compaction, and self-contained HTML transcript export.
+- **Minimal Freehand mode (`--freehand` / `/freehand`):** Inspired by Microsoft Research's *Freehand* (`arXiv:2612.02442`) — toggles Typo into a minimal harness with a ~160-word runtime-only prompt, a single shell tool (`bash`/`powershell`), self-managed editable `<session>.freehand.json` context with automatic rollback on API rejection, and a one-line per-turn `[harness]` token/cost meter.
 
 ---
 
 ## Quick Start
+
+Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free Mode with FreePi** (ad-supported, conversations may be used for training) or **Use my own account**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi ads, hosted tools and background refreshes out of that session. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
 
 ### Install (Prebuilt Binary)
 
@@ -69,22 +73,22 @@ irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/insta
 **Homebrew (macOS & Linux)**:
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo-code
+brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```
 
 **npm** (downloads the prebuilt program):
 
 ```sh
-npm i -g typo-code
+npm i -g free-typo-code
 ```
 
-**Cargo** (builds from source):
+**Cargo** (from a source checkout):
 
 ```sh
-cargo install --locked typo-code
+cargo install --locked --path .
 ```
 
-The package is named `typo-code` and installs the `typo` command. Prebuilt
+The package is named `free-typo-code` and installs the `typo` command. Prebuilt
 builds cover Apple Silicon macOS and Linux (x86-64 and ARM64). Intel
 Macs need to build from source.
 
@@ -168,6 +172,7 @@ cargo run --locked --example rust_subagents
 | [RPC & Embedding Guide](docs/RPC_AND_EMBEDDING.md) | Driving Typo programmatically via `--mode rpc` and `--mode json` for automation and cloud sandboxes |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Rust module layout, tool scheduler, session tree, provider transports, and the current JS extension boundary |
 | [Runnable Examples](examples/README.md) | Self-contained offline & live examples covering print mode, tools, JSON streaming, RPC, sessions, HTML export, MCP, and extensions |
+| [Typo Chromatic](examples/chromatic/README.md) | Game Boy Color ROM and Apple silicon Mac app with local dictation, editable prompts and FreePi QR sign-in |
 
 For historical Pi 1.0.0 parity tracking and verification evidence, see [HANDOFF.md](HANDOFF.md), [RELEASE_AUDIT.md](RELEASE_AUDIT.md), and [docs/upstream-case-reconciliation.md](docs/upstream-case-reconciliation.md).
 

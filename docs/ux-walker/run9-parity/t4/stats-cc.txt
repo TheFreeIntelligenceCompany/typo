@@ -1,0 +1,14 @@
+cc: turns 59 cost 1.0447690999999997 dur_ms 237256 is_error False stop completed denials 0
+result: This is clean and complete.
+
+## Summary
+
+Implemented deprecated-option support in commander.js:
+
+- **`lib/option.js`**: added `isDeprecated`/`deprecationMessage` properties and a `deprecated(message?)` method (accepts a string message, `true`, or `false` to clear).
+- **`lib/command.js`**: in `addOption`, the `'option:<name>'` CLI event handler now writes `warning: option '<flags>' is deprecated[: <message>]\n` via the owning command's `configureOutput().writeErr`, before the value is processed. A `_deprecatedOptionsWarned` `Set` (reset in `_prepareForParse`, which already runs once per command instance per `parse()`/`parseAsync()` call, including subcommands) ensures at most one warning per option per parse call, and a fresh warning on a later parse call. Default values and env-var values don't go through this handler, so they don't trigger a warning.
+- **`lib/help.js`**: `optionDescription()` now prepends `deprecated` to the parenthesised extra info (before `choices`, `default`, `preset`, `env`).
+- **`typings/index.d.ts`** / **`typings/index.test-d.ts`**: added typings for the new properties/method and corresponding `expectType` assertions.
+- **`tests/option.deprecated.test.js`**: new node:test suite covering the API, warning text/content, short vs long flags, no-warning-on-default/env, once-per-parse/again-on-next-parse, per-subcommand output routing, and help rendering.
+- **`Readme.md`**: added a "Deprecated option" section under option configuration.
+- **`CHANGELOG.md`**:

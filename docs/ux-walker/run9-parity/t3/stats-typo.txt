@@ -1,0 +1,12 @@
+typo: tool calls 8 {'bash': 6, 'edit': 1, 'write': 1} assistant msgs 9 cost 0.1156
+tool errors: 0
+abnormal stops: []
+final text: All tests pass, including the full existing suite.
+
+## Summary
+
+**Root cause:** `BuildMetadata::cmp` (in `src/impls.rs`) compares dot-separated numeric components by trimming leading zeros and comparing the trimmed value. For two components that are numerically equal but have a different number of leading zeros (e.g. `"01"` vs `"1"`), the trimmed string and trimmed length are identical, so the comparator returned `Ordering::Equal`. But `PartialEq`/`Eq` for the underlying `Identifier` compares the raw string content verbatim, so `"1.0.0+01" != "1.0.0+1"`. This violated the `Ord`/`Eq` consistency contract: two unequal values compared as `Equal`. That's exactly why `BTreeSet::insert` (which uses `Ord`, treating `Equal` as "already present") collapsed the two versions into one, and why sort order became order-dependent (comparator wasn't a valid total order consistent with equality).
+
+**Fix:** In `BuildMetadata::cmp`'s numeric-numeric branch, after comparing by trimmed-length then trimmed value (which correctly establishes numeric magnitude ordering), added a final tiebreaker comparing the *original* (untrimmed) string lengths. This matches the documented intended order in the code's own comment (`0 < 00 < 1 < 01 < 001 < 2 < 02 < 002 < 10`) and ensures that numerically-equal-but-textually-different components are never reported as `Equal`, restoring `Ord`/`Eq` consistency. No public API changed — only the internal `Ord` implementation.
+
+**Test added:** `tests/test_eq_ord_consiste

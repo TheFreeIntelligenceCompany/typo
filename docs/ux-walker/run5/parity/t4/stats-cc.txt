@@ -1,0 +1,10 @@
+cc: turns 14 cost 0.1989339 dur_ms 62085 is_error False stop completed denials 0
+result: I improved the error messages in `tasker/cli.py` without touching success-path output:
+
+- **add**: invalid priority / bad due date / empty title now name the offending value and say what's expected (e.g. `invalid priority 'urgent' (must be one of: low, med, high)`).
+- **done** / **rm**: a non-numeric id now says `invalid task id 'abc' (must be an integer)`; a missing task says `task 9 not found` instead of a raw `KeyError`; marking an already-done task says `task 1 is already done` instead of the old generic `error`.
+- **list**: invalid `--status` reports the bad value and the allowed set.
+- **import**: missing file, malformed JSON, and items missing a `title` field now get specific, actionable messages instead of raw tracebacks' exception text.
+- **main**: a corrupt database file now reports `invalid JSON in database file ...` instead of propagating a bare `JSONDecodeError`.
+
+Verified with `PYTHONPATH=. ~/r5/venv/bin/python -m pytest -q -p no:cacheprovider` (2 passed) and manually exercised every new error path plus the successful `add`/`done` output to confirm it's unchanged.

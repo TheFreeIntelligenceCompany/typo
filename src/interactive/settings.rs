@@ -60,6 +60,22 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "idle-compaction",
+        path: &["idleCompaction"],
+        label: "Idle compaction",
+        description: "Save a local work log and shorten idle sessions before cache expiry. Requires Auto-compact.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "free-mode-at-startup",
+        path: &["freeModeAtStartup"],
+        label: "Free Mode at startup",
+        description: "Allow FreePi when no personal model is selected. Use /free to switch now.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
         id: "color-blind",
         path: &["colorBlindFriendly"],
         label: "Color-blind friendly colors",
@@ -202,6 +218,14 @@ const SETTINGS: &[Setting] = &[
         description: "Hide thinking blocks in assistant responses",
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
+    },
+    Setting {
+        id: "sound",
+        path: &["sound"],
+        label: "Sound level",
+        description: "Subtle interactive audio cues: off, on (startup, turn end, error, cancel, attention), or max (+ click/toggle)",
+        choices: Choices::Static(&["off", "on", "max"]),
+        kind: Kind::Text,
     },
     Setting {
         id: "cache-miss-notices",
@@ -393,6 +417,8 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     let settings = &agent.settings;
     match setting.id {
         "autocompact" => settings.auto_compaction.get().to_string(),
+        "idle-compaction" => settings.idle_compaction.to_string(),
+        "free-mode-at-startup" => settings.free_mode_at_startup.to_string(),
         "color-blind" => settings.color_blind.to_string(),
         "show-images" => settings.show_images.to_string(),
         "image-width" => settings.image_width_cells.to_string(),
@@ -467,6 +493,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "peer-bus" => agent.subagents.peer_bus_enabled().to_string(),
         "hot-reload-policy" => settings.hot_reload_policy.as_str().into(),
         "allow-self-binary-exec" => settings.allow_self_binary_exec.to_string(),
+        "sound" => crate::sound::level().as_str().into(),
         _ => unreachable!(),
     }
 }
@@ -608,6 +635,8 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
     };
     match setting.id {
         "autocompact" => {}
+        "idle-compaction" => agent.settings.idle_compaction = next == "true",
+        "free-mode-at-startup" => agent.settings.free_mode_at_startup = next == "true",
         "color-blind" => agent.settings.color_blind = next == "true",
         "show-images" => agent.settings.show_images = next == "true",
         "image-width" => {
@@ -619,6 +648,17 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
         "show-hardware-cursor" => agent.settings.show_hardware_cursor = next == "true",
         "clear-on-shrink" => agent.settings.clear_on_shrink = next == "true",
         "fullscreen-copy-on-select" => agent.settings.fullscreen_copy_on_select = next == "true",
+        "sound" => {
+            if let Some(level) = crate::sound::SoundLevel::parse(next) {
+                agent.settings.sound = level;
+                crate::sound::set_level(level);
+                match level {
+                    crate::sound::SoundLevel::On => crate::sound::preview(crate::sound::Cue::Toggle),
+                    crate::sound::SoundLevel::Max => crate::sound::preview(crate::sound::Cue::Bloom),
+                    crate::sound::SoundLevel::Off => {}
+                }
+            }
+        }
         "fullscreen-wheel-scroll-lines" => {
             agent.settings.fullscreen_wheel_scroll_lines = crate::wheel_scroll::WheelScrollLines::parse_label(next);
         }
@@ -799,4 +839,47 @@ pub(super) fn theme_command(
 
 pub(super) fn onboarding_theme(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     theme::onboarding_picker(agent, sink, theme_setting())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_compaction_row_persists_a_top_level_boolean() {
+        let setting = SETTINGS
+            .iter()
+            .find(|setting| setting.id == "idle-compaction")
+            .expect("idle compaction setting");
+        assert_eq!(setting.path, &["idleCompaction"]);
+        assert_eq!(setting.label, "Idle compaction");
+        assert!(matches!(setting.kind, Kind::Bool));
+        let Choices::Static(choices) = setting.choices else {
+            panic!("idle compaction must offer static boolean choices")
+        };
+        assert_eq!(choices, BOOLEANS);
+    }
+
+    #[test]
+    fn free_mode_at_startup_row_persists_a_top_level_boolean() {
+        let setting = SETTINGS
+            .iter()
+            .find(|setting| setting.id == "free-mode-at-startup")
+            .expect("free mode at startup setting");
+        assert_eq!(setting.path, &["freeModeAtStartup"]);
+        assert_eq!(setting.label, "Free Mode at startup");
+        assert!(matches!(setting.kind, Kind::Bool));
+        let Choices::Static(choices) = setting.choices else {
+            panic!("free mode at startup must offer static boolean choices")
+        };
+        assert_eq!(choices, BOOLEANS);
+    }
+
+    #[test]
+    fn setting_ids_are_unique() {
+        let mut ids: Vec<_> = SETTINGS.iter().map(|setting| setting.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), SETTINGS.len());
+    }
 }

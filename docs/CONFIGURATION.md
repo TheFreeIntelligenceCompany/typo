@@ -4,6 +4,16 @@ Typo keeps global configuration in `~/.typo/agent/` by default.
 
 > **Pi 1.0.0 compatibility:** Typo checks `TYPO_*` environment variables first and seamlessly falls back to Pi's `PI_*` variables so existing Pi workflows continue to work unchanged.
 
+## Free Mode at startup
+
+Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** in `/settings` to change automatic selection for future launches. When you have no saved model, Typo prefers an available FreePi account. If you explicitly choose Free Mode and FreePi is unavailable, Typo waits for you to sign in or choose a personal account. It never substitutes a personal key for that choice. Set it to `false` to exclude both FreePi providers from automatic selection, including saved FreePi defaults. You can still select FreePi explicitly.
+
+An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc exits without saving. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
+
+Use `/free` to switch the current session or `/model` to select a model. The active provider controls ads, credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
+
+[Typo Chromatic](../examples/chromatic/README.md) starts each FreePi login with a new private directory for `HOME`, `TYPO_AGENT_DIR` and `TMPDIR`. This keeps the Mac app separate from your CLI settings, keys and sessions. The app uses the default macOS sound input and a bundled English speech model.
+
 ## Environment Variables
 
 | Variable | Fallback | Purpose |
@@ -64,6 +74,7 @@ Common settings:
     "baseDelayMs": 1000,
     "maxAgentDelayMs": 60000
   },
+  "idleCompaction": true,
   "compaction": {
     "enabled": true,
     "reserveTokens": 16384,
@@ -90,6 +101,22 @@ Common settings:
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`.
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
+
+### Journals
+
+Periodic model-generated journals are off by default. Use `/journal on` to enable them, or `/journal off` to stop. They may incur charges. The terminal uses only the current saved session and the active provider for these summaries. This is separate from the automatic local checkpoint below.
+
+The standalone journal command covers all saved sessions in the requested time window. It runs locally by default. Supplying a personal model with `--model` can send excerpts from those sessions to that provider.
+
+### Idle compaction
+
+In the terminal, **Idle compaction** is on by default. Switch it off in `/settings` or set `"idleCompaction": false` in the global settings file. This leaves ordinary context-limit compaction alone. Turning off **Auto-compact** disables both.
+
+After a successful turn that reports a cache read or write, Typo uses the selected model's `promptCache.short` or `promptCache.long` lifetime in seconds. It checks once near 90% of that lifetime, at least ten seconds before expiry, after a minute without terminal input, including time spent waiting for a reply. If the model rejects extended retention, Typo uses its short lifetime. With a five-minute lifetime, the check becomes eligible four minutes and thirty seconds after the request started. Typo skips expired or unknown lifetimes, in-memory sessions, Freehand, and sessions configured for idle cache warming. The built-in FreePi models currently have no published cache lifetime in the catalog, so they skip idle compaction.
+
+Typo keeps the normal recent context budget and only compacts when the older part contains at least 4,096 estimated tokens. It saves a Markdown work log under `handoffs/` in the agent directory and displays its path. The checkpoint includes the relative log filename so later turns can locate it. The log includes excerpts of requests and responses, file paths, tool outcomes and recent work. Shell commands excluded with `!!` do not count toward compaction or appear in the log. Treat it as private session data. It can omit details from long conversations. The original session entries remain in the JSONL file.
+
+The built-in summary is local. It makes no extra model request and does not extend the provider's cache lifetime. A shorter context can reduce the cost of the next cache miss. Actual savings depend on the model and cache behavior.
 
 ### Model-Aware Context Budgets (`contextBudget`)
 
@@ -178,9 +205,9 @@ Exposure modes:
 
 ## Scheduled jobs and triggers (`typo cron`, `typo trigger`)
 
-`typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/`, a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.
+`typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/` — the `automation` tree is owner-only (0700 directories, 0600 files) because logs hold prompts and model output — a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.
 
-`typo trigger serve` listens on loopback (default `127.0.0.1:7717`) and starts a run for `POST /trigger/<name>`. Triggers live in `triggers.json`; each needs a bearer token (`tokenSecret`) or an HMAC-SHA256 signature secret (`hmacSecret`) from the vault, and a trigger with neither is refused at startup. The prompt template fills in `{{body}}`, `{{body.a.b}}`, `{{header.x}}` and `{{query.x}}`. Runs default to the read-only permission mode because the payload is untrusted. `typo trigger install` keeps the listener running (launchd on macOS, a systemd user unit on Linux). See `typo guide schedule`.
+`typo trigger serve` listens on loopback (default `127.0.0.1:7717`) and starts a run for `POST /trigger/<name>`. Triggers live in `triggers.json`; each needs a bearer token (`tokenSecret`) or an HMAC-SHA256 signature secret (`hmacSecret`) from the vault, and a trigger with neither is refused at startup. Re-adding an existing name updates the trigger and keeps its credentials — pass `--token-secret` or `--hmac-secret` to change them; the secret they name must already exist (`typo secret set NAME`). `typo trigger rm` deletes the trigger and the token `add` generated for it, never a secret you named. The prompt template fills in `{{body}}`, `{{body.a.b}}`, `{{header.x}}` and `{{query.x}}`. Runs default to the read-only permission mode because the payload is untrusted. `typo trigger install` keeps the listener running (launchd on macOS, a systemd user unit on Linux). See `typo guide schedule`.
 
 Scheduled runs set `TYPO_AUTOMATION=1` and `TYPO_AUTO_UPDATE=off`, and do not inherit your shell environment: keep API keys in `/login` or the vault.
 
@@ -196,12 +223,12 @@ An interactive Typo checks GitHub for a newer release at most every 12 hours, on
 |---|---|
 | `install.sh` / `install.ps1` (managed `releases/` folder) | the verified release is installed and made current |
 | a plain copy of the program (for example in `~/.local/bin`) | the verified release replaces the file, atomically |
-| Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade typo-code`, `npm i -g typo-code@latest`, `cargo install --locked --force typo-code`) |
+| Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade free-typo-code`, `npm i -g free-typo-code@latest`, `cargo install --locked --force free-typo-code`) |
 | a Cargo build output (`target/debug`, `target/release`) | nothing |
 
 Open sessions keep running the old program until you type `/reload`, which switches to the new one and keeps your session. Downloads are checked against the release's SHA-256 manifest. Many sessions starting together do not all check: one takes a lock and the rest skip. The last check is kept in `update-state.json`.
 
-Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install or a plain copy right now.
+Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install or a plain copy right now. It skips a development build (`target/debug` or `target/release`), and when the update server cannot be reached it says so with curl's error.
 
 ## Secrets (`typo secret`) and `typo guide`
 
@@ -218,7 +245,7 @@ typo secret rm GITHUB_TOKEN
 
 Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
 
-The agent cannot read `secrets.json` or run `typo secret get` while permissions are active (`ask`, `auto`, `read-only`); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
+The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unrestricted` included, and cannot run `typo secret get` (see the credential-file notes under Tool Permissions for what the shell check covers); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
 
 `typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `settings`, `tools`, `mcp`, `skills`, `secrets`, `subagents`, `hooks`, `schedule`, `statusline`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
 
@@ -237,7 +264,7 @@ Output is shortened and has vault values replaced by their names. `--no-skills` 
 ## Context Files, Templates, and Skills
 
 - **Context files:** Loaded automatically from `~/.typo/agent/` and ancestor project directories (`AGENTS.md`, `CLAUDE.md`, etc.). Disable with `--no-context-files` (`-nc`).
-- **System prompt:** The default prompt encourages one-process bulk work, small trials before full-scale changes, and verification of each explicit requirement with the available toolchain. For multiple required execution paths it asks the agent to exercise each on the same small example, using a temporary standalone runtime where practical, and to report any path it could not run. When a shell is available, it also reminds the agent to check and recover partial state after a timeout. Override with `--system-prompt` or extend with `--append-system-prompt` (accepts inline text or a file path), or place `SYSTEM.md` / `APPEND_SYSTEM.md` in trusted project resources.
+- **System prompt:** The default prompt encourages one-process bulk work, small trials before full-scale changes, and verification of each explicit requirement with the available toolchain. For multiple required execution paths it asks the agent to exercise each on the same small example, using a temporary standalone runtime where practical, and to report any path it could not run. When a shell is available, it also reminds the agent to check and recover partial state after a timeout. After Pi 1.0.0's rules it adds three of typo's own: fix the same bug in related and sibling code, make user-facing messages actionable (what went wrong, what to do next, an example), and claim only what was verified. A `SYSTEM.md` or `--system-prompt` replaces all of these. Override with `--system-prompt` or extend with `--append-system-prompt` (accepts inline text or a file path), or place `SYSTEM.md` / `APPEND_SYSTEM.md` in trusted project resources.
 - **Prompt templates:** Markdown files under `prompts/` become `/template-name` slash commands.
 - **Skills:** Skill directories under `skills/` can be invoked with `/skill:name`.
 - **Agent modes (`agents/*.md`):** Claude-style agent personas with YAML frontmatter (`name`, `description`, `harness`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`) loaded from `~/.typo/agent/agents/` and trusted `.pi/agents/`. Activate in the main session with `/agent <name>` (alias `/mode`), or delegate via `subagent(agent: "<name>", task: "...")`.
@@ -300,7 +327,7 @@ Configure `"defaultClassifierModel": "typesafe/jev-latest"` (or `"openrouter/typ
 
 ## Tool Permissions & System-1 Auto-Approve (`permissions.json`)
 
-Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [unrestricted|ask|auto|read-only]`:
+Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [unrestricted|ask|auto|read-only]` (until typo exits, across `/new` and `/resume`; `/permissions save` writes the current mode to `settings.json` for future runs; bare `/permissions` shows the active mode and rules and lists the modes). When the mode is not `unrestricted`, the footer starts with a badge such as `ask mode`:
 - `unrestricted` (default, except over ACP): permits tools unless matched by an explicit `deny` rule.
 - `ask`: allows read-only tools; prompts interactively (or blocks headlessly) for writes/shell/mutating tools unless matched by an `allow` rule.
 - `auto`: runs deterministic rules + a built-in hard safety floor (blocking destructive root/home `rm` including quoted/subshell forms, pipe-to-shell / process-substitution remote execution, raw disk overwrites, fork bombs, and direct/traversal access to `auth.json` or SSH private keys) first, then evaluates gray-area calls with a System-1 classifier (`typesafe/jev` or `llama-cpp`). Auto-approves only when `p(safe) >= permissionClassifierThreshold` (default `0.85`) and risk is `read_only` or `local_reversible`; fails closed to `ask` on uncertainty, errors, or timeouts.
@@ -310,10 +337,27 @@ Configure `permissionMode` in `settings.json`, `/settings`, or `/permissions [un
 
 Store global rules in `~/.typo/agent/permissions.json` (`deny` > `allow` > `ask`, with glob matchers on `tool`, `path`, and `command`). Trusted `.pi/permissions.json` may only tighten `mode` and add `deny`/`ask` rules—never weaken mode or inject `allow` rules.
 
+`path` rules are matched against the path the tool will actually open, not just the text the model wrote. The argument is resolved against the session's working folder the same way the tools resolve it (`~/` expanded, `//`, `./` and `..` collapsed), and also with symlinks followed (a dangling symlink is followed to the file `write` would create); for `read` the alternate spelling the tool falls back to (a typographic apostrophe, a narrow space before AM/PM, decomposed accents) is checked as well. The rule pattern is turned into the same two forms: joined to the working folder (whose name is matched literally, even if it contains `[`, `*` or `?`) and normalized, and with symlinks in its literal folder part resolved. So `{"deny":[{"tool":"read","path":"/repo/secret.txt"}]}` also covers `secret.txt`, `./secret.txt`, `d/../secret.txt`, `/repo//secret.txt` and a symlink to the file. `deny` and `ask` rules match when any path form matches any pattern form. `allow` rules are stricter: the path must not contain a `..` segment, its normalized form must match the normalized pattern, and its symlink-resolved form must match the symlink-resolved pattern. So `allow src/**` does not cover `src/../../etc/passwd`, a symlink in `src/` that points elsewhere, or (when `src` is itself a symlink) the link target's files named by their direct path. A bare `*` or `**` still allows every path except one containing `..`, which never matches an `allow` rule. A path that misses an `allow` rule falls back to the mode's normal handling (ask or classifier).
+
+`command` rules are plain globs over the command text and are **not a security boundary**: `deny rm *` does not stop `/bin/rm x`, `command rm x` or `sh -c 'rm x'`. Use them to steer the agent and to save prompts, and rely on the mode (`ask`, `read-only`) for enforcement.
+
+**Credential files** (`auth.json` and `secrets.json` in the agent folder, in both default folders `~/.typo/agent` and `~/.pi/agent` whichever is active, their targets when they are symlinks, and on Unix and Windows any hard link to them) are refused in every mode, `unrestricted` included. For `read`, `write`, `edit` and `grep` the check resolves the path, including symlinks, and is exact; a `grep` over a folder that contains a credential folder (or with no `path`) silently leaves the files out of its results, and when `grep` reopens a file to show context lines, or `read` opens the file it was approved for, it checks that the opened file is not one of them (so swapping the path for a link after the check does not help).
+
+For `bash` and `powershell` the check is best effort, because a shell command cannot be fully analysed. Typo splits the command into words (both following the quoting rules, so `"my dir/auth.json"` and `my\ dir` stay one word, and with quotes ignored, so it still sees inside `"$(cat x)"`), follows `cd`, and resolves each word against every folder the command may run in: relative paths, `~`, `$HOME`, `$TYPO_AGENT_DIR`, symlinks (with `..` after a symlink taken the way the kernel does), globs (`*` does not cross `/` or match a leading dot, as in the shell) and `{a,b}` lists. It refuses the command when a word reaches a credential file, names the agent folder together with a glob, names it or a folder above it (`..`, `~`, `/`) in a command that also runs a recursive tool, wherever that tool appears in the command so wrappers like `nice -n 5`, `timeout 10`, `env A=1` or `sudo -u me` do not hide it (`grep -r`, `rg`, `cp -r`/`-a`, `rm -r`, `chmod -R`, `chown -R`, `scp -r`, `tar`, `zip`, `rsync`; `ls -r` is not recursive), builds a credential-looking name from a variable next to the agent folder (`cat agent/${f}.json`, `d=../agent; cat $d/auth.json`), or, after a `cd` to a folder only known at run time, names a file that could be `auth.json` or `secrets.json` (`cd $X && cat auth.json`, `cd $X && cat ${f}.json`; `manifest-${p}.json` is allowed because it cannot be either name).
+
+Known limits of the shell check:
+- Paths computed at run time get past it: scripts, `eval`, interpreters (`python -c 'open(...)'`), `xargs`, `find ... -exec`, base64- or `printf`-decoded names, variables set by an earlier command (`cat $X`), and names assembled entirely from variables (`${stem}.${ext}`).
+- Copying the agent folder with a tool not in the recursive list and reading the copy.
+- A recursive tool with no folder argument run from a folder above the agent folder (`rg token` or `grep -r token` in `~`): only folders named in the command are checked.
+- Every `cd` target is applied to every word, ignoring order and subshell scope (this errs towards blocking). Nested brace lists are expanded loosely.
+- To keep the check fast it stops after 64 distinct `cd` targets, a brace list of more than 256 words, or 20,000 file-system lookups for one command (a glob reads its folder as a stream, at one lookup per 256 entries plus one per matching entry, so a huge folder stops the check instead of filling memory, and a match found before the limit is never lost). When it stops early it refuses the command if the text mentions `auth`, `secr`, `..`, `~`, `.typo`, `.pi/` or the agent folder's name, and otherwise lets it through.
+
+Use `read-only` or `ask` mode when these matter.
+
 ## Todos, `/goal`, and `/loop` (`cron_*`)
 
 - **`todo` tool & `/todo`:** Session-persisted task checklist (`list`, `set`, `add`, `update`, `remove`, `clear`) stored in Pi v3 custom entries (`typo.todos`), restored chronologically on `-c`/`/resume`/`/tree` branch navigation, and displayed above the editor while active.
-- **`/goal [--max N] <objective>`:** Activates verified completion mode. Before settling, Typo checks the `todo` list and prompts for continuation/verification until every task is marked `done` + `verified: true` (or stopped by the bounded continuation cap, non-retryable API error, or `Esc` abort).
+- **`/goal [--max N] <objective>`:** Activates verified completion mode. Before settling, Typo checks the `todo` list and prompts for continuation/verification until every task is marked `done` + `verified: true` (or stopped by the bounded continuation cap). `/goal clear` ends it, also during a run (`stop`, `off` and `cancel` also work). `Esc`, an error, or choosing Deny at an approval prompt stops only the current turn: no more automatic follow-ups are sent, the goal stays active, Typo says "Goal still active · /goal clear ends it", and the next prompt continues it.
 - **`/loop <5m|*/5 * * * *> <prompt>` & `cron_create`/`cron_list`/`cron_update`/`cron_delete`:** In-session interval and 5-field UTC cron schedules (rejecting impossible calendar dates like Feb 31 and jumping leap-year cycles cleanly) that automatically run prompts when the interactive editor is idle (never clobbering an active draft).
 
 ## Keybindings (`keybindings.json`)

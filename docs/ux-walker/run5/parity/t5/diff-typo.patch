@@ -1,0 +1,73 @@
+diff --git a/README.md b/README.md
+index 55f3d9f..efc1233 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,3 @@
+ # durations
+-`parse('1h30m')` returns milliseconds. Run `npm test`.
++`parse('1h30m')` returns milliseconds.
++`humanize(5400000)` returns `'1h 30m'`. Run `npm test`.
+diff --git a/package-lock.json b/package-lock.json
+index ed9e00e..c490a0f 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,15 +8,15 @@
+       "name": "durations",
+       "version": "1.0.0",
+       "dependencies": {
+-        "ms": "^2.0.0"
++        "ms": "^2.1.3"
+       },
+       "engines": {
+         "node": "^18.0.0"
+       }
+     },
+     "node_modules/ms": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz",
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+       "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
+       "license": "MIT"
+     }
+diff --git a/package.json b/package.json
+index a65409f..5f9ad2d 100644
+--- a/package.json
++++ b/package.json
+@@ -4,6 +4,6 @@
+   "private": true,
+   "main": "src/index.js",
+   "engines": { "node": "^18.0.0" },
+-  "scripts": { "test": "node --test test/" },
++  "scripts": { "test": "node --test test/*.test.js" },
+   "dependencies": { "ms": "^2.1.3" }
+ }
+diff --git a/src/index.js b/src/index.js
+index f2e4b81..6aa0970 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -11,4 +11,23 @@ function parse(str) {
+   }, 0);
+ }
+ 
+-module.exports = { parse };
++/** Turn milliseconds into a compact string like '1h 30m', dropping zero units. */
++function humanize(msValue) {
++  if (typeof msValue !== 'number' || Number.isNaN(msValue) || !Number.isFinite(msValue) || msValue < 0) {
++    throw new RangeError(`cannot humanize: ${msValue}`);
++  }
++  const totalSeconds = Math.floor(msValue / 1000);
++  const days = Math.floor(totalSeconds / 86400);
++  const hours = Math.floor((totalSeconds % 86400) / 3600);
++  const minutes = Math.floor((totalSeconds % 3600) / 60);
++  const seconds = totalSeconds % 60;
++
++  const parts = [];
++  if (days) parts.push(`${days}d`);
++  if (hours) parts.push(`${hours}h`);
++  if (minutes) parts.push(`${minutes}m`);
++  if (seconds || parts.length === 0) parts.push(`${seconds}s`);
++  return parts.join(' ');
++}
++
++module.exports = { parse, humanize };

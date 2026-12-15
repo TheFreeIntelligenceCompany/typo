@@ -1,0 +1,36 @@
+Permission required · write: `hello.txt`
+→ Allow once (`write` requires approval in `ask` permission mode.)
+  Allow `write` for this session
+  Deny tool call
+↑↓ select   Enter select   Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

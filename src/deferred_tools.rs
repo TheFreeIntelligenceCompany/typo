@@ -7,7 +7,7 @@ use json::{JsonValue as Value, object};
 
 /// Optional tools that are loaded on demand. `todo`, the subagent tools and the file and shell
 /// tools stay declared: they are used often enough that an extra call would cost more than it saves.
-pub(crate) const DEFERRED: [&str; 8] = [
+pub(crate) const DEFERRED: [&str; 12] = [
     "scheduled_job",
     "cron_create",
     "cron_list",
@@ -16,6 +16,10 @@ pub(crate) const DEFERRED: [&str; 8] = [
     "classify",
     "save_capability",
     "reload_harness",
+    "workflow_save",
+    "workflow_list",
+    "workflow_run",
+    "workflow_status",
 ];
 
 pub(crate) const NAME: &str = "load_tools";
@@ -29,7 +33,7 @@ pub(crate) fn definition() -> Value {
         "type": "function",
         function: {
             name: NAME,
-            description: "Load tools that are not listed yet. Describe what you need in a few words; the best matches are added to your tool list from your next call. Available: scheduled_job (durable jobs that run when no session is open), cron_create/cron_list/cron_update/cron_delete (loops inside this session), classify (fast yes/no or scoring over many items), save_capability and reload_harness (save and activate a skill, plugin, agent or prompt).",
+            description: "Load tools that are not listed yet. Describe what you need in a few words; the best matches are added to your tool list from your next call. Available: scheduled_job (durable jobs that run when no session is open), cron_create/cron_list/cron_update/cron_delete (loops inside this session), classify (fast yes/no or scoring over many items), save_capability and reload_harness (save and activate a skill, plugin, agent or prompt), workflow_save/workflow_list/workflow_run/workflow_status (create, list, run, and inspect savable multi-agent DAG workflows).",
             parameters: {
                 "type": "object",
                 properties: {

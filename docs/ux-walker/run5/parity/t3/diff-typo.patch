@@ -1,0 +1,534 @@
+diff --git a/cookiecutter/cli.py b/cookiecutter/cli.py
+index f0a6d19..9cfa5a7 100644
+--- a/cookiecutter/cli.py
++++ b/cookiecutter/cli.py
+@@ -6,6 +6,7 @@ import json
+ import os
+ import sys
+ from collections import OrderedDict
++from pathlib import Path
+ from typing import TYPE_CHECKING, Any
+ 
+ if TYPE_CHECKING:
+@@ -38,7 +39,7 @@ from cookiecutter.main import cookiecutter
+ def version_msg() -> str:
+     """Return the Cookiecutter version, location and Python powering it."""
+     python_version = sys.version
+-    location = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++    location = Path(__file__).resolve().parent.parent
+     return f"Cookiecutter {__version__} from {location} (Python {python_version})"
+ 
+ 
+@@ -65,7 +66,8 @@ def list_installed_templates(
+     """List installed (locally cloned) templates. Use cookiecutter --list-installed."""
+     config = get_user_config(passed_config_file, default_config)
+     cookiecutter_folder: str = config['cookiecutters_dir']
+-    if not os.path.exists(cookiecutter_folder):
++    cookiecutter_path = Path(cookiecutter_folder)
++    if not cookiecutter_path.exists():
+         click.echo(
+             f"Error: Cannot list installed templates. "
+             f"Folder does not exist: {cookiecutter_folder}"
+@@ -73,11 +75,9 @@ def list_installed_templates(
+         sys.exit(-1)
+ 
+     template_names = [
+-        folder
+-        for folder in os.listdir(cookiecutter_folder)
+-        if os.path.exists(
+-            os.path.join(cookiecutter_folder, folder, 'cookiecutter.json')
+-        )
++        folder.name
++        for folder in cookiecutter_path.iterdir()
++        if (folder / 'cookiecutter.json').exists()
+     ]
+     click.echo(f'{len(template_names)} installed templates: ')
+     for name in template_names:
+diff --git a/cookiecutter/config.py b/cookiecutter/config.py
+index 299a720..93af032 100644
+--- a/cookiecutter/config.py
++++ b/cookiecutter/config.py
+@@ -6,18 +6,17 @@ import collections
+ import copy
+ import logging
+ import os
+-from typing import TYPE_CHECKING, Any
++import re
++from pathlib import Path
++from typing import Any
+ 
+ import yaml
+ 
+ from cookiecutter.exceptions import ConfigDoesNotExistException, InvalidConfiguration
+ 
+-if TYPE_CHECKING:
+-    from pathlib import Path
+-
+ logger = logging.getLogger(__name__)
+ 
+-USER_CONFIG_PATH = os.path.expanduser('~/.cookiecutterrc')
++USER_CONFIG_PATH = str(Path('~/.cookiecutterrc').expanduser())
+ 
+ BUILTIN_ABBREVIATIONS = {
+     'gh': 'https://github.com/{0}.git',
+@@ -26,17 +25,34 @@ BUILTIN_ABBREVIATIONS = {
+ }
+ 
+ DEFAULT_CONFIG = {
+-    'cookiecutters_dir': os.path.expanduser('~/.cookiecutters/'),
+-    'replay_dir': os.path.expanduser('~/.cookiecutter_replay/'),
++    'cookiecutters_dir': str(Path('~/.cookiecutters/').expanduser()),
++    'replay_dir': str(Path('~/.cookiecutter_replay/').expanduser()),
+     'default_context': collections.OrderedDict([]),
+     'abbreviations': BUILTIN_ABBREVIATIONS,
+ }
+ 
+ 
++_ENV_VAR_RE = re.compile(r'\$(\w+|\{[^}]*\})')
++
++
++def _expand_vars(path: str) -> str:
++    """Expand environment variables of the form $var and ${var} in ``path``."""
++    if '$' not in path:
++        return path
++
++    def _replace(match: re.Match[str]) -> str:
++        name = match.group(1)
++        if name.startswith('{') and name.endswith('}'):
++            name = name[1:-1]
++        return os.environ.get(name, match.group(0))
++
++    return _ENV_VAR_RE.sub(_replace, path)
++
++
+ def _expand_path(path: str) -> str:
+     """Expand both environment variables and user home in the given path."""
+-    path = os.path.expandvars(path)
+-    return os.path.expanduser(path)
++    path = _expand_vars(path)
++    return str(Path(path).expanduser())
+ 
+ 
+ def merge_configs(default: dict[str, Any], overwrite: dict[str, Any]) -> dict[str, Any]:
+@@ -60,7 +76,7 @@ def merge_configs(default: dict[str, Any], overwrite: dict[str, Any]) -> dict[st
+ 
+ def get_config(config_path: Path | str) -> dict[str, Any]:
+     """Retrieve the config from the specified path, returning a config dict."""
+-    if not os.path.exists(config_path):
++    if not Path(config_path).exists():
+         msg = f'Config file {config_path} does not exist.'
+         raise ConfigDoesNotExistException(msg)
+ 
+@@ -128,7 +144,7 @@ def get_user_config(
+     except KeyError:
+         # Load an optional user config if it exists
+         # otherwise return the defaults
+-        if os.path.exists(USER_CONFIG_PATH):
++        if Path(USER_CONFIG_PATH).exists():
+             logger.debug("Loading config from %s.", USER_CONFIG_PATH)
+             return get_config(USER_CONFIG_PATH)
+         logger.debug("User config not found. Loading default config.")
+diff --git a/cookiecutter/generate.py b/cookiecutter/generate.py
+index 80ebe2f..e6f1fd2 100644
+--- a/cookiecutter/generate.py
++++ b/cookiecutter/generate.py
+@@ -145,7 +145,7 @@ def generate_context(
+     except ValueError as e:
+         # JSON decoding error.  Let's throw a new exception that is more
+         # friendly for the developer or user.
+-        full_fpath = os.path.abspath(context_file)
++        full_fpath = Path(context_file).resolve()
+         json_exc_message = str(e)
+         our_exc_message = (
+             f"JSON decoding error while loading '{full_fpath}'. "
+@@ -154,7 +154,7 @@ def generate_context(
+         raise ContextDecodingException(our_exc_message) from e
+ 
+     # Add the Python object to the context dictionary
+-    file_name = os.path.split(context_file)[1]
++    file_name = Path(context_file).name
+     file_stem = file_name.split('.')[0]
+     context[file_stem] = obj
+ 
+@@ -204,13 +204,13 @@ def generate_file(
+     # Render the path to the output file (not including the root project dir)
+     outfile_tmpl = env.from_string(infile)
+ 
+-    outfile = os.path.join(project_dir, outfile_tmpl.render(**context))
+-    file_name_is_empty = os.path.isdir(outfile)
++    outfile = str(Path(project_dir, outfile_tmpl.render(**context)))
++    file_name_is_empty = Path(outfile).is_dir()
+     if file_name_is_empty:
+         logger.debug('The resulting file name is empty: %s', outfile)
+         return
+ 
+-    if skip_if_file_exists and os.path.exists(outfile):
++    if skip_if_file_exists and Path(outfile).exists():
+         logger.debug('The resulting file already exists: %s', outfile)
+         return
+ 
+@@ -226,7 +226,7 @@ def generate_file(
+ 
+     # Force fwd slashes on Windows for get_template
+     # This is a by-design Jinja issue
+-    infile_fwd_slashes = infile.replace(os.path.sep, '/')
++    infile_fwd_slashes = infile.replace(os.sep, '/')
+ 
+     # Render the file
+     try:
+@@ -353,7 +353,7 @@ def generate_files(
+     template_dir = find_template(repo_dir, env)
+     logger.debug('Generating project from %s...', template_dir)
+ 
+-    unrendered_dir = os.path.split(template_dir)[1]
++    unrendered_dir = Path(template_dir).name
+     try:
+         project_dir: Path | str
+         project_dir, output_directory_created = render_and_create_dir(
+@@ -370,7 +370,7 @@ def generate_files(
+     #  In order to build our files to the correct folder(s), we'll use an
+     # absolute path for the target folder (project_dir)
+ 
+-    project_dir = os.path.abspath(project_dir)
++    project_dir = str(Path(project_dir).resolve())
+     logger.debug('Project directory is %s', project_dir)
+ 
+     # if we created the output directory, then it's ok to remove it
+@@ -393,7 +393,7 @@ def generate_files(
+             render_dirs = []
+ 
+             for d in sorted(dirs):
+-                d_ = os.path.normpath(os.path.join(root, d))
++                d_ = str(Path(root, d))
+                 # We check the full path, because that's how it can be
+                 # specified in the ``_copy_without_render`` setting, but
+                 # we store just the dir name
+@@ -404,15 +404,15 @@ def generate_files(
+                     render_dirs.append(d)
+ 
+             for copy_dir in copy_dirs:
+-                indir = os.path.normpath(os.path.join(root, copy_dir))
+-                outdir = os.path.normpath(os.path.join(project_dir, indir))
++                indir = str(Path(root, copy_dir))
++                outdir = str(Path(project_dir, indir))
+                 outdir = env.from_string(outdir).render(**context)
+                 logger.debug('Copying dir %s to %s without rendering', indir, outdir)
+ 
+                 # The outdir is not the root dir, it is the dir which marked as copy
+                 # only in the config file. If the program hits this line, which means
+                 # the overwrite_if_exists = True, and root dir exists
+-                if os.path.isdir(outdir):
++                if Path(outdir).is_dir():
+                     shutil.rmtree(outdir)
+                 shutil.copytree(indir, outdir)
+ 
+@@ -420,7 +420,7 @@ def generate_files(
+             # recursively
+             dirs[:] = render_dirs
+             for d in dirs:
+-                unrendered_dir = os.path.join(project_dir, root, d)
++                unrendered_dir = str(Path(project_dir, root, d))
+                 try:
+                     render_and_create_dir(
+                         unrendered_dir, context, output_dir, env, overwrite_if_exists
+@@ -428,16 +428,16 @@ def generate_files(
+                 except UndefinedError as err:
+                     if delete_project_on_failure:
+                         rmtree(project_dir)
+-                    _dir = os.path.relpath(unrendered_dir, output_dir)
++                    _dir = Path(unrendered_dir).relative_to(output_dir, walk_up=True)
+                     msg = f"Unable to create directory '{_dir}'"
+                     raise UndefinedVariableInTemplate(msg, err, context) from err
+ 
+             for f in sorted(files):
+-                infile = os.path.normpath(os.path.join(root, f))
++                infile = str(Path(root, f))
+                 if is_copy_only_path(infile, context):
+                     outfile_tmpl = env.from_string(infile)
+                     outfile_rendered = outfile_tmpl.render(**context)
+-                    outfile = os.path.join(project_dir, outfile_rendered)
++                    outfile = str(Path(project_dir, outfile_rendered))
+                     logger.debug(
+                         'Copying file %s to %s without rendering', infile, outfile
+                     )
+diff --git a/cookiecutter/hooks.py b/cookiecutter/hooks.py
+index 7546a23..8f21a68 100644
+--- a/cookiecutter/hooks.py
++++ b/cookiecutter/hooks.py
+@@ -4,7 +4,6 @@ from __future__ import annotations
+ 
+ import errno
+ import logging
+-import os
+ import subprocess
+ import sys
+ import tempfile
+@@ -39,8 +38,8 @@ def valid_hook(hook_file: str, hook_name: str) -> bool:
+     :param hook_name: The hook to find
+     :return: The hook file validity
+     """
+-    filename = os.path.basename(hook_file)
+-    basename = os.path.splitext(filename)[0]
++    filename = Path(hook_file).name
++    basename = Path(filename).stem
+     matching_hook = basename == hook_name
+     supported_hook = basename in _HOOKS
+     backup_file = filename.endswith('~')
+@@ -60,16 +59,17 @@ def find_hook(hook_name: str, hooks_dir: str = 'hooks') -> list[str] | None:
+     :param hooks_dir: The hook directory in the template
+     :return: The absolute path to the hook script or None
+     """
+-    logger.debug('hooks_dir is %s', os.path.abspath(hooks_dir))
++    hooks_path = Path(hooks_dir)
++    logger.debug('hooks_dir is %s', hooks_path.resolve())
+ 
+-    if not os.path.isdir(hooks_dir):
++    if not hooks_path.is_dir():
+         logger.debug('No hooks/dir in template_dir')
+         return None
+ 
+     scripts = [
+-        os.path.abspath(os.path.join(hooks_dir, hook_file))
+-        for hook_file in os.listdir(hooks_dir)
+-        if valid_hook(hook_file, hook_name)
++        str((hooks_path / hook_file.name).resolve())
++        for hook_file in hooks_path.iterdir()
++        if valid_hook(hook_file.name, hook_name)
+     ]
+ 
+     if len(scripts) == 0:
+@@ -114,7 +114,7 @@ def run_script_with_context(
+     :param cwd: The directory to run the script from.
+     :param context: Cookiecutter project template context.
+     """
+-    _, extension = os.path.splitext(script_path)
++    extension = Path(script_path).suffix
+ 
+     contents = Path(script_path).read_text(encoding='utf-8')
+ 
+diff --git a/cookiecutter/main.py b/cookiecutter/main.py
+index 347e5d6..78c0719 100644
+--- a/cookiecutter/main.py
++++ b/cookiecutter/main.py
+@@ -8,7 +8,6 @@ library rather than a script.
+ from __future__ import annotations
+ 
+ import logging
+-import os
+ import sys
+ from copy import copy
+ from pathlib import Path
+@@ -96,16 +95,17 @@ def cookiecutter(
+     cleanup = repo_dir != base_repo_dir
+ 
+     import_patch = _patch_import_path_for_repo(repo_dir)
+-    template_name = os.path.basename(os.path.abspath(repo_dir))
++    template_name = Path(repo_dir).resolve().name
+     if replay:
+         with import_patch:
+             if isinstance(replay, bool):
+                 context_from_replayfile = load(config_dict['replay_dir'], template_name)
+             else:
+-                path, template_name = os.path.split(os.path.splitext(replay)[0])
++                replay_path = Path(replay).with_suffix('')
++                path, template_name = str(replay_path.parent), replay_path.name
+                 context_from_replayfile = load(path, template_name)
+ 
+-    context_file = os.path.join(repo_dir, 'cookiecutter.json')
++    context_file = Path(repo_dir, 'cookiecutter.json')
+     logger.debug('context_file is %s', context_file)
+ 
+     if replay:
+@@ -170,7 +170,7 @@ def cookiecutter(
+     context['cookiecutter']['_template'] = template
+ 
+     # include output+dir in the context dict
+-    context['cookiecutter']['_output_dir'] = os.path.abspath(output_dir)
++    context['cookiecutter']['_output_dir'] = str(Path(output_dir).resolve())
+ 
+     # include repo dir or url in the context dict
+     context['cookiecutter']['_repo_dir'] = f"{repo_dir}"
+diff --git a/cookiecutter/prompt.py b/cookiecutter/prompt.py
+index ddf0b88..304c2de 100644
+--- a/cookiecutter/prompt.py
++++ b/cookiecutter/prompt.py
+@@ -3,7 +3,6 @@
+ from __future__ import annotations
+ 
+ import json
+-import os
+ import re
+ import sys
+ from collections import OrderedDict
+@@ -425,10 +424,11 @@ def prompt_and_delete(path: Path | str, no_input: bool = False) -> bool:
+         ok_to_delete = read_user_yes_no(question, 'yes')
+ 
+     if ok_to_delete:
+-        if os.path.isdir(path):
++        path = Path(path)
++        if path.is_dir():
+             rmtree(path)
+         else:
+-            os.remove(path)
++            path.unlink()
+         return True
+     ok_to_reuse = read_user_yes_no("Do you want to re-use the existing version?", 'yes')
+ 
+diff --git a/cookiecutter/replay.py b/cookiecutter/replay.py
+index de1eedd..a429126 100644
+--- a/cookiecutter/replay.py
++++ b/cookiecutter/replay.py
+@@ -7,20 +7,17 @@ cookiecutter.replay.
+ from __future__ import annotations
+ 
+ import json
+-import os
+-from typing import TYPE_CHECKING, Any
++from pathlib import Path
++from typing import Any
+ 
+ from cookiecutter.utils import make_sure_path_exists
+ 
+-if TYPE_CHECKING:
+-    from pathlib import Path
+-
+ 
+ def get_file_name(replay_dir: Path | str, template_name: str) -> str:
+     """Get the name of file."""
+     suffix = '.json' if not template_name.endswith('.json') else ''
+     file_name = f'{template_name}{suffix}'
+-    return os.path.join(replay_dir, file_name)
++    return str(Path(replay_dir, file_name))
+ 
+ 
+ def dump(replay_dir: Path | str, template_name: str, context: dict[str, Any]) -> None:
+diff --git a/cookiecutter/repository.py b/cookiecutter/repository.py
+index f2e2ca2..8bfed34 100644
+--- a/cookiecutter/repository.py
++++ b/cookiecutter/repository.py
+@@ -2,17 +2,13 @@
+ 
+ from __future__ import annotations
+ 
+-import os
+ import re
+-from typing import TYPE_CHECKING
++from pathlib import Path
+ 
+ from cookiecutter.exceptions import RepositoryNotFound
+ from cookiecutter.vcs import clone
+ from cookiecutter.zipfile import unzip
+ 
+-if TYPE_CHECKING:
+-    from pathlib import Path
+-
+ REPO_REGEX = re.compile(
+     r"""
+ # something like git:// ssh:// file:// etc.
+@@ -59,11 +55,10 @@ def repository_has_cookiecutter_json(repo_directory: str) -> bool:
+     :param repo_directory: The candidate repository directory.
+     :return: True if the `repo_directory` is valid, else False.
+     """
+-    repo_directory_exists = os.path.isdir(repo_directory)
++    repo_path = Path(repo_directory)
++    repo_directory_exists = repo_path.is_dir()
+ 
+-    repo_config_exists = os.path.isfile(
+-        os.path.join(repo_directory, 'cookiecutter.json')
+-    )
++    repo_config_exists = (repo_path / 'cookiecutter.json').is_file()
+     return repo_directory_exists and repo_config_exists
+ 
+ 
+@@ -120,12 +115,12 @@ def determine_repo_dir(
+         repository_candidates = [cloned_repo]
+         cleanup = False
+     else:
+-        repository_candidates = [template, os.path.join(clone_to_dir, template)]
++        repository_candidates = [template, str(Path(clone_to_dir, template))]
+         cleanup = False
+ 
+     if directory:
+         repository_candidates = [
+-            os.path.join(s, directory) for s in repository_candidates
++            str(Path(s, directory)) for s in repository_candidates
+         ]
+ 
+     for repo_candidate in repository_candidates:
+diff --git a/cookiecutter/vcs.py b/cookiecutter/vcs.py
+index 1d3c954..834859b 100644
+--- a/cookiecutter/vcs.py
++++ b/cookiecutter/vcs.py
+@@ -3,9 +3,8 @@
+ from __future__ import annotations
+ 
+ import logging
+-import os
+ import subprocess
+-from pathlib import Path
++from pathlib import Path, PurePosixPath
+ from shutil import which
+ from typing import TYPE_CHECKING
+ 
+@@ -89,15 +88,15 @@ def clone(
+         raise VCSNotInstalled(msg)
+ 
+     repo_url = repo_url.rstrip('/')
+-    repo_name = os.path.split(repo_url)[1]
++    repo_name = PurePosixPath(repo_url).name
+     if repo_type == 'git':
+         repo_name = repo_name.split(':')[-1].rsplit('.git')[0]
+-        repo_dir = os.path.normpath(os.path.join(clone_to_dir, repo_name))
++        repo_dir = str(Path(clone_to_dir, repo_name))
+     if repo_type == 'hg':
+-        repo_dir = os.path.normpath(os.path.join(clone_to_dir, repo_name))
++        repo_dir = str(Path(clone_to_dir, repo_name))
+     logger.debug(f'repo_dir is {repo_dir}')
+ 
+-    if os.path.isdir(repo_dir):
++    if Path(repo_dir).is_dir():
+         clone = prompt_and_delete(repo_dir, no_input=no_input)
+     else:
+         clone = True
+diff --git a/cookiecutter/zipfile.py b/cookiecutter/zipfile.py
+index a1dde35..a139f22 100644
+--- a/cookiecutter/zipfile.py
++++ b/cookiecutter/zipfile.py
+@@ -2,7 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-import os
+ import tempfile
+ from pathlib import Path
+ from zipfile import BadZipFile, ZipFile
+@@ -42,9 +41,9 @@ def unzip(
+         # Build the name of the cached zipfile,
+         # and prompt to delete if it already exists.
+         identifier = zip_uri.rsplit('/', 1)[1]
+-        zip_path = os.path.join(clone_to_dir, identifier)
++        zip_path = clone_to_dir / identifier
+ 
+-        if os.path.exists(zip_path):
++        if zip_path.exists():
+             download = prompt_and_delete(zip_path, no_input=no_input)
+         else:
+             download = True
+@@ -58,7 +57,7 @@ def unzip(
+                         f.write(chunk)
+     else:
+         # Just use the local zipfile as-is.
+-        zip_path = os.path.abspath(zip_uri)
++        zip_path = Path(zip_uri).resolve()
+ 
+     # Now unpack the repository. The zipfile will be unpacked
+     # into a temporary directory
+@@ -82,7 +81,7 @@ def unzip(
+             # Construct the final target directory
+             project_name = first_filename[:-1]
+             unzip_base = tempfile.mkdtemp()
+-            unzip_path = os.path.join(unzip_base, project_name)
++            unzip_path = str(Path(unzip_base, project_name))
+ 
+             # Extract the zip file into the temporary directory
+             try:

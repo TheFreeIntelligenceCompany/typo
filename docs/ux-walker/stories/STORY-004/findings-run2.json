@@ -1,0 +1,28 @@
+[
+ {
+  "id": "F2-004-1",
+  "story_id": "STORY-004",
+  "severity": "high",
+  "category": "visual",
+  "status": "fixed",
+  "prev_id": "F-004-1",
+  "description": "Stale Paper bg when previewing system",
+  "expected": "SGR reset before clear",
+  "actual": "Raw redraw starts ESC[0m ESC[H ESC[2J",
+  "evidence": "screens-run2/picker-system.txt",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-004-2",
+  "story_id": "STORY-004",
+  "severity": "medium",
+  "category": "error-handling",
+  "status": "fixed",
+  "prev_id": "F-004-2",
+  "description": "/theme /obsidian accepted via autocomplete",
+  "expected": "Unknown theme error",
+  "actual": "Unknown theme \"/obsidian\". Available themes: ... and theme unchanged; same for \"paper/\"",
+  "evidence": "walk-report-run2.md",
+  "suggested_fix": "none"
+ }
+]

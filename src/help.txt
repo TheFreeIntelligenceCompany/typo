@@ -11,8 +11,10 @@ Usage: typo [options] [@file ...] [message ...]
        typo secret --help
        typo guide [topic]
        typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
+       typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]]
        typo cron --help
        typo trigger --help
+       typo workflow --help
        typo classify --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
@@ -21,6 +23,13 @@ Start an interactive conversation by running typo in a terminal. Each message
 argument starts a turn. Piped stdin and @file attachments go into the first turn.
 For programmatic/agent discovery, run `typo --describe` to print a complete
 machine-readable JSON schema of all flags, modes, tools, and RPC commands.
+
+On first launch choose Free Mode (ads, possible training) or your own account.
+Use /settings to change Free Mode at startup, or /free to switch this session.
+Selecting your own model skips FreePi even when the startup setting is on.
+
+Interactive idle compaction saves a local work log and shortens large contexts
+before known cache expiry. Toggle Idle compaction in /settings (default on).
 
 Output & automation
   -p, --print [message]       Run non-interactively, print the final reply, and exit
@@ -40,6 +49,8 @@ Models & speed
       --list-models [QUERY]   List available models, optionally matching a query
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
       --fast                  Shorthand for --service-tier fast
+      --freehand              Start in minimal Freehand mode (single shell tool, ~160-word
+                              runtime prompt, editable transcript.json, no auto-compaction)
       --service-tier TIER     Speed tier: off (standard), fast, ultrafast, priority, flex
       --api-key KEY           Override the provider credential for this run (prefer env vars)
       --device-login          Sign in to FreePi using GitHub device-code flow
@@ -68,6 +79,8 @@ Subagents & peer messaging
       --no-subagents          Disable native subagent & bus tools
       --max-subagent-depth N  Max recursion depth (default: 3; also enables subagents)
       --peer-bus              Enable HMAC-SHA256 same-folder peer session bus
+      --agent NAME            Start with an active agent mode (e.g. `coordinator`, `tutorial`)
+      --tutorial              Start the interactive Typo Tutorial Coach (alias for --agent tutorial)
 
 Tools & instructions
   -t, --tools NAMES           Allow comma-separated built-in tools from:
@@ -142,4 +155,4 @@ Environment & exit codes
   TYPO_AGENT_DIR selects config dir (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR).
   TYPO_SESSION_DIR selects session storage (fallback: PI_CODING_AGENT_SESSION_DIR).
   PI_OFFLINE=1 disables startup network checks.
-  Exit codes: 0 success, 1 error, 129 SIGHUP, 143 SIGTERM.
+  Exit codes: 0 success, 1 error, 129 SIGHUP, 130 SIGINT, 143 SIGTERM.

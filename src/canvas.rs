@@ -203,14 +203,20 @@ pub(crate) fn reset() {
     }
 }
 
-/// Clear screen while filling every cell with the active canvas background/foreground.
-pub(crate) fn clear_screen_seq() -> String {
+/// Reset text attributes to the active canvas background/foreground, so a
+/// following erase fills cells with the canvas instead of leftover styling.
+pub(crate) fn reset_seq() -> String {
     let theme = current();
     if theme.has_canvas() {
-        format!("\x1b[0m{}\x1b[H\x1b[2J", theme.base_seq())
+        format!("\x1b[0m{}", theme.base_seq())
     } else {
-        "\x1b[0m\x1b[H\x1b[2J".to_owned()
+        "\x1b[0m".to_owned()
     }
+}
+
+/// Clear screen while filling every cell with the active canvas background/foreground.
+pub(crate) fn clear_screen_seq() -> String {
+    format!("{}\x1b[H\x1b[2J", reset_seq())
 }
 
 /// Ensure a rendered line preserves the active full-screen canvas background
@@ -299,6 +305,21 @@ pub(crate) fn warning(text: &str) -> String {
 pub(crate) fn error(text: &str) -> String {
     let theme = current();
     style_with(&theme.error, text)
+}
+
+/// A selected row that keeps its own title colour (Pi's session list): the selection
+/// background and bold, with `color` ("accent", "warning", or "" for the default text).
+pub(crate) fn selected_row_colored(text: &str, color: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    let fg = match color {
+        "accent" => theme.accent.as_str(),
+        "warning" => theme.warning.as_str(),
+        _ => theme.fg.as_str(),
+    };
+    format!("{}\x1b[1m{fg}{text}{}", theme.selected_bg, theme.reset_to_base())
 }
 
 pub(crate) fn selected_row(text: &str) -> String {

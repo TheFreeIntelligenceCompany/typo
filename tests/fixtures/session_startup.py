@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if scenario=="resume":
                 expect(b"Tab folders")
                 os.write(m,b"\t")
-                expect(b"All folders")
+                expect("◉ All".encode())  # Pi's active-scope marker in the /resume header
                 os.write(m,b"existing")
                 os.write(m,b"\r")
             elif scenario != "normalized":

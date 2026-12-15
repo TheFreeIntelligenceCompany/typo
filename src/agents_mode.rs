@@ -18,6 +18,7 @@ pub struct AgentMode {
     pub service_tier: Option<String>,
     pub tools: Option<Vec<String>>,
     pub read_only: Option<bool>,
+    pub replace_system_prompt: bool,
     pub max_subagent_depth: Option<u32>,
     pub instructions: String,
     pub path: PathBuf,
@@ -35,13 +36,21 @@ impl AgentModes {
     /// trusted project (`<cwd>/.pi/agents`) roots. Project definitions override
     /// user definitions with the same name (case-insensitive).
     pub fn load(resources: &Resources) -> Self {
+        Self::load_from_dirs(&resources.agent, &resources.cwd, resources.trusted)
+    }
+
+    pub fn load_from_dirs(agent_dir: &Path, cwd: &Path, trusted: bool) -> Self {
         let mut by_key: HashMap<String, AgentMode> = HashMap::new();
         let mut diagnostics = Vec::new();
 
-        // Load user scope first so trusted project scope overrides cleanly.
-        let mut roots: Vec<(PathBuf, &str)> = vec![(resources.agent.join("agents"), "user")];
-        if resources.trusted {
-            roots.push((resources.cwd.join(".pi").join("agents"), "project"));
+        // Load built-in agents first, then user scope, then trusted project scope so
+        // user and project definitions can override built-in personas cleanly.
+        let mut roots: Vec<(PathBuf, &str)> = vec![
+            (agent_dir.join("builtin").join("agents"), "builtin"),
+            (agent_dir.join("agents"), "user"),
+        ];
+        if trusted {
+            roots.push((cwd.join(".pi").join("agents"), "project"));
         }
 
         for (dir, scope) in roots {
@@ -86,11 +95,11 @@ impl AgentModes {
             .find(|m| m.name.to_ascii_lowercase() == needle)
     }
 
-    /// Format `<available_agents>` system-prompt block when at least one agent
-    /// definition is loaded; returns empty string otherwise (preserving exact
-    /// Pi 1.0.0 system prompt when no custom agents exist).
+    /// Format `<available_agents>` system-prompt block when at least one user or
+    /// project agent definition is loaded; returns empty string otherwise (preserving
+    /// exact Pi 1.0.0 system prompt when no custom agents exist).
     pub fn prompt_block(&self) -> String {
-        if self.modes.is_empty() {
+        if !self.modes.iter().any(|m| m.scope != "builtin") {
             return String::new();
         }
         let mut out = String::from(
@@ -173,6 +182,7 @@ pub fn parse_agent_markdown(
     let mut service_tier: Option<String> = None;
     let mut tools: Option<Vec<String>> = None;
     let mut read_only: Option<bool> = None;
+    let mut replace_system_prompt = false;
     let mut max_subagent_depth: Option<u32> = None;
 
     if let Some(fm) = frontmatter {
@@ -264,6 +274,13 @@ pub fn parse_agent_markdown(
                     "false" | "no" | "0" => read_only = Some(false),
                     other => return Err(format!("invalid boolean for `{key}`: {other}")),
                 },
+                "replace_system_prompt" | "replace_prompt" | "replacesystemprompt" => {
+                    match val.to_ascii_lowercase().as_str() {
+                        "true" | "yes" | "1" => replace_system_prompt = true,
+                        "false" | "no" | "0" => replace_system_prompt = false,
+                        other => return Err(format!("invalid boolean for `{key}`: {other}")),
+                    }
+                }
                 "maxsubagentdepth" | "max_subagent_depth" if !val.is_empty() => {
                     let parsed = val.parse::<u32>().map_err(|_| {
                         format!("invalid integer for `{key}`: {val}")
@@ -305,6 +322,7 @@ pub fn parse_agent_markdown(
         service_tier,
         tools,
         read_only,
+        replace_system_prompt,
         max_subagent_depth,
         instructions: body.to_owned(),
         path: path.to_path_buf(),
@@ -359,5 +377,17 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("unclosed YAML frontmatter"), "{err}");
+    }
+
+    #[test]
+    fn parses_replace_system_prompt_flag() {
+        let md = "---\nname: coordinator\ndescription: Pure orchestrator\nreplace_system_prompt: true\ntools:\n  - subagent\n  - send_message\n---\nCoordinate workers only.\n";
+        let mode = parse_agent_markdown(md, "fallback", Path::new("coordinator.md"), "builtin")
+            .expect("valid markdown");
+        assert!(mode.replace_system_prompt);
+        assert_eq!(
+            mode.tools.as_deref(),
+            Some(&["subagent".to_owned(), "send_message".to_owned()][..])
+        );
     }
 }

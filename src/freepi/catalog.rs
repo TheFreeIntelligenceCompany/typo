@@ -16,7 +16,9 @@ use std::{collections::BTreeMap, path::Path};
 /// Context window margin per FreePi model ID (keeps ~16% headroom below server caps).
 pub fn context_window_for(model_id: &str) -> u64 {
     let id = model_id.to_ascii_lowercase();
-    if id.contains("claude") || id.contains("gemini") || id.contains("gpt-5") {
+    if id.contains("savant") {
+        3_400_000
+    } else if id.contains("claude") || id.contains("gemini") || id.contains("gpt-5") {
         420_000
     } else if id.contains("kimi") || id.contains("qwen") {
         262_144

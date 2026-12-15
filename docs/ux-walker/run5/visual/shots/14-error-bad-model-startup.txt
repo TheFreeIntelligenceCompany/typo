@@ -1,0 +1,36 @@
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │  ▀█▀ █▄█ █▀█ █▀█   Welcome to Typo!  typo 0.1.4                                                                    │
+ │   █   █  █▀▀ █▄█   Fast, lightweight Rust coding-agent harness.                                                    │
+ │                                                                                                                    │
+ │  Directory:  ~/w                                                                                                   │
+ │  Model:      ● openrouter/nonexistent/fake-model-xyz                                                               │
+ │  Theme:      system  (run /theme to change)                                                                        │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ /provider setup  /model switch/add  /theme colors  /help commands  @ files  ! shell
+
+ [Prompts]
+   /dream
+  ❯ hello
+ Error: 400: {"message":"nonexistent/fake-model-xyz is not a valid model ID","code":400}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ 1.3%/262k (auto)                                                                   nonexistent/fake-model-xyz • medium
+
+

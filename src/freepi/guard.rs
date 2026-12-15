@@ -122,7 +122,7 @@ pub fn record_compaction(dropped_messages: usize) {
 }
 
 /// Collect FreePi-specific completion headers for a request to the FreePi API.
-/// Only call this when `freepi::is_freepi_url(url)` or `freepi::is_freepi_provider(provider)` is true!
+/// Only call this for a FreePi provider at the configured FreePi origin.
 pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
     let mut headers = Vec::new();
     headers.push(("x-client-name".into(), freepi::CLIENT_NAME.into()));

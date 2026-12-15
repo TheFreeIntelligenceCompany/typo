@@ -1,0 +1,41 @@
+[
+ {
+  "id": "F2-016-001",
+  "story_id": "STORY-016",
+  "severity": "medium",
+  "category": "flow",
+  "status": "open",
+  "prev_id": "F-STORY-016-001",
+  "description": "Tab-accepting a slash command does not open its argument menu",
+  "expected": "Argument menu opens after \"/theme \"",
+  "actual": "Editor \"/theme \" with no popup",
+  "evidence": "screens-run2/tab-slash.txt",
+  "suggested_fix": "Trigger arg completion after Tab insertion"
+ },
+ {
+  "id": "F2-016-002",
+  "story_id": "STORY-016",
+  "severity": "medium",
+  "category": "layout",
+  "status": "fixed",
+  "prev_id": "F-STORY-016-002",
+  "description": "Theme apply layout/confirmation",
+  "expected": "Confirmation and bottom-pinned editor",
+  "actual": "\"Theme: nord\" shown, editor at bottom",
+  "evidence": "screens-run2/theme-nord.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-016-003",
+  "story_id": "STORY-016",
+  "severity": "low",
+  "category": "hierarchy",
+  "status": "open",
+  "prev_id": "F-STORY-016-003",
+  "description": "Non-matching items listed under typed filter",
+  "expected": "Filter to matches or visually separate",
+  "actual": "/theme no shows nord, system, paper, obsidian",
+  "evidence": "pane capture",
+  "suggested_fix": ""
+ }
+]

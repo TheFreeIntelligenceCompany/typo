@@ -1,0 +1,381 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9a20332..3c22bdf 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
+ <!-- markdownlint-disable MD024 -->
+ <!-- markdownlint-disable MD004 -->
+ 
++## [Unreleased]
++
++### Added
++
++- `Option.deprecated()` to mark an option as deprecated, with a warning written to standard error when used on the command line
++
+ ## [15.1.0] (2026-11-07)
+ 
+ ### Fixed
+diff --git a/Readme.md b/Readme.md
+index e1f19fd..3c04ab8 100644
+--- a/Readme.md
++++ b/Readme.md
+@@ -451,6 +451,21 @@ error: option '--disable-server' cannot be used with option '-p, --port <number>
+ 
+ Specify a required (mandatory) option using the `Option` method `.makeOptionMandatory()`. This matches the `Command` method [`.requiredOption()`](#required-option).
+ 
++### Deprecated option
++
++You can mark an option as deprecated using the `Option` method `.deprecated()`. A warning is written to standard error (through the command's `configureOutput`) when the option is used on the command line, and the help shows `(deprecated)`.
++
++```js
++program.addOption(new Option('-h, --host <hostname>').deprecated('use --server instead'));
++```
++
++```console
++$ deprecated --host server.example.com
++warning: option '-h, --host <hostname>' is deprecated: use --server instead
++```
++
++No warning is shown when the value comes from the option's default or from an environment variable.
++
+ ### Custom option processing
+ 
+ You may specify a function to do custom processing of option-arguments. The callback function receives two parameters,
+diff --git a/lib/command.js b/lib/command.js
+index c57ea3a..3a5ac26 100644
+--- a/lib/command.js
++++ b/lib/command.js
+@@ -57,6 +57,7 @@ export class Command extends EventEmitter {
+     this._showHelpAfterError = false;
+     this._showSuggestionAfterError = true;
+     this._savedState = null; // used in save/restoreStateBeforeParse
++    this._deprecatedOptionsWarned = new Set(); // reset at start of each parse, so warn once per option per parse
+ 
+     // see configureOutput() for docs
+     this._outputConfiguration = {
+@@ -709,6 +710,15 @@ Expecting one of '${allowedValues.join("', '")}'`);
+     };
+ 
+     this.on('option:' + oname, (val) => {
++      if (option.isDeprecated && !this._deprecatedOptionsWarned.has(option)) {
++        this._deprecatedOptionsWarned.add(option);
++        const suffix = option.deprecationMessage
++          ? `: ${option.deprecationMessage}`
++          : '';
++        this._outputConfiguration.writeErr(
++          `warning: option '${option.flags}' is deprecated${suffix}\n`,
++        );
++      }
+       const invalidValueMessage = `error: option '${option.flags}' argument '${val}' is invalid.`;
+       handleOptionValue(val, invalidValueMessage, 'cli');
+     });
+@@ -1116,6 +1126,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
+   }
+ 
+   _prepareForParse() {
++    this._deprecatedOptionsWarned = new Set();
+     // Save the state the first time, then restore the state before each subsequent parse.
+     if (this._savedState === null) {
+       // Do the special default of lone negated option to true, now that we have all the options.
+diff --git a/lib/help.js b/lib/help.js
+index d39a587..5078132 100644
+--- a/lib/help.js
++++ b/lib/help.js
+@@ -330,6 +330,9 @@ export class Help {
+   optionDescription(option) {
+     const extraInfo = [];
+ 
++    if (option.isDeprecated) {
++      extraInfo.push('deprecated');
++    }
+     if (option.argChoices) {
+       extraInfo.push(
+         // use stringify to match the display of the default value
+diff --git a/lib/option.js b/lib/option.js
+index ff8886a..97e3d53 100644
+--- a/lib/option.js
++++ b/lib/option.js
+@@ -34,6 +34,8 @@ export class Option {
+     this.conflictsWith = [];
+     this.implied = undefined;
+     this.helpGroupHeading = undefined; // soft initialised when option added to command
++    this.isDeprecated = false;
++    this.deprecationMessage = undefined;
+   }
+ 
+   /**
+@@ -158,6 +160,28 @@ export class Option {
+     return this;
+   }
+ 
++  /**
++   * Mark the option as deprecated, so a warning is displayed if the option is used on the command line.
++   *
++   * @example
++   * new Option('-p, --port <port>').deprecated();
++   * new Option('-p, --port <port>').deprecated('use --connection instead');
++   *
++   * @param {(boolean | string)} [deprecated=true]
++   * @return {Option}
++   */
++
++  deprecated(deprecated = true) {
++    if (typeof deprecated === 'string') {
++      this.isDeprecated = true;
++      this.deprecationMessage = deprecated;
++    } else {
++      this.isDeprecated = !!deprecated;
++      this.deprecationMessage = undefined;
++    }
++    return this;
++  }
++
+   /**
+    * @package
+    */
+diff --git a/tests/option.deprecated.test.js b/tests/option.deprecated.test.js
+new file mode 100644
+index 0000000..d4557d7
+--- /dev/null
++++ b/tests/option.deprecated.test.js
+@@ -0,0 +1,192 @@
++import { test, describe } from 'node:test';
++import assert from 'node:assert/strict';
++import { Command, Option } from '../index.js';
++
++function makeProgram() {
++  const writeErr = [];
++  const program = new Command();
++  program.exitOverride().configureOutput({
++    writeOut: () => {},
++    writeErr: (str) => writeErr.push(str),
++  });
++  return { program, writeErr };
++}
++
++describe('Option.deprecated', () => {
++  test('deprecated() defaults to isDeprecated true and no message', () => {
++    const option = new Option('-p, --port <port>');
++    assert.equal(option.isDeprecated, false);
++    assert.equal(option.deprecationMessage, undefined);
++
++    option.deprecated();
++    assert.equal(option.isDeprecated, true);
++    assert.equal(option.deprecationMessage, undefined);
++  });
++
++  test('deprecated(message) sets isDeprecated true and stores message', () => {
++    const option = new Option('-p, --port <port>').deprecated(
++      'use --connection instead',
++    );
++    assert.equal(option.isDeprecated, true);
++    assert.equal(option.deprecationMessage, 'use --connection instead');
++  });
++
++  test('deprecated(false) clears deprecation', () => {
++    const option = new Option('-p, --port <port>')
++      .deprecated('use --connection instead')
++      .deprecated(false);
++    assert.equal(option.isDeprecated, false);
++    assert.equal(option.deprecationMessage, undefined);
++  });
++
++  test('deprecated() returns the Option for chaining', () => {
++    const option = new Option('-p, --port <port>');
++    assert.equal(option.deprecated(), option);
++  });
++
++  test('warns on stderr when deprecated option used by long flag', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated());
++
++    program.parse(['--port', '80'], { from: 'user' });
++
++    assert.deepEqual(writeErr, [
++      "warning: option '--port <port>' is deprecated\n",
++    ]);
++  });
++
++  test('warns on stderr when deprecated option used by short flag', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('-p, --port <port>').deprecated());
++
++    program.parse(['-p', '80'], { from: 'user' });
++
++    assert.deepEqual(writeErr, [
++      "warning: option '-p, --port <port>' is deprecated\n",
++    ]);
++  });
++
++  test('warning includes message when supplied', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(
++      new Option('--port <port>').deprecated('use --connection instead'),
++    );
++
++    program.parse(['--port', '80'], { from: 'user' });
++
++    assert.deepEqual(writeErr, [
++      "warning: option '--port <port>' is deprecated: use --connection instead\n",
++    ]);
++  });
++
++  test('no warning when deprecated option not supplied on command line', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated().default(80));
++
++    program.parse([], { from: 'user' });
++
++    assert.deepEqual(writeErr, []);
++  });
++
++  test('no warning when deprecated option value comes from default', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated().default(80));
++
++    program.parse([], { from: 'user' });
++
++    assert.deepEqual(writeErr, []);
++    assert.equal(program.opts().port, 80);
++  });
++
++  test('no warning when deprecated option value comes from env', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated().env('PORT'));
++
++    process.env.PORT = '80';
++    try {
++      program.parse([], { from: 'user' });
++    } finally {
++      delete process.env.PORT;
++    }
++
++    assert.deepEqual(writeErr, []);
++    assert.equal(program.opts().port, '80');
++  });
++
++  test('only warns once per option when repeated on command line', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated());
++
++    program.parse(['--port', '80', '--port', '81'], { from: 'user' });
++
++    assert.deepEqual(writeErr, [
++      "warning: option '--port <port>' is deprecated\n",
++    ]);
++  });
++
++  test('warns again on a later parse() call', () => {
++    const { program, writeErr } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated());
++
++    program.parse(['--port', '80'], { from: 'user' });
++    program.parse(['--port', '81'], { from: 'user' });
++
++    assert.deepEqual(writeErr, [
++      "warning: option '--port <port>' is deprecated\n",
++      "warning: option '--port <port>' is deprecated\n",
++    ]);
++  });
++
++  test('option value is still set normally after warning', () => {
++    const { program } = makeProgram();
++    program.addOption(new Option('--port <port>').deprecated());
++
++    program.parse(['--port', '80'], { from: 'user' });
++
++    assert.equal(program.opts().port, '80');
++  });
++
++  test('warning written through the owning subcommand configured output', () => {
++    const rootWriteErr = [];
++    const subWriteErr = [];
++    const program = new Command();
++    program.exitOverride().configureOutput({
++      writeOut: () => {},
++      writeErr: (str) => rootWriteErr.push(str),
++    });
++    const sub = program
++      .command('sub')
++      .exitOverride()
++      .configureOutput({
++        writeOut: () => {},
++        writeErr: (str) => subWriteErr.push(str),
++      })
++      .addOption(new Option('--port <port>').deprecated());
++
++    program.parse(['sub', '--port', '80'], { from: 'user' });
++
++    assert.deepEqual(subWriteErr, [
++      "warning: option '--port <port>' is deprecated\n",
++    ]);
++    assert.deepEqual(rootWriteErr, []);
++    assert.equal(sub.opts().port, '80');
++  });
++
++  test('help shows (deprecated) as first extra info', () => {
++    const program = new Command();
++    program.addOption(
++      new Option('--port <port>', 'the port').deprecated().default(80),
++    );
++
++    const helpText = program.helpInformation();
++    assert.match(helpText, /the port \(deprecated, default: 80\)/);
++  });
++
++  test('help shows (deprecated) alone when no other extra info or description', () => {
++    const program = new Command();
++    program.addOption(new Option('--port <port>').deprecated());
++
++    const helpText = program.helpInformation();
++    assert.match(helpText, /--port <port> {2,}\(deprecated\)/);
++  });
++});
+diff --git a/typings/index.d.ts b/typings/index.d.ts
+index 1b33aaa..f35341f 100644
+--- a/typings/index.d.ts
++++ b/typings/index.d.ts
+@@ -110,6 +110,8 @@ export class Option {
+   hidden: boolean;
+   argChoices?: string[];
+   helpGroupHeading?: string;
++  isDeprecated: boolean;
++  deprecationMessage?: string;
+ 
+   constructor(flags: string, description?: string);
+ 
+@@ -177,6 +179,17 @@ export class Option {
+    */
+   hideHelp(hide?: boolean): this;
+ 
++  /**
++   * Mark the option as deprecated, so a warning is displayed if the option is used on the command line.
++   *
++   * @example
++   * ```ts
++   * new Option('-p, --port <port>').deprecated();
++   * new Option('-p, --port <port>').deprecated('use --connection instead');
++   * ```
++   */
++  deprecated(deprecated?: boolean | string): this;
++
+   /**
+    * Only allow option value to be one of choices.
+    */
+diff --git a/typings/index.test-d.ts b/typings/index.test-d.ts
+index b2e8e2a..3de6c6f 100644
+--- a/typings/index.test-d.ts
++++ b/typings/index.test-d.ts
+@@ -716,6 +716,12 @@ expectType<commander.Option>(baseOption.hideHelp());
+ expectType<commander.Option>(baseOption.hideHelp(true));
+ expectType<commander.Option>(baseOption.hideHelp(false));
+ 
++// deprecated
++expectType<commander.Option>(baseOption.deprecated());
++expectType<commander.Option>(baseOption.deprecated(true));
++expectType<commander.Option>(baseOption.deprecated(false));
++expectType<commander.Option>(baseOption.deprecated('use --other instead'));
++
+ // choices
+ expectType<commander.Option>(baseOption.choices(['a', 'b']));
+ expectType<commander.Option>(baseOption.choices(['a', 'b'] as const));

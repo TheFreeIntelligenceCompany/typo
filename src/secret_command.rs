@@ -114,6 +114,11 @@ pub(crate) fn store(name: &str, value: &str) -> Result<(), Error> {
     })
 }
 
+/// Remove `name` from the vault. Returns whether it was there.
+pub(crate) fn forget(name: &str) -> Result<bool, Error> {
+    update(|document| Ok(document.remove(name).is_object()))
+}
+
 fn read_stdin() -> Result<String, Error> {
     let mut text = String::new();
     io::stdin().lock().read_to_string(&mut text)?;
@@ -310,8 +315,7 @@ fn remove(args: &[String]) -> Result<ExitCode, Error> {
     let [name] = args else {
         return Err(format!("Expected one name\n\n{HELP}").into());
     };
-    let found = update(|document| Ok(document.remove(name).is_object()))?;
-    if found {
+    if forget(name)? {
         println!("Removed {name}.");
         Ok(ExitCode::SUCCESS)
     } else {

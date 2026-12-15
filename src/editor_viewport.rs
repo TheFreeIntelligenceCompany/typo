@@ -16,6 +16,8 @@ use unicode_segmentation::UnicodeSegmentation;
 const SCROLLBAR_HIDE_DELAY: Duration = Duration::from_secs(1);
 /// Upstream `AltScreenFlashContainer.DEFAULT_DURATION_MS`.
 pub const FLASH_DURATION: Duration = Duration::from_millis(1000);
+/// Matches the terminal image metadata registry's maximum number of live IDs.
+const KITTY_RECOVERY_ID_LIMIT: usize = 1000;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scrollbar {
@@ -278,10 +280,20 @@ struct CachedKittyImage {
 struct KittyCache {
     uploaded: HashMap<u64, CachedKittyImage>,
     order: Vec<u64>,
+    recovery_ids: Vec<u64>,
+    deletes_in_frame: Vec<u64>,
 }
 
 impl KittyCache {
     fn prepare(&mut self, lines: Vec<String>) -> (Vec<String>, String) {
+        // Multiple draws can share a frame. Retire deletes only after the
+        // editor confirms the entire frame reached the terminal.
+        let mut deletion = String::new();
+        for image_id in self.recovery_ids.drain(..) {
+            deletion.push_str(&delete_kitty_image(image_id));
+            self.deletes_in_frame.push(image_id);
+        }
+
         let mut visible = std::collections::HashSet::new();
         let lines = lines
             .into_iter()
@@ -324,7 +336,6 @@ impl KittyCache {
             offscreen_decoded_bytes += cached.estimated_decoded_bytes;
         }
 
-        let mut deletion = String::new();
         for image_id in self.order.clone() {
             if offscreen_count <= 16
                 && offscreen_transmission_bytes <= 32 * 1024 * 1024
@@ -340,6 +351,7 @@ impl KittyCache {
             };
             self.order.retain(|id| *id != image_id);
             deletion.push_str(&delete_kitty_image(image_id));
+            self.deletes_in_frame.push(image_id);
             offscreen_count -= 1;
             offscreen_transmission_bytes =
                 offscreen_transmission_bytes.saturating_sub(cached.transmission_bytes);
@@ -349,8 +361,33 @@ impl KittyCache {
     }
 }
 
+/// Insert each note after the messages of the turn it followed: before the next user
+/// prompt, or at the end.
+fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(bool, String)> {
+    let mut out = Vec::with_capacity(messages.len() + notes.len());
+    let mut pending = notes.iter().peekable();
+    let mut prompts = 0;
+    for message in messages {
+        if message.0 {
+            while let Some((_, text)) = pending.next_if(|(at, _)| *at <= prompts) {
+                out.push((false, text.clone()));
+            }
+            prompts += 1;
+        }
+        out.push(message);
+    }
+    out.extend(pending.map(|(_, text)| (false, text.clone())));
+    out
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
+    /// Command notices, which the session does not record, with the number of user
+    /// prompts before each, so a resize that reloads the transcript can put them back.
+    notes: Vec<(usize, String)>,
+    /// Set before a reload that shows the same session (a resize), so `replace_messages`
+    /// keeps `notes`; any other reload drops them.
+    pub keep_notes: bool,
     rows: Vec<Row>,
     prompts: Vec<usize>,
     /// Terminal width, including the scrollbar column.
@@ -414,6 +451,8 @@ impl Viewport {
             follow_suppressed_at_end: false,
             search: SearchState::default(),
             search_styles: SearchStyles::default(),
+            notes: Vec::new(),
+            keep_notes: false,
         }
     }
 
@@ -437,9 +476,33 @@ impl Viewport {
         self.dirty = true;
     }
 
+    pub fn presentation_succeeded(&mut self) {
+        self.kitty.deletes_in_frame.clear();
+    }
+
+    /// A failed write may have lost both image uploads and eviction commands.
+    /// Delete even offscreen IDs before retrying visible transmissions.
+    pub fn presentation_failed(&mut self) {
+        self.dirty = true;
+        let kitty = &mut self.kitty;
+        for id in kitty.uploaded.keys().copied().chain(kitty.deletes_in_frame.drain(..)) {
+            if kitty.recovery_ids.len() < KITTY_RECOVERY_ID_LIMIT && !kitty.recovery_ids.contains(&id) {
+                kitty.recovery_ids.push(id);
+            }
+        }
+        kitty.uploaded.clear();
+        kitty.order.clear();
+        self.kitty_started = false;
+    }
+
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
         self.has_live_tail = false;
-        self.messages = messages;
+        self.messages = if std::mem::take(&mut self.keep_notes) {
+            with_notes(messages, &self.notes)
+        } else {
+            self.notes.clear();
+            messages
+        };
         self.reflow(self.layout_width.max(1));
         let bottom = self.rows.len().saturating_sub(self.height);
         self.top = if self.follow {
@@ -464,6 +527,22 @@ impl Viewport {
     /// reader's scroll position and selection.
     pub fn append(&mut self, text: &str) {
         self.push(false, text);
+    }
+
+    /// Record a notice already shown as part of a turn's output, so a resize reload
+    /// puts it back after that turn.
+    pub fn remember_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        self.notes.push((prompts, text.replace('\r', "")));
+    }
+
+    /// Append a command notice that a resize must not lose.
+    pub fn append_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        self.push(false, text);
+        if let Some((_, pushed)) = self.messages.last() {
+            self.notes.push((prompts, pushed.clone()));
+        }
     }
 
     /// Replace the trailing non-user status message if its plain text contains
@@ -1480,7 +1559,11 @@ impl Viewport {
                 clear = delete_all_kitty_placements();
             }
         }
-        let deletion = if kitty && (has_images || !self.kitty.uploaded.is_empty()) {
+        let deletion = if kitty
+            && (has_images
+                || !self.kitty.uploaded.is_empty()
+                || !self.kitty.recovery_ids.is_empty())
+        {
             let (prepared, deletion) = self.kitty.prepare(screen);
             screen = prepared;
             deletion
@@ -1489,28 +1572,46 @@ impl Viewport {
         };
         self.kitty_started = true;
 
-        let clear_screen = crate::canvas::clear_screen_seq();
         if kitty {
-            write!(out, "{clear}{clear_screen}{deletion}")?;
-        } else {
-            write!(out, "{clear_screen}")?;
+            write!(out, "{clear}{deletion}")?;
         }
+        // Repaint every row in place rather than blanking the screen first
+        // (`ESC[2J`), so a live update never shows an empty screen. Every row
+        // is erased from column 1 before its text is written (canvas rows do
+        // this in `paint_line`), so an erase can never wipe the last column
+        // under a pending wrap, whatever width the terminal gives a character.
+        let canvas_rows = self.fullscreen && crate::canvas::current().has_canvas();
+        let erase = format!("{}\x1b[K", crate::canvas::reset_seq());
+        let blank = if canvas_rows {
+            crate::canvas::paint_line("")
+        } else {
+            erase.clone()
+        };
         // Paint all text & blank spacer rows first, then emit Kitty/iTerm2
         // image placements last so subsequent canvas `paint_line` (`\x1b[K`)
         // calls on spacer rows never erase or cover an inline image.
         let mut deferred_images = Vec::new();
-        for (index, text) in screen.into_iter().enumerate() {
-            if is_image_line(&text) {
-                deferred_images.push((index, text));
-                continue;
+        // Start from default attributes, as the old full-screen clear did.
+        write!(out, "{}", crate::canvas::reset_seq())?;
+        let mut lines = screen.into_iter();
+        for index in 0..visible_height {
+            let row = index + 1;
+            match lines.next() {
+                Some(text) if is_image_line(&text) => {
+                    write!(out, "\x1b[{row};1H{blank}")?;
+                    deferred_images.push((index, text));
+                }
+                Some(text) => {
+                    let normalized = crate::width::normalize_terminal_text(&text);
+                    if canvas_rows {
+                        let painted = crate::canvas::paint_line(&normalized);
+                        write!(out, "\x1b[{row};1H{painted}")?;
+                    } else {
+                        write!(out, "\x1b[{row};1H{erase}{normalized}")?;
+                    }
+                }
+                None => write!(out, "\x1b[{row};1H{blank}")?,
             }
-            let normalized = crate::width::normalize_terminal_text(&text);
-            let painted = if self.fullscreen {
-                crate::canvas::paint_line(&normalized)
-            } else {
-                normalized.into_owned()
-            };
-            write!(out, "\x1b[{};1H{painted}", index + 1)?;
         }
         for (index, text) in deferred_images {
             let normalized = crate::width::normalize_terminal_text(&text);
@@ -1520,12 +1621,7 @@ impl Viewport {
             if reserve_jump_row {
                 // Clear the dedicated bottom row first so the jump pill never covers
                 // transcript content and preserves the active canvas background.
-                let empty = if self.fullscreen {
-                    crate::canvas::paint_line("")
-                } else {
-                    "\x1b[2K".to_owned()
-                };
-                write!(out, "\x1b[{height};1H{empty}")?;
+                write!(out, "\x1b[{height};1H{blank}")?;
             }
             self.paint_indicator(width, height, out)?;
         }
@@ -1535,7 +1631,9 @@ impl Viewport {
         self.paint_search(width, height, out)?;
         self.paint_flashes(width, out)?;
         self.dirty = false;
-        write!(out, "\x1b[{};1H", height + 1)?;
+        // The prompt below erases from here down (`ESC[J`), which now also clears
+        // rows a shrinking view gave up; reset first so they take the canvas colors.
+        write!(out, "{}\x1b[{};1H", crate::canvas::reset_seq(), height + 1)?;
         Ok(true)
     }
 
@@ -2113,6 +2211,19 @@ fn background_sequence(params: &str) -> Option<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn notes_return_to_their_turn_after_a_reload() {
+        let messages = vec![
+            (false, "header".to_owned()),
+            (true, "p1".to_owned()),
+            (false, "r1".to_owned()),
+            (true, "p2".to_owned()),
+        ];
+        let notes = [(1, "after p1".to_owned()), (2, "after p2".to_owned())];
+        let out: Vec<String> = with_notes(messages, &notes).into_iter().map(|m| m.1).collect();
+        assert_eq!(out, ["header", "p1", "r1", "after p1", "p2", "after p2"]);
+    }
+
     use super::*;
 
     fn styles() -> ScrollbarStyles {
@@ -2156,7 +2267,42 @@ mod tests {
         let final_frame = String::from_utf8(output).unwrap();
         assert!(final_frame.contains("\x1b[2;1H"), "{final_frame:?}");
         assert!(final_frame.contains("Hi! What can I help you with?"), "{final_frame:?}");
-        assert!(!final_frame.contains("\x1b[3;1H Hi!"), "must not duplicate on row 3: {final_frame:?}");
+        let row3 = final_frame.split("\x1b[3;1H").nth(1).and_then(|r| r.split("\x1b[4;1H").next());
+        assert!(!row3.unwrap_or("").contains("Hi!"), "must not duplicate on row 3: {final_frame:?}");
+    }
+
+    /// A streamed token must repaint the view in place. Blanking the whole
+    /// screen (`ESC[2J`) first shows an empty screen between the clear and the
+    /// repaint, and on the main screen it also wipes the prompt below the view.
+    #[test]
+    fn live_redraw_repaints_rows_in_place_without_clearing_the_screen() {
+        for fullscreen in [true, false] {
+            let mut output = Vec::new();
+            let messages = vec![(true, " ❯ hello".to_owned())];
+            let mut viewport = Viewport::new(messages, Scrollbar::Auto, styles(), fullscreen)
+                .show_initial(60, 20, &mut output)
+                .unwrap();
+            assert!(viewport.set_live_tail(" Hi! What can I help you with today?"));
+            assert!(viewport.draw(60, 20, None, &mut output).unwrap());
+            // A shorter tail replaces the longer one while the view shrinks.
+            assert!(viewport.set_live_tail(" Hi!"));
+            output.clear();
+            assert!(viewport.draw(60, 18, None, &mut output).unwrap());
+            let frame = String::from_utf8(output).unwrap();
+            // Bytes from the cursor move to row `n` up to the move to row `n + 1`.
+            let row = |n: usize| {
+                let start = frame.find(&format!("\x1b[{n};1H")).unwrap();
+                let end = frame[start..].find(&format!("\x1b[{};1H", n + 1)).unwrap();
+                frame[start..start + end].to_owned()
+            };
+            assert!(!frame.contains("\x1b[2J"), "fullscreen={fullscreen}: {frame:?}");
+            assert!(!frame.contains("help"), "stale suffix, fullscreen={fullscreen}: {frame:?}");
+            // The row is erased before its text, never after it.
+            let (erase, text) = (row(2).find("\x1b[K"), row(2).find("Hi!"));
+            assert!(matches!((erase, text), (Some(e), Some(t)) if e < t), "{:?}", row(2));
+            assert!(row(18).contains("\x1b[K"), "last row not erased: {:?}", row(18));
+            assert!(frame.ends_with("\x1b[19;1H"), "fullscreen={fullscreen}: {frame:?}");
+        }
     }
 
     #[test]
@@ -2418,6 +2564,84 @@ mod tests {
             evicted.starts_with("\x1b_Ga=d,d=I,i="),
             "offscreen images over the limit are deleted: {evicted:?}"
         );
+    }
+
+    #[test]
+    fn kitty_upload_is_resent_after_a_failed_terminal_write() {
+        let line = tall_kitty_lines("kitty-write-failure").remove(0);
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        let (first, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(first[0].contains("a=T"), "first paint transmits: {:?}", first[0]);
+        let (repaint, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(
+            repaint[0].contains("a=p") && !repaint[0].contains("a=T"),
+            "a normal repaint reuses the upload: {:?}",
+            repaint[0]
+        );
+
+        // An ordinary repaint request keeps the uploads.
+        viewport.mark_dirty();
+        let (dirty, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(
+            dirty[0].contains("a=p") && !dirty[0].contains("a=T"),
+            "mark_dirty still reuses the upload: {:?}",
+            dirty[0]
+        );
+
+        // `Editor::present` calls this when the frame's write or flush fails,
+        // so the terminal may never have received the transmission above.
+        // State after a successful draw: images started, nothing to repaint.
+        viewport.kitty_started = true;
+        viewport.dirty = false;
+        viewport.presentation_failed();
+        assert!(viewport.dirty, "the whole view is repainted");
+        assert!(!viewport.kitty_started, "the next draw deletes every image first");
+        let (recovery, _) = viewport.kitty.prepare(vec![line]);
+        assert!(
+            recovery[0].contains("a=T"),
+            "recovery after a failed write transmits the image again: {:?}",
+            recovery[0]
+        );
+    }
+
+    #[test]
+    fn kitty_failed_frame_recovers_offscreen_and_evicted_upload_ids() {
+        let lines: Vec<_> = (0..18)
+            .map(|index| tall_kitty_lines(&format!("failed-evict-{index}"))[0].clone())
+            .collect();
+        let ids: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                crate::terminal_image::get_kitty_image_metadata(line)
+                    .expect("registered Kitty image")
+                    .image_id
+            })
+            .collect();
+
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        viewport.kitty.prepare(lines.clone());
+        let (_, evicted) = viewport.kitty.prepare(Vec::new());
+        assert!(evicted.contains(&format!("i={}", ids[0])));
+        assert!(evicted.contains(&format!("i={}", ids[1])));
+
+        // The terminal may have received only part of the frame, including
+        // neither these eviction deletes nor transmissions from the first draw.
+        viewport.presentation_failed();
+        let (recovery, cleanup) = viewport.kitty.prepare(vec![lines[17].clone()]);
+        for id in &ids {
+            assert!(
+                cleanup.contains(&format!("i={id}")),
+                "recovery deletes possibly retained image {id}: {cleanup:?}"
+            );
+        }
+        assert!(recovery[0].contains("a=T"), "visible image is uploaded again");
+        viewport.kitty.prepare(vec![lines[17].clone()]);
+        viewport.presentation_failed();
+        let (_, retried) = viewport.kitty.prepare(vec![lines[17].clone()]);
+        assert!(retried.contains(&format!("i={}", ids[0])));
+        viewport.presentation_succeeded();
+        assert!(viewport.kitty.deletes_in_frame.is_empty());
+        assert!(viewport.kitty.prepare(vec![lines[17].clone()]).1.is_empty());
     }
 
     #[test]

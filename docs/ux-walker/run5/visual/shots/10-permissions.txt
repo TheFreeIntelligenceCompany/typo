@@ -1,0 +1,36 @@
+  @<file>, !<cmd>           Attach files (@) or run shell (! in context, !! hidden)
+  /thinking, /copy          Reasoning level (Shift+Tab) or copy reply (Ctrl+X)
+  /mcp, /reload, /hooks     Manage MCP servers, reload settings, or list configured hooks
+  /hotkeys, /changelog      Show shortcuts or release changelog (/bug, /help, /?)
+  /goal, /loop, /todo       Verified completion loop, scheduled prompts, task checklist
+  /permissions [mode]       Tool permissions: unrestricted, ask, auto, read-only, reload
+  /agent, /mode             Switch the agent persona
+  /dream                    Suggest prompt, skill and script changes from past sessions
+  /reload-app               Hot-reload the Typo binary, keeping running subagents
+  /exit, /quit, /q          Exit Typo (or press Ctrl+D on empty prompt)
+
+ FreePi
+  /free [on|off|model]      Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)
+  /usage, /buy-credits      Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals
+  /whats-new, /gift         FreePi release notes, gift codes, /close-other-session
+  /update, /feedback        CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy
+
+ Permissions mode: unrestricted
+ Classifier model: auto (first available classifier) (threshold 85%)
+ Rules: 0 deny, 0 allow, 0 ask, 0 session-approved
+
+ Change the mode for this session with /permissions <mode>:
+  unrestricted  run every tool unless a deny rule matches
+  ask           ask before any tool that isn't read-only, unless an allow rule matches
+  auto          blocks destructive commands; a classifier approves low-risk calls
+                and asks about unclear ones
+  read-only     allow only read-only tools
+ In every mode, deny rules and the credential-file block still apply.
+ Set permissionMode in /settings to keep a mode. /permissions reload rereads the
+ rules and returns to the configured mode.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)                                     deepseek/deepseek-r1-0528 • minimal
+

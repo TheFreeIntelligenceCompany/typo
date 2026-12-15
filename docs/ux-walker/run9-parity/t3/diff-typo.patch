@@ -1,0 +1,113 @@
+diff --git a/src/impls.rs b/src/impls.rs
+index 340c1c9..fc1b9db 100644
+--- a/src/impls.rs
++++ b/src/impls.rs
+@@ -129,6 +129,13 @@ impl Ord for BuildMetadata {
+                     let rhval = rhs.trim_start_matches('0');
+                     Ord::cmp(&lhval.len(), &rhval.len())
+                         .then_with(|| Ord::cmp(lhval, rhval))
++                        // Numerically equal identifiers with a different
++                        // number of leading zeros (e.g. "1" vs "01") are not
++                        // equal according to PartialEq (which compares the
++                        // strings verbatim), so Ord must not report them as
++                        // Ordering::Equal either. Break the tie using the
++                        // original (untrimmed) string length.
++                        .then_with(|| Ord::cmp(&lhs.len(), &rhs.len()))
+                 }
+                 (true, false) => return Ordering::Less,
+                 (false, true) => return Ordering::Greater,
+diff --git a/tests/test_eq_ord_consistency.rs b/tests/test_eq_ord_consistency.rs
+new file mode 100644
+index 0000000..7e31e16
+--- /dev/null
++++ b/tests/test_eq_ord_consistency.rs
+@@ -0,0 +1,89 @@
++// Regression test: `Ord` and `Eq` for `Version` must agree.
++//
++// Previously, `BuildMetadata::cmp` (and transitively `Version::cmp`) could
++// report two distinct build-metadata strings differing only in the number of
++// leading zeros of a numeric component (e.g. "01" vs "1") as
++// `Ordering::Equal`, even though `PartialEq`/`Eq` compared the underlying
++// strings verbatim and considered them unequal. This violated the
++// `Ord`/`Eq` consistency contract and caused collections such as
++// `BTreeSet<Version>` to incorrectly collapse distinct versions into one
++// entry, and caused sorting results to depend on insertion order.
++
++use semver::Version;
++use std::cmp::Ordering;
++use std::collections::BTreeSet;
++use std::str::FromStr;
++
++#[test]
++fn build_metadata_ord_eq_consistency() {
++    let a = Version::from_str("1.0.0+01").unwrap();
++    let b = Version::from_str("1.0.0+1").unwrap();
++
++    // They must not be equal...
++    assert_ne!(a, b);
++    assert_ne!(a.cmp(&b), Ordering::Equal);
++    assert_ne!(b.cmp(&a), Ordering::Equal);
++
++    // ...and Ord must be consistent (antisymmetric) with that.
++    assert_eq!(a.cmp(&b), b.cmp(&a).reverse());
++
++    // PartialOrd must agree with Ord.
++    assert_eq!(a.partial_cmp(&b), Some(a.cmp(&b)));
++}
++
++#[test]
++fn build_metadata_btreeset_does_not_collapse_unequal_versions() {
++    let a = Version::from_str("1.0.0+01").unwrap();
++    let b = Version::from_str("1.0.0+1").unwrap();
++    assert_ne!(a, b);
++
++    let mut set = BTreeSet::new();
++    set.insert(a.clone());
++    set.insert(b.clone());
++
++    assert_eq!(set.len(), 2, "unequal versions collapsed into one entry");
++    assert!(set.contains(&a));
++    assert!(set.contains(&b));
++}
++
++#[test]
++fn build_metadata_sort_is_independent_of_input_order() {
++    let versions_a = [
++        "1.0.0+01",
++        "1.0.0+1",
++        "1.0.0+001",
++        "1.0.0+0",
++        "1.0.0+00",
++        "1.0.0+2",
++    ];
++    let versions_b = [
++        "1.0.0+2",
++        "1.0.0+00",
++        "1.0.0+0",
++        "1.0.0+001",
++        "1.0.0+1",
++        "1.0.0+01",
++    ];
++
++    let mut sorted_a: Vec<Version> = versions_a
++        .iter()
++        .map(|s| Version::from_str(s).unwrap())
++        .collect();
++    let mut sorted_b: Vec<Version> = versions_b
++        .iter()
++        .map(|s| Version::from_str(s).unwrap())
++        .collect();
++
++    sorted_a.sort();
++    sorted_b.sort();
++
++    assert_eq!(sorted_a, sorted_b);
++
++    // Expected order per the crate's documented build metadata ordering:
++    // 0 < 00 < 1 < 01 < 001 < 2
++    let expected: Vec<Version> = ["1.0.0+0", "1.0.0+00", "1.0.0+1", "1.0.0+01", "1.0.0+001", "1.0.0+2"]
++        .iter()
++        .map(|s| Version::from_str(s).unwrap())
++        .collect();
++    assert_eq!(sorted_a, expected);
++}

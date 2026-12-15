@@ -114,10 +114,10 @@ pub fn render_header(
     let version = freepi::client_version();
     let title = if is_free_unlimited {
         format!(
-            "{accent}›π{reset} free-pi v{version} · 🔥 {model_name} · {warn}{FREE_LABEL}{reset}"
+            "{accent}›π{reset} Freepi v{version} · 🔥 {model_name} · {warn}{FREE_LABEL}{reset}"
         )
     } else {
-        format!("{accent}›π{reset} free-pi v{version} · {model_name}")
+        format!("{accent}›π{reset} Freepi v{version} · {model_name}")
     };
 
     let home = crate::path_input::home_dir();

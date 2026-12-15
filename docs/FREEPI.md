@@ -1,10 +1,11 @@
-# FreePi Harness (`freepi` branch)
+# FreePi in Typo
 
-This protected `freepi` branch makes **FreePi** (`free-pi` / `free-pi-defense`) a first-class provider in **Typo**, with strict visual and privacy separation between **FreePi Mode** and **Normal (Own-Provider) Mode**:
+Typo includes FreePi and personal providers in one harness. The [startup preference](CONFIGURATION.md#free-mode-at-startup) is on by default. Choosing a personal model switches off FreePi behavior for that session, regardless of the preference.
 
 - **Switching modes live:**
   - FreePi models (`🔥 free-pi/... · Free (ads)`) are pinned to the top of `/model`.
   - Run `/free` (`[on|off|<model>]`) inside any session to pick a FreePi model or toggle back to your own provider.
+  - Keyboard model cycling stays in the current mode. A bare `/model refresh` on a personal account skips FreePi.
   - Whenever you switch from a private provider to FreePi, Typo shows an ad/training disclosure and (if the session has existing messages) asks whether to **Continue this session**, **Start a fresh session**, or **Cancel**.
 - **FreePi Mode** (`free-pi` / `free-pi-defense`):
   - Keeps Typo's standard welcome card at the top (with an optional `Update Available` banner underneath), while visually distinguishing Free Mode with a lavender prompt frame (`#a798e2`), above-editor meter notice & 5-row hoverable clickable ad card, and footer credits meter.
@@ -13,6 +14,10 @@ This protected `freepi` branch makes **FreePi** (`free-pi` / `free-pi-defense`) 
 - **Normal Mode** (any user-owned provider via `/model` or `--provider` — Anthropic, OpenAI, OpenRouter, etc.):
   - Immediately reverts to standard Typo theme colors, welcome card, and footer.
   - Zero ads, zero `/me` or `/ads/next` requests, zero FreePi system prompt rules, zero FreePi tools, and zero FreePi headers or ad-context capture — inference is completely private to your own provider.
+
+In the [Typo Chromatic Mac app](../examples/chromatic/README.md), accept the current terms if you agree, scan the one-time Web Connect QR code and match the code on your phone. Approval renews outdated consent on your account. Sign-out ends the local session and leaves other devices signed in. The standalone cartridge's public QR signs in the phone only.
+
+Chromatic checks for `free_unlimited` access before each turn. FreePi can still spend bonus or purchased credits if its free route fails. Read the credit notice and press **Start** on **Send once** to confirm each prompt.
 
 ## Architecture Overview
 
@@ -53,5 +58,4 @@ All FreePi harness logic lives under `src/freepi/`:
 - `FREEPI_API_KEY` — Direct bearer token override.
 - `FREEPI_DEVICE_LOGIN=1` — Force GitHub device-code sign-in.
 - `FREEPI_NO_GRAVITY_PIXEL=1` — Opt out of ad context (sends `x-ad-context: none`).
-- `FREEPI_KEEP_ENV_PROVIDERS=1` — Keep non-FreePi environment providers visible.
 - `FREEPI_REF` / `FREEPI_SRC` — Default referral code / signup channel.

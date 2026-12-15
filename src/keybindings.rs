@@ -786,9 +786,6 @@ impl Bindings {
         out.trim_end().to_owned()
     }
 
-    pub fn print_hotkeys(&self) {
-        println!("{}", self.format_hotkeys(crate::interactive::terminal_width()));
-    }
     pub fn menu_action(&self, bytes: &[u8]) -> Option<Key> {
         let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
             crate::terminal::KittyKey::parse_shortcut(seq)

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "F2-009-01",
+    "story_id": "STORY-009",
+    "severity": "high",
+    "category": "flow",
+    "status": "fixed",
+    "prev_id": "F-STORY-009-01",
+    "description": "/model add now opens the wizard",
+    "expected": "Wizard opens",
+    "actual": "/model add + Enter opens 'Add model — select provider' list",
+    "evidence": "pane",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-009-02",
+    "story_id": "STORY-009",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "fixed",
+    "prev_id": "F-STORY-009-02",
+    "description": "Invalid context window now shows an inline error",
+    "expected": "Inline error",
+    "actual": "'Context window must be a positive integer (e.g. 200000).' inline, wizard stays",
+    "evidence": "pane",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-009-03",
+    "story_id": "STORY-009",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "fixed",
+    "prev_id": "F-STORY-009-03",
+    "description": "Add Model confirmation now persists",
+    "expected": "Message persists",
+    "actual": "'✓ Added model \"acme/test-model\" to OpenRouter and selected openrouter/acme/test-model.' remains",
+    "evidence": "pane",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-009-04",
+    "story_id": "STORY-009",
+    "severity": "low",
+    "category": "happy-path",
+    "status": "open",
+    "prev_id": null,
+    "description": "Wizard accepts a model id that does not exist at the provider (acme/test-model) and silently switches to it; first message would fail",
+    "expected": "Warn or verify against provider catalog when the provider has one (OpenRouter lists 439)",
+    "actual": "Added and selected with no warning",
+    "evidence": "pane + models.json",
+    "suggested_fix": "Check id against known catalog, warn"
+  },
+  {
+    "id": "F2-009-05",
+    "story_id": "STORY-009",
+    "severity": "low",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": null,
+    "description": "Display name prompt pre-fills Model ID as an editable value, context prompt pre-fills 200000; both labelled 'Press Enter to reuse/for default'. Ctrl+U needed to type a new context value",
+    "expected": "Placeholder that disappears on typing",
+    "actual": "Typing appends to the prefilled value",
+    "evidence": "pane context prompt",
+    "suggested_fix": "Use dim placeholder text"
+  }
+]

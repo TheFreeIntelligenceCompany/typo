@@ -524,11 +524,16 @@ pub struct Frame {
 }
 impl Frame {
     pub fn clear(&self, out: &mut impl Write) -> io::Result<()> {
+        self.move_to_top(out)?;
+        write!(out, "\x1b[J")
+    }
+    /// Return the cursor to the frame's first row without erasing anything.
+    pub fn move_to_top(&self, out: &mut impl Write) -> io::Result<()> {
         write!(out, "\r")?;
         if self.cursor_row > 0 {
             write!(out, "\x1b[{}A", self.cursor_row)?;
         }
-        write!(out, "\x1b[J")
+        Ok(())
     }
     pub fn finish(&self, out: &mut impl Write) -> io::Result<()> {
         let down = self.rows.saturating_sub(self.cursor_row + 1);

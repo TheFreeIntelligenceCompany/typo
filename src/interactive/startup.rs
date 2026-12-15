@@ -88,6 +88,8 @@ fn listed_section<'a>(
         let scope = match info["scope"].as_str() {
             Some("user") => (0, "user"),
             Some("project") => (1, "project"),
+            // typo's own /dream prompt and typo skill ship inside the binary.
+            _ if source == "builtin" => (3, "built-in"),
             _ => (2, "path"),
         };
         let path = if package {
@@ -130,8 +132,19 @@ fn listed_section<'a>(
         }
     } else {
         labels.sort();
+        let summary = if labels.len() > 8 {
+            let shown = labels[..6].join(", ");
+            let rest = labels.len() - 6;
+            if title == "Skills" {
+                format!("{shown}, … (+{rest} more · /skill:<name>)")
+            } else {
+                format!("{shown}, … (+{rest} more)")
+            }
+        } else {
+            labels.join(", ")
+        };
         let wrap_w = super::terminal_width().saturating_sub(2).max(32);
-        let wrapped = crate::session_picker::wrap_with_hang(&labels.join(", "), "   ", "   ", wrap_w);
+        let wrapped = crate::session_picker::wrap_with_hang(&summary, "   ", "   ", wrap_w);
         for row in wrapped {
             lines.push(crate::canvas::dim(&row));
         }

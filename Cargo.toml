@@ -1,6 +1,6 @@
 [package]
 name = "free-typo-code"
-version = "0.1.4"
+version = "0.1.17"
 edition = "2024"
 rust-version = "1.89"
 authors = ["dennisonbertram"]
@@ -74,7 +74,7 @@ windows-pipe = { package = "typo-windows-pipe", path = "vendor/windows-pipe", ve
 winapi-util = "=0.1.11"
 
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/typo-{ version }-{ target }{ archive-suffix }"
+pkg-url = "{ repo }/releases/download/freepi-v{ version }/typo-{ version }-{ target }{ archive-suffix }"
 bin-dir = "typo-{ version }-{ target }/bin/{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 

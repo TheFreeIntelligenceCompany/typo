@@ -1,0 +1,24 @@
+Select session   Current folder   Threaded   All names  (1/11)
+Search:
+› Line one of a multi-line prompt                                       1m ago
+  Fix the bug in calc.py so add adds. Use the edit tool.               28m ago
+  streamy                                                              47m ago
+  streamy                                                              49m ago
+  streamy                                                               1h ago
+  streamy                                                               1h ago
+  streamy                                                               1h ago
+  streamy                                                               1h ago
+  streamy                                                               1h ago
+  Explain in 5 short bullet points what a hash map is.                  1h ago
+  Count from 1 to 40, one number per line, nothing else.                2h ago
+↑↓ select   Enter open   Esc cancel   Tab folders   Ctrl+S sort   Ctrl+N named …
+^D delete   ^R rename
+
+
+
+
+
+
+
+
+

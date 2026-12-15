@@ -1,0 +1,36 @@
+Settings  (1/40)
+Search:
+→ Auto-compact                   true
+  Color-blind friendly colors    false
+  Auto-resize images             true
+  Block images                   false
+  Skill commands                 true
+  Show hardware cursor           false
+  Editor padding                 1
+  Output padding                 1
+  Autocomplete max items         5
+  Clear on shrink                false
+  Terminal progress              false
+  Steering mode                  one-at-a-time
+  Follow-up mode                 one-at-a-time
+  Transport                      auto
+  HTTP idle timeout              5 min
+  Cache warming                  streaming
+  Hide thinking                  false
+  Cache miss notices             false
+  Collapse changelog             false
+  Quiet startup                  false
+  Install telemetry              true
+  Default project trust          Ask
+  Double-escape action           tree
+  Tree filter mode               default
+Automatically compact context when it gets too large
+↑↓ select   Enter change   Esc cancel
+
+
+
+
+
+
+
+

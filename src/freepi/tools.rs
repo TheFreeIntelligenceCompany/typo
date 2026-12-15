@@ -34,6 +34,38 @@ pub fn is_freepi_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
+// Match our own schemas, not a personal extension that happens to use the
+// same name (for example web_search).
+static HOSTED: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(definitions);
+
+pub(crate) fn hosted(def: &Value) -> bool {
+    def["function"]["name"].as_str().is_some_and(is_freepi_tool) && HOSTED.contains(def)
+}
+
+pub(crate) fn set_active(active: &mut Value, args: &crate::Args, enabled: bool) {
+    let Value::Array(tools) = active else { return };
+    if !enabled || args.no_tools || args.no_builtin_tools {
+        tools.retain(|d| !hosted(d));
+        return;
+    }
+    for def in HOSTED.iter() {
+        let name = &def["function"]["name"];
+        if !args.exclude_tools.iter().any(|t| name == t.as_str())
+            && (!args.tool_allowlist || args.tools.iter().any(|t| name == t.as_str()))
+            && !tools.iter().any(|d| d["function"]["name"] == *name)
+        {
+            tools.push(def.clone());
+        }
+    }
+}
+
+pub(crate) fn execute_for(provider: &str, name: &str, args: &Value, cwd: &Path) -> Result<String, Error> {
+    if !freepi::is_freepi_provider(provider) {
+        return Err("FreePi tools require an active FreePi model".into());
+    }
+    execute(name, args, cwd)
+}
+
 /// OpenAI function-calling tool definitions for all FreePi tools.
 pub fn definitions() -> Vec<Value> {
     vec![
@@ -326,11 +358,36 @@ pub fn execute(name: &str, args: &Value, cwd: &Path) -> Result<String, Error> {
 }
 
 const FREEPI_DOCS: &str = "\
-FreePi on Typo — Quick Reference
+Freepi on Typo — Quick Reference
 - Provider: `free-pi` (API: https://api.freepi.ai, override via FREEPI_BASE_URL)
 - Auth: `/login` (browser connect or `--device-login` / `FREEPI_DEVICE_LOGIN=1`), `/logout`
 - Credits & Billing: `/usage`, `/buy-credits`, `/redeem <code>`, `/dashboard`
 - Referrals: `/invite`, `/referrals`
 - Sessions & Support: `/close-other-session`, `/feedback <text>`, `/bug <text>`, `/whats-new`
 - Privacy & Terms: `/tos` (https://freepi.ai/terms), `/privacy-policy` (https://freepi.ai/privacy)
-- Opt-outs: `FREEPI_NO_GRAVITY_PIXEL=1` (sends `x-ad-context: none`), `FREEPI_KEEP_ENV_PROVIDERS=1`";
+- Cloud GPU tools (`generate_image`, `create_video`) can have slow cold starts (1-3 min); if the first call times out, retry once after warmup.
+- Ad context opt-out: `FREEPI_NO_GRAVITY_PIXEL=1` (sends `x-ad-context: none`)";
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+
+    #[test]
+    fn hosted_tools_follow_the_selected_account_and_respect_exclusions() {
+        let mut active = crate::tools::definitions(&["read", "edit"]);
+        let own = active.clone();
+        let args = crate::Args {
+            exclude_tools: vec!["create_video".into()],
+            ..Default::default()
+        };
+        set_active(&mut active, &args, true);
+        assert!(active.members().any(|d| d["function"]["name"] == "free_pi_usage"));
+        assert!(!active.members().any(|d| d["function"]["name"] == "create_video"));
+        set_active(&mut active, &args, false);
+        assert_eq!(active, own);
+        let args = crate::Args { no_tools: true, ..Default::default() };
+        set_active(&mut active, &args, true);
+        assert_eq!(active, own);
+        assert!(execute_for("anthropic", "free_pi_docs", &Value::Null, Path::new(".")).is_err());
+    }
+}

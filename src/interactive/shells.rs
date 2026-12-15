@@ -239,7 +239,9 @@ fn open_drawer() -> Result<(), Error> {
                         list_cursor = (list_cursor + 1) % items.len();
                     }
                 }
-                Key::Resize => {}
+                // The terminal reflows the old drawer rows on resize; clear them so the
+                // redraw does not sit under a copy of the previous frame.
+                Key::Resize => term.output.write_all(b"\x1b[2J")?,
                 _ => {}
             }
             last_draw = Instant::now() - Duration::from_secs(1);
@@ -305,51 +307,58 @@ fn render_detail_drawer(
     lines.push(String::new());
     lines.push(format!(" {}", crate::canvas::bold_accent("Output")));
 
-    // Bordered Output box
+    // Bordered Output box, sized to the terminal and to the output there is:
+    // on a short terminal it is dropped so the hint (how to stop or close) stays.
     let box_w = inner.max(20);
     let box_inner = box_w.saturating_sub(4);
-    let max_drawer_h = height.saturating_sub(4).clamp(14, 24);
+    let max_drawer_h = height.saturating_sub(4).min(24);
     let fixed_rows = lines.len() + 5; // top border, bottom border, "Showing N lines", blank, footer
-    let output_rows = max_drawer_h.saturating_sub(fixed_rows).clamp(4, 10);
-
-    lines.push(format!(
-        " {}",
-        crate::canvas::dim(&format!("┌{}┐", "─".repeat(box_w.saturating_sub(2))))
-    ));
-
     let total = snap.output_lines.len();
-    let max_scroll = total.saturating_sub(output_rows);
-    let clamped_scroll = scroll_from_bottom.min(max_scroll);
-    let end = total.saturating_sub(clamped_scroll);
-    let start = end.saturating_sub(output_rows);
-    let visible_slice = &snap.output_lines[start..end];
-
-    for row_idx in 0..output_rows {
-        let text = visible_slice.get(row_idx).map(String::as_str).unwrap_or("");
-        let cell = pad_cells(text, box_inner);
+    if max_drawer_h >= fixed_rows + 1 {
+        let output_rows = max_drawer_h
+            .saturating_sub(fixed_rows)
+            .clamp(1, 10)
+            .min(total.max(1));
         lines.push(format!(
-            " {} {cell} {}",
-            crate::canvas::dim("│"),
-            crate::canvas::dim("│"),
+            " {}",
+            crate::canvas::dim(&format!("┌{}┐", "─".repeat(box_w.saturating_sub(2))))
         ));
+
+        let max_scroll = total.saturating_sub(output_rows);
+        let clamped_scroll = scroll_from_bottom.min(max_scroll);
+        let end = total.saturating_sub(clamped_scroll);
+        let start = end.saturating_sub(output_rows);
+        let visible_slice = &snap.output_lines[start..end];
+
+        for row_idx in 0..output_rows {
+            let text = visible_slice.get(row_idx).map(String::as_str).unwrap_or("");
+            let cell = pad_cells(text, box_inner);
+            lines.push(format!(
+                " {} {cell} {}",
+                crate::canvas::dim("│"),
+                crate::canvas::dim("│"),
+            ));
+        }
+
+        lines.push(format!(
+            " {}",
+            crate::canvas::dim(&format!("└{}┘", "─".repeat(box_w.saturating_sub(2))))
+        ));
+
+        let showing = match snap.total_lines {
+            0 => "No output yet".to_owned(),
+            1 => "Showing 1 line".to_owned(),
+            n => format!("Showing {} of {n} lines", visible_slice.len()),
+        };
+        lines.push(format!(
+            " {italic}{}{reset}",
+            crate::canvas::dim(&showing)
+        ));
+        lines.push(String::new());
+    } else {
+        // No room for the box: drop its "Output" heading and the blank above it too.
+        lines.truncate(lines.len().saturating_sub(2));
     }
-
-    lines.push(format!(
-        " {}",
-        crate::canvas::dim(&format!("└{}┘", "─".repeat(box_w.saturating_sub(2))))
-    ));
-
-    let showing = match snap.total_lines {
-        0 => "No output yet".to_owned(),
-        1 => "Showing 1 line".to_owned(),
-        n => format!("Showing {} of {n} lines", visible_slice.len()),
-    };
-    lines.push(format!(
-        " {italic}{}{reset}",
-        crate::canvas::dim(&showing)
-    ));
-    lines.push(String::new());
-
     let stop_hint = if snap.status.is_running() {
         "x to stop · "
     } else {

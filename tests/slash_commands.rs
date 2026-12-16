@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
     agent = root / "agent"
     work.mkdir()
     agent.mkdir()
+    (agent / "settings.json").write_text('{"freeModeAtStartup": false}')
 
     # 1. Fresh launch: First-run Color Mode Picker + Kitty arrows + /exit
     p, m, buf, wait_for, drain_exit = spawn_kitty_session(agent, work)
@@ -247,6 +248,7 @@ with tempfile.TemporaryDirectory() as tmp:
     agent = root / "agent"
     work.mkdir()
     agent.mkdir()
+    (agent / "settings.json").write_text('{"freeModeAtStartup": false}')
 
     # 1. Onboarding: Paper -> System emits \x1b[0m\x1b[H\x1b[2J (no BCE leak), Ctrl+D dismisses cleanly
     p, m, buf, wait_for, drain_exit = spawn(agent, work)

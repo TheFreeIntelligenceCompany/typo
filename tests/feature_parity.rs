@@ -141,6 +141,7 @@ fn freepi_agent_dir_isolation_does_not_leak_host_credentials() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn background_shells_real_spawn_exit_fail_and_stop() {
     let tmp = TempDir::new("bg-shells");

@@ -109,7 +109,7 @@ mod tests {
             assert!(status.success());
             return;
         }
-        let root = env::current_dir().unwrap();
+        let root = env::current_dir().unwrap().canonicalize().unwrap();
         assert_eq!(
             root,
             std::path::PathBuf::from(env::var_os(CHILD).unwrap())

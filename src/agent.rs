@@ -736,10 +736,19 @@ impl PromptResources {
         let mut templates =
             templates::Templates::load(resources, args.no_prompt_templates, &args.prompt_template);
         let mut skills = skills::Skills::load(resources, args.no_skills, &args.skill);
+        let timp_active = args.provider.as_deref() == Some(crate::timp::ID)
+            || (args.provider.is_none()
+                && (resources.setting("defaultProvider").as_str() == Some(crate::timp::ID)
+                    || scope
+                        .first()
+                        .is_some_and(|s| s.model["provider"] == crate::timp::ID)));
         if let Some(builtin) = crate::builtin_files::sync(&resources.agent) {
             if !args.no_skills {
                 skills.add_builtin(&builtin.skill);
                 skills.add_builtin(&builtin.browser_skill);
+                if timp_active || crate::timp::is_configured() {
+                    skills.add_builtin(&builtin.timp_skill);
+                }
             }
             if !args.no_prompt_templates {
                 templates.add_builtin(&builtin.dream);
@@ -806,6 +815,18 @@ impl PromptResources {
             sections = rebuilt;
         }
         mcp.append_servers_section(&mut sections);
+        if timp_active {
+            sections["timp"] = concat!(
+                "<timp_confidential_execution>\n",
+                "This session is running through TIMP (TEE Inference Marketplace Protocol) inside a hardware-attested confidential GPU enclave (Intel TDX + NVIDIA Confidential Computing).\n",
+                "- Before sending prompts, the user's local TIMP proxy verified the enclave's Intel TDX DCAP quote against Intel PCS, pinned its MRTD/RTMR3 measurements and TLS SPKI public key (end-to-end TLS terminating inside the enclave), and verified the loaded model manifest.\n",
+                "- Usage is metered in Base Sepolia USDC via off-chain EIP-712 micropayment vouchers over a DeliveryChannel contract with enclave-signed receipts. Live session spend is shown in USDC in the Typo footer.\n",
+                "- Users can inspect live proofs, pinned TLS SPKI, active channel balance, and receipts via `/proof`, check wallet/balances via `/timp`, or run `timp-demo verify` / `timp-demo reclaim` / `timp-demo withdraw`.\n",
+                "- Honest trust boundary: confidential hardware removes trust in the infrastructure operator, not in Intel/NVIDIA silicon or measured open-source enclave code; metadata (timing, token counts, ciphertext sizes, on-chain channel funding) is outside TEE guarantees.\n",
+                "- Never claim you are NOT running inside a confidential TEE/H200 enclave when asked; explain the verified TIMP guarantees accurately and invite the user to inspect `/proof`.\n",
+                "</timp_confidential_execution>"
+            ).into();
+        }
         let system = sections
             .entries()
             .filter_map(|(_, v)| v.as_str())

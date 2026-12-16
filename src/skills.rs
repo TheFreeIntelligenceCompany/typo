@@ -119,16 +119,21 @@ impl Skills {
         *self = discovery.skills;
     }
 
-    /// Offer Typo's own `typo` skill, read from `path` (see `builtin_files`), in the prompt's skill list.
+    /// Offer a built-in skill (such as `typo` or `timp`), read from `path` (see `builtin_files`), in the prompt's skill list.
     /// A skill of that name that the user wrote wins.
     pub(crate) fn add_builtin(&mut self, path: &Path) {
-        if self.by_name.contains_key("typo") || !self.builtin.is_empty() {
+        let Ok((fields, _)) = read_frontmatter(path) else { return };
+        let name = fields["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("typo");
+        if self.by_name.contains_key(name) || self.builtin.iter().any(|s| s.name == name) {
             return;
         }
-        let Ok((fields, _)) = read_frontmatter(path) else { return };
         let Some(description) = fields["description"].as_str().filter(|d| !d.trim().is_empty()) else { return };
         self.builtin.push(Skill {
-            name: "typo".into(),
+            name: name.to_owned(),
             description: description.to_owned(),
             path: path.to_owned(),
             source_info: crate::resource_paths::discovered_info(path, "builtin", None),

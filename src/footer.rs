@@ -495,9 +495,9 @@ impl Footer {
             .is_some_and(|m| m.provider == crate::timp::ID);
         if is_timp {
             if self.totals.cost < 0.01 {
-                stats.push(format!("${:.4} USDC", self.totals.cost));
+                stats.push(format!("Cost: ${:.4} USDC", self.totals.cost));
             } else {
-                stats.push(format!("${:.3} USDC", self.totals.cost));
+                stats.push(format!("Cost: ${:.3} USDC", self.totals.cost));
             }
         } else if self.totals.cost != 0. || self.subscription {
             stats.push(format!(

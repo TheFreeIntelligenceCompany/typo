@@ -8,6 +8,7 @@ use std::{
 
 const SKILL: &str = include_str!("builtin_skills/typo/SKILL.md");
 const BROWSER_SKILL: &str = include_str!("builtin_skills/browser/SKILL.md");
+const TIMP_SKILL: &str = include_str!("builtin_skills/timp/SKILL.md");
 const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
 const TUTORIAL_AGENT: &str = include_str!("builtin_agents/tutorial.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
@@ -18,6 +19,7 @@ const MODE: u32 = 0o644;
 pub(crate) struct Builtin {
     pub skill: PathBuf,
     pub browser_skill: PathBuf,
+    pub timp_skill: PathBuf,
     #[cfg_attr(not(test), allow(dead_code))]
     pub coordinator_agent: PathBuf,
     #[cfg_attr(not(test), allow(dead_code))]
@@ -31,12 +33,14 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let root = agent_dir.join("builtin");
     let skill = root.join("skills/typo/SKILL.md");
     let browser_skill = root.join("skills/browser/SKILL.md");
+    let timp_skill = root.join("skills/timp/SKILL.md");
     let coordinator_agent = root.join("agents/coordinator.md");
     let tutorial_agent = root.join("agents/tutorial.md");
     let dream = root.join("prompts/dream.md");
     let mut files = vec![
         (skill.clone(), SKILL),
         (browser_skill.clone(), BROWSER_SKILL),
+        (timp_skill.clone(), TIMP_SKILL),
         (coordinator_agent.clone(), COORDINATOR_AGENT),
         (tutorial_agent.clone(), TUTORIAL_AGENT),
         (dream.clone(), DREAM),
@@ -71,6 +75,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     Some(Builtin {
         skill,
         browser_skill,
+        timp_skill,
         coordinator_agent,
         tutorial_agent,
         dream,

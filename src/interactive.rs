@@ -3256,7 +3256,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "TIMP (TEE Inference)");
-    row(&mut out, "/wallet, /timp [status|fund|qr]", "TIMP wallet, Base Sepolia balances, proxy health, or QR code");
+    row(&mut out, "/wallet, /timp [qr]", "TIMP wallet, Base Sepolia balances, proxy health, or QR code");
     row(&mut out, "/proof", "TEE attestation, pinned provider, active channel, and latest receipt");
     row(&mut out, "/keeper", "Settlement keeper telemetry or Base Sepolia contract events");
     section(&mut out, "FreePi");

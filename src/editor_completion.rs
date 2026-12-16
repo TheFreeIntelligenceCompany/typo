@@ -33,6 +33,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ("session", "Show session info and stats"),
     ("status", "Alias for /session (info, tokens, and cost)"),
     (
+        "wallet",
+        "[status|fund|qr] — Show TIMP wallet address, Base Sepolia balances, or funding QR",
+    ),
+    (
         "timp",
         "[status|fund|qr] — Show TIMP wallet, Base Sepolia balances, proxy health, or funding QR",
     ),
@@ -304,7 +308,7 @@ impl Catalog {
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
-                "timp" => ranked(
+                "timp" | "wallet" => ranked(
                     [
                         ("status", "Show TIMP wallet, Base Sepolia balances, and local proxy health"),
                         ("fund", "Show Base Sepolia funding address and scannable QR code"),

@@ -1255,6 +1255,7 @@ fn complete_inner(
         .filter(|hooks| hooks.has_fetch() && !bedrock && (!codex || connection.transport == "sse"));
     let fetch_timeout = Duration::from_millis(connection.http_timeouts.request_ms());
     for attempt in 0..=max_retries {
+        stream.sent_at = crate::session::millis();
         let mut retry = false;
         let mut server_delay = None;
         let mut saw_http_error = false;

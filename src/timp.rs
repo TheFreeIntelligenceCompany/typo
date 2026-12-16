@@ -141,9 +141,9 @@ pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
         reasoning: true,
         input: ["text"],
         cost: {
-            input: 0.0,
-            output: 0.0,
-            cacheRead: 0.0,
+            input: 0.30,
+            output: 1.20,
+            cacheRead: 0.06,
             cacheWrite: 0.0,
         },
         contextWindow: 131_072,

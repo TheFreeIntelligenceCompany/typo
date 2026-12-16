@@ -415,7 +415,13 @@ pub(crate) fn restored_model(
     provider: &str,
     id: &str,
 ) -> Option<(String, String)> {
-    models.retain(|m| m["provider"] == provider);
+    let is_free = crate::freepi::is_freepi_provider(provider);
+    models.retain(|m| {
+        m["provider"]
+            .as_str()
+            .is_some_and(crate::freepi::is_freepi_provider)
+            == is_free
+    });
     startup_default(&models, Some(provider), Some(id))
 }
 

@@ -73,7 +73,7 @@ pub(super) fn provider_auth(
     }
     let has_key = runtime || stored_key(record, cancel)?;
     if provider == crate::timp::ID {
-        return Ok(true);
+        return Ok(has_key || crate::timp::is_configured());
     }
     if provider == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return Ok(crate::llama::Client::configured(record)?.is_some());

@@ -32,6 +32,27 @@ pub(crate) fn normalize_provider_name(provider: &str) -> &str {
     }
 }
 
+/// Return true only when TIMP has been explicitly configured in the environment
+/// (`TIMP_API_KEY` / `TIMP_PROXY_URL`) or initialized locally via `typo timp setup`
+/// (`~/.typo/timp/wallet.key` or `~/.typo/timp/proxy.token`).
+pub(crate) fn is_configured() -> bool {
+    for var in ["TIMP_API_KEY", "TIMP_PROXY_URL"] {
+        if std::env::var(var)
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+        {
+            return true;
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let dir = std::path::PathBuf::from(home).join(".typo").join("timp");
+        if dir.join("wallet.key").is_file() || dir.join("proxy.token").is_file() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Normalize a user-supplied proxy URL so it always ends with `/v1`.
 pub(crate) fn normalize_base_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');

@@ -104,10 +104,12 @@ typo
 ```
 
 - Uses fullscreen alternate-screen mode by default (`--tui-mode regular` stays inline in your shell).
-- **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn, `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn, or `Ctrl+C` twice to exit.
+- **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn, `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn, or `Ctrl+C` twice to exit. In FreePi mode, Typo checks queued messages for credit use before sending. Declined messages return to the editor when the turn ends.
 - **Editor shortcuts:** `Ctrl+J` or `Shift+Enter` or `\`+`Enter` for newline, `Ctrl+G` for external `$EDITOR`, `Ctrl+L` model picker, `Ctrl+P` cycle models, `Shift+Tab` cycle thinking level, `Ctrl+O` toggle expanded tool output, `Ctrl+U`/`Ctrl+K`/`Ctrl+Y`/`Alt+Y` kill ring, `Ctrl+-` undo.
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.
 - **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
+
+In a trusted FreePi session, use [`/dream`](FREEPI.md#reviewing-past-sessions) to review past work in the background. Check progress with `/dream status` and choose whether to apply or discard a proposal.
 
 ### Print Mode (`-p`)
 
@@ -131,6 +133,30 @@ typo --mode json --no-session "Inspect Cargo.toml"
 ### Duplex RPC Mode (`--mode rpc`)
 
 Keeps a persistent process open over stdin/stdout JSONL for programmatic control. See the [RPC & Embedding Guide](RPC_AND_EMBEDDING.md).
+
+### In-Terminal Media Preview
+
+Run a preview from the project directory. Local files stay on your machine. You can use this command without signing in or starting a chat.
+
+```sh
+typo preview docs/brand/icon-512.png
+```
+
+Inside Typo, use `/preview` with a project file. Quote names that contain spaces. These examples use filenames you can replace with your own.
+
+| What you want to see | Interactive command |
+| --- | --- |
+| An image | `/preview "cover photo.png"` |
+| A comparison of two to four images | `/preview before.png after.png` |
+| Four frames from a video | `/preview clip.mp4` |
+| A waveform and playback time | `/preview take.wav` |
+| A shaded 3D model, its size and triangle count | `/preview part.obj` or `/preview part.stl` |
+
+In fullscreen, drag a model to rotate it. From the keyboard, choose one direction, for example `/preview --left part.obj`. The other directions are `--right`, `--up` and `--down`. Run `/preview --play take.wav` to start or stop playback. Use `/preview --stop` to stop any active audio. Run `/preview --open clip.mp4` to watch the full video in your local player. SSH sessions can show previews but cannot launch a viewer or play sound.
+
+Kitty and iTerm2 can display native images. Other truecolor terminals draw colored half blocks. Plain output includes a text summary. For video details, frames and compressed audio waveforms, put FFmpeg and FFprobe on your `PATH`. Typo decodes PCM and floating-point WAV files itself. See [media settings](CONFIGURATION.md#terminal-media-terminal-images) and [terminal rendering](terminal-image.md#local-media-cards).
+
+In a FreePi chat, ask the agent to preview a file or create media. [FreePi in Typo](FREEPI.md#creating-and-inspecting-media) explains what gets saved, what uses an account and how to resume a video job.
 
 ## 4. Sessions & Branching
 

@@ -403,6 +403,7 @@ pub struct Viewport {
     scrollbar_hide_at: Option<Instant>,
     selection: Option<Selection>,
     selection_press_active: bool,
+    media_drag: Option<crate::media::Drag>,
     last_click: Option<(Instant, usize, usize, u8)>,
     click_selection_count: u8,
     flashes: Vec<Flash>,
@@ -440,6 +441,7 @@ impl Viewport {
             scrollbar_hide_at: None,
             selection: None,
             selection_press_active: false,
+            media_drag: None,
             last_click: None,
             click_selection_count: 0,
             flashes: Vec::new(),
@@ -474,6 +476,60 @@ impl Viewport {
 
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    /// Keep command notices and the live transcript in sync through reflow.
+    fn replace_media(&mut self, changes: impl IntoIterator<Item = crate::media::Change>) -> bool {
+        let mut changed = false;
+        for change in changes {
+            for (_, text) in self.messages.iter_mut().filter(|(user, _)| !user) {
+                if text.contains(&change.old) {
+                    *text = text.replace(&change.old, &change.new);
+                    changed = true;
+                }
+            }
+            for (_, note) in &mut self.notes {
+                if note.contains(&change.old) {
+                    *note = note.replace(&change.old, &change.new);
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn refresh_audio(&mut self) {
+        if self.replace_media(crate::media::update_audio()) {
+            self.reflow(self.layout_width.max(1));
+            self.dirty = true;
+        }
+    }
+
+    pub fn media_pointer(&mut self, mouse: crate::terminal::Mouse) -> Result<bool, crate::Error> {
+        if mouse.release {
+            return Ok(self.media_drag.take().is_some());
+        }
+        if mouse.drag() && mouse.button & 3 == 0 && let Some(drag) = &mut self.media_drag {
+            let change = crate::media::rotate(drag, mouse.x, mouse.y);
+            if self.replace_media(change) {
+                self.reflow(self.layout_width.max(1));
+                self.dirty = true;
+            }
+            return Ok(true);
+        }
+        if !mouse.left_press() || mouse.y >= self.height {
+            return Ok(false);
+        }
+        self.media_drag = None;
+        let index = self.top.saturating_add(mouse.y);
+        let Some(row) = self.rows.get(index) else { return Ok(false) };
+        let Some((false, text)) = self.messages.get(row.message) else { return Ok(false) };
+        let first = self.rows.partition_point(|r| r.message < row.message);
+        if let Some(drag) = crate::media::press(text, index - first, mouse.x, mouse.y, self.layout_width)? {
+            self.media_drag = drag;
+            self.refresh_audio();
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub fn presentation_succeeded(&mut self) {
@@ -1463,7 +1519,9 @@ impl Viewport {
         {
             return Ok(false);
         }
-        if self.width != width || self.layout_width != layout_width {
+        let media_changed = (self.width != width || self.height != height || self.layout_width != layout_width)
+            && self.replace_media(crate::media::resize(width));
+        if self.width != width || self.layout_width != layout_width || media_changed {
             self.width = width;
             self.reflow(layout_width);
         }

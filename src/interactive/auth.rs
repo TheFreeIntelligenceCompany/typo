@@ -8,6 +8,7 @@ use crate::{
     terminal::{Key, Mode, Terminal},
 };
 use json::{JsonValue as Value, object};
+use std::path::Path;
 use std::{collections::BTreeMap, io::Write};
 
 use crate::provider_names::PROVIDERS;
@@ -103,7 +104,9 @@ fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<Str
             value.clone()
         };
         let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(title)));
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
+            title,
+        )));
         screen.push_str("\r\n\r\n");
         screen.push_str(&crate::canvas::paint_line(&format!(
             "{} {visible}",
@@ -129,6 +132,253 @@ fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<Str
             _ => {}
         }
     }
+}
+
+const BYO_CONNECT_PROVIDERS: [(&str, &str, &str); 5] = [
+    ("openai", "OpenAI", "OPENAI_API_KEY"),
+    ("anthropic", "Anthropic", "ANTHROPIC_API_KEY"),
+    ("opencode-go", "OpenCode Go", "OPENCODE_API_KEY"),
+    ("opencode", "OpenCode Zen", "OPENCODE_API_KEY"),
+    ("openrouter", "OpenRouter", "OPENROUTER_API_KEY"),
+];
+
+fn byo_provider(id_or_label: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    BYO_CONNECT_PROVIDERS
+        .iter()
+        .copied()
+        .find(|(id, label, _)| {
+            id.eq_ignore_ascii_case(id_or_label) || label.eq_ignore_ascii_case(id_or_label)
+        })
+}
+
+fn normalize_byo_key(raw: &str, provider: &str) -> Option<String> {
+    let (_, _, env_name) = byo_provider(provider)?;
+    let mut key = raw.trim();
+    for prefix in [format!("{env_name}="), format!("export {env_name}=")] {
+        if let Some(rest) = key.strip_prefix(&prefix) {
+            key = rest.trim();
+            break;
+        }
+    }
+    if key.len() >= 2
+        && ((key.starts_with('"') && key.ends_with('"'))
+            || (key.starts_with('\'') && key.ends_with('\'')))
+    {
+        key = &key[1..key.len() - 1];
+    }
+    Some(key.trim().to_owned())
+}
+
+fn byo_key_problem(provider: &str, key: &str) -> Option<&'static str> {
+    if byo_provider(provider).is_none() {
+        return Some("Unsupported provider.");
+    }
+    if !(8..=512).contains(&key.len())
+        || !key.is_ascii()
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.~+/=".contains(&b))
+    {
+        return Some("Paste one API key using letters, digits, and - _ . ~ + / = only.");
+    }
+    if key
+        .find('=')
+        .is_some_and(|index| key[index..].bytes().any(|b| b != b'='))
+    {
+        return Some("Paste only the API key, not a command or environment assignment.");
+    }
+    if provider == "anthropic" && key.contains("sk-ant-oat") {
+        return Some("Claude subscription tokens are not API keys. Use an Anthropic API key.");
+    }
+    None
+}
+
+fn read_byo_key(provider_label: &str, provider: &str) -> Result<Option<String>, Error> {
+    let mut term = Terminal::open(Mode::DialogInput)?;
+    let mut value = String::new();
+    let mut error_note: Option<String> = None;
+    loop {
+        let visible = "•".repeat(value.chars().count().min(term.width.saturating_sub(2)));
+        let mut screen = crate::canvas::clear_screen_seq();
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
+            &format!("Connect {provider_label}"),
+        )));
+        screen.push_str("\r\n\r\n");
+        screen.push_str(&crate::canvas::paint_line(&format!(
+            "{} {visible}",
+            crate::canvas::accent("›")
+        )));
+        if let Some(note) = &error_note {
+            screen.push_str("\r\n\r\n");
+            screen.push_str(&crate::canvas::paint_line(&crate::canvas::error(note)));
+        }
+        screen.push_str("\r\n\r\n");
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
+            "Enter submit   Esc cancel",
+        )));
+        term.output.write_all(screen.as_bytes())?;
+        term.output.flush()?;
+        match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
+            Key::Enter => {
+                let Some(key) = normalize_byo_key(&value, provider) else {
+                    return Err("Unsupported Freepi BYO provider.".into());
+                };
+                if let Some(problem) = byo_key_problem(provider, &key) {
+                    error_note = Some(problem.to_owned());
+                } else {
+                    return Ok(Some(key));
+                }
+            }
+            Key::Text(ch) if !ch.is_control() => {
+                value.push(ch);
+                error_note = None;
+            }
+            Key::Paste => {
+                let pasted = term.paste()?;
+                if pasted.contains(['\r', '\n']) {
+                    error_note = Some("Paste one line containing a single API key.".into());
+                } else {
+                    value.extend(pasted.chars().filter(|ch| !ch.is_control()));
+                    error_note = None;
+                }
+            }
+            Key::Erase => {
+                value.pop();
+                error_note = None;
+            }
+            Key::Clear => {
+                value.clear();
+                error_note = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Add an API key for one of Freepi's supported BYO provider aliases.
+/// The caller owns the opt-in command gate (`FREEPI_BYO=1`).
+pub(super) fn byo_connect(agent: &mut Agent) -> Result<(), Error> {
+    let options: Vec<String> = BYO_CONNECT_PROVIDERS
+        .iter()
+        .map(|(id, label, _)| format!("{label} ({id})"))
+        .collect();
+    let Some(index) = select_provider("Connect your API key", &options, "")? else {
+        return Ok(());
+    };
+    let (provider, label, _) = BYO_CONNECT_PROVIDERS[index];
+    let dir = resources::agent_dir()?;
+    let auth = resources::auth_config(&dir)?;
+    if auth[provider]["type"] == "oauth" {
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!("{label} already has OAuth credentials. `/connect` will not replace them."),
+        );
+        return Ok(());
+    }
+    if !auth[provider].is_null() && auth[provider]["type"] != "api_key" {
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!("{label} has another stored credential type. Nothing was changed."),
+        );
+        return Ok(());
+    }
+    if auth[provider]["type"] == "api_key"
+        && !crate::session_picker::confirm(&format!(
+            "Replace the existing {label} API key in auth.json? The old key cannot be restored by `/disconnect`."
+        ))?
+    {
+        return Ok(());
+    }
+    if !crate::session_picker::confirm(&format!(
+        "Store a {label} API key in Typo's auth.json. Typo will use the selected provider configuration; no provider request is made during setup. Continue?"
+    ))? {
+        return Ok(());
+    }
+    let previous_record = auth[provider].clone();
+    let Some(key) = read_byo_key(label, provider)? else {
+        return Ok(());
+    };
+    super::provider_setup::save_byo_api_key(agent, provider, &key, &previous_record)?;
+    super::emit_notice(
+        agent.settings.fullscreen,
+        format!("Connected your {label} API key. Choose a model with `/model` to use it."),
+    );
+    Ok(())
+}
+
+/// Remove only an API key previously recorded by `byo_connect`.
+pub(super) fn byo_disconnect(agent: &mut Agent, reference: &str) -> Result<(), Error> {
+    let auth = resources::auth_config(&resources::agent_dir()?)?;
+    let connected: Vec<_> = BYO_CONNECT_PROVIDERS
+        .iter()
+        .copied()
+        .filter(|(provider, _, _)| {
+            auth[*provider]["type"] == "api_key" && auth[*provider]["freepiByo"] == true
+        })
+        .collect();
+    if connected.is_empty() {
+        super::emit_notice(
+            agent.settings.fullscreen,
+            "No API key added with `/connect` is stored on this computer.",
+        );
+        return Ok(());
+    }
+    let selected = if reference.trim().is_empty() {
+        let options: Vec<_> = connected
+            .iter()
+            .map(|(provider, label, _)| format!("{label} ({provider})"))
+            .collect();
+        let Some(index) = select_provider("Remove which connected API key?", &options, "")? else {
+            return Ok(());
+        };
+        connected[index]
+    } else {
+        let Some((provider, _, _)) = byo_provider(reference.trim()) else {
+            super::emit_notice(
+                agent.settings.fullscreen,
+                "Choose one of the providers listed by `/disconnect`.",
+            );
+            return Ok(());
+        };
+        let Some(item) = connected.iter().copied().find(|(id, _, _)| *id == provider) else {
+            super::emit_notice(
+                agent.settings.fullscreen,
+                "That provider has no API key added with `/connect`.",
+            );
+            return Ok(());
+        };
+        item
+    };
+    let (provider, label, _) = selected;
+    if agent
+        .connection
+        .as_ref()
+        .is_some_and(|connection| connection.provider == provider)
+    {
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!("Switch away from {label} with `/model`, then run `/disconnect {provider}`."),
+        );
+        return Ok(());
+    }
+    if !crate::session_picker::confirm(&format!(
+        "Remove the {label} API key that was added with `/connect`? This removes it from this computer; revoke it separately with {label}."
+    ))? {
+        return Ok(());
+    }
+    if super::provider_setup::remove_byo_api_key(agent, provider)? {
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!("Removed the connected {label} API key from this computer."),
+        );
+    } else {
+        super::emit_notice(
+            agent.settings.fullscreen,
+            "The connected API key changed before removal. Nothing was removed.",
+        );
+    }
+    Ok(())
 }
 
 fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
@@ -232,15 +482,25 @@ fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
     Ok(Some(stored))
 }
 
+fn refresh_target<'a>(active: &'a str, changed: &str) -> Option<&'a str> {
+    // All three routes share the FreePi sign-in. Keep the selected route,
+    // especially a private one, while rebuilding its credentials.
+    (active == changed
+        || (crate::freepi::is_freepi_provider(active) && crate::freepi::is_freepi_provider(changed)))
+        .then_some(active)
+}
+
 fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
-    if agent
+    if let Some(active) = agent
         .connection
         .as_ref()
-        .is_some_and(|c| c.provider == provider)
+        .and_then(|c| refresh_target(&c.provider, provider))
+        .map(str::to_owned)
     {
+        // A failed reload must not leave an old account connected.
         let old = agent.connection.take().unwrap();
         let mut next = Connection::load(
-            provider,
+            &active,
             &old.model,
             old.fallback_template.as_deref(),
             &agent.prompt_resources.providers,
@@ -263,10 +523,7 @@ fn freepi_login(dir: &std::path::Path, device_login: bool) -> Result<String, Err
             if !freepi_consent(term)? {
                 return Err("FreePi consent declined.".into());
             }
-            crate::freepi::credentials::save_consent_receipt(
-                dir,
-                crate::freepi::CONSENT_VERSION,
-            )?;
+            crate::freepi::credentials::save_consent_receipt(dir, crate::freepi::CONSENT_VERSION)?;
         }
         crate::freepi::auth::run_login(dir, device_login, || {
             matches!(
@@ -277,9 +534,103 @@ fn freepi_login(dir: &std::path::Path, device_login: bool) -> Result<String, Err
     })?
 }
 
+fn is_guest_login_request(reference: &str) -> bool {
+    reference.trim().eq_ignore_ascii_case("guest")
+}
+
+fn looks_like_project(cwd: &Path) -> bool {
+    if let Some(home) = crate::path_input::home_dir()
+        && let (Ok(cwd), Ok(home)) = (cwd.canonicalize(), home.canonicalize())
+        && cwd == home
+    {
+        return false;
+    }
+    [
+        ".git",
+        "package.json",
+        "pyproject.toml",
+        "Cargo.toml",
+        "go.mod",
+        "pom.xml",
+        "Gemfile",
+        "composer.json",
+    ]
+    .iter()
+    .any(|marker| cwd.join(marker).exists())
+        || std::fs::read_dir(cwd).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.ends_with(".sln") || name.ends_with(".csproj"))
+            })
+        })
+}
+
+fn freepi_guest_login(
+    dir: &Path,
+    offline: bool,
+    first_task_project: Option<bool>,
+) -> Result<crate::freepi::auth::GuestLoginResult, Error> {
+    if crate::resources::offline(offline) {
+        return Err("/login guest requires an online connection.".into());
+    }
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin())
+        || !std::io::IsTerminal::is_terminal(&std::io::stdout())
+    {
+        return Err("/login guest requires an interactive terminal.".into());
+    }
+    if crate::freepi::credentials::guest_credential_conflict(dir)? {
+        return Err(
+            "A FreePi credential is already stored. Guest sign-in left it unchanged.".into(),
+        );
+    }
+
+    let mut term = Terminal::open(Mode::DialogInput)?;
+    term.on_main_screen(|term| {
+        if !crate::freepi::credentials::has_current_consent_receipt(dir) {
+            if !freepi_consent(term)? {
+                return Err("FreePi consent declined.".into());
+            }
+            crate::freepi::credentials::save_consent_receipt(dir, crate::freepi::CONSENT_VERSION)?;
+        }
+        let result = crate::freepi::auth::run_guest_login(dir)?;
+        let me = crate::freepi::api::MeResponse {
+            guest: true,
+            ..Default::default()
+        };
+        let mut notes: Vec<String> = crate::freepi::auth::guest_startup_note(&me)
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        if let (Some(code), Some(credits)) =
+            (result.claim_code.as_deref(), result.github_bonus_credits)
+            && let Some(box_text) = crate::freepi::auth::format_guest_bonus_box(code, credits)
+        {
+            notes.push(box_text);
+        }
+        if result.first_task_treatment
+            && let Some(project) = first_task_project
+        {
+            notes.push(crate::freepi::auth::first_task_hint(project).to_owned());
+        }
+        if !notes.is_empty() {
+            // The claim code is displayed once directly in terminal output;
+            // it is not attached to a session event or a login status record.
+            writeln!(term.output, "\r\n{}\r", notes.join("\r\n\r\n"))?;
+            term.output.flush()?;
+        }
+        Ok(result)
+    })?
+}
+
 /// The FreePi consent prompt, read as raw keys: `y` or `yes` and Enter accepts.
 fn freepi_consent(term: &mut Terminal) -> Result<bool, Error> {
-    write!(term.output, "\r\n{}\r\n", crate::freepi::auth::CONSENT_TEXT.replace('\n', "\r\n"))?;
+    write!(
+        term.output,
+        "\r\n{}\r\n",
+        crate::freepi::auth::CONSENT_TEXT.replace('\n', "\r\n")
+    )?;
     let mut answer = String::new();
     loop {
         write!(term.output, "\r\x1b[2KAccept? [y/N] {answer}")?;
@@ -306,7 +657,9 @@ fn freepi_consent(term: &mut Terminal) -> Result<bool, Error> {
 /// explicit CLI selection always stays, as does a model in the same mode.
 fn switch_after_login(provider: &str, current: Option<&str>, explicit: bool) -> bool {
     current.is_none_or(|current| {
-        !explicit && crate::freepi::is_freepi_provider(provider) != crate::freepi::is_freepi_provider(current)
+        !explicit
+            && crate::freepi::is_freepi_provider(provider)
+                != crate::freepi::is_freepi_provider(current)
     })
 }
 
@@ -360,18 +713,37 @@ pub(super) fn login(
     reference: &str,
     sink: &Events,
 ) -> Result<(), Error> {
+    let guest_requested = is_guest_login_request(reference);
+    if guest_requested
+        && (resources::offline(args.offline)
+            || !std::io::IsTerminal::is_terminal(&std::io::stdin())
+            || !std::io::IsTerminal::is_terminal(&std::io::stdout()))
+    {
+        return Err("/login guest requires an online interactive terminal.".into());
+    }
     let mut choices = providers(&agent.prompt_resources.providers)?;
     let reference = reference.trim();
-    let exact = choices.iter().position(|p| {
-        p.id.eq_ignore_ascii_case(reference) || p.name.eq_ignore_ascii_case(reference)
-    });
+    let exact = if guest_requested {
+        choices
+            .iter()
+            .position(|p| p.id == crate::freepi::PROVIDER_ID)
+    } else {
+        choices.iter().position(|p| {
+            p.id.eq_ignore_ascii_case(reference) || p.name.eq_ignore_ascii_case(reference)
+        })
+    };
+    if guest_requested && exact.is_none() {
+        return Err("FreePi is not available as a provider in this configuration.".into());
+    }
     let direct = exact.is_some();
     if let Some(index) = exact {
         choices = vec![choices.remove(index)];
     }
     let oauth = choices.iter().any(|p| p.oauth);
     let api = choices.iter().any(|p| p.api);
-    let use_oauth = if oauth && api {
+    let use_oauth = if guest_requested {
+        true
+    } else if oauth && api {
         let label = if direct
             && !agent
                 .prompt_resources
@@ -395,7 +767,9 @@ pub(super) fn login(
     } else {
         oauth
     };
-    choices.retain(|p| if use_oauth { p.oauth } else { p.api });
+    if !guest_requested {
+        choices.retain(|p| if use_oauth { p.oauth } else { p.api });
+    }
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
     let mut labels: Vec<_> = choices
@@ -421,6 +795,7 @@ pub(super) fn login(
     if allow_custom {
         labels.push("+ Add custom provider (OpenAI / Anthropic compatible)...".to_owned());
     }
+    let mut guest_result = None;
     let (provider, stored) = loop {
         let p = if direct {
             &choices[0]
@@ -437,7 +812,17 @@ pub(super) fn login(
         };
         let stored = if use_oauth {
             let registry = &agent.prompt_resources.providers;
-            if registry.has_extension_oauth(&p.id) {
+            if guest_requested {
+                let first_task_project = (!agent.has_conversation_turns()
+                    && args.messages.is_empty()
+                    && args.prompt_template.is_empty()
+                    && args.file_args.is_empty())
+                .then(|| looks_like_project(&agent.settings.shell.cwd));
+                let result = freepi_guest_login(&dir, args.offline, first_task_project)?;
+                let token = result.token.clone();
+                guest_result = Some(result);
+                Some(crate::freepi::credentials::account_record(&token, &crate::freepi::base_url()))
+            } else if registry.has_extension_oauth(&p.id) {
                 registry
                     .host
                     .upgrade()
@@ -450,7 +835,7 @@ pub(super) fn login(
                     })?
             } else if p.id == "free-pi" {
                 let token = freepi_login(&dir, args.device_login)?;
-                Some(object! {"type": "api_key", "key": token})
+                Some(crate::freepi::credentials::account_record(&token, &crate::freepi::base_url()))
             } else if p.id == "anthropic" {
                 crate::anthropic_oauth::login()?
             } else if p.id == "openrouter" {
@@ -487,10 +872,12 @@ pub(super) fn login(
             return Ok(());
         }
     };
-    resources::update_json(&dir, "auth.json", |doc| {
-        doc[&provider.id] = stored;
-        Ok(())
-    })?;
+    if guest_result.is_none() {
+        resources::update_json(&dir, "auth.json", |doc| {
+            doc[&provider.id] = stored;
+            Ok(())
+        })?;
+    }
     crate::radius_catalog::refresh_background(
         &agent.prompt_resources.providers,
         Some(&provider.id),
@@ -520,20 +907,15 @@ pub(super) fn login(
                     .session
                     .as_ref()
                     .is_some_and(|s| !s.transcript.is_empty());
-                let switched = if needs_privacy_choice(&provider.id, current.as_deref(), has_history) {
-                    super::confirm_and_switch_to_freepi(
-                        agent,
-                        args,
-                        fullscreen,
-                        model,
-                        sink,
-                    )?
-                } else {
-                    for event in agent.switch_model(model, None, "set")? {
-                        agent.session_event(event, sink)?;
-                    }
-                    true
-                };
+                let switched =
+                    if needs_privacy_choice(&provider.id, current.as_deref(), has_history) {
+                        super::confirm_and_switch_to_freepi(agent, args, fullscreen, model, sink)?
+                    } else {
+                        for event in agent.switch_model(model, None, "set")? {
+                            agent.session_event(event, sink)?;
+                        }
+                        true
+                    };
                 if switched {
                     let settings = resources::update_global_settings(|s| {
                         s["defaultProvider"] = provider.id.as_str().into();
@@ -549,9 +931,14 @@ pub(super) fn login(
             Err(reason) => guidance = Some(reason),
         }
     }
-    if agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+    if agent
+        .connection
+        .as_ref()
+        .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
         && crate::freepi::is_freepi_provider(&provider.id)
-        && (current.as_deref().is_some_and(crate::freepi::is_freepi_provider)
+        && (current
+            .as_deref()
+            .is_some_and(crate::freepi::is_freepi_provider)
             || current.is_none() && !agent.has_conversation_turns())
     {
         // A confirmed switch with existing history already refreshed the account.
@@ -560,7 +947,9 @@ pub(super) fn login(
     let selection = selected
         .map(|id| format!(" Selected {id}."))
         .unwrap_or_default();
-    let success = if use_oauth {
+    let success = if guest_result.is_some() {
+        "Started a guest trial with"
+    } else if use_oauth {
         "Logged in to"
     } else {
         "Saved API key for"
@@ -667,11 +1056,64 @@ mod tests {
     }
 
     #[test]
+    fn changing_freepi_accounts_refreshes_all_freepi_routes_in_place() {
+        for active in ["free-pi", "free-pi-defense", "free-pi-private"] {
+            assert_eq!(refresh_target(active, "free-pi"), Some(active));
+            assert_eq!(refresh_target(active, "openai"), None);
+            assert_eq!(refresh_target("openai", active), None);
+        }
+        assert_eq!(refresh_target("anthropic", "anthropic"), Some("anthropic"));
+        assert_eq!(refresh_target("free-pi-other", "free-pi"), None);
+    }
+
+    #[test]
+    fn guest_shortcut_is_explicit_and_does_not_capture_freepi_login() {
+        assert!(is_guest_login_request("guest"));
+        assert!(is_guest_login_request(" GUEST "));
+        assert!(!is_guest_login_request("free-pi"));
+        assert!(!is_guest_login_request(""));
+    }
+
+    #[test]
+    fn byo_provider_classification_is_exact_and_limited_to_supported_aliases() {
+        let expected = [
+            ("openai", "OpenAI"),
+            ("anthropic", "Anthropic"),
+            ("opencode-go", "OpenCode Go"),
+            ("opencode", "OpenCode Zen"),
+            ("openrouter", "OpenRouter"),
+        ];
+        for (id, label) in expected {
+            assert_eq!(
+                byo_provider(id).map(|(found, name, _)| (found, name)),
+                Some((id, label))
+            );
+            assert_eq!(
+                byo_provider(label).map(|(found, name, _)| (found, name)),
+                Some((id, label))
+            );
+        }
+        for unsupported in [
+            "free-pi",
+            "free-pi-defense",
+            "github-copilot",
+            "openai-codex",
+            "unknown",
+        ] {
+            assert!(byo_provider(unsupported).is_none());
+        }
+    }
+
+    #[test]
     fn logging_into_the_other_mode_preserves_explicit_models() {
         assert!(switch_after_login("free-pi", Some("anthropic"), false));
         assert!(switch_after_login("free-pi", None, false));
         assert!(!switch_after_login("free-pi", Some("free-pi"), false));
-        assert!(!switch_after_login("free-pi", Some("free-pi-defense"), false));
+        assert!(!switch_after_login(
+            "free-pi",
+            Some("free-pi-defense"),
+            false
+        ));
         assert!(switch_after_login("anthropic", Some("free-pi"), false));
         assert!(!switch_after_login("anthropic", Some("free-pi"), true));
         // Signing into another personal account keeps a personal selection.
@@ -699,8 +1141,14 @@ mod tests {
             model("free-pi", "other/model"),
             model("free-pi", default),
         ];
-        assert_eq!(login_model("free-pi", &available, None).unwrap()["id"], default);
-        let refreshing = [model("anthropic", "claude-opus-4-8"), model("free-pi", "other/model")];
+        assert_eq!(
+            login_model("free-pi", &available, None).unwrap()["id"],
+            default
+        );
+        let refreshing = [
+            model("anthropic", "claude-opus-4-8"),
+            model("free-pi", "other/model"),
+        ];
         assert_eq!(
             login_model("free-pi", &refreshing, None).unwrap()["id"],
             "other/model"
@@ -708,8 +1156,14 @@ mod tests {
         let none = [model("anthropic", "claude-opus-4-8")];
         assert!(login_model("free-pi", &none, None).is_err());
         // FreePi Defense has no built-in default; its first model is used.
-        let defense = [model("anthropic", "claude-opus-4-8"), model("free-pi-defense", "d/1")];
-        assert_eq!(login_model("free-pi-defense", &defense, None).unwrap()["id"], "d/1");
+        let defense = [
+            model("anthropic", "claude-opus-4-8"),
+            model("free-pi-defense", "d/1"),
+        ];
+        assert_eq!(
+            login_model("free-pi-defense", &defense, None).unwrap()["id"],
+            "d/1"
+        );
         // An explicit --models scope limits the choice to models inside it.
         let scope = [model("free-pi", "other/model")];
         assert_eq!(

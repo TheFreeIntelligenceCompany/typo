@@ -14,6 +14,16 @@ const BUILTINS: &[(&str, &str)] = &[
     ("setup", "Guided setup for provider, API key, and model"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
+    ("drive", "Manage your FreePi Agent Drive"),
+    ("hive", "[take|kick USER|end] — Host or manage a shared FreePi session"),
+    ("remote", "[off] — Connect or disconnect Telegram"),
+    ("d", "Dismiss the FreePi year recap"),
+    ("agents", "List configured external coding agents"),
+    ("undo", "[list|N] — Review or restore a project file checkpoint"),
+    ("secret-shield", "[on|off|status|clear] — Mask recognized secrets in FreePi messages"),
+    ("spend-bonus-credits", "[ask|auto] — Set how FreePi uses saved credits"),
+    ("jobs", "[list|output ID|stop ID|clear] — Inspect background jobs"),
+    ("preview", "<file> — Show images, video, audio or a 3D model"),
     (
         "model",
         "<provider/model|refresh|add> — Select, refresh, or add a model",
@@ -25,7 +35,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "export",
         "Export session (HTML default, or specify path: .html/.jsonl)",
     ),
-    ("import", "Import and resume a session from a JSONL file"),
+    ("import", "[claude|codex|opencode|path.jsonl] — Import a project history or Typo session"),
     ("share", "Share session as a secret GitHub gist"),
     ("bug", "<description> — Report a bug"),
     ("copy", "Copy last agent message to clipboard"),
@@ -48,7 +58,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "keeper",
         "Show TIMP settlement keeper telemetry or Base Sepolia contract events",
     ),
-    ("copy-code", "[N] — Copy the Nth-most-recent code block to clipboard"),
+    ("copy-code", "[N|pick] — Copy a code block (Alt+C) or choose one (Ctrl+Shift+X)"),
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
@@ -95,7 +105,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "Duplicate the current session at the current position",
     ),
     ("trust", "Save project trust decision for future sessions"),
-    ("login", "<provider> — Configure provider authentication"),
+    ("login", "<provider|guest> — Sign in or start a FreePi guest trial"),
     ("logout", "Remove provider authentication"),
     ("new", "Start a new session"),
     ("clear", "Clear conversation and start a new session"),
@@ -124,7 +134,6 @@ const BUILTINS: &[(&str, &str)] = &[
     ("referrals", "Show FreePi referral counts and active bonuses"),
     ("redeem", "<code> — Redeem a FreePi credit or promo code"),
     ("feedback", "<message> — Send FreePi feedback"),
-    ("gift", "<credits|list> — Mint or list owner FreePi gift codes"),
     ("whats-new", "Show FreePi harness version and release notices"),
     ("update", "Check FreePi version status and update instructions"),
 ];
@@ -192,6 +201,26 @@ impl Catalog {
             .map(|&(n, d)| (n.to_string(), d.to_string()))
             .collect();
         let mut immediate: Vec<String> = BUILTINS.iter().map(|&(n, _)| n.to_string()).collect();
+        let freepi_dream = crate::freepi::dream::available(agent);
+        if freepi_dream {
+            entries.push(("dream".into(), "[status | apply | discard | --dry-run | --reset] — Review sessions in the background".into()));
+        }
+        if agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+            && crate::freepi::state().lock().is_ok_and(|s| s.latest_me.as_ref().is_some_and(|me| me.owner_unlimited))
+        {
+            entries.push(("gift".into(), "<credits|list> — Mint or list FreePi gift codes".into()));
+            immediate.push("gift".into());
+        }
+        #[cfg(any(unix, windows))]
+        if crate::interactive::freepi::byo_enabled() {
+            for (name, description) in [
+                ("connect", "Add your own API key in a masked field"),
+                ("disconnect", "Remove a key added with /connect"),
+            ] {
+                entries.push((name.into(), description.into()));
+                immediate.push(name.into());
+            }
+        }
         let commands = agent.commands();
         for source in ["prompt", "extension", "skill"] {
             if source == "skill" && !agent.settings.skill_commands {
@@ -201,6 +230,7 @@ impl Catalog {
                 let Some(name) = cmd["name"].as_str() else {
                     continue;
                 };
+                if freepi_dream && name == "dream" && source == "prompt" { continue; }
                 if source == "extension" && BUILTINS.iter().any(|(n, _)| *n == name) {
                     continue;
                 }
@@ -285,6 +315,7 @@ impl Catalog {
         };
         if let Some((name, prefix)) = command.split_once(' ') {
             let items = match name {
+                "jobs" => job_suggestions(prefix),
                 "fast" if !prefix.is_empty() => ranked(
                     [
                         ("off", "Standard speed tier"),
@@ -399,10 +430,14 @@ impl Catalog {
                 #[cfg(any(unix, windows))]
                 "login" => {
                     let providers = self.login.get_or_init(|| {
-                        self.registry
+                        let mut rows = self.registry
                             .as_ref()
                             .map(crate::interactive::auth::completion_rows)
-                            .unwrap_or_default()
+                            .unwrap_or_default();
+                        if !rows.iter().any(|(_, id, _)| id == "guest") {
+                            rows.push(("guest free-pi trial".into(), "guest".into(), "Start a FreePi guest trial".into()));
+                        }
+                        rows
                     });
                     ranked(
                         providers,
@@ -441,6 +476,37 @@ impl Catalog {
         suggestions(line.trim_start(), items)
     }
 }
+fn job_suggestions(prefix: &str) -> Vec<Value> {
+    let Some((verb, query)) = prefix.split_once(' ') else {
+        return ranked(
+            [
+                ("list", "List background jobs"),
+                ("output", "Read the latest lines from a job"),
+                ("stop", "Stop a running job"),
+                ("clear", "Remove finished jobs from the list"),
+            ],
+            prefix,
+            |(id, _)| id.to_string(),
+            |(id, desc)| object! {value:id, label:id, description:desc},
+        );
+    };
+    if !matches!(verb, "output" | "log" | "stop") {
+        return Vec::new();
+    }
+    let mut candidates = Vec::new();
+    if verb == "stop" {
+        candidates.push(("all".to_owned(), "Stop all running jobs".to_owned()));
+    }
+    for job in crate::background_shells::manager().list() {
+        if verb != "stop" || job.status.is_running() {
+            candidates.push((job.id, format!("{} · {}", job.status.label(),
+                crate::interactive::strip_ansi_and_controls(&job.label, false))));
+        }
+    }
+    ranked(candidates, query, |(id, label)| format!("{id} {label}"),
+        |(id, description)| object! {value:format!("{verb} {id}"),label:id,description:description})
+}
+
 fn suggestions(prefix: &str, items: Vec<Value>) -> Value {
     if items.is_empty() {
         Value::Null
@@ -1175,6 +1241,17 @@ mod tests {
             operation => panic!("unsupported upstream operation {operation}"),
         };
         println!("COMPLETION {}", result.dump());
+    }
+
+    #[test]
+    fn jobs_completion_lists_finished_cleanup_and_running_controls() {
+        let catalog = Catalog::default();
+        let all = catalog.slash("/jobs ");
+        for command in ["list", "output", "stop", "clear"] {
+            assert!(all["items"].members().any(|row| row["value"] == command), "{command}");
+        }
+        let stops = catalog.slash("/jobs stop ");
+        assert!(stops["items"].members().any(|row| row["value"] == "stop all"));
     }
 
     #[test]

@@ -199,6 +199,25 @@ Exposure modes:
 
 `"colorBlindFriendly": true` (or press `c` in the first-run color picker, or use the toggle in `/settings`) shows success, added lines, code and numbers in the palette's blue instead of green, and the panel behind a successful tool in the neutral color. Red still means errors and amber warnings, so no meaning rests on telling red from green.
 
+## Terminal media (`terminal.*`, `images.*`)
+
+The interactive transcript uses [terminal image settings](terminal-image.md#settings-and-precedence) for media cards. `terminal.showImages` controls pixel previews and `terminal.imageWidthCells` sets the preferred width. Both are available in `/settings`. `terminal.images` selects `"kitty"`, `"iterm2"` or `false` to disable native image protocols. `terminal.trueColor` controls the colored half-block fallback. Use [the preview guide](GETTING_STARTED.md#in-terminal-media-preview) to try a file.
+
+| File type | Local decoder and limits |
+| --- | --- |
+| PNG, JPEG, GIF, WebP, BMP | In-process, up to 10 MiB and 4096 pixels per side. |
+| OBJ, ASCII or binary STL | In-process, up to 25 MiB and 250,000 triangles. |
+| MP4, MOV, M4V, WebM, MKV, AVI | Up to 500 MiB. `ffprobe` reads metadata and `ffmpeg` extracts the storyboard. Without these tools you get the format and file size. |
+| WAV, MP3, M4A, AAC, Ogg, FLAC, Opus | Up to 50 MiB. Typo reads PCM and float WAV directly. Other waveforms use `ffmpeg`. Playback uses `afplay` on macOS, `ffplay` on Linux and the system WAV player on Windows. |
+
+`SSH_TTY`, `SSH_CONNECTION` or `SSH_CLIENT` disables open, play and desktop capture on the remote machine. Typo strips inherited credentials from the environment of external media helpers.
+
+The upload settings are separate. `images.autoResize` defaults to `true` and resizes image attachments for model input. `images.blockImages` defaults to `false` and controls image blocks sent to the model. A local preview needs no upload.
+
+For a Chrome installation outside the usual browser folders, set `TYPO_CHROME_PATH` to its absolute executable path. URL capture uses a temporary profile. The desktop viewport is 1440 × 900 and mobile is 390 × 844.
+
+`freepiSecretShield` and `spendBonusCredits` default to `false`. The first eligible local FreePi session offers Secret Shield. The footer shows its status when enabled. Secret Shield also masks recognized secrets in arguments sent to hosted tools. It stops a request if any text field exceeds 2 MiB or the scanner cannot finish checking it. Split large text into smaller inputs. This text limit excludes image data. In Ask mode, Typo checks the expanded text and any queued follow-up before sending. Set them with `/secret-shield on|off` and `/spend-bonus-credits ask|auto` in FreePi mode. See [FreePi account and session controls](FREEPI.md#account-and-session-controls).
+
 ## Status line (`statusLine`)
 
 `{ "statusLine": { "type": "command", "command": "~/bin/statusline.sh", "refreshInterval": 30 } }` shows up to three lines from a command under the built-in footer. The command receives a JSON object (session, model, directory, git branch, token totals, cost, context use) on standard input, runs in the background whenever that changes, and keeps its previous output if it fails or exceeds 3 seconds; only color escape sequences are kept. The shape follows Claude Code's. See `typo guide statusline`.
@@ -253,13 +272,15 @@ The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unr
 
 Typo keeps a `typo` skill in the skill list of every session. It teaches the agent to change settings (which key, which file, `/reload` afterwards), to pick the smallest mechanism for a new capability (setting, MCP server, skill, hook, schedule, extension) and to follow the secrets rule. Its guide topics are written beside it as files, so the agent reads text that matches the running version and does not depend on the `typo` found on the PATH.
 
-`/dream` reviews how agents have been working. It runs `typo dream`, a digest of your recorded sessions (tools that fail, shell commands and file reads that repeat, the largest tool outputs, how sessions start, where you corrected the agent), then looks at the few most expensive signals in the session files and proposes changes: better prompts or `AGENTS.md` rules, new skills, scripts that return less output, settings. It changes nothing until you say which suggestions to apply. `/dream 7d` limits the period (`24h`, `7d`, `all`; default 14 days).
+With a FreePi model, `/dream` reviews completed sessions in this folder in the background and proposes instruction and skill updates. Check progress with `/dream status`, review pending changes with `/dream apply` or drop them with `/dream discard`. Use `/dream --dry-run` for a preview or `/dream --reset` to include previously reviewed sessions. See [reviewing past sessions](FREEPI.md#reviewing-past-sessions) for scope, model use and backups.
+
+With a personal provider, `/dream` reviews how agents have been working. It runs `typo dream`, a digest of your recorded sessions (tools that fail, shell commands and file reads that repeat, the largest tool outputs, how sessions start, where you corrected the agent), then looks at the few most expensive signals in the session files and proposes changes: better prompts or `AGENTS.md` rules, new skills, scripts that return less output, settings. It changes nothing until you say which suggestions to apply. `/dream 7d` limits the period (`24h`, `7d`, `all`; default 14 days).
 
 ```sh
 typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
 ```
 
-Output is shortened and has vault values replaced by their names. `--no-skills` leaves out the `typo` skill and `--no-prompt-templates` leaves out `/dream`. Both are kept in `<agent folder>/builtin/` and rewritten when Typo is updated, so do not edit them: to change one, create your own skill named `typo` or template named `dream`, which wins.
+Output is shortened and has vault values replaced by their names. `--no-skills` leaves out the `typo` skill and `--no-prompt-templates` leaves out the personal-provider `/dream` template. Both are kept in `<agent folder>/builtin/` and rewritten when Typo is updated, so do not edit them: to change one, create your own skill named `typo` or template named `dream`, which wins.
 
 ## Context Files, Templates, and Skills
 
@@ -356,7 +377,7 @@ Use `read-only` or `ask` mode when these matter.
 
 ## Todos, `/goal`, and `/loop` (`cron_*`)
 
-- **`todo` tool & `/todo`:** Session-persisted task checklist (`list`, `set`, `add`, `update`, `remove`, `clear`) stored in Pi v3 custom entries (`typo.todos`), restored chronologically on `-c`/`/resume`/`/tree` branch navigation, and displayed above the editor while active.
+- **`todo` tool & `/todo`:** Session-persisted task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`) stored in Pi v3 custom entries (`typo.todos`), restored chronologically on `-c`/`/resume`/`/tree` branch navigation, and displayed above the editor while active. The tool accepts `text` as an alias for `title` and integer IDs. Toggling a completed task reopens it and clears its verification flag.
 - **`/goal [--max N] <objective>`:** Activates verified completion mode. Before settling, Typo checks the `todo` list and prompts for continuation/verification until every task is marked `done` + `verified: true` (or stopped by the bounded continuation cap). `/goal clear` ends it, also during a run (`stop`, `off` and `cancel` also work). `Esc`, an error, or choosing Deny at an approval prompt stops only the current turn: no more automatic follow-ups are sent, the goal stays active, Typo says "Goal still active · /goal clear ends it", and the next prompt continues it.
 - **`/loop <5m|*/5 * * * *> <prompt>` & `cron_create`/`cron_list`/`cron_update`/`cron_delete`:** In-session interval and 5-field UTC cron schedules (rejecting impossible calendar dates like Feb 31 and jumping leap-year cycles cleanly) that automatically run prompts when the interactive editor is idle (never clobbering an active draft).
 

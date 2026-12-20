@@ -31,6 +31,9 @@ pub enum EditorChange {
 }
 #[derive(Default)]
 pub(crate) struct Draft {
+    /// Keep declined submissions out of the live queue. The idle editor
+    /// restores them ahead of any text typed while the worker was running.
+    pub(crate) declined_prompts: Vec<String>,
     pub(crate) before: String,
     pub(crate) after: String,
     pub(crate) changes: Vec<EditorChange>,

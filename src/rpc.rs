@@ -407,8 +407,9 @@ impl Server {
         if let Some(active) = &self.active {
             let journal = &active.journal;
             let writer = journal.writer.lock().unwrap();
-            self.entries
-                .extend_from_slice(&writer.transcript[self.entries.len() - journal.start..]);
+            if let Some(entries) = journal.unsynced_entries(&self.entries, &writer) {
+                self.entries.extend_from_slice(entries);
+            }
             self.leaf = writer.leaf_id().clone();
         } else if let Some(session) = self.agent.as_ref().and_then(|a| a.session.as_ref()) {
             self.entries
@@ -3050,4 +3051,53 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         signals.close();
     }
     result
+}
+
+#[cfg(test)]
+mod run_journal_tests {
+    use crate::session::Session;
+    use json::object;
+    use std::fs;
+
+    #[test]
+    fn rpc_sync_entries_does_not_duplicate_after_freepi_session_recovery() {
+        let root = std::env::temp_dir().join(crate::session::uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"before journal"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+
+        let path = session.path.clone();
+        let journal = session.begin_run_journal();
+        let mut rpc_entries = session.transcript.clone();
+        journal
+            .writer
+            .lock()
+            .unwrap()
+            .record(&object! {role:"assistant",content:"run journal tail"})
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"after recovery"})
+            .unwrap();
+
+        let writer = journal.writer.lock().unwrap();
+        let unsynced = journal.unsynced_entries(&rpc_entries, &writer).unwrap();
+        rpc_entries.extend_from_slice(unsynced);
+        drop(writer);
+        session.finish_run_journal();
+        let restored = Session::load(path).unwrap();
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(rpc_entries, restored.transcript);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

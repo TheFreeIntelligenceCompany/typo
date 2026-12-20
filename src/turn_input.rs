@@ -74,6 +74,9 @@ impl Hooks {
     pub(crate) fn shutdown_requested(&self) -> bool {
         self.shutdown.load(Ordering::SeqCst)
     }
+    pub(crate) fn stop_from_remote(&self) {
+        self.cancel.abort();
+    }
     /// An extension dialog is drawing and reading the console itself.
     pub(crate) fn blocked(&self) -> bool {
         crate::working_indicator::open_dialogs() > 0
@@ -681,6 +684,7 @@ pub(crate) fn run(
     editor: &mut Editor,
     prompt: String,
     images: Vec<Value>,
+    prepared: Option<crate::rpc::Prompt>,
 ) -> Result<Turn, Error> {
     let markdown = crate::interactive::markdown::Markdown::for_agent(agent);
     editor.set_scrollbar(
@@ -758,9 +762,10 @@ pub(crate) fn run(
         let worker = scope.spawn(move || {
             let _done = done;
             terminal.enter_turn_thread();
-            worker_agent
-                .prompt(prompt, images, worker_sink)
-                .map_err(|error| error.to_string())
+            match prepared {
+                Some(input) => worker_agent.send_prepared_prompt(input, worker_sink),
+                None => worker_agent.prompt(prompt, images, worker_sink),
+            }.map_err(|error| error.to_string())
         });
         let commands = drive(editor, &hooks, &external, &live);
         let result = match worker.join() {
@@ -790,14 +795,15 @@ pub(crate) fn run(
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();
-        let queued = if hooks.cancel.aborted() {
-            remaining.join("\n\n")
+        let mut draft = hooks.draft.lock().unwrap();
+        let mut queued = std::mem::take(&mut draft.declined_prompts);
+        if hooks.cancel.aborted() {
+            queued.extend(remaining);
         } else {
             // The agent may have completed its last queue check just before Enter.
             commands.extend(remaining);
-            String::new()
-        };
-        editor.finish_turn_input(&mut hooks.draft.lock().unwrap(), queued);
+        }
+        editor.finish_turn_input(&mut draft, queued.join("\n\n"));
     }
     if installing {
         sink.queue = None;
@@ -841,6 +847,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
+                EditorEvent::RoomActivity | EditorEvent::DreamActivity => Vec::new(),
                 EditorEvent::PasteImage => {
                     match crate::clipboard_image::paste_changes(&before, &after) {
                         Ok(changes) => changes,

@@ -1,0 +1,92 @@
+# FreePi CLI feature inventory and Typo parity checks
+
+The published reference is [FreePi CLI 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) at `384e53ffc477db7fc040e4c7aced13360f566871`. The inventory also covers FreePi source through `07c8be5061b9cede0edc5cb5bd8c8461fa727a71`, which adds background `/dream` reviews. The Typo baseline is [0.1.19](https://github.com/TheFreeIntelligenceCompany/typo/tree/c6dfab0b6fd110c5778cae10585b44bd0b5c8b32) at `c6dfab0b6fd110c5778cae10585b44bd0b5c8b32`. The comparison covers the command-line product and its interactive terminal. FreePi source paths below are relative to `packages/cli/src`.
+
+## Feature list
+
+These are the behaviors to compare. A tool name alone does not establish a match. Some entries depend on an account, an available model, a feature flag or an installed program.
+
+| Area | FreePi features | Where to check |
+| --- | --- | --- |
+| Image output | Generate one image, choose aspect ratio and name, save to the project, show the result, open the original | `image-tool.ts`, `image-card.ts`, `local-open.ts` |
+| Image input | Clipboard paste, file paths, individual and side-by-side previews, native model vision and text-model image questions | `paste-polish.ts`, `image-paste.ts`, `image-grid.ts`, `vision-tool.ts`, `provider.ts` |
+| Screenshots | Preview an existing file, capture a local desktop or a loopback URL at desktop or mobile size, attach to vision models | `screenshot-tool.ts` |
+| Vector images | Convert an image to SVG, poll a queued conversion, save and open the file | `svg-tool.ts`, `media-job.ts` |
+| Video creation | Discover models, supply beats, cuts, camera, aspect ratio, audio, start and end images, references and trimmed URL clips | `video-tool.ts`, `video-link.ts`, `video-mp4.ts` |
+| Video cost and recovery | Quote in credits, confirm once per price, submit with a ceiling, report progress, notify on completion, resume by job ID without submitting again, save the MP4 | `video-tool.ts` |
+| Video display | Probe format, dimensions, frame rate and duration, display four frames, open the file in the local player, retain text without FFmpeg | `video-card.ts` |
+| Audio | Decode PCM and float WAV, use FFmpeg for other supported formats, show a waveform and elapsed time, play, stop and clean up | `audio-card.ts` |
+| 3D | Parse OBJ and binary or ASCII STL, report bounds and triangle count, render the shaded mesh with wireframe and grid, drag to rotate | `render-3d.ts`, `../skills/3d-cad` |
+| Terminal | Inline graphics, truecolor half blocks, text fallback, narrow terminals, resizing, scrolling, input, local click targets, SSH restrictions, transcript replay | `image-pixels.ts`, `cli-chrome.ts`, `tool-view.ts`, `pi-launch.ts` |
+| Startup | Help, version, logout, MCP, device login, referral, source, redemption, model, new, continue, resume, session and import flags | `cli-args.ts`, `main.ts`, `run.ts` |
+| Accounts | Consent, guest trial, sign-in, sign-out, session reset, account dashboard, terms, privacy, feedback, bug reports, invites, referrals, redeem and owner gifts | `auth-flow.ts`, `guest-handoff.ts`, `commands.ts`, `bug-report.ts` |
+| Plans and credits | Usage, plan, buy credits, free and premium balances, saved-credit preference, large-turn choices, paid fallback and replay | `usage-tool.ts`, `saved-credits.ts`, `big-turn.ts`, `free-fallback-prompt.ts` |
+| Models | Catalog and cache, context limits, access tiers, reasoning level, model-switch cost notice, personal keys, fusion, confidential inference and proof | `provider.ts`, `model-picker.ts`, `byo.ts`, `fusion.ts`, `timp-e2ee.ts` |
+| Common tools | Read, edit, write, search, shell, background jobs, MCP, code mode, tool search, web search, docs, builder stack, sites, todos and tool display | `pi-launch.ts`, `bg-shell.ts`, `web-tools.ts`, `sites-tool.ts`, `todo-tool.ts` |
+| Sessions | Clear, rename, resume, import Claude Code, Codex and OpenCode history, copy code by number or picker, keyboard shortcuts, checkpoints and undo | `commands.ts`, `import-sessions.ts`, `import-opencode.ts`, `copy-code.ts`, `checkpoints.ts` |
+| Agent workflows | Goals, project and global dreams with nonblocking review, one run per folder, status, apply and discard, subagents, messages, plan submission, external coding agents, interactive choices, reverse engineering | `goal-mode.ts`, `dream.ts`, `subagents.ts`, `external-agents.ts`, `choice-tool.ts`, `commands.ts` |
+| Local and connected tools | HTML artifacts, draft posts, Agent Drive, iOS simulator and Android emulator, Hive, Telegram remote sessions, Herdr and yearly recap | `artifact-tool.ts`, `tweet-tool.ts`, `agent-drive-tool.ts`, `mobile-tool.ts`, `hive.ts`, `remote.ts`, `herdr.ts`, `year-recap.ts` |
+| Reliability and privacy | Trust, command and credential guards, Secret Shield, context warnings, loop and stall recovery, compaction, limits and retry policy | `project-trust.ts`, `secret-shield-ext.ts`, `loop-guard.ts`, `reasoning-stall.ts`, `compact-fallback.ts`, `error-notice.ts` |
+| Distribution and defaults | Onboarding, ads, credits footer, help, updates, What's New, session resilience, bundled and automatically selected skills | `header.ts`, `onboarding.ts`, `self-update.ts`, `whats-new.ts`, `stack-skills.ts`, `../skills`, `../skills-gated` |
+
+## Baseline checks
+
+**Source match** means a corresponding code path exists. **Partial** names a specific difference. **Missing** means no corresponding entry point was found in the baseline source. None of these labels imply successful execution or a published release.
+
+| Area | Baseline finding | Typo evidence |
+| --- | --- | --- |
+| Image output and vision | Partial. The tool returns raw generation JSON. The vision tool reads the whole file and infers its type from the extension. Every FreePi catalog entry advertises text input only. | `src/freepi/tools.rs`, `src/freepi/catalog.rs` |
+| Screenshot, SVG and 3D | Missing. The baseline CLI regression stops at the missing `preview_3d_model` definition. | `src/freepi/tools.rs`, `tests/terminal_media.rs` |
+| Audio, grid and video presentation | Missing. FreePi contains audio and grid components but its CLI source does not instantiate them. Treat their interactions as requirements and check that a user can reach them in Typo. | `src/interactive/transcript.rs`, `src/terminal_image.rs` |
+| Video generation | Partial. Typo submits a prompt or fetches one status response. It lacks the quote dialog, reference handling, completion polling, file download and storyboard. | `src/freepi/api.rs`, `src/freepi/tools.rs` |
+| Terminal | Partial. Typo already handles Kitty and iTerm2 placements, clipping and session replay. The other media types need controls and text or truecolor alternatives. | `src/terminal_image.rs`, `src/editor_viewport.rs` |
+| Startup and account commands | Source match for help, version, logout, MCP, device login, attribution, redeem, model, continue, resume, session, sign-in, account links, feedback and referrals. Partial for guest handoff, owner gating, new and import flags. | `src/lib.rs`, `src/freepi/auth.rs`, `src/freepi/commands.rs` |
+| Plans and models | Partial. Usage, purchase links, ads, personal providers and TIMP exist. Check subscription labels, spend choices, fallback, model tiers, windows, fusion and cache notices separately. | `src/freepi/credits.rs`, `src/freepi/catalog.rs`, `src/interactive.rs`, `src/timp_command.rs` |
+| Common tools | Source match for file operations, foreground shell, MCP, code mode, search, docs, stack, sites and todos. Background jobs use `background_shell` and `/shells`. Check the FreePi names and arguments. | `src/tools.rs`, `src/agent.rs`, `src/freepi/tools.rs`, `src/background_shells.rs` |
+| Sessions | Partial. Clear, rename, resume, Pi JSONL import and numbered code copy exist. Check external history import, shortcut and picker support, file checkpoints and undo. | `src/interactive.rs`, `src/session.rs` |
+| Agent workflows | Partial. Goals, dreams, subagents, messages and external harnesses exist. Check limits, plan and choice tools, agent discovery and command names. | `src/agent.rs`, `src/dream.rs`, `src/subagent.rs`, `src/harness/` |
+| Local and connected tools | Missing dedicated entry points for artifacts, draft posts, Drive, mobile devices, Hive, Telegram, Herdr and yearly recap. | `src/freepi/tools.rs`, `src/interactive.rs` |
+| Reliability and privacy | Partial. Typo has separate permission, credential, retry and compaction logic. Check reversible secret masking, stall recovery, escalation and automatic fallback independently. | `src/permissions.rs`, `src/freepi/guard.rs`, `src/retry.rs`, `src/compaction.rs` |
+| Distribution and defaults | Partial. Typo ships a distinct welcome screen, help, signed update path and built-in skills. Check the bundled workflows and update handling independently. | `src/builtin_files.rs`, `src/interactive/startup.rs`, `src/freepi/header.rs` |
+
+## Checks after implementation
+
+**Observed** means the real Typo binary or tool ran with local files and real programs. **Tested** identifies narrower automated checks. **Implemented** identifies code present without an end-to-end check of the service, device or account. The results below describe the development build. See [Using FreePi in Typo](FREEPI.md) for commands and prerequisites.
+
+| Feature | What was checked | Limit or difference |
+| --- | --- | --- |
+| Image output | Observed a 512 × 512 PNG in the terminal. Tested private, collision-safe file creation, generation arguments and the daily allowance and regeneration instructions exposed by `--describe`. | Generating an image against a live account and launching a desktop viewer were not exercised. |
+| Image input | Observed a pair of images side by side. Tested paste identifiers, attachment ownership, file limits and session replay. Implemented both direct vision input and the text-model vision service. | No live vision model request or physical clipboard operation. |
+| Screenshots | Observed a real project file and Chromium captures of a loopback page at 1440 × 900 and 390 × 844. Tested rejection of parent paths, remote hosts and URL credentials. | Operating system desktop capture and sending images to a model were not exercised. |
+| Vector images | Implemented upload, queue polling and SVG output under `svgs/`. Tested local input and output restrictions and polling with a missing, relative or foreign URL. | No hosted conversion or desktop viewer launch. |
+| Video creation | Observed two separate linked clips processed by yt-dlp and FFmpeg in one request and cleaned up afterward. Tested model schema generation, prompt requirements and incompatible inputs. | No hosted render was submitted. |
+| Video cost and recovery | Tested missing confirmation, premium and purchased balances, refund messages, model availability and job ID validation. Implemented interactive quotes, price ceilings, polling, notifications, MP4 saving and `resume_video`. | Quoted prices, billing and recovery of a live paid job were not exercised. |
+| Video display | Observed four distinct frames, dimensions, duration and frame rate from a 1280 × 720 MP4, plus the size fallback without FFmpeg. | The desktop player is unavailable over SSH, as in FreePi. |
+| Audio | Observed an MP3 waveform with a 13-second duration. Tested WAV decoding, progress bars, the stop redraw, play and stop symbols, and SSH restrictions. | Audible playback on a local sound device was not exercised. |
+| 3D | Observed a shaded 960-triangle OBJ, drag rotation in fullscreen and directional rotation in the scrolling terminal. Tested OBJ indices, ASCII and binary STL, bounds, oversized files, broken geometry, keyboard rotation of the newest preview and replacement of a model at the same path. | Dragging uses fullscreen mouse reporting. Directional commands work in both modes. |
+| Terminal | Observed the regular and fullscreen interfaces at 1440 and 390 pixels wide with a real pseudo-terminal, xterm.js and Chromium. In regular mode, xterm.js decoded the iTerm2 inline images for the PNG, grid, video frames and mesh. Tested clipping, size limits, text fallback, replay and image placement. | Fullscreen uses Kitty or falls back to truecolor blocks when available. Physical Kitty and iTerm2 displays were not inspected. |
+| Startup | Tested argument handling, help layout, session flags and `--describe` schemas in `tests/arguments.rs` and `tests/terminal_media.rs`. | Typo retains its startup screen and command names. |
+| Accounts | Tested guest entry, issuer-bound account storage, sign-in selection, account changes across all three FreePi routes and command validation. Implemented guest transfer, owner-only gifts, account links and feedback. | A trial starts explicitly with `/login guest`. No live account changes or feedback submissions. |
+| Plans and credits | Tested plan labels, unknown prices and balances, template expansion, steering and queued follow-ups, large-turn decisions, saved credits and fallback rules in `freepi::credits` and `freepi::spending`. | No purchases, redemptions or paid model requests. |
+| Models | Tested cached pricing, scoped private-model startup, aliases, model limits, personal provider origin checks, Fusion handoff and rejection of unpinned private models. | No live private model was available. See the [bridge verification limits](../src/freepi/timp/README.md#verification-boundary). |
+| Common tools | Tested a real background process and its timeout, job controls, aliases, todo IDs, tool display modes, web parameters, site manifests and exclusion of local artifacts and hard links. | Hosted search, tracking and site management were not exercised against an account. |
+| Sessions | Tested external history readers, code selection and shortcuts, file checkpoints, conflicting changes and recovery of a missing session file without duplicate RPC entries. | External application histories depend on locally available files. |
+| Agent workflows | Observed `/dream status`, `apply`, `discard` and `--dry-run` in an empty project. Tested cancellation, duplicate jobs, pending proposals, session changes, review cutoffs, backups and file conflict checks. Also tested choice and plan validation and agent discovery. | Typo retains its own goal and subagent runtime. Applying reviewed changes requires macOS or Linux. No model-generated review or external agent session was run. The optional reverse-engineering launcher is absent. |
+| Local and connected tools | Tested artifact paths, Drive symlinks and size limits, mobile device selection, paginated room prompts, filtering real file searches, Herdr status and recap handling. | No live Drive operation by Typo, simulator control, Hive session, Telegram link or social post. |
+| Reliability and privacy | Tested Secret Shield on short and split stream fragments, interleaved tool calls, escaped JSON strings, oversized fields, scan limits and hosted tool arguments. Also tested prompt eligibility, badge visibility, stalled replies, limits, compaction and session recovery. | No provider outage or account lockout was induced. |
+| Distribution and defaults | Tested skill discovery, project-specific activation, user overrides and package contents. | Typo uses its signed updater and built-in browser skill. Typo’s security review covers defensive maintenance and verification of fixes. It omits the penetration-testing workflow. No release was published. |
+
+### Reproducing local checks
+
+Run the [preview examples](GETTING_STARTED.md#in-terminal-media-preview) from the directory containing your files. The offline integration tests use the actual CLI and project image. The focused library tests cover file handling, rendering and the FreePi command and tool logic.
+
+```sh
+cargo test --locked --test terminal_media
+```
+
+```sh
+cargo test --locked --lib -- media:: mesh:: audio_card:: \
+  video_card:: waveform:: media_file:: screenshot_tool::
+```
+
+The optional Chromium and linked-clip tests in `src/screenshot_tool.rs` and `src/freepi/video.rs` require local inputs and installed helpers. They are ignored by default. A successful local check cannot establish whether a provider accepted a request or charged the quoted price.

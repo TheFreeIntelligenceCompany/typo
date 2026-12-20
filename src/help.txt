@@ -3,6 +3,7 @@ typo — Fast, standalone Rust coding-agent harness by dennisonbertram
 
 Usage: typo [options] [@file ...] [message ...]
        typo --describe
+       typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]
        typo --export session.jsonl [output.html]
        typo acp [options]
        typo auth --help
@@ -27,6 +28,30 @@ machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 On first launch choose Free Mode (ads, possible training) or your own account.
 Use /settings to change Free Mode at startup, or /free to switch this session.
 Selecting your own model skips FreePi even when the startup setting is on.
+
+Terminal media and FreePi commands
+  /login guest                Start a FreePi guest trial in the terminal
+  /login free-pi              Sign in or connect an existing guest session
+  /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
+                              Drag a model or rotate with --left, --right, --up,
+                              --down. Use --open for the original file.
+  /preview --play FILE        Play or stop audio locally. /preview --stop stops it.
+  /copy-code [N|pick]         Copy a recent code block or choose one from the list
+  /import [SOURCE]            Import Claude Code, Codex, OpenCode or Pi JSONL
+  /jobs [list|output ID|stop ID|clear]  Inspect, stop or clear finished jobs
+  /agents                     List configured external coding agents
+  /connect, /disconnect       Manage personal provider keys with FREEPI_BYO=1
+  /proof                      Inspect the last verified private-model response
+  /undo [list|N]              Review or restore a project file checkpoint
+  /secret-shield [on|off|status|clear]  Mask recognized secrets sent to FreePi
+  /spend-bonus-credits [ask|auto]       Choose when to use saved credits
+  /drive                      Manage your FreePi Agent Drive
+  /hive [take|kick USER|end]  Host or manage a shared FreePi session
+  /remote [off]               Link or disconnect Telegram
+  /dream [status|apply|discard]  Review past sessions in the background on FreePi
+  /dream --dry-run            Preview changes. Use --reset to include older sessions.
+  /tools [compact|full|hidden] Set FreePi tool output detail
+  /d                          Dismiss the FreePi year recap
 
 Interactive idle compaction saves a local work log and shortens large contexts
 before known cache expiry. Toggle Idle compaction in /settings (default on).
@@ -61,6 +86,8 @@ Models & speed
 Sessions
   -c, --continue              Continue the latest session for this project
   -r, --resume                Open the interactive session picker
+      --new                   Start a fresh session
+      --import [SOURCE]       Import a project history from claude, codex or opencode
       --session PATH|ID       Open a session by path or ID prefix
       --session-id ID         Create or reopen a session with this ID
       --session-dir DIR       Choose the session storage directory

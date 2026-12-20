@@ -643,9 +643,19 @@ function prepareToolLoadout(declared, ctx, update) {
 
 async function transformContext(event,data,ctx,update) {
     const projection = projectionEntries(data);
-    let messages = structuredClone(projection.flatMap(entry => entry.messages));
-    if (event.head) messages.unshift(event.head);
-    if (event.patch) messages.push(event.patch);
+    const original = projection.flatMap(entry => entry.messages);
+    if (event.head) original.unshift(event.head);
+    if (event.patch) original.push(event.patch);
+    if (!hooks.get("context")?.length && !hooks.get("context_with_system")?.length) return original;
+    let messages;
+    try {
+        messages = structuredClone(original);
+    } catch (error) {
+        const freepi = ["free-pi", "free-pi-defense", "free-pi-private"].includes(ctx.model?.provider);
+        if (!freepi || (error?.name !== "DataCloneError" && !(error instanceof RangeError))) throw error;
+        reportError("<runtime>", "context", "Typo could not copy this transcript for extensions. Skipping context transforms for this request. Use /compact or /new to shorten it.", ctx, update);
+        return original;
+    }
     for (const type of ["context","context_with_system"]) {
         for (const {path,handler} of [...(hooks.get(type) ?? [])]) {
             try {

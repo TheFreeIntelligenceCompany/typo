@@ -11,16 +11,48 @@
 
 pub mod ads;
 pub mod api;
+pub(crate) mod artifacts;
 pub mod auth;
 pub mod catalog;
+pub(crate) mod checkpoints;
+pub(crate) mod choice;
 pub mod commands;
+pub(crate) mod copy_blocks;
 pub mod credentials;
 pub mod credits;
+#[cfg(any(unix, windows))]
+pub(crate) mod dream;
+pub(crate) mod drive;
 pub mod errors;
+pub(crate) mod external;
+pub(crate) mod fusion;
 pub mod guard;
 pub mod header;
+pub(crate) mod herdr;
 pub mod http;
+pub(crate) mod images;
+pub(crate) mod import;
+pub(crate) mod jobs;
+pub(crate) mod mobile;
+pub(crate) mod private;
+pub(crate) mod recap;
+pub(crate) mod recovery;
+pub(crate) mod relay;
+pub(crate) mod room_policy;
+pub(crate) mod rooms;
+pub(crate) mod shield;
+#[cfg(any(unix, windows))]
+pub(crate) mod shield_prompt;
+pub(crate) mod sites;
+pub(crate) mod skills;
+pub(crate) mod spending;
+pub(crate) mod tool_view;
 pub mod tools;
+pub(crate) mod video;
+pub(crate) mod video_links;
+pub(crate) mod video_models;
+pub(crate) mod video_notify;
+pub(crate) mod web;
 
 use std::sync::{
     Mutex, OnceLock,
@@ -43,6 +75,7 @@ pub fn bump_ui_revision() {
 pub const PROVIDER_ID: &str = "free-pi";
 /// Opt-in defense model group provider identifier.
 pub const DEFENSE_PROVIDER_ID: &str = "free-pi-defense";
+pub const PRIVATE_PROVIDER_ID: &str = "free-pi-private";
 /// Default FreePi API origin.
 pub const DEFAULT_BASE_URL: &str = "https://api.freepi.ai";
 /// Default fallback model when `/client-version` does not advertise a catalog.
@@ -67,6 +100,9 @@ pub const AGENT_RULES: &str = "\
   failed. Never an empty reply.
 - For questions about free-pi itself (model, credits, limits, commands, restart), call the
   free_pi_docs tool instead of searching files. Credits are free-pi's usage unit, not model tokens.
+- Show exported OBJ and STL files with preview_3d_model. Use preview_media for local
+  images, audio, and video. Use capture_screenshot for a local page, screen or file.
+- After submitting a video, use resume_video with its job ID, never another create_video.
 - Write files longer than about 300 lines in parts, not one huge write.
 - Never print whole env, config or credential files. Search for the specific name and never
   echo secret values.
@@ -79,7 +115,7 @@ pub const AGENT_RULES: &str = "\
 pub const CLIENT_NAME: &str = "typo";
 
 /// FreePi CLI protocol compatibility version sent in `x-client-version`.
-pub const PROTOCOL_VERSION: &str = "0.6.28";
+pub const PROTOCOL_VERSION: &str = "0.6.41";
 
 /// Running Typo binary version (`Cargo.toml`), sent in `x-typo-version`.
 pub fn typo_version() -> &'static str {
@@ -119,7 +155,11 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
         return None;
     }
     let host = parsed.host_str()?;
-    let mut origin = format!("{}://{}", parsed.scheme().to_ascii_lowercase(), host.to_ascii_lowercase());
+    let mut origin = format!(
+        "{}://{}",
+        parsed.scheme().to_ascii_lowercase(),
+        host.to_ascii_lowercase()
+    );
     if let Some(port) = parsed.port() {
         origin.push(':');
         origin.push_str(&port.to_string());
@@ -129,7 +169,10 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
 
 /// Returns `true` if the provider ID belongs to FreePi.
 pub fn is_freepi_provider(provider: &str) -> bool {
-    matches!(provider, PROVIDER_ID | DEFENSE_PROVIDER_ID)
+    matches!(
+        provider,
+        PROVIDER_ID | DEFENSE_PROVIDER_ID | PRIVATE_PROVIDER_ID
+    )
 }
 
 /// Returns `true` if `url` shares the same origin as the configured FreePi API.
@@ -210,6 +253,7 @@ pub struct RuntimeState {
     pub last_assistant_text: Option<String>,
     pub consent_current: bool,
     pub is_guest: bool,
+    pub started_guest_this_run: bool,
     pub turn_count: u64,
     pub pending_tool_errors: Vec<String>,
     pub pending_tool_meta: Vec<guard::ToolMetaEntry>,
@@ -238,8 +282,9 @@ pub fn begin_turn(user_text: Option<&str>) -> String {
     if let Ok(mut guard) = state().lock() {
         guard.turn_id = turn.clone();
         guard.turn_count = guard.turn_count.saturating_add(1);
-        if let Some(text) = user_text {
-            guard.last_user_text = Some(text.to_owned());
+        guard.last_user_text = user_text.map(str::to_owned);
+        if user_text.is_none() {
+            guard.last_assistant_text = None;
         }
     }
     turn
@@ -257,9 +302,14 @@ pub fn set_session_id(session_id: &str) {
     if session_id.trim().is_empty() {
         return;
     }
+    rooms::session_changed(session_id);
     if let Ok(mut guard) = state().lock()
         && guard.session_id != session_id
     {
+        shield::clear_session(&guard.session_id);
+        private::clear_proof();
+        recap::shutdown(false);
+        spending::reset_saved_credit_consent();
         guard.session_id = session_id.to_owned();
         guard.turn_id = new_uuid();
         guard.turn_count = 0;
@@ -269,7 +319,60 @@ pub fn set_session_id(session_id: &str) {
         guard.pending_tool_errors.clear();
         guard.pending_compacted = None;
         guard.active_ad_token = None;
+        drop(guard);
+        // Joining a review worker can require the FreePi state lock.
+        #[cfg(any(unix, windows))]
+        dream::stop();
     }
+}
+
+/// Drop all account-scoped state on sign-in, guest conversion and logout.
+/// Only the active Typo session, public catalog and local model choices survive.
+pub(crate) fn clear_account_state() {
+    #[cfg(any(unix, windows))]
+    dream::stop();
+    video_notify::stop();
+    video_models::clear();
+    rooms::stop();
+    recap::shutdown(false);
+    private::clear_proof();
+    shield::clear_all();
+    spending::reset_account();
+    if let Ok(mut old) = state().lock() {
+        *old = RuntimeState {
+            session_id: old.session_id.clone(),
+            turn_id: new_uuid(),
+            latest_client_version: old.latest_client_version.take(),
+            previous_non_freepi_model: old.previous_non_freepi_model.take(),
+            last_freepi_model: old.last_freepi_model.take(),
+            ..Default::default()
+        };
+    }
+    bump_ui_revision();
+}
+
+pub(super) fn credential_current(base: &str, token: &str) -> bool {
+    base == base_url()
+        && crate::resources::agent_dir()
+            .ok()
+            .and_then(|dir| credentials::load_credential(&dir, base))
+            .is_some_and(|current| current.token == token)
+}
+
+/// A response from a previous sign-in must never repopulate the new meter or
+/// enable an owner-only action. Check the issuer-bound credential at publication.
+pub(crate) fn publish_account(base: &str, token: &str, me: api::MeResponse) -> bool {
+    let Ok(mut st) = state().lock() else {
+        return false;
+    };
+    if !credential_current(base, token) {
+        return false;
+    }
+    st.is_guest = me.guest;
+    st.consent_current = me.consent_version.as_deref() == Some(CONSENT_VERSION);
+    st.latest_me = Some(me);
+    bump_ui_revision();
+    true
 }
 
 /// Trigger a non-blocking background refresh of `/me`, banner ad, and `/client-version`
@@ -290,16 +393,45 @@ pub fn refresh_session_async(offline: bool) {
     let _ = std::thread::Builder::new()
         .name("freepi-mode-refresh".into())
         .spawn(move || {
-            if let Ok(me) = api::fetch_me(&base, &token)
-                && let Ok(mut st) = state().lock()
-            {
-                st.is_guest = me.guest;
-                st.consent_current = me.consent_version.as_deref() == Some(CONSENT_VERSION);
-                st.latest_me = Some(me);
-                bump_ui_revision();
+            if let Ok(me) = api::fetch_me(&base, &token) {
+                if !publish_account(&base, &token, me) {
+                    return;
+                }
+            } else if !credential_current(&base, &token) {
+                return;
             }
-            ads::refresh_banner_background(token);
+            ads::refresh_banner_background(token.clone());
+            let _ = video_models::refresh(&base, &token);
         });
+}
+
+/// Isolate the real account store, settings and prompt directories from both
+/// the developer's home and other tests. Never mutate process-wide env vars.
+#[cfg(test)]
+fn isolated_test_home(test: &str) -> Option<std::path::PathBuf> {
+    use std::{env, fs, process::Command};
+    const CHILD: &str = "TYPO_FREEPI_TEST_HOME";
+    if let Some(home) = env::var_os(CHILD) {
+        let root = env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(root, std::path::PathBuf::from(home).canonicalize().unwrap());
+        assert_eq!(root, crate::resources::agent_dir().unwrap().canonicalize().unwrap());
+        return Some(root);
+    }
+    let root = env::temp_dir().join(crate::session::uuid_v4().unwrap());
+    fs::create_dir(&root).unwrap();
+    let result = Command::new(env::current_exe().unwrap())
+        .current_dir(&root)
+        .env_clear()
+        .env("HOME", &root)
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .env("TYPO_AGENT_DIR", &root)
+        .env(CHILD, &root)
+        .args(["--exact", test])
+        .output().unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success() && output.contains("1 passed"), "{output}\n{}", String::from_utf8_lossy(&result.stderr));
+    None
 }
 
 #[cfg(test)]

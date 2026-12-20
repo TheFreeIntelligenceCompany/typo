@@ -1865,6 +1865,7 @@ pub enum EditorEvent {
     UpdateReady,
     Shortcut(usize),
     CopyMessage,
+    CopyCode(bool),
     LoadTranscript,
     RefreshTranscript,
     RefreshHeader,
@@ -1882,6 +1883,8 @@ pub enum EditorEvent {
     /// Escape while a turn is streaming: abort it, restoring the queue.
     AbortTurn,
     PasteImage,
+    RoomActivity,
+    DreamActivity,
     TerminalColors,
 }
 

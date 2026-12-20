@@ -8,6 +8,30 @@ pub struct ScopedModel {
     pub level: Option<&'static str>,
 }
 
+pub(crate) fn startup<'a>(
+    scope: &'a [ScopedModel],
+    provider: Option<&str>,
+    model: Option<&str>,
+    preference: Option<bool>,
+    explicit_scope: bool,
+) -> Option<&'a ScopedModel> {
+    let mode = catalog::startup_mode(provider, preference);
+    let mut eligible = scope.iter().filter(|s| {
+        explicit_scope || mode.is_none_or(|free| {
+            s.model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
+        })
+    });
+    let preferred = eligible.clone().find(|s| {
+        s.model["provider"].as_str() == provider
+            && model.is_some_and(|id| crate::freepi::catalog::matches_id(&s.model, id))
+    });
+    if provider == Some(crate::freepi::PRIVATE_PROVIDER_ID) {
+        // An allowlist alone is not permission to drop confidential inference.
+        return preferred;
+    }
+    preferred.or_else(|| eligible.next())
+}
+
 pub fn key(model: &Value) -> (&str, &str) {
     (
         model["provider"].as_str().unwrap_or(""),
@@ -294,6 +318,19 @@ pub fn resolve(models: &[Value], patterns: &[&str]) -> (Vec<ScopedModel>, Vec<St
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn private_default_does_not_fall_through_to_public_scope() {
+        let public = ScopedModel { model: object! {provider:"free-pi", id:"public"}, level: None };
+        let private = ScopedModel { model: object! {provider:"free-pi-private", id:"sealed"}, level: None };
+        let scope = [public, private];
+        let provider = Some("free-pi-private");
+        assert!(startup(&scope[..1], provider, Some("sealed"), Some(true), false).is_none());
+        assert!(startup(&scope, provider, Some("missing"), Some(true), false).is_none());
+        assert!(startup(&scope, provider, Some("missing"), Some(true), true).is_none());
+        assert_eq!(startup(&scope, provider, Some("sealed"), Some(true), false).unwrap().model["id"], "sealed");
+        assert_eq!(startup(&scope, Some("free-pi"), Some("missing"), Some(true), false).unwrap().model["id"], "public");
+    }
 
     // Cases from Pi 1.0.0's model-resolver.test.ts, plus ordering and deduplication.
     #[test]

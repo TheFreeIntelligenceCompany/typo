@@ -25,6 +25,9 @@ pub struct CatalogModel {
     pub free: bool,
     pub note: Option<String>,
     pub unavailable: bool,
+    /// `vision: true` in `/client-version`: the server marks this model as
+    /// accepting direct image inputs (`supportsDirectVision`); absent otherwise.
+    pub vision: bool,
 }
 
 /// Response from `GET /client-version`.
@@ -112,12 +115,14 @@ impl Default for MeResponse {
 }
 
 /// Response from `POST /auth/guest`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GuestStartResponse {
     pub token: String,
     pub allowance_usd: Option<f64>,
     pub remaining_usd: Option<f64>,
     pub claim_code: Option<String>,
+    pub github_bonus_credits: Option<u64>,
+    pub first_task_treatment: bool,
 }
 
 /// Response from `POST /auth/connect/start`.
@@ -240,6 +245,7 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
             }),
             note: m["note"].as_str().map(str::to_owned),
             unavailable: m["unavailable"].as_bool().unwrap_or(false),
+            vision: m["vision"].as_bool().unwrap_or(false),
         });
     }
     ClientVersionResponse {
@@ -263,6 +269,8 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
 }
 
 /// `POST /auth/guest` — start a guest trial session.
+/// This endpoint is not idempotent: issue one request and do not retry an
+/// ambiguous timeout, which could mint an unobserved second trial.
 pub fn start_guest(
     base_url: &str,
     referral_code: Option<&str>,
@@ -290,23 +298,42 @@ pub fn start_guest(
     })?;
     let val = resp.json();
     if !(200..300).contains(&resp.status) {
-        let code = val["code"].as_str().unwrap_or("guest_unavailable").to_owned();
+        let code = val["code"]
+            .as_str()
+            .unwrap_or("guest_unavailable")
+            .to_owned();
         let msg = val["message"]
             .as_str()
             .unwrap_or("Guest access unavailable")
             .to_owned();
         return Ok(Err((resp.status, code, msg)));
     }
+    if val["guest"] != true {
+        return Err("Unexpected /auth/guest response".into());
+    }
     let token = val["token"]
         .as_str()
         .ok_or("Missing token in /auth/guest response")?
         .to_owned();
+    let (claim_code, github_bonus_credits, first_task_treatment) = parse_guest_metadata(&val);
     Ok(Ok(GuestStartResponse {
         token,
         allowance_usd: val["allowance_usd"].as_f64(),
         remaining_usd: val["remaining_usd"].as_f64(),
-        claim_code: val["claim_code"].as_str().map(str::to_owned),
+        claim_code,
+        github_bonus_credits,
+        first_task_treatment,
     }))
+}
+
+fn parse_guest_metadata(val: &Value) -> (Option<String>, Option<u64>, bool) {
+    (
+        val["claim_code"].as_str().map(str::to_owned),
+        val["github_bonus_credits"]
+            .as_u64()
+            .filter(|credits| *credits > 0),
+        val["experiments"]["first_task"].as_str() == Some("treatment"),
+    )
 }
 
 /// `POST /auth/connect/start` — begin browser "Connect this terminal" login.
@@ -756,7 +783,7 @@ pub fn tool_generate_image(
         body["aspect_ratio"] = ar.into();
     }
     let body_str = body.dump();
-    authed_json(base_url, "POST", "/tools/image", jwt, Some(&body_str), 90)
+    authed_json(base_url, "POST", "/tools/image", jwt, Some(&body_str), 120)
 }
 
 /// `POST /tools/vision`
@@ -773,7 +800,7 @@ pub fn tool_vision(
         question: question,
     }
     .dump();
-    authed_json(base_url, "POST", "/tools/vision", jwt, Some(&body), 60)
+    authed_json(base_url, "POST", "/tools/vision", jwt, Some(&body), 90)
 }
 
 /// `POST /tools/stack`
@@ -791,18 +818,6 @@ pub fn tool_stack(
     }
     .dump();
     authed_json(base_url, "POST", "/tools/stack", jwt, Some(&body), 60)
-}
-
-/// `POST /tools/video` — submit a video generation job.
-pub fn tool_video_submit(base_url: &str, jwt: &str, payload: Value) -> Result<Value, Error> {
-    let body = payload.dump();
-    authed_json(base_url, "POST", "/tools/video", jwt, Some(&body), 60)
-}
-
-/// `GET /tools/video/:job_id` — check status of a video generation job.
-pub fn tool_video_status(base_url: &str, jwt: &str, job_id: &str) -> Result<Value, Error> {
-    let path = format!("/tools/video/{}", job_id.trim());
-    authed_json(base_url, "GET", &path, jwt, None, 30)
 }
 
 /// `POST /sites/publish` — publish a static website via FreePi Sites.
@@ -865,6 +880,7 @@ mod tests {
                 "fusion": { "planner": "claude-opus-4-6", "executor": "deepseek-v4-flash" },
                 "models": [
                     { "id": "deepseek/deepseek-v4-flash", "name": "DeepSeek V4 Flash", "tier": "free_unlimited", "free": true },
+                    { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash", "vision": true },
                     { "id": "defense/model-1", "name": "Defense 1", "section": "defense", "tier": "premium" }
                 ]
             }"#,
@@ -873,9 +889,56 @@ mod tests {
         let parsed = parse_client_version(raw);
         assert_eq!(parsed.min.as_deref(), Some("0.1.0"));
         assert_eq!(parsed.latest.as_deref(), Some("0.6.28"));
-        assert_eq!(parsed.models.len(), 2);
+        assert_eq!(parsed.models.len(), 3);
         assert!(parsed.models[0].free);
-        assert_eq!(parsed.models[1].section.as_deref(), Some("defense"));
+        assert!(!parsed.models[0].vision);
+        assert!(parsed.models[1].vision);
+        assert_eq!(parsed.models[2].section.as_deref(), Some("defense"));
         assert_eq!(parsed.fusion_planner.as_deref(), Some("claude-opus-4-6"));
+    }
+
+    #[test]
+    fn parse_client_version_vision_requires_literal_true() {
+        let raw = json::parse(
+            r#"{"models": [
+                { "id": "a", "vision": true },
+                { "id": "b", "vision": false },
+                { "id": "c", "vision": "yes" },
+                { "id": "d" }
+            ]}"#,
+        )
+        .unwrap();
+        let parsed = parse_client_version(raw);
+        let flags: Vec<bool> = parsed.models.iter().map(|m| m.vision).collect();
+        assert_eq!(flags, [true, false, false, false]);
+    }
+
+    #[test]
+    fn guest_response_metadata_uses_only_explicit_supported_fields() {
+        let raw = json::parse(
+            r#"{
+                "experiments": { "guest_handoff": "treatment", "first_task": "treatment" },
+                "claim_code": "FPI-1234-ABCD",
+                "github_bonus_credits": 5000
+            }"#,
+        )
+        .unwrap();
+        let (claim, credits, first_task) = parse_guest_metadata(&raw);
+        assert_eq!(claim.as_deref(), Some("FPI-1234-ABCD"));
+        assert_eq!(credits, Some(5000));
+        assert!(first_task);
+
+        let raw = json::parse(
+            r#"{
+                "experiments": { "guest_handoff": "control", "first_task": "unknown" },
+                "claim_code": "unsafe\u001b[2J",
+                "github_bonus_credits": -1
+            }"#,
+        )
+        .unwrap();
+        let (claim, credits, first_task) = parse_guest_metadata(&raw);
+        assert_eq!(claim.as_deref(), Some("unsafe\u{1b}[2J"));
+        assert_eq!(credits, None);
+        assert!(!first_task);
     }
 }

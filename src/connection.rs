@@ -286,6 +286,8 @@ pub(crate) fn expand_environment_by(
 #[derive(Clone, Copy)]
 enum KeySource {
     Literal,
+    FreePiAccount,
+    Connected,
     BearerHeader,
     HeaderOnly,
     ProviderConfig,
@@ -317,6 +319,11 @@ pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
     if !truthy {
         return StoredKind::Absent;
     }
+    if stored.has_key("freepiIssuer")
+        && !stored["freepiIssuer"].as_str().is_some_and(crate::freepi::is_freepi_url)
+    {
+        return StoredKind::Unusable;
+    }
     match stored["type"].as_str() {
         Some("api_key") => StoredKind::ApiKey,
         Some("oauth") => StoredKind::OAuth,
@@ -345,6 +352,31 @@ fn check_freepi_origin(provider: &str, url: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// A key saved with /connect stays with its own native adapter. Provider
+/// overrides, extensions and MCP transports otherwise share the auth store.
+fn check_connected_origin(provider: &str, api: &str, endpoint: &str, additional: &str) -> Result<(), Error> {
+    let (official, adapter_ok) = match provider {
+        "openai" => ("https://api.openai.com", api == "openai-responses"),
+        "anthropic" => ("https://api.anthropic.com", api == "anthropic-messages"),
+        "opencode" | "opencode-go" => (
+            "https://opencode.ai",
+            matches!(api, "anthropic-messages" | "openai-completions" | "openai-responses")
+                || provider == "opencode" && api == "google-generative-ai",
+        ),
+        "openrouter" => ("https://openrouter.ai", matches!(api, "anthropic-messages" | "openai-completions")),
+        _ => return Err("Unsupported provider for a connected key".into()),
+    };
+    let url = url::Url::parse(endpoint).map_err(|_| "Invalid endpoint for a connected key")?;
+    let origin = url.origin().ascii_serialization();
+    if !adapter_ok || !url.username().is_empty() || url.password().is_some()
+        || !matches!(url.scheme(), "http" | "https")
+        || origin != official && !additional.split(',').any(|entry| entry.trim() == origin)
+    {
+        return Err(format!("The connected {provider} key requires its native adapter and {official}. Check models.json.").into());
+    }
+    Ok(())
+}
+
 fn key_spec(
     provider: &str,
     supplied: Option<&str>,
@@ -358,11 +390,15 @@ fn key_spec(
         if let Some(url) = descriptor["baseUrl"].as_str() {
             check_freepi_origin(provider, url)?;
         }
-        if let Ok(dir) = crate::resources::agent_dir()
-            && let Some(cred) =
+        if let Ok(dir) = crate::resources::agent_dir() {
+            if let Some(cred) =
                 crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-        {
-            return Ok((cred.token, KeySource::Literal));
+            {
+                return Ok((cred.token, KeySource::FreePiAccount));
+            }
+            if crate::freepi::credentials::is_account_mirror(&dir, stored) {
+                return Err("The FreePi sign-in does not match this endpoint. Run /login free-pi.".into());
+            }
         }
     }
     if provider == crate::timp::ID {
@@ -387,6 +423,12 @@ fn key_spec(
     match stored_kind(stored) {
         StoredKind::Unusable => return Ok((String::new(), KeySource::Literal)),
         StoredKind::ApiKey => {
+            if stored["freepiByo"] == true {
+                // Never evaluate command or environment substitutions for /connect.
+                let key = stored["key"].as_str().filter(|s| !s.is_empty() && !s.contains(['\r', '\n', '\0']))
+                    .ok_or("Invalid connected API key")?;
+                return Ok((key.to_owned(), KeySource::Connected));
+            }
             if stored.has_key("key") && !stored["key"].is_string() {
                 return Err("Invalid stored API key".into());
             }
@@ -448,6 +490,9 @@ pub(crate) fn stored_token(
     let auth = crate::resources::auth_config(&dir)?;
     let stored = &auth[provider];
     let (mut descriptor, registered) = registry.describe_provider(&dir, provider)?;
+    if stored["freepiByo"] == true {
+        return Ok(None);
+    }
     if provider == crate::llama::ID && registry.llama && !registered {
         descriptor["llamaRouter"] = true.into();
     }
@@ -498,7 +543,13 @@ fn sdk_auth_header(api: &str, headers: &Value) -> bool {
 impl KeySource {
     fn resolve(self, key: &str, _credential_env: &Value) -> Result<String, Error> {
         match self {
-            Self::Literal | Self::BearerHeader | Self::HeaderOnly => Ok(key.to_owned()),
+            Self::FreePiAccount => {
+                if !crate::freepi::credential_current(&crate::freepi::base_url(), key) {
+                    return Err("The FreePi account changed. Reconnect the model before sending.".into());
+                }
+                Ok(key.to_owned())
+            }
+            Self::Literal | Self::Connected | Self::BearerHeader | Self::HeaderOnly => Ok(key.to_owned()),
             Self::ProviderConfig => resolve_value(key, &Value::Null, false),
         }
     }
@@ -531,7 +582,7 @@ pub(crate) fn provider_key(
         )?));
     }
     let (key, source) = key_spec(provider, None, descriptor, stored)?;
-    if matches!(source, KeySource::BearerHeader) {
+    if matches!(source, KeySource::BearerHeader | KeySource::Connected) {
         return Ok(None);
     }
     let resolved = source.resolve(&key, &stored["env"])?;
@@ -817,7 +868,25 @@ impl Connection {
         } else {
             url
         };
-        check_freepi_origin(provider, &url)?;
+        // Fusion itself has no credentials or endpoint. Its physical planner
+        // and executor connections must independently pass the origin check.
+        if !(api == "pi-virtual" && crate::freepi::fusion::is_model(provider, model)
+            && !scripted && !native && !extension && url.is_empty())
+        {
+            check_freepi_origin(provider, &url)?;
+        }
+        crate::freepi::private::require_route(provider, model, &entry, &url)?;
+        if provider == crate::freepi::PRIVATE_PROVIDER_ID
+            && (scripted || native || extension || fallback_template.is_some())
+        {
+            return Err("Private FreePi requires its built-in transport.".into());
+        }
+        if matches!(key_source, KeySource::Connected) {
+            if scripted || native {
+                return Err("Connected API keys require a built-in provider adapter".into());
+            }
+            check_connected_origin(provider, api, &url, &env::var("FREEPI_BYO_ALLOW_ORIGIN").unwrap_or_default())?;
+        }
         let definition = descriptor["models"].members().find(|m| m["id"] == model);
         let mut headers = BTreeMap::new();
         for src in [
@@ -1031,10 +1100,17 @@ impl Connection {
         self.resolve_request_auth(session, cancel)
     }
 
+    pub(crate) fn requires_native_transport(&self) -> bool {
+        self.provider == crate::freepi::PRIVATE_PROVIDER_ID || matches!(self.key_source, KeySource::Connected)
+    }
+
     pub(crate) fn operation_auth(
         &self,
         cancel: &crate::provider::Cancellation,
     ) -> Result<Value, Error> {
+        if self.requires_native_transport() {
+            return Err("These credentials are only available for built-in model requests.".into());
+        }
         let (key, headers) = self.resolve_request_auth(None, cancel)?;
         if key.is_empty() && self.auth_header {
             return Err(format!("No API key found for \"{}\"", self.provider).into());
@@ -1074,6 +1150,12 @@ impl Connection {
         cancel: &crate::provider::Cancellation,
     ) -> Result<(String, Value), Error> {
         check_freepi_origin(&self.provider, &self.url)?;
+        if matches!(self.key_source, KeySource::Connected) {
+            check_connected_origin(
+                &self.provider, self.descriptor["api"].as_str().unwrap_or_default(), &self.url,
+                &env::var("FREEPI_BYO_ALLOW_ORIGIN").unwrap_or_default(),
+            )?;
+        }
         let mut options = Value::new_object();
         let key = match &self.vertex_credentials {
             Some(credentials) => {
@@ -1401,6 +1483,50 @@ impl Connection {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freepi_fusion_loads_without_a_physical_endpoint() {
+        let descriptor = crate::freepi::fusion::virtual_model(crate::freepi::DEFAULT_MODEL_ID);
+        let connection = Connection::catalog_model(&descriptor, &Default::default()).unwrap();
+        assert_eq!(connection.provider, crate::freepi::PROVIDER_ID);
+        assert_eq!(connection.model, crate::freepi::fusion::ID);
+        assert!(connection.url.is_empty());
+        assert!(connection.key.is_empty());
+        assert!(check_freepi_origin(crate::freepi::PROVIDER_ID, "").is_err());
+    }
+
+    #[test]
+    fn issuer_bound_account_records_do_not_become_generic_keys() {
+        let other = if crate::freepi::is_freepi_url("https://example.com") {
+            "https://example.org"
+        } else {
+            "https://example.com"
+        };
+        let record = object! {type:"api_key",freepiIssuer:other};
+        assert_eq!(stored_kind(&record), StoredKind::Unusable);
+        assert_eq!(stored_kind(&object! {type:"api_key"}), StoredKind::ApiKey);
+    }
+
+    #[test]
+    fn connected_keys_require_the_provider_origin_and_its_native_adapter() {
+        let check = |provider, api, url| check_connected_origin(provider, api, url, "").is_ok();
+        assert!(check("openai", "openai-responses", "https://api.openai.com/v1/responses"));
+        assert!(check("anthropic", "anthropic-messages", "https://api.anthropic.com/v1/messages"));
+        assert!(check("opencode", "google-generative-ai", "https://opencode.ai/zen/v1"));
+        assert!(check("opencode-go", "openai-completions", "https://opencode.ai/zen/go/v1"));
+        assert!(check("openrouter", "openai-completions", "https://openrouter.ai/api/v1"));
+        for url in [
+            "http://api.openai.com/v1",
+            "https://api.openai.com.example.org/v1",
+            "https://api.openai.com:8443/v1",
+            "https://user@api.openai.com/v1",
+            "https://api.anthropic.com/v1",
+        ] {
+            assert!(!check("openai", "openai-responses", url));
+        }
+        assert!(!check("openai", "azure-openai-responses", "https://api.openai.com/v1"));
+        assert!(!check("opencode-go", "google-generative-ai", "https://opencode.ai/zen/go/v1"));
+    }
 
     #[test]
     fn freepi_session_stays_on_the_configured_origin() {

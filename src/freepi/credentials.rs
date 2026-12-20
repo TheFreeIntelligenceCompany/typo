@@ -83,20 +83,25 @@ pub fn write_secret_file(path: &Path, content: &str) -> Result<(), Error> {
     {
         return Err(format!("Refusing to write through symlink: {}", path.display()).into());
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let tmp = path.with_extension(format!("tmp.{}", crate::session::uuid_v4()?));
     let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
     let mut file = opts.open(&tmp)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)?;
-    Ok(())
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(Into::into)
 }
 
 /// Decode the unverified JWT payload object (middle base64url segment).
@@ -190,8 +195,60 @@ pub fn load_credential(agent_dir: &Path, base_url: &str) -> Option<StoredCredent
     None
 }
 
+/// Whether a guest trial would shadow a current or legacy FreePi credential.
+/// Only FreePi's own credential paths and provider record are inspected; the
+/// caller uses this before a non-idempotent guest-start request.
+pub fn guest_credential_conflict(agent_dir: &Path) -> Result<bool, Error> {
+    let (_auth_path, _lock) = crate::resources::lock_auth_json(agent_dir, || false)?;
+    if freepi_credential_file_exists(agent_dir)? {
+        return Ok(true);
+    }
+    let auth = crate::resources::auth_config(agent_dir)?;
+    if !auth.is_object() {
+        return Err("Cannot start a guest trial because auth.json is not an object.".into());
+    }
+    Ok(!auth[freepi::PROVIDER_ID].is_null())
+}
+
+fn freepi_credential_file_exists(agent_dir: &Path) -> Result<bool, Error> {
+    let mut paths = vec![credentials_path(agent_dir)];
+    if !explicit_agent_dir_override()
+        && let Some(legacy_dir) = legacy_freepi_agent_dir()
+        && legacy_dir != agent_dir
+    {
+        paths.push(credentials_path(&legacy_dir));
+    }
+    for path in paths {
+        match fs::symlink_metadata(path) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(false)
+}
+
+/// Keep the standard auth.json mirror bound to the same origin as credentials.json.
+pub(crate) fn account_record(token: &str, base_url: &str) -> Value {
+    object! {
+        type: "api_key", key: token,
+        freepiIssuer: freepi::normalize_origin(base_url).unwrap_or_else(|| base_url.to_owned()),
+    }
+}
+
+/// A mirror is never an independent API key. Older Typo builds did not mark
+/// the mirror, so recognize the copy while the original record still exists.
+pub(crate) fn is_account_mirror(dir: &Path, record: &Value) -> bool {
+    record.has_key("freepiIssuer")
+        || record["key"].as_str().is_some_and(|key| {
+            read_json_no_symlink(&credentials_path(dir))
+                .is_some_and(|original| original["token"].as_str() == Some(key))
+        })
+}
+
 /// Save a FreePi JWT bound to `base_url`'s normalized origin into `agent_dir`.
 pub fn save_credential(agent_dir: &Path, token: &str, base_url: &str) -> Result<(), Error> {
+    let (auth_path, lock) = crate::resources::lock_auth_json(agent_dir, || false)?;
     let issuer = freepi::normalize_origin(base_url).unwrap_or_else(|| base_url.to_owned());
     let body = object! {
         token: token,
@@ -200,14 +257,108 @@ pub fn save_credential(agent_dir: &Path, token: &str, base_url: &str) -> Result<
     write_secret_file(&credentials_path(agent_dir), &body.dump())?;
     // Also mirror into auth.json so `typo auth check` and standard Typo provider
     // lookup recognize `free-pi` as authenticated.
-    let _ = crate::resources::update_json(agent_dir, "auth.json", |auth| {
-        auth[freepi::PROVIDER_ID] = object! {
-            "type": "api_key",
-            "key": token,
-        };
-        Ok(())
-    });
+    let _ = crate::resources::update_json_if_locked(
+        &lock,
+        &auth_path,
+        "auth.json",
+        || crate::resources::auth_config(agent_dir),
+        |auth| {
+            if !auth.is_object() {
+                return Err("Expected auth.json to contain an object".into());
+            }
+            auth[freepi::PROVIDER_ID] = account_record(token, base_url);
+            Ok(true)
+        },
+    );
     Ok(())
+}
+
+/// Create a guest credential only when neither FreePi credential store already
+/// contains an entry. The auth JSON lock serializes this check and update with
+/// Typo's other auth.json writers, and the credential file itself uses
+/// `create_new` so an existing file is never replaced.
+pub fn save_guest_credential_if_missing(
+    agent_dir: &Path,
+    token: &str,
+    base_url: &str,
+) -> Result<(), Error> {
+    let (auth_path, lock) = crate::resources::lock_auth_json(agent_dir, || false)?;
+    let auth = crate::resources::auth_config(agent_dir)?;
+    if !auth.is_object() {
+        return Err("Cannot start a guest trial because auth.json is not an object.".into());
+    }
+
+    let path = credentials_path(agent_dir);
+    let credentials_exist = freepi_credential_file_exists(agent_dir)?;
+    let provider_entry_exists = !auth[freepi::PROVIDER_ID].is_null();
+    if guest_store_conflict(credentials_exist, provider_entry_exists) {
+        return Err(
+            "A FreePi credential is already stored. Guest sign-in left it unchanged.".into(),
+        );
+    }
+
+    let issuer = freepi::normalize_origin(base_url).unwrap_or_else(|| base_url.to_owned());
+    let body = object! {
+        token: token,
+        issuer: issuer,
+    };
+    write_secret_file_new(&path, &body.dump())?;
+    let result = crate::resources::update_json_if_locked(
+        &lock,
+        &auth_path,
+        "auth.json",
+        || crate::resources::auth_config(agent_dir),
+        |auth| {
+            if !auth.is_object() {
+                return Err(
+                    "Cannot store the FreePi guest because auth.json is not an object.".into(),
+                );
+            }
+            if !auth[freepi::PROVIDER_ID].is_null() {
+                return Err(
+                    "A FreePi credential appeared during guest sign-in. Nothing was replaced."
+                        .into(),
+                );
+            }
+            auth[freepi::PROVIDER_ID] = account_record(token, base_url);
+            Ok(true)
+        },
+    );
+    if let Err(error) = result {
+        return Err(format!(
+            "Guest trial was saved in credentials.json, but auth.json could not be updated: {error}. Run /login free-pi to finish setup."
+        ).into());
+    }
+    Ok(())
+}
+
+fn write_secret_file_new(path: &Path, content: &str) -> Result<(), Error> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    if let Err(error) = file.write_all(content.as_bytes()) {
+        return Err(format!(
+            "Could not finish writing new guest credentials: {error}. The new credential file may be incomplete; no existing file was replaced."
+        ).into());
+    }
+    if let Err(error) = file.sync_all() {
+        return Err(format!(
+            "Could not sync new guest credentials: {error}. The new credential file may be incomplete; no existing file was replaced."
+        ).into());
+    }
+    Ok(())
+}
+
+fn guest_store_conflict(credentials_file_exists: bool, provider_entry_exists: bool) -> bool {
+    credentials_file_exists || provider_entry_exists
 }
 
 /// Remove stored FreePi credentials, pending-login, and attribution markers.
@@ -305,6 +456,70 @@ pub fn load_attribution(agent_dir: &Path) -> Attribution {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn account_writes_never_follow_a_preexisting_temporary_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(crate::session::uuid_v4().unwrap());
+        fs::create_dir(&dir).unwrap();
+        let path = credentials_path(&dir);
+        let other = dir.join("keep");
+        fs::write(&other, "unchanged").unwrap();
+        symlink(
+            &other,
+            path.with_extension(format!("tmp.{}", std::process::id())),
+        )
+        .unwrap();
+        let result = write_secret_file(&path, "{}");
+        let untouched = fs::read_to_string(&other).unwrap();
+        let output = fs::symlink_metadata(path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert_eq!(untouched, "unchanged");
+        assert!(output.is_file());
+        assert_eq!(output.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn guest_and_signed_in_records_remember_their_issuer() {
+        let Some(root) = freepi::isolated_test_home(
+            "freepi::credentials::tests::guest_and_signed_in_records_remember_their_issuer",
+        ) else {
+            return;
+        };
+        for guest in [false, true] {
+            let dir = root.join(freepi::new_uuid());
+            fs::create_dir(&dir).unwrap();
+            let id = freepi::new_uuid();
+            let base = "https://example.org/gateway/";
+            if guest {
+                save_guest_credential_if_missing(&dir, &id, base).unwrap();
+            } else {
+                save_credential(&dir, &id, base).unwrap();
+            }
+            let auth = crate::resources::auth_config(&dir).unwrap();
+            assert!(is_account_mirror(&dir, &auth[freepi::PROVIDER_ID]));
+            assert!(is_account_mirror(
+                &dir,
+                &object! {type:"api_key", key:id.as_str()}
+            ));
+            assert!(load_from_path(&credentials_path(&dir), "https://example.com").is_none());
+            fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(
+                auth[freepi::PROVIDER_ID]["freepiIssuer"],
+                "https://example.org"
+            );
+        }
+    }
+
+    #[test]
+    fn guest_write_conflicts_with_any_existing_freepi_credential_record() {
+        assert!(!guest_store_conflict(false, false));
+        assert!(guest_store_conflict(true, false));
+        assert!(guest_store_conflict(false, true));
+        assert!(guest_store_conflict(true, true));
+    }
 
     fn fake_jwt(payload_json: &str) -> String {
         let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);

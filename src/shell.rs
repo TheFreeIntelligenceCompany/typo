@@ -299,6 +299,7 @@ pub struct Settings {
     shell: Option<String>,
     prefix: Option<String>,
     tool_timeout: Option<f64>,
+    pub(crate) shared_session: bool,
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
@@ -314,6 +315,7 @@ pub(crate) fn test_settings(
         shell,
         prefix,
         tool_timeout: None,
+        shared_session: false,
         session_env: session_env
             .into_iter()
             .map(|(key, value)| {
@@ -349,6 +351,7 @@ impl Settings {
             shell,
             prefix,
             tool_timeout: resources.setting("shellToolTimeoutSeconds").as_f64(),
+            shared_session: false,
             cwd: resources.cwd.clone(),
             session_env: Vec::new(),
         }

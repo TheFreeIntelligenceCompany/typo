@@ -17,6 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod guest;
+pub(crate) use guest::{
+    GuestLoginResult, first_task_hint, format_guest_bonus_box, guest_near_wall_note,
+    guest_startup_note, should_offer_guest_signin,
+};
+
 pub const CONSENT_TEXT: &str = "\
 free-pi is free. In exchange, we show you ads and may train on your data.
 If you want to use free-pi, you accept that. If you don't, don't use it.
@@ -38,14 +44,25 @@ If you decline, free-pi exits and asks again next time.";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionGate {
     Ok,
-    Notice { latest: String, message: Option<String> },
-    Block { min: String, latest: Option<String> },
+    Notice {
+        latest: String,
+        message: Option<String>,
+    },
+    Block {
+        min: String,
+        latest: Option<String>,
+    },
 }
 
 /// Compare two dotted semver strings (`major.minor.patch`).
 pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |s: &str| -> (u64, u64, u64) {
-        let core = s.trim().trim_start_matches('v').split('-').next().unwrap_or("");
+        let core = s
+            .trim()
+            .trim_start_matches('v')
+            .split('-')
+            .next()
+            .unwrap_or("");
         let mut it = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
         (
             it.next().unwrap_or(0),
@@ -57,10 +74,7 @@ pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// Evaluate `/client-version` against `current`.
-pub fn evaluate_version_gate(
-    current: &str,
-    info: &api::ClientVersionResponse,
-) -> VersionGate {
+pub fn evaluate_version_gate(current: &str, info: &api::ClientVersionResponse) -> VersionGate {
     if let Some(ref min) = info.min
         && compare_semver(current, min).is_lt()
     {
@@ -130,7 +144,8 @@ pub fn open_browser(url: &str) -> bool {
         .args(["/C", "start", "", url])
         .spawn();
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let res: io::Result<std::process::Child> = Err(io::Error::new(io::ErrorKind::Other, "unsupported"));
+    let res: io::Result<std::process::Child> =
+        Err(io::Error::new(io::ErrorKind::Other, "unsupported"));
     res.is_ok()
 }
 
@@ -173,16 +188,15 @@ fn is_safe_link(url: &str) -> bool {
 /// is validated once: a safe URL is also an OSC 8 link on a terminal and is
 /// opened in the browser; any other URL prints as sanitised plain text with
 /// a warning and is never opened. Returns whether the browser was opened.
-fn print_sign_in(
-    out: &mut impl Write,
-    heading: &str,
-    url: &str,
-    code: &str,
-) -> io::Result<bool> {
+fn print_sign_in(out: &mut impl Write, heading: &str, url: &str, code: &str) -> io::Result<bool> {
     let safe = is_safe_link(url);
     writeln!(out, "\n{heading}")?;
     if safe && io::stderr().is_terminal() {
-        writeln!(out, "  URL:  {}", crate::terminal_image::hyperlink(url, url))?;
+        writeln!(
+            out,
+            "  URL:  {}",
+            crate::terminal_image::hyperlink(url, url)
+        )?;
     } else {
         writeln!(out, "  URL:  {}", sanitized(url))?;
     }
@@ -250,11 +264,11 @@ pub fn run_connect_login(
         )? {
             api::PollResult::Token(token) => {
                 credentials::save_credential(agent_dir, &token, base_url)?;
+                freepi::clear_account_state();
                 credentials::save_consent_receipt(agent_dir, freepi::CONSENT_VERSION)?;
                 if let Ok(mut st) = freepi::state().lock() {
                     st.consent_current = true;
-                    st.is_guest =
-                        credentials::token_kind(&token) == credentials::TokenKind::Guest;
+                    st.is_guest = credentials::token_kind(&token) == credentials::TokenKind::Guest;
                 }
                 let _ = writeln!(io::stderr(), "  ✓ Connected to FreePi!");
                 return Ok(token);
@@ -300,9 +314,15 @@ pub fn run_device_login(
         browser_url,
         &flow.user_code,
     )? {
-        writeln!(stderr, "Opened browser. Waiting for GitHub authorization...")?;
+        writeln!(
+            stderr,
+            "Opened browser. Waiting for GitHub authorization..."
+        )?;
     } else {
-        writeln!(stderr, "Open the URL above and enter the code to sign in...")?;
+        writeln!(
+            stderr,
+            "Open the URL above and enter the code to sign in..."
+        )?;
     }
     stderr.flush()?;
 
@@ -325,6 +345,7 @@ pub fn run_device_login(
         )? {
             api::PollResult::Token(token) => {
                 credentials::save_credential(agent_dir, &token, base_url)?;
+                freepi::clear_account_state();
                 credentials::save_consent_receipt(agent_dir, freepi::CONSENT_VERSION)?;
                 if let Ok(mut st) = freepi::state().lock() {
                     st.consent_current = true;
@@ -353,6 +374,51 @@ pub fn run_device_login(
     }
 }
 
+/// Start and save a FreePi guest trial for the explicit `/login guest` action.
+/// The caller owns the TTY and consent prompts; this function refuses to run
+/// without a current receipt and never replaces an existing FreePi credential.
+pub(crate) fn run_guest_login(agent_dir: &Path) -> Result<GuestLoginResult, Error> {
+    if !credentials::has_current_consent_receipt(agent_dir) {
+        return Err("Accept the FreePi terms before starting a guest trial.".into());
+    }
+    let base_url = freepi::base_url();
+    if credentials::guest_credential_conflict(agent_dir)? {
+        return Err(
+            "A FreePi credential is already stored. Guest sign-in left it unchanged.".into(),
+        );
+    }
+
+    let attribution = credentials::load_attribution(agent_dir);
+    let guest = match api::start_guest(
+        &base_url,
+        attribution.referral_code.as_deref(),
+        attribution.signup_src.as_deref(),
+    )? {
+        Ok(guest) => guest,
+        Err((_, code, _)) if code == "region_unavailable" => {
+            return Err("FreePi guest access is unavailable in this region.".into());
+        }
+        Err(_) => return Err("FreePi guest access is currently unavailable.".into()),
+    };
+    if credentials::token_kind(&guest.token) != credentials::TokenKind::Guest {
+        return Err("FreePi returned an invalid guest credential.".into());
+    }
+
+    credentials::save_guest_credential_if_missing(agent_dir, &guest.token, &base_url)?;
+    freepi::clear_account_state();
+    if let Ok(mut state) = freepi::state().lock() {
+        state.is_guest = true;
+        state.started_guest_this_run = true;
+        state.consent_current = true;
+    }
+    Ok(GuestLoginResult {
+        token: guest.token,
+        claim_code: guest.claim_code,
+        github_bonus_credits: guest.github_bonus_credits,
+        first_task_treatment: guest.first_task_treatment,
+    })
+}
+
 /// Interactive login entrypoint choosing device-code or web connect flow.
 pub fn run_login(
     agent_dir: &Path,
@@ -378,10 +444,7 @@ pub fn run_login(
 
 /// Ensure a valid FreePi token exists on startup (reusing stored credential,
 /// starting a guest trial if allowed, or prompting interactive login).
-pub fn ensure_authenticated(
-    agent_dir: &Path,
-    device_login: bool,
-) -> Result<String, Error> {
+pub fn ensure_authenticated(agent_dir: &Path, device_login: bool) -> Result<String, Error> {
     let base_url = freepi::base_url();
     if let Some(cred) = credentials::load_credential(agent_dir, &base_url) {
         let is_guest = credentials::token_kind(&cred.token) == credentials::TokenKind::Guest;
@@ -454,10 +517,7 @@ pub fn run_logout(agent_dir: &Path) -> Result<String, Error> {
         }
     }
     credentials::clear_credentials(agent_dir)?;
-    if let Ok(mut st) = freepi::state().lock() {
-        st.latest_me = None;
-        st.is_guest = false;
-    }
+    freepi::clear_account_state();
     if revoked {
         Ok("Signed out of FreePi (server sessions revoked and local credentials cleared).".into())
     } else {
@@ -476,7 +536,9 @@ mod tests {
         assert!(is_safe_link("https://[::1]:8443/device"));
         assert!(!is_safe_link("javascript:alert(1)"));
         assert!(!is_safe_link("file:///etc/passwd"));
-        assert!(!is_safe_link("https://evil.example/\x1b]8;;https://x\x1b\\"));
+        assert!(!is_safe_link(
+            "https://evil.example/\x1b]8;;https://x\x1b\\"
+        ));
         assert!(!is_safe_link("https://freepi.ai/\x07"));
         assert!(!is_safe_link("https://freepi.ai/a b"));
         assert!(!is_safe_link("https://freepi.ai/\u{202E}gpj.exe"));
@@ -501,10 +563,16 @@ mod tests {
         .unwrap();
         assert!(!opened);
         let out = String::from_utf8(out).unwrap();
-        assert!(out.contains("  URL:  https://freepi.ai@evil.example/[31mx\n"), "{out:?}");
+        assert!(
+            out.contains("  URL:  https://freepi.ai@evil.example/[31mx\n"),
+            "{out:?}"
+        );
         assert!(out.contains("Warning:"), "{out:?}");
         assert!(out.contains("  Code: AB[2JCD\n"), "{out:?}");
-        assert!(!out.contains('\x1b') && !out.contains('\u{202E}'), "{out:?}");
+        assert!(
+            !out.contains('\x1b') && !out.contains('\u{202E}'),
+            "{out:?}"
+        );
     }
 
     #[test]

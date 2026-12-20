@@ -12,7 +12,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -71,7 +71,6 @@ struct ShellInner {
     label: String,
     command: String,
     cwd: PathBuf,
-    pid: u32,
     status: ShellStatus,
     started_at: Instant,
     finished_at: Option<Instant>,
@@ -189,6 +188,83 @@ fn strip_control(input: &str) -> String {
     out
 }
 
+fn spawn_output_reader<R: std::io::Read + Send + 'static>(
+    pipe: R,
+    inner: Arc<Mutex<ShellInner>>,
+    active_readers: Arc<AtomicUsize>,
+    name: String,
+) {
+    active_readers.fetch_add(1, Ordering::AcqRel);
+    let reader_count = Arc::clone(&active_readers);
+    if std::thread::Builder::new()
+        .name(name)
+        .spawn(move || {
+            let reader = BufReader::new(pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut st) = inner.lock() {
+                    st.push_line(line);
+                }
+            }
+            reader_count.fetch_sub(1, Ordering::AcqRel);
+        })
+        .is_err()
+    {
+        active_readers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn wait_for_output_readers(active_readers: &AtomicUsize) {
+    // Closed child pipes normally drain immediately. A short bound prevents a
+    // detached descendant that inherited stdout/stderr from holding the job open.
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while active_readers.load(Ordering::Acquire) != 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn finish_shell(inner: &Arc<Mutex<ShellInner>>, status: ShellStatus, cue: crate::sound::Cue) {
+    let mut should_play = false;
+    if let Ok(mut st) = inner.lock() {
+        if st.status.is_running() {
+            st.status = status;
+            should_play = true;
+        }
+        st.finished_at.get_or_insert_with(Instant::now);
+    }
+    if should_play {
+        crate::sound::play(cue);
+    }
+}
+
+fn terminate_process_group(pid: u32) {
+    if pid <= 1 || pid > i32::MAX as u32 {
+        return;
+    }
+    #[cfg(unix)]
+    if let Some(pgid) = rustix::process::Pid::from_raw(pid as i32) {
+        let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::TERM);
+        std::thread::sleep(Duration::from_millis(50));
+        let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+fn take_child(child: &Arc<Mutex<Option<Child>>>) -> Option<Child> {
+    child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+}
+
+fn terminate_owned_child(mut child: Child) {
+    // The caller owns the unreaped handle, so this PID cannot have been
+    // reaped and reused by a competing stop/wait path before group signalling.
+    terminate_process_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl BackgroundShellManager {
     /// Spawn a command in the background and return its initial snapshot.
     pub fn spawn(
@@ -198,6 +274,32 @@ impl BackgroundShellManager {
         command: &str,
         label: Option<&str>,
     ) -> Result<ShellSnapshot, Error> {
+        self.spawn_with_timeout(powershell, shell, command, label, None)
+    }
+
+    /// Spawn a command with an optional per-job timeout in seconds.
+    pub fn spawn_with_timeout(
+        &self,
+        powershell: bool,
+        shell: &crate::shell::Settings,
+        command: &str,
+        label: Option<&str>,
+        timeout: Option<f64>,
+    ) -> Result<ShellSnapshot, Error> {
+        const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
+        let timeout = match timeout {
+            None => None,
+            Some(seconds) if seconds.is_finite() && seconds > 0.0 => {
+                let millis = seconds * 1000.0;
+                if millis > MAX_TIMEOUT_MS {
+                    return Err("Invalid timeout: maximum is 2147483.647 seconds".into());
+                }
+                Some(Duration::from_millis(millis.ceil().max(1.0) as u64))
+            }
+            Some(_) => {
+                return Err("Invalid timeout: must be a finite number of seconds".into());
+            }
+        };
         let script = shell.prefixed(command);
         let mut cmd = if powershell {
             let mut c = Command::new("pwsh");
@@ -238,7 +340,6 @@ impl BackgroundShellManager {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn background shell: {e}"))?;
-        let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
@@ -255,7 +356,6 @@ impl BackgroundShellManager {
             label: resolved_label,
             command: command.to_owned(),
             cwd: shell.cwd.clone(),
-            pid,
             status: ShellStatus::Running,
             started_at: Instant::now(),
             finished_at: None,
@@ -263,48 +363,41 @@ impl BackgroundShellManager {
             total_lines: 0,
         }));
         let child_arc = Arc::new(Mutex::new(Some(child)));
+        let active_readers = Arc::new(AtomicUsize::new(0));
 
         let snap = inner.lock().unwrap().snapshot();
 
         if let Some(out) = stdout {
-            let inner_clone = Arc::clone(&inner);
-            let _ = std::thread::Builder::new()
-                .name(format!("bg-shell-out-{id_num}"))
-                .spawn(move || {
-                    let reader = BufReader::new(out);
-                    for line in reader.lines().map_while(Result::ok) {
-                        if let Ok(mut st) = inner_clone.lock() {
-                            st.push_line(line);
-                        }
-                    }
-                });
+            spawn_output_reader(
+                out,
+                Arc::clone(&inner),
+                Arc::clone(&active_readers),
+                format!("bg-shell-out-{id_num}"),
+            );
         }
         if let Some(err) = stderr {
-            let inner_clone = Arc::clone(&inner);
-            let _ = std::thread::Builder::new()
-                .name(format!("bg-shell-err-{id_num}"))
-                .spawn(move || {
-                    let reader = BufReader::new(err);
-                    for line in reader.lines().map_while(Result::ok) {
-                        if let Ok(mut st) = inner_clone.lock() {
-                            st.push_line(line);
-                        }
-                    }
-                });
+            spawn_output_reader(
+                err,
+                Arc::clone(&inner),
+                Arc::clone(&active_readers),
+                format!("bg-shell-err-{id_num}"),
+            );
         }
 
         // Waiter thread polls child exit without holding the child lock continuously,
         // so `stop()` can terminate the process group immediately.
         let waiter_inner = Arc::clone(&inner);
         let waiter_child = Arc::clone(&child_arc);
-        let _ = std::thread::Builder::new()
+        let waiter_readers = Arc::clone(&active_readers);
+        let waiter_timeout = timeout;
+        let waiter_result = std::thread::Builder::new()
             .name(format!("bg-shell-wait-{id_num}"))
             .spawn(move || {
                 loop {
                     let done = {
-                        let Ok(mut guard) = waiter_child.lock() else {
-                            break;
-                        };
+                        let mut guard = waiter_child
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         match guard.as_mut() {
                             Some(child) => match child.try_wait() {
                                 Ok(Some(status)) => {
@@ -321,34 +414,53 @@ impl BackgroundShellManager {
                         }
                     };
                     if let Some(res) = done {
-                        let mut finished_cue = None;
-                        if let Ok(mut st) = waiter_inner.lock() {
-                            if st.status.is_running() {
-                                st.status = match res {
-                                    Ok(0) => {
-                                        finished_cue = Some(crate::sound::Cue::Release);
-                                        ShellStatus::Exited(0)
-                                    }
-                                    Ok(code) => {
-                                        finished_cue = Some(crate::sound::Cue::Error);
-                                        ShellStatus::Exited(code)
-                                    }
-                                    Err(e) => {
-                                        finished_cue = Some(crate::sound::Cue::Error);
-                                        ShellStatus::Failed(e)
-                                    }
-                                };
-                            }
-                            st.finished_at.get_or_insert_with(Instant::now);
-                        }
-                        if let Some(cue) = finished_cue {
-                            crate::sound::play(cue);
-                        }
+                        wait_for_output_readers(&waiter_readers);
+                        let (status, cue) = match res {
+                            Ok(0) => (ShellStatus::Exited(0), crate::sound::Cue::Release),
+                            Ok(code) => (ShellStatus::Exited(code), crate::sound::Cue::Error),
+                            Err(e) => (ShellStatus::Failed(e), crate::sound::Cue::Error),
+                        };
+                        finish_shell(&waiter_inner, status, cue);
+                        break;
+                    }
+                    let timed_out = waiter_timeout.is_some_and(|timeout| {
+                        waiter_inner.lock().is_ok_and(|st| {
+                            st.status.is_running() && st.started_at.elapsed() >= timeout
+                        })
+                    });
+                    if timed_out {
+                        let Some(timeout) = waiter_timeout else {
+                            break;
+                        };
+                        let Some(child) = take_child(&waiter_child) else {
+                            break;
+                        };
+                        terminate_owned_child(child);
+                        wait_for_output_readers(&waiter_readers);
+                        finish_shell(
+                            &waiter_inner,
+                            ShellStatus::Failed(format!(
+                                "timed out after {:.3}s",
+                                timeout.as_secs_f64()
+                            )),
+                            crate::sound::Cue::Error,
+                        );
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(80));
                 }
             });
+        if let Err(error) = waiter_result {
+            if let Some(child) = take_child(&child_arc) {
+                terminate_owned_child(child);
+            }
+            wait_for_output_readers(&active_readers);
+            finish_shell(
+                &inner,
+                ShellStatus::Failed(format!("could not start shell waiter: {error}")),
+                crate::sound::Cue::Error,
+            );
+        }
 
         if let Ok(mut entries) = self.entries.lock() {
             entries.push(ShellEntry {
@@ -392,6 +504,28 @@ impl BackgroundShellManager {
         })
     }
 
+    /// Drop finished (non-running) shells from the registry and return their ids.
+    /// Running jobs keep their entries — no process is signalled and nothing
+    /// on disk is touched; this only prunes the in-memory list (Freepi
+    /// `BgShellManager.clearFinished`).
+    pub fn clear_finished(&self) -> Vec<String> {
+        let Ok(mut entries) = self.entries.lock() else {
+            return Vec::new();
+        };
+        let mut removed = Vec::new();
+        entries.retain(|e| match e.inner.lock() {
+            Ok(st) if st.status.is_running() => true,
+            Ok(st) => {
+                removed.push(st.id.clone());
+                false
+            }
+            // Cannot read the state: keep the entry rather than risk orphaning
+            // a still-live process.
+            Err(_) => true,
+        });
+        removed
+    }
+
     /// Stop a running background shell by ID, terminating its entire process group.
     pub fn stop(&self, id: &str) -> Result<bool, Error> {
         let target = {
@@ -404,29 +538,30 @@ impl BackgroundShellManager {
         let Some((inner, child_arc)) = target else {
             return Ok(false);
         };
-        let pid = {
-            let mut st = inner.lock().map_err(|_| "Shell state poisoned")?;
-            if !st.status.is_running() {
-                return Ok(false);
-            }
-            st.status = ShellStatus::Stopped;
-            st.finished_at = Some(Instant::now());
-            st.pid
+        let Some(mut child) = take_child(&child_arc) else {
+            return Ok(false);
         };
-
-        #[cfg(unix)]
-        if let Some(pgid) = rustix::process::Pid::from_raw(pid as i32) {
-            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::TERM);
-            std::thread::sleep(Duration::from_millis(50));
-            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
-        }
-
-        if let Ok(mut guard) = child_arc.lock()
-            && let Some(mut child) = guard.take()
-        {
-            let _ = child.kill();
+        let should_stop = {
+            let mut st = match inner.lock() {
+                Ok(st) => st,
+                Err(_) => {
+                    terminate_owned_child(child);
+                    return Err("Shell state poisoned".into());
+                }
+            };
+            if !st.status.is_running() {
+                false
+            } else {
+                st.status = ShellStatus::Stopped;
+                st.finished_at = Some(Instant::now());
+                true
+            }
+        };
+        if !should_stop {
             let _ = child.wait();
+            return Ok(false);
         }
+        terminate_owned_child(child);
         Ok(true)
     }
 
@@ -641,6 +776,52 @@ pub(crate) fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_reaps_only_its_process_and_keeps_final_output() {
+        let manager = BackgroundShellManager {
+            next_id: AtomicU64::new(1),
+            entries: Mutex::new(Vec::new()),
+        };
+        let shell =
+            crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        let timed = manager
+            .spawn_with_timeout(
+                false,
+                &shell,
+                "printf 'timeout-marker\\n'; sleep 5",
+                Some("timeout target"),
+                Some(0.12),
+            )
+            .unwrap();
+        let sibling = manager
+            .spawn(false, &shell, "sleep 5", Some("unrelated job"))
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let timed_snapshot = loop {
+            let snapshot = manager.get(&timed.id).unwrap();
+            if !snapshot.status.is_running() || Instant::now() >= deadline {
+                break snapshot;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let sibling_snapshot = manager.get(&sibling.id).unwrap();
+        manager.stop_all();
+
+        assert!(matches!(
+            timed_snapshot.status,
+            ShellStatus::Failed(ref reason) if reason.contains("timed out")
+        ));
+        assert!(
+            timed_snapshot
+                .output_lines
+                .iter()
+                .any(|line| line == "timeout-marker")
+        );
+        assert!(sibling_snapshot.status.is_running());
+    }
 
     #[test]
     fn format_runtime_formats_seconds_minutes_and_hours() {

@@ -68,7 +68,7 @@ pub fn build_ad_context_header(
     assistant_text: Option<&str>,
     consent_current: bool,
 ) -> String {
-    if !consent_current || freepi::ad_context_opted_out() {
+    if !consent_current || freepi::ad_context_opted_out() || freepi::shield::enabled() {
         return AD_CONTEXT_OPT_OUT.to_owned();
     }
     let mut obj = object! {};
@@ -177,6 +177,11 @@ pub fn fetch_ad_next(
             .map(str::to_owned),
     };
     if let Ok(mut st) = freepi::state().lock() {
+        if st.session_id != session_id || st.turn_id != turn_id
+            || !freepi::credential_current(base_url, jwt)
+        {
+            return Ok(None);
+        }
         if let Some(ref tok) = creative.ad_token {
             st.active_ad_token = Some(tok.clone());
         }
@@ -392,6 +397,18 @@ pub fn render_above_editor_widget(
 
     let mut lines = Vec::new();
     if let Some(ref me) = st.latest_me {
+        if let Some(note) = freepi::auth::guest_near_wall_note(
+            me, me.raw["experiments"]["guest_handoff"] == "treatment"
+        ).or_else(|| {
+            let returning = st.turn_count == 0 && freepi::auth::should_offer_guest_signin(
+                me, std::io::IsTerminal::is_terminal(&std::io::stdin()), crate::resources::offline(false), st.started_guest_this_run,
+            );
+            returning.then(|| freepi::auth::guest_startup_note(me)).flatten()
+        }) {
+            for line in crate::session_picker::wrap_with_hang(note, "", "", columns.saturating_sub(2)) {
+                lines.push(format!(" {lavender}{line}{reset}"));
+            }
+        }
         if let Some(ref notice) = me.notice {
             let clean = sanitize_text(notice);
             if !clean.is_empty() {
@@ -402,6 +419,22 @@ pub fn render_above_editor_widget(
         }
     }
 
+    // Only the interactive FreePi editor asks for the recap. The worker
+    // coalesces redraws for the same account and session.
+    if let Some(user) = st.latest_me.as_ref().filter(|me| !me.guest)
+        .and_then(|me| me.user_id.as_deref())
+    {
+        freepi::recap::start(user, &st.session_id);
+        if let Some(card) = freepi::recap::lines() {
+            for line in card {
+                let text = crate::session_picker::clipped_ellipsis(&line, columns.saturating_sub(2));
+                lines.push(format!(" {lavender}{text}{reset}"));
+            }
+        }
+    }
+    if freepi::shield::enabled() {
+        lines.push(format!(" {lavender}Secret Shield on{reset}"));
+    }
     let ad_range = if let Some(ref ad) = st.latest_banner_ad {
         let start = lines.len();
         lines.extend(render_ad_card(ad, columns, hovered));
@@ -450,7 +483,8 @@ pub fn refresh_banner_background(jwt: String) {
     let _ = std::thread::Builder::new()
         .name("freepi-ads".into())
         .spawn(move || {
-            if let Ok(Some(ad)) = fetch_ad_next(&base, &jwt, "banner", "turn") {
+            if freepi::credential_current(&base, &jwt)
+                && let Ok(Some(ad)) = fetch_ad_next(&base, &jwt, "banner", "turn") {
                 post_impression(&base, &jwt, &ad);
             }
         });

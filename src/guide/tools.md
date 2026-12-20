@@ -10,10 +10,16 @@ Choose them with flags:
 Typo's rarely used tools are not declared on every request, which would cost thousands of tokens a session never uses. `load_tools` loads them on demand: describe what is needed in a few words (`schedule a daily job` or `workflow`) and the best matches are added to the tool list from the next call. They are `scheduled_job`, `cron_create`/`cron_list`/`cron_update`/`cron_delete`, `workflow_save`/`workflow_list`/`workflow_run`/`workflow_status`, `classify`, `save_capability` and `reload_harness`. Asking for one by name in `--tools` declares it up front. MCP tools have their own `tool_search`, and large global skill catalogs (>15 skills) automatically use `search_skills` so skill descriptions don't bloat the system prompt.
 
 Other tools appear when their feature is on:
-- Subagents: `subagent`, `wait_subagent`, `send_message`, `list_peers` (see `typo guide subagents`)
+- Subagents: `subagent`, `wait_subagent`, `send_message`, `list_peers` (see `typo guide subagents`). With FreePi and subagents enabled on Unix, `delegate_external_agent` uses the same harnesses and asks for local confirmation. Use `/agents` to list them.
 - Self-extension (via `load_tools`): `save_capability` saves a skill, plugin, agent or prompt template; `reload_harness` reloads resources
 - Planning and scheduling: `todo`, and via `load_tools` `scheduled_job`, `cron_create`, `cron_list`, `cron_update`, `cron_delete`
-- Freepi hosted tools (when using the `free-pi` provider): `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`
+- FreePi tools available with a FreePi account include `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`
+- `/tools compact|full|hidden` changes the FreePi transcript. Errors and media cards stay visible. For `bash` with `background: true`, pass `structuredContent.job_id` to `bg_output` or `bg_stop`.
+- Use `preview_media` for images, grids, audio and videos. `preview_3d_model` displays OBJ and STL meshes. Drag to rotate in fullscreen, or use `/preview --left FILE`. `capture_screenshot` supports project files, the screen and loopback pages. `mobile_device` works with iOS simulators and Android emulators.
+- `generate_image` saves under `images/`. `look_at_image` attaches images directly to a vision model. `image_to_svg` exports a vector. `create_video` asks before spending credits. Use `resume_video` with the existing job ID to retrieve a render.
+- Save local reports with `create_artifact` and draft social posts with `draft_tweet`. Use `/drive setup` before `agent_drive_save`, `agent_drive_get` or `agent_drive_list`.
+- `bg_list`, `bg_output` and `bg_stop` use the same processes as `/shells`. `ask_user` offers interactive choices when enabled. A planner can return structured tasks with `submit_plan`.
+- With the Fusion model, `fusion_plan` passes read-only findings to the planner before the executor starts editing.
 - MCP tools from servers you add (see `typo guide mcp`)
 
 Modes and background shells:

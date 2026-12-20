@@ -327,6 +327,10 @@ impl StdinBuffer {
             self.scan_hint = 0;
             if let Some(end) = self.find_paste_end() {
                 self.finish_paste(end, now_micros, &mut events);
+            } else {
+                // Some multiplexers drop the closing delimiter. Time out only after
+                // an idle interval, never in the middle of an arriving chunk.
+                self.deadline = Some(now_micros.saturating_add(1_500_000));
             }
             return events;
         }
@@ -351,6 +355,10 @@ impl StdinBuffer {
 
             if let Some(end) = self.find_paste_end() {
                 self.finish_paste(end, now_micros, &mut events);
+            } else {
+                // Some multiplexers drop the closing delimiter. Time out only after
+                // an idle interval, never in the middle of an arriving chunk.
+                self.deadline = Some(now_micros.saturating_add(1_500_000));
             }
             return events;
         }
@@ -459,6 +467,9 @@ impl StdinBuffer {
         if !self.deadline.is_some_and(|deadline| deadline <= now_micros) {
             return (None, Vec::new());
         }
+        if self.paste_mode {
+            return (Some(Vec::new()), self.flush_pending());
+        }
         let sequences = self.flush();
         let mut events = Vec::new();
         for sequence in &sequences {
@@ -482,6 +493,13 @@ impl StdinBuffer {
 
     /// Flush due buffered bytes and emit them like the timer callback.
     pub(crate) fn flush_pending(&mut self) -> Vec<Event> {
+        if self.paste_mode {
+            self.deadline = None;
+            self.paste_mode = false;
+            self.paste_scanned = 0;
+            self.pending_kitty_printable = None;
+            return vec![Event::Paste(std::mem::take(&mut self.paste_buffer))];
+        }
         let sequences = self.flush();
         let mut events = Vec::new();
         for sequence in &sequences {
@@ -544,6 +562,16 @@ mod tests {
                 Event::Paste(data) => (true, data.clone()),
             })
             .collect()
+    }
+
+    #[test]
+    fn abandoned_bracketed_paste_recovers_without_submitting_its_contents() {
+        let mut input = StdinBuffer::new(Options::default());
+        assert!(input.process_str("\x1b[200~中文", 0).is_empty());
+        assert!(input.process_str("\r\n", 900_000).is_empty());
+        assert!(input.advance(1_500_000).is_empty());
+        assert_eq!(text(&input.advance(2_400_000)), vec![(true, "中文\r\n".to_owned())]);
+        assert_eq!(text(&input.process_str("x", 2_500_000)), vec![(false, "x".to_owned())]);
     }
 
     #[test]

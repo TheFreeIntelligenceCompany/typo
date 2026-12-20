@@ -15,7 +15,7 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![
         tool_def(
             "generate_image",
-            "Generate one image, save it in images/ and show it in the terminal.",
+            "Generate one image, save it in images/, and show it in the terminal. Use generate_image only when the user asks for an image, mockup, icon, illustration, or other visual asset. Each call uses part of the user's daily allowance. Do not regenerate unless the user asks. Use code or SVG for diagrams. Make one call per requested asset. Use look_at_image if you need to inspect the saved file.",
             object! {type:"object",properties:{
                 prompt:{type:"string", minLength:1,maxLength:1000,description:"Subject, composition, style and exact text to draw"},
                 aspect_ratio:{type:"string",enum:["1:1","16:9","9:16","4:3","3:2"]},

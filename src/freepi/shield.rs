@@ -182,7 +182,14 @@ fn pem_marker_end(text: &str, marker: &str) -> Option<usize> {
     }
     Some(marker.len() + delimiter + 5)
 }
-fn pem_spans(text: &str) -> Vec<Span> {
+fn push_span(found: &mut Vec<Span>, span: Span) -> Result<(), crate::Error> {
+    if found.len() >= SPAN_LIMIT {
+        return Err("Secret Shield could not check content with too many sensitive values.".into());
+    }
+    found.push(span);
+    Ok(())
+}
+fn pem_spans(text: &str) -> Result<Vec<Span>, crate::Error> {
     let mut found = Vec::new();
     let mut search = 0;
     while let Some(relative) = text[search..].find("-----BEGIN ") {
@@ -195,38 +202,46 @@ fn pem_spans(text: &str) -> Vec<Span> {
         let mut body_end = body_start;
         let mut chars = 0;
         for (offset, ch) in text[body_start..].char_indices() {
-            if chars == MAX_PEM_BODY_CHARS
-                || !(ch.is_whitespace()
-                    || ch.is_ascii_alphanumeric()
-                    || matches!(ch, '+' | '/' | '=' | '\\'))
+            if !(ch.is_whitespace()
+                || ch.is_ascii_alphanumeric()
+                || matches!(ch, '+' | '/' | '=' | '\\'))
             {
                 break;
+            }
+            if chars == MAX_PEM_BODY_CHARS {
+                return Err("Secret Shield could not check an oversized private key.".into());
             }
             body_end = body_start + offset + ch.len_utf8();
             chars += 1;
         }
         if let Some(end_len) = pem_marker_end(&text[body_end..], "-----END ") {
-            found.push(Span {
-                start,
-                end: body_end + end_len,
-                kind: "PRIVATE_KEY",
-            });
+            push_span(
+                &mut found,
+                Span {
+                    start,
+                    end: body_end + end_len,
+                    kind: "PRIVATE_KEY",
+                },
+            )?;
             search = body_end + end_len;
         } else if chars >= 20 {
-            found.push(Span {
-                start,
-                end: body_end,
-                kind: "PRIVATE_KEY",
-            });
+            push_span(
+                &mut found,
+                Span {
+                    start,
+                    end: body_end,
+                    kind: "PRIVATE_KEY",
+                },
+            )?;
             search = body_end;
         } else {
             search = body_start;
         }
     }
-    found
+    Ok(found)
 }
-fn spans(text: &str) -> Vec<Span> {
-    let mut found = pem_spans(text);
+fn spans(text: &str) -> Result<Vec<Span>, crate::Error> {
+    let mut found = pem_spans(text)?;
     for (re, kind) in patterns() {
         if *kind == "PRIVATE_KEY"
             && (re.as_str().contains("[0-9a-fA-F]{64}")
@@ -238,7 +253,7 @@ fn spans(text: &str) -> Vec<Span> {
         }
         for m in re.find_iter(text) {
             if m.len() > MAX_SECRET_BYTES {
-                continue;
+                return Err("Secret Shield could not check an oversized sensitive value.".into());
             }
             let mut start = m.start();
             if re.as_str().contains("AIza")
@@ -260,17 +275,14 @@ fn spans(text: &str) -> Vec<Span> {
                 let lower = m.as_str().to_ascii_lowercase();
                 start += lower.find("eyj").unwrap_or(0);
             }
-            found.push(Span {
-                start,
-                end: m.end(),
-                kind: *kind,
-            });
-            if found.len() >= SPAN_LIMIT {
-                break;
-            }
-        }
-        if found.len() >= SPAN_LIMIT {
-            break;
+            push_span(
+                &mut found,
+                Span {
+                    start,
+                    end: m.end(),
+                    kind: *kind,
+                },
+            )?;
         }
     }
     // Context-gated recovery phrases: only common lengths in nearby key/seed context.
@@ -292,14 +304,14 @@ fn spans(text: &str) -> Vec<Span> {
                 && matches!(count, 12 | 15 | 18 | 21 | 24)
                 && crypto_context(&text[lo..hi])
             {
-                found.push(Span {
-                    start: m.start(),
-                    end: m.end(),
-                    kind: "RECOVERY_PHRASE",
-                });
-                if found.len() >= SPAN_LIMIT {
-                    break;
-                }
+                push_span(
+                    &mut found,
+                    Span {
+                        start: m.start(),
+                        end: m.end(),
+                        kind: "RECOVERY_PHRASE",
+                    },
+                )?;
             }
         }
     }
@@ -317,7 +329,7 @@ fn spans(text: &str) -> Vec<Span> {
         }
         out.push(s);
     }
-    out
+    Ok(out)
 }
 
 pub(crate) struct SecretShield {
@@ -347,13 +359,24 @@ impl SecretShield {
     pub(crate) fn count(&self) -> usize {
         self.secrets.len()
     }
+    #[cfg(test)]
     pub(crate) fn scrub(&mut self, text: &str) -> String {
-        if !self.enabled || text.is_empty() || text.len() > MAX_SCAN_BYTES {
-            return text.to_owned();
+        self.scrub_checked(text)
+            .expect("test Secret Shield input should be within scan limits")
+    }
+    fn scrub_checked(&mut self, text: &str) -> Result<String, crate::Error> {
+        if !self.enabled || text.is_empty() {
+            return Ok(text.to_owned());
         }
-        let list = spans(text);
+        if text.len() > MAX_SCAN_BYTES {
+            return Err(
+                "Secret Shield cannot check text larger than 2 MiB. Shorten or split the text, then retry."
+                    .into(),
+            );
+        }
+        let list = spans(text)?;
         if list.is_empty() {
-            return text.to_owned();
+            return Ok(text.to_owned());
         }
         let mut out = String::with_capacity(text.len());
         let mut cursor = 0;
@@ -393,9 +416,12 @@ impl SecretShield {
             cursor = s.end;
         }
         out.push_str(&text[cursor..]);
-        out
+        Ok(out)
     }
     pub(crate) fn restore(&self, text: &str) -> String {
+        self.restore_fragment(text, false)
+    }
+    pub(crate) fn restore_fragment(&self, text: &str, json_escape: bool) -> String {
         if text.is_empty() || text.len() > 1024 * 1024 || self.secrets.is_empty() {
             return text.to_owned();
         }
@@ -411,7 +437,12 @@ impl SecretShield {
             let end = start + close_rel + 2;
             let candidate = &text[start..end];
             if let Some(secret) = self.secrets.get(candidate) {
-                out.push_str(secret);
+                if json_escape {
+                    let quoted = JsonValue::from(secret.as_str()).dump();
+                    out.push_str(&quoted[1..quoted.len() - 1]);
+                } else {
+                    out.push_str(secret);
+                }
             } else {
                 out.push_str(candidate);
             }
@@ -421,21 +452,21 @@ impl SecretShield {
         out
     }
     /// Recursively scrub content passed by the caller; callers should pass message content only.
-    pub(crate) fn scrub_value(&mut self, value: &mut JsonValue) {
+    pub(crate) fn scrub_value(&mut self, value: &mut JsonValue) -> Result<(), crate::Error> {
         if !self.enabled {
-            return;
+            return Ok(());
         }
         match value {
-            JsonValue::Short(s) => *value = self.scrub(s).into(),
-            JsonValue::String(s) => *s = self.scrub(s),
+            JsonValue::Short(s) => *value = self.scrub_checked(s)?.into(),
+            JsonValue::String(s) => *s = self.scrub_checked(s)?,
             JsonValue::Array(a) => {
                 for v in a {
-                    self.scrub_value(v)
+                    self.scrub_value(v)?
                 }
             }
             JsonValue::Object(o) => {
                 if o["type"] == "image" || o["type"] == "image_url" {
-                    return;
+                    return Ok(());
                 }
                 let image = o["mimeType"]
                     .as_str()
@@ -445,33 +476,35 @@ impl SecretShield {
                         continue;
                     }
                     if matches!(k, "arguments" | "input") {
-                        self.scrub_data(v);
+                        self.scrub_data(v)?;
                     } else if content_key(k) {
-                        self.scrub_value(v);
+                        self.scrub_value(v)?;
                     }
                 }
             }
             _ => (),
         }
+        Ok(())
     }
-    fn scrub_data(&mut self, value: &mut JsonValue) {
+    fn scrub_data(&mut self, value: &mut JsonValue) -> Result<(), crate::Error> {
         match value {
-            JsonValue::Short(text) => *value = self.scrub(text).into(),
-            JsonValue::String(text) => *text = self.scrub(text),
+            JsonValue::Short(text) => *value = self.scrub_checked(text)?.into(),
+            JsonValue::String(text) => *text = self.scrub_checked(text)?,
             JsonValue::Array(items) => {
                 for item in items {
-                    self.scrub_data(item);
+                    self.scrub_data(item)?;
                 }
             }
             JsonValue::Object(fields) => {
                 // Tool arguments are data, even when the model supplies a
                 // field named "type". Only message blocks can contain images.
                 for (_, item) in fields.iter_mut() {
-                    self.scrub_data(item);
+                    self.scrub_data(item)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
     /// A tool can receive restored text without the original context that
     /// identified it as sensitive. Reuse the session's placeholders and refuse
@@ -490,7 +523,7 @@ impl SecretShield {
                 JsonValue::Object(fields) => {
                     for (key, item) in fields.iter_mut() {
                         if key.len() > MAX_SCAN_BYTES
-                            || shield.scrub(key) != key
+                            || shield.scrub_checked(key)? != key
                             || shield.secrets.values().any(|raw| key.contains(raw))
                         {
                             return Err(
@@ -516,11 +549,14 @@ impl SecretShield {
             }
             Ok(())
         }
-        self.scrub_data(args);
+        self.scrub_data(args)?;
         check(self, args)
     }
     /// Scrub user-visible request content only; provider metadata and tool schemas stay untouched.
-    pub(crate) fn scrub_request(&mut self, request: &mut JsonValue) {
+    pub(crate) fn scrub_request(&mut self, request: &mut JsonValue) -> Result<(), crate::Error> {
+        if !self.enabled {
+            return Ok(());
+        }
         for key in [
             "input",
             "contents",
@@ -531,27 +567,28 @@ impl SecretShield {
             "prompt",
         ] {
             if request.has_key(key) {
-                self.scrub_value(&mut request[key]);
+                self.scrub_value(&mut request[key])?;
             }
         }
         if request["messages"].is_array() {
             for msg in request["messages"].members_mut() {
                 if msg.has_key("content") {
-                    self.scrub_value(&mut msg["content"]);
+                    self.scrub_value(&mut msg["content"])?;
                 }
                 if msg.has_key("parts") {
-                    self.scrub_value(&mut msg["parts"]);
+                    self.scrub_value(&mut msg["parts"])?;
                 }
                 for call in msg["tool_calls"].members_mut() {
                     if call.has_key("function") && call["function"].has_key("arguments") {
-                        self.scrub_data(&mut call["function"]["arguments"]);
+                        self.scrub_data(&mut call["function"]["arguments"])?;
                     }
                 }
                 if msg.has_key("function_call") && msg["function_call"].has_key("arguments") {
-                    self.scrub_data(&mut msg["function_call"]["arguments"]);
+                    self.scrub_data(&mut msg["function_call"]["arguments"])?;
                 }
             }
         }
+        Ok(())
     }
     pub(crate) fn restore_value(&self, value: &mut JsonValue) {
         match value {
@@ -601,7 +638,9 @@ impl SecretShield {
         }
     }
     fn has_token_prefix(&self, text: &str) -> bool {
-        self.secrets.keys().any(|token| token.starts_with(text))
+        self.secrets
+            .keys()
+            .any(|token| token.len() > text.len() && token.starts_with(text))
     }
 }
 
@@ -649,33 +688,35 @@ impl StreamRestorer {
             pending: String::new(),
         }
     }
-    pub(crate) fn push(&mut self, chunk: &str) -> String {
+    pub(crate) fn push_fragment(&mut self, chunk: &str, json_escape: bool) -> String {
         let mut joined = std::mem::take(&mut self.pending);
         joined.push_str(chunk);
-        let start = joined.rfind(PLACEHOLDER_PREFIX);
-        if let Some(i) = start {
-            let tail = &joined[i..];
-            let known_prefix = self
-                .shield
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .has_token_prefix(tail);
-            if !tail.contains("]]") && known_prefix && tail.len() <= PLACEHOLDER_MAX {
-                self.pending = joined[i..].to_owned();
-                joined.truncate(i);
+        let shield = self
+            .shield
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        // A provider can split even the opening marker between packets. Retain
+        // only the longest suffix that could still match a token we issued.
+        if !shield.secrets.is_empty() {
+            let mut hold_at = joined.len();
+            for (i, ch) in joined.char_indices().rev() {
+                if joined.len() - i > PLACEHOLDER_MAX {
+                    break;
+                }
+                if ch == '[' && shield.has_token_prefix(&joined[i..]) {
+                    hold_at = i;
+                }
+            }
+            if hold_at < joined.len() {
+                self.pending = joined.split_off(hold_at);
             }
         }
-        self.shield
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .restore(&joined)
+        shield.restore_fragment(&joined, json_escape)
     }
-    #[allow(dead_code)]
+
     pub(crate) fn flush(&mut self) -> String {
-        self.shield
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .restore(&std::mem::take(&mut self.pending))
+        // A complete placeholder is never retained, so this is literal text.
+        std::mem::take(&mut self.pending)
     }
 }
 
@@ -719,6 +760,116 @@ mod tests {
         let mut shield = SecretShield::new(true).unwrap();
         let raw = format!("eyJHeaderAB.eyJPayloadAB.{}", "S".repeat(1025));
         assert_eq!(shield.scrub(&raw), raw);
+    }
+    #[test]
+    fn enabled_shield_does_not_pass_oversized_secret_text_unchecked() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let key = format!("ghp_{}", "A".repeat(40));
+        let raw = format!("{} {key}", "x".repeat(MAX_SCAN_BYTES));
+        let mut value = JsonValue::String(raw);
+
+        let error = shield.scrub_value(&mut value).unwrap_err().to_string();
+        assert!(error.contains("2 MiB"));
+        assert!(error.contains("Shorten or split"));
+        assert!(!error.contains(&key));
+    }
+    #[test]
+    fn shield_checks_text_at_the_scan_boundary() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let key = format!("ghp_{}", "A".repeat(40));
+        let padding = MAX_SCAN_BYTES - key.len() - 1;
+        let mut value = JsonValue::String(format!("{} {key}", "x".repeat(padding)));
+        assert_eq!(value.as_str().unwrap().len(), MAX_SCAN_BYTES);
+        shield.scrub_value(&mut value).unwrap();
+        let suffix = &value.as_str().unwrap()[padding + 1..];
+        assert!(!suffix.contains("ghp_"));
+        assert_eq!(shield.restore(suffix), key);
+    }
+    #[test]
+    fn oversized_text_is_rejected_in_message_parts_and_function_arguments() {
+        let key = format!("ghp_{}", "B".repeat(40));
+        let oversized = format!("{} {key}", "y".repeat(MAX_SCAN_BYTES));
+        let cases = [
+            json::object! {messages:[{role:"user",content:oversized.as_str()}]},
+            json::object! {messages:[{role:"user",content:[{type:"text",text:oversized.as_str()}]}]},
+            json::object! {messages:[{role:"assistant",tool_calls:[{function:{arguments:oversized.as_str()}}]}]},
+        ];
+        for (label, mut request) in ["content", "parts", "function arguments"]
+            .into_iter()
+            .zip(cases)
+        {
+            let mut shield = SecretShield::new(true).unwrap();
+            let error = shield.scrub_request(&mut request).unwrap_err().to_string();
+            assert!(error.contains("2 MiB"), "{label}: {error}");
+            assert!(!error.contains(&key), "{label}: error exposed the text");
+        }
+    }
+    #[test]
+    fn shield_checks_oversized_content_added_after_request_hooks() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let key = format!("ghp_{}", "C".repeat(40));
+        let mut request = json::object! {messages:[{role:"user",content:"initial"}]};
+        shield.scrub_request(&mut request).unwrap();
+        request["messages"][0]["content"] = format!("{} {key}", "z".repeat(MAX_SCAN_BYTES)).into();
+        let error = shield.scrub_request(&mut request).unwrap_err().to_string();
+        assert!(error.contains("2 MiB"));
+        assert!(!error.contains(&key));
+        let mut disabled = SecretShield::new(false).unwrap();
+        disabled.scrub_request(&mut request).unwrap();
+        assert!(
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .ends_with(&key)
+        );
+    }
+    #[test]
+    fn oversized_image_data_is_not_scanned_as_text() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let image = format!("{} ghp_{}", "i".repeat(MAX_SCAN_BYTES), "D".repeat(40));
+        let mut request = json::object! {messages:[{role:"user",content:[
+            {type:"image", data:image.as_str()}
+        ]}]};
+
+        shield.scrub_request(&mut request).unwrap();
+        assert_eq!(request["messages"][0]["content"][0]["data"], image);
+    }
+    #[test]
+    fn recognized_secret_match_over_the_secret_limit_is_rejected() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let secret = format!("Basic {}", "Q".repeat(MAX_SECRET_BYTES + 1));
+        let mut value = JsonValue::String(secret.clone());
+
+        let error = shield.scrub_value(&mut value).unwrap_err().to_string();
+        assert!(error.contains("oversized sensitive value"));
+        assert!(!error.contains(&secret));
+    }
+    #[test]
+    fn recognized_secrets_past_the_span_limit_are_not_passed_unchecked() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let keys = (0..=SPAN_LIMIT)
+            .map(|index| format!("ghp_{index:040x}"))
+            .collect::<Vec<_>>();
+        let last_key = keys.last().unwrap().clone();
+        let mut value = JsonValue::String(keys.join(" "));
+
+        let error = shield.scrub_value(&mut value).unwrap_err().to_string();
+        assert!(error.contains("too many sensitive values"));
+        assert!(!error.contains(&last_key));
+    }
+    #[test]
+    fn private_key_longer_than_pem_scan_cap_is_rejected() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----{}-----END PRIVATE KEY-----",
+            "A".repeat(MAX_PEM_BODY_CHARS + 64)
+        );
+        let mut value = JsonValue::String(pem);
+
+        assert!(
+            shield.scrub_value(&mut value).is_err(),
+            "oversized PEM key body was only partially masked"
+        );
     }
     #[test]
     fn masks_and_restores_unicode_context() {
@@ -767,7 +918,7 @@ mod tests {
         let raw = format!("ghp_{}", "a".repeat(40));
         assert_eq!(s.scrub(&raw), raw);
         let mut v = JsonValue::String(raw.clone());
-        s.scrub_value(&mut v);
+        s.scrub_value(&mut v).unwrap();
         assert_eq!(v.as_str(), Some(raw.as_str()));
     }
     #[test]
@@ -777,8 +928,8 @@ mod tests {
         let token = s.lock().unwrap().scrub(&raw);
         let mut r = StreamRestorer::new(Arc::clone(&s));
         let cut = token.len() / 2;
-        assert_eq!(r.push(&token[..cut]), "");
-        assert_eq!(r.push(&token[cut..]), raw);
+        assert_eq!(r.push_fragment(&token[..cut], false), "");
+        assert_eq!(r.push_fragment(&token[cut..], false), raw);
         assert_eq!(r.flush(), "");
     }
 
@@ -793,7 +944,7 @@ mod tests {
                 type:"image", query:shield.restore(&placeholder), options:[secret.as_str()]
             }}}]}
         ]};
-        shield.scrub_request(&mut request);
+        shield.scrub_request(&mut request).unwrap();
         assert_eq!(request["messages"][0]["content"], placeholder);
         let args = &request["messages"][1]["tool_calls"][0]["function"]["arguments"];
         assert_eq!(args["query"], placeholder);
@@ -809,7 +960,7 @@ mod tests {
             r#"{{"messages":[{{"id":"{secret}","role":"user","content":"body {secret}"}},{{"tool_calls":[{{"function":{{"arguments":"{secret}"}}}}]}}],"tools":[{{"description":"{secret}"}}],"metadata":{{"tag":"{secret}"}}}}"#
         );
         let mut request = json::parse(&request).unwrap();
-        shield.scrub_request(&mut request);
+        shield.scrub_request(&mut request).unwrap();
         assert_eq!(request["messages"][0]["id"], secret);
         assert_eq!(request["tools"][0]["description"], secret);
         assert_eq!(request["metadata"]["tag"], secret);

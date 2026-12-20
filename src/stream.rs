@@ -97,6 +97,38 @@ fn restore_message(
 mod secret_shield_tests {
     use super::*;
 
+    fn parsed_packet(content: &str, arguments: &str) -> Value {
+        let content = Value::from(content).dump();
+        let arguments = Value::from(arguments).dump();
+        json::parse(&format!(
+            r#"{{"choices":[{{"delta":{{"content":{content},"tool_calls":[{{"function":{{"arguments":{arguments}}}}}]}}}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn output<'a>(packet: &'a Value, key: &str) -> &'a str {
+        if key == "content" {
+            packet["choices"][0]["delta"]["content"].as_str().unwrap()
+        } else {
+            packet["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .unwrap()
+        }
+    }
+
+    fn stream_with_real_placeholder() -> (
+        Arc<Mutex<crate::freepi::shield::SecretShield>>,
+        String,
+        String,
+    ) {
+        let shield = Arc::new(Mutex::new(
+            crate::freepi::shield::SecretShield::new(true).unwrap(),
+        ));
+        let secret = format!("sk-ant-{}", "Q".repeat(32));
+        let placeholder = shield.lock().unwrap().scrub(&secret);
+        (shield, secret, placeholder)
+    }
+
     #[test]
     fn streaming_content_and_tool_arguments_restore_only_for_attached_freepi_session() {
         let shield = Arc::new(Mutex::new(
@@ -136,6 +168,125 @@ mod secret_shield_tests {
         other.restore_secret_packet(&mut untouched, true);
         assert_eq!(untouched, original);
     }
+
+    fn assert_streamed_boundary(splits: &[usize]) {
+        let (shield, secret, placeholder) = stream_with_real_placeholder();
+        let mut pieces = Vec::new();
+        let mut start = 0;
+        for end in splits
+            .iter()
+            .copied()
+            .chain(std::iter::once(placeholder.len()))
+        {
+            pieces.push(&placeholder[start..end]);
+            start = end;
+        }
+        let mut stream = Stream::default();
+        stream.set_secret_shield(Some(shield));
+        let mut streamed_text = String::new();
+        let mut streamed_arguments = String::new();
+        for (index, piece) in pieces.iter().enumerate() {
+            let content = if index == 0 {
+                format!("visible {piece}")
+            } else if index + 1 == pieces.len() {
+                format!("{piece} end")
+            } else {
+                (*piece).to_owned()
+            };
+            let arguments = if index == 0 {
+                format!("{{\"secret\":\"{piece}")
+            } else if index + 1 == pieces.len() {
+                format!("{piece}\"}}")
+            } else {
+                (*piece).to_owned()
+            };
+            let mut packet = parsed_packet(&content, &arguments);
+            let short = index > 0;
+            assert_eq!(
+                matches!(packet["choices"][0]["delta"]["content"], Value::Short(_)),
+                short
+            );
+            assert_eq!(
+                matches!(
+                    packet["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"],
+                    Value::Short(_)
+                ),
+                short
+            );
+            stream.restore_secret_packet(&mut packet, true);
+            streamed_text.push_str(output(&packet, "content"));
+            streamed_arguments.push_str(output(&packet, "arguments"));
+        }
+        assert_eq!(streamed_text, format!("visible {secret} end"));
+        assert_eq!(streamed_arguments, format!("{{\"secret\":\"{secret}\"}}"));
+    }
+
+    #[test]
+    fn streaming_restores_long_to_short_and_short_to_short_boundaries() {
+        let (shield, _, placeholder) = stream_with_real_placeholder();
+        drop(shield);
+        assert_streamed_boundary(&[placeholder.len() - 4]);
+        assert_streamed_boundary(&[placeholder.len() - 4, placeholder.len() - 2]);
+    }
+
+    #[test]
+    fn shield_preserves_json_escaping_in_function_arguments() {
+        let shield = Arc::new(Mutex::new(
+            crate::freepi::shield::SecretShield::new(true).unwrap(),
+        ));
+        let secret = r#"password="test-value\path""#;
+        let placeholder = shield.lock().unwrap().scrub(secret);
+        assert_ne!(placeholder, secret);
+        for streaming in [false, true] {
+            let mut stream = Stream::default();
+            stream.set_secret_shield(Some(Arc::clone(&shield)));
+            let mut packet =
+                parsed_packet(&placeholder, &object! {value:placeholder.as_str()}.dump());
+            stream.restore_secret_packet(&mut packet, streaming);
+            assert_eq!(output(&packet, "content"), secret);
+            let args = json::parse(output(&packet, "arguments")).expect("valid restored JSON");
+            assert_eq!(args["value"], secret);
+        }
+    }
+
+    #[test]
+    fn shield_handles_arbitrary_prefix_splits_and_a_final_literal_bracket() {
+        let (shield, secret, token) = stream_with_real_placeholder();
+        let mut stream = Stream::default();
+        stream.set_secret_shield(Some(shield));
+        let events = Events::new(false);
+        let mut text = String::new();
+        for byte in token.as_bytes().chunks(1) {
+            let mut packet = parsed_packet(std::str::from_utf8(byte).unwrap(), "");
+            packet["choices"][0]["delta"].remove("tool_calls");
+            stream.restore_secret_packet(&mut packet, true);
+            text.push_str(output(&packet, "content"));
+            stream.delta(&packet, &Value::Null, &events).unwrap();
+        }
+        assert_eq!(text, secret);
+        let mut tail = parsed_packet(" array[", "");
+        tail["choices"][0]["delta"].remove("tool_calls");
+        stream.restore_secret_packet(&mut tail, true);
+        stream.delta(&tail, &Value::Null, &events).unwrap();
+        let (reply, _) = stream.finish(&events, false).unwrap();
+        assert_eq!(reply["content"], format!("{secret} array["));
+    }
+
+    #[test]
+    fn interleaved_function_calls_keep_separate_secret_fragments() {
+        let (shield, secret, token) = stream_with_real_placeholder();
+        let mut stream = Stream::default();
+        stream.set_secret_shield(Some(shield));
+        let (head, tail) = token.split_at(token.len() - 2);
+        let mut arguments = [String::new(), String::new()];
+        for (index, part) in [(0usize, head), (1, head), (0, tail), (1, tail)] {
+            let mut packet = parsed_packet("", part);
+            packet["choices"][0]["delta"]["tool_calls"][0]["index"] = index.into();
+            stream.restore_secret_packet(&mut packet, true);
+            arguments[index].push_str(output(&packet, "arguments"));
+        }
+        assert_eq!(arguments, [secret.clone(), secret]);
+    }
 }
 
 impl Stream {
@@ -160,30 +311,38 @@ impl Stream {
             data: bool,
         ) {
             match value {
-                Value::String(text) => {
-                    if streaming {
-                        if let Some(restorer) = restorers.get_mut(path) {
-                            *text = restorer.push(text);
-                        } else if restorers.len() < MAX_SHIELD_RESTORERS {
-                            let mut restorer =
-                                crate::freepi::shield::StreamRestorer::new(Arc::clone(shield));
-                            *text = restorer.push(text);
-                            restorers.insert(path.to_owned(), restorer);
-                        } else {
-                            *text = shield
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner())
-                                .restore(text);
-                        }
+                Value::String(_) | Value::Short(_) => {
+                    let text = value.as_str().unwrap_or_default();
+                    // Function arguments are JSON *inside* a JSON string. Only
+                    // values restored into that string need the second escape.
+                    let encoded = path.ends_with(".function.arguments")
+                        || path.ends_with(".function_call.arguments");
+                    let restored = if streaming
+                        && (restorers.len() < MAX_SHIELD_RESTORERS || restorers.contains_key(path))
+                    {
+                        restorers
+                            .entry(path.to_owned())
+                            .or_insert_with(|| {
+                                crate::freepi::shield::StreamRestorer::new(Arc::clone(shield))
+                            })
+                            .push_fragment(text, encoded)
                     } else {
-                        *text = shield
+                        shield
                             .lock()
                             .unwrap_or_else(|error| error.into_inner())
-                            .restore(text);
-                    }
+                            .restore_fragment(text, encoded)
+                    };
+                    *value = restored.into();
                 }
                 Value::Array(items) => {
-                    for (index, item) in items.iter_mut().enumerate() {
+                    for (position, item) in items.iter_mut().enumerate() {
+                        // A delta may contain only a subset of parallel calls.
+                        // Use the provider's call index across packets.
+                        let index = if path.ends_with(".tool_calls") {
+                            item["index"].as_u64().unwrap_or(position as u64)
+                        } else {
+                            position as u64
+                        };
                         walk(
                             item,
                             &format!("{path}[{index}]"),
@@ -265,19 +424,7 @@ impl Stream {
         }
         let delta = &choice["delta"];
         if let Some(text) = delta["content"].as_str().filter(|s| !s.is_empty()) {
-            let index = match self.text_index {
-                Some(i) => i,
-                None => {
-                    let i = self.next_index;
-                    self.next_index += 1;
-                    self.text_index = Some(i);
-                    events.update(object! {"type":"text_start",contentIndex:i})?;
-                    i
-                }
-            };
-            self.text.push_str(text);
-            crate::unicode::combine_markers(&mut self.text);
-            events.update(object! {"type":"text_delta",contentIndex:index,delta:text})?;
+            self.text_delta(text, events)?;
         }
         if let Some((field, thinking)) = ["reasoning_content", "reasoning", "reasoning_text"]
             .into_iter()
@@ -285,10 +432,7 @@ impl Stream {
             .find(|(_, s)| !s.is_empty())
         {
             let signature = crate::chat_reasoning::reasoning_field(model, field);
-            let index = self.start_thinking(signature, events)?;
-            self.thinking.push_str(thinking);
-            crate::unicode::combine_markers(&mut self.thinking);
-            events.update(object! {"type":"thinking_delta",contentIndex:index,delta:thinking})?;
+            self.thinking_delta(signature, thinking, events)?;
         }
         for part in delta["tool_calls"].members() {
             self.tool_delta(part, events)?;
@@ -300,6 +444,36 @@ impl Stream {
             self.start_thinking("", events)?;
             crate::chat_reasoning::append(&mut self.reasoning_details, detail);
         }
+        Ok(())
+    }
+
+    fn text_delta(&mut self, text: &str, events: &Events) -> Result<(), Error> {
+        let index = match self.text_index {
+            Some(i) => i,
+            None => {
+                let i = self.next_index;
+                self.next_index += 1;
+                self.text_index = Some(i);
+                events.update(object! {"type":"text_start",contentIndex:i})?;
+                i
+            }
+        };
+        self.text.push_str(text);
+        crate::unicode::combine_markers(&mut self.text);
+        events.update(object! {"type":"text_delta",contentIndex:index,delta:text})?;
+        Ok(())
+    }
+
+    fn thinking_delta(
+        &mut self,
+        signature: &'static str,
+        thinking: &str,
+        events: &Events,
+    ) -> Result<(), Error> {
+        let index = self.start_thinking(signature, events)?;
+        self.thinking.push_str(thinking);
+        crate::unicode::combine_markers(&mut self.thinking);
+        events.update(object! {"type":"thinking_delta",contentIndex:index,delta:thinking})?;
         Ok(())
     }
 
@@ -516,7 +690,48 @@ impl Stream {
         })
     }
 
+    // A trailing "[" or another partial prefix can be ordinary text. Flush it
+    // through the same event path before emitting the final content blocks.
+    fn flush_secret_tails(&mut self, events: &Events) -> Result<(), Error> {
+        if self.shield_restorers.is_empty() {
+            return Ok(());
+        }
+        let mut restorers = std::mem::take(&mut self.shield_restorers);
+        for field in [
+            "content",
+            "reasoning_content",
+            "reasoning",
+            "reasoning_text",
+        ] {
+            let Some(restorer) = restorers.get_mut(&format!("$.choices[0].delta.{field}")) else {
+                continue;
+            };
+            let tail = restorer.flush();
+            if tail.is_empty() {
+                continue;
+            }
+            if field == "content" {
+                self.text_delta(&tail, events)?;
+            } else {
+                self.thinking_delta(field, &tail, events)?;
+            }
+        }
+        for (&index, &slot) in &self.tool_indices {
+            let path = format!("$.choices[0].delta.tool_calls[{index}].function.arguments");
+            if let Some(restorer) = restorers.get_mut(&path) {
+                let tail = restorer.flush();
+                if !tail.is_empty() {
+                    let tool = &mut self.tools[slot];
+                    tool.arguments.push_str(&tail);
+                    tool.publish_delta(&tail, events)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn finish(&mut self, events: &Events, require_reason: bool) -> Result<Completion, Error> {
+        self.flush_secret_tails(events)?;
         let mut ends = Vec::new();
         if let Some(i) = self.text_index {
             ends.push((

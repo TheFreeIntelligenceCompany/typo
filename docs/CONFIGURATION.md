@@ -216,7 +216,7 @@ The upload settings are separate. `images.autoResize` defaults to `true` and res
 
 For a Chrome installation outside the usual browser folders, set `TYPO_CHROME_PATH` to its absolute executable path. URL capture uses a temporary profile. The desktop viewport is 1440 × 900 and mobile is 390 × 844.
 
-`freepiSecretShield` and `spendBonusCredits` default to `false`. The first eligible local FreePi session offers Secret Shield. The footer shows its status when enabled. Secret Shield also masks recognized secrets in arguments sent to hosted tools. In Ask mode, Typo checks the expanded text and any queued follow-up before sending. Set them with `/secret-shield on|off` and `/spend-bonus-credits ask|auto` in FreePi mode. See [FreePi account and session controls](FREEPI.md#account-and-session-controls).
+`freepiSecretShield` and `spendBonusCredits` default to `false`. The first eligible local FreePi session offers Secret Shield. The footer shows its status when enabled. Secret Shield also masks recognized secrets in arguments sent to hosted tools. It stops a request if any text field exceeds 2 MiB or the scanner cannot finish checking it. Split large text into smaller inputs. This text limit excludes image data. In Ask mode, Typo checks the expanded text and any queued follow-up before sending. Set them with `/secret-shield on|off` and `/spend-bonus-credits ask|auto` in FreePi mode. See [FreePi account and session controls](FREEPI.md#account-and-session-controls).
 
 ## Status line (`statusLine`)
 

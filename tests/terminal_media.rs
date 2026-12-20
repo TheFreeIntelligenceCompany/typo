@@ -134,6 +134,21 @@ fn cli_describes_the_real_media_tools() {
         .unwrap();
     assert!(output.status.success());
     let schema = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    let image_description = schema["freepiTools"]
+        .members()
+        .find(|tool| tool["name"] == "generate_image")
+        .and_then(|tool| tool["description"].as_str())
+        .expect("generate_image needs a model-facing description");
+    for guidance in [
+        "daily allowance",
+        "only when the user asks",
+        "do not regenerate",
+    ] {
+        assert!(
+            image_description.to_lowercase().contains(guidance),
+            "missing image generation guidance about {guidance}"
+        );
+    }
     let definitions = typo::freepi::tools::definitions();
     for name in [
         "preview_media",

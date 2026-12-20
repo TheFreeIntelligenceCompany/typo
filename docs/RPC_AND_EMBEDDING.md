@@ -187,7 +187,11 @@ The agent returns media through existing tool-result events. RPC and JSON client
 
 The interactive transcript reconstructs preview cards from project files. Mouse actions and playback stay local to that terminal. The standalone `typo preview` subcommand prints text when stdout is redirected. It does not create a session.
 
+The `generate_image` schema tells the model to generate one image per requested asset. Each generation counts against the daily allowance.
+
 `create_video` requires an interactive confirmation showing the quoted amount and whether it draws on premium or purchased credits. A headless caller cannot authorize a new render. `resume_video` can poll and save a previously submitted job by ID without starting a new render. Check `details.pending` before treating a delayed job as an error.
+
+When Secret Shield is on, requests fail before transmission if a text field exceeds 2 MiB or the scanner cannot finish. Streaming text and tool calls restore masked values separately, including across packet boundaries. Restored string values inside serialized function arguments retain their JSON escaping.
 
 When a FreePi session file disappears during a turn, Typo can rebuild the file from its in-memory journal. RPC resumes at the first unsent entry. The restored history is not emitted a second time.
 

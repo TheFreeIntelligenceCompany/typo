@@ -1075,7 +1075,7 @@ fn complete_inner(
             shield
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .scrub_value(&mut copy);
+                .scrub_value(&mut copy)?;
             Some(copy)
         } else {
             None
@@ -1192,7 +1192,7 @@ fn complete_inner(
         shield
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .scrub_request(&mut request);
+            .scrub_request(&mut request)?;
     }
     if let Some(hook) = observer.filter(|h| h.listens("before_provider_request")) {
         if !warming && !sink.print_run.enter_request_hook() {
@@ -1210,7 +1210,7 @@ fn complete_inner(
         shield
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .scrub_request(&mut request);
+            .scrub_request(&mut request)?;
     }
     if !warming && !sink.print_run.request_ready() {
         return Err("Request aborted".into());

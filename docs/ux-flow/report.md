@@ -1,5 +1,7 @@
 # UX Flow Critique, 2026-12-06
 
+For the subsequent live provider and model checks, see [Provider setup and sign-in, December 20](provider-setup-2026-12-20.md).
+
 Scope: the core coding loop and its controls in the typo TUI, critiqued from code, the story
 catalog (`docs/ux-paths/catalog.md`, 106 stories) and today's `/ux-visual` captures. typo was not
 run for this pass. Pi 1.0.0 parity is a hard constraint: no Pi command is proposed for removal.

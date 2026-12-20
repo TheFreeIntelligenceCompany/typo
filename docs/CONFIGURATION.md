@@ -136,6 +136,18 @@ Supported fields under `contextBudget` (and per-model overrides):
 - `classifierModel`: optional `provider/id` for `"classifier"` retention
 - `telemetry`: `true` emits metadata-only `context_budget` events (profile source, endpoint class, token/byte counts; never raw prompts or tool bodies).
 
+## Provider setup and credential storage
+
+Use **Add provider by URL or name** in `/provider` or go straight to `/provider custom`. Typo recognizes Fireworks, Boundless, Anthropic, Google, OpenAI, OpenRouter, LM Studio and Ollama. You can also paste a base URL or a full API route such as `localhost:11434/v1/chat/completions`. Typo fills in the scheme, removes the request suffix and shows the resulting destination before asking for a key. Use a URL without a username, password, query string or fragment. Press **Tab** while adding a provider to edit its name, URL or protocol. The protocols are OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Google Gemini.
+
+The masked key field accepts the raw key, a Bearer token, an `Authorization: Bearer …` or `x-api-key: …` header, or a quoted assignment such as `export SERVICE_API_KEY="…"`. Typo extracts the value without executing the pasted text. A blank field can reuse a saved literal key or connect to a server that requires no authentication when the prompt offers that option.
+
+- **Load models** with `/provider models [id]`. Pick a model to switch and make it the default, or save the list without switching. Typo preserves manual entries and refreshes the discovered ones. In `/model`, search matches IDs and names in the selected provider tab. Left and right arrows change tabs.
+- **Repair a key** with `/provider key [id]`. For compatible endpoints, Typo checks the replacement by requesting the model list. A 401 or 403 leaves the old key in place and opens the field again. **Esc** cancels. If the list is unavailable for another reason, retry or enter an ID manually. During setup you can also save without checking models. Offline mode skips discovery.
+- **Sign in** with `/login claude`, `/login codex` or `/login chatgpt`. The browser link stays selectable and **Tab** requests a clipboard copy. If automatic return fails, paste the current callback URL and press **Enter**. Claude and Codex also accept a code. ChatGPT needs the full URL. Invalid input leaves the prompt open. Fireworks and Boundless use API keys through `/login fireworks` and `/login boundless`.
+
+The default agent directory is `~/.typo/agent`. Credentials go in `auth.json`. Endpoints and model definitions go in `models.json`. Typo marks providers created here with `typoSetup` and managed model definitions with `typoDiscovered`. Remove the latter marker to keep an edited row across discovery. For bundled providers, `typoModelIds` and `typoModelsAt` record which models the endpoint exposed and when. A newer account refresh takes precedence.
+
 ## Custom Providers (`models.json`)
 
 `models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.

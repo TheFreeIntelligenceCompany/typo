@@ -9,7 +9,7 @@ Typo supports **four** embedding & protocol models depending on your host editor
 
 ---
 
-RPC and SDK clients never open the interactive startup chooser or run the terminal idle compaction timer. An explicit model takes priority over the global `freeModeAtStartup` preference. See [provider selection](CONFIGURATION.md#free-mode-at-startup).
+RPC and SDK clients never open the interactive startup chooser or run the terminal idle compaction timer. An explicit model takes priority over the global `freeModeAtStartup` preference. See [provider selection](CONFIGURATION.md#free-mode-at-startup). The [provider setup and sign-in dialogs](CONFIGURATION.md#provider-setup-and-credential-storage) run in the interactive terminal. Clients using the same agent directory can load the saved providers through existing model-list and selection APIs. This adds no RPC command or event.
 
 ## Mode 0: In-Process Rust Library SDK
 

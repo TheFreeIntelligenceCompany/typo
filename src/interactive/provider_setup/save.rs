@@ -1,0 +1,320 @@
+//! Publish the endpoint, models and API key only after the final selection.
+use super::{Error, Value, catalog, endpoint::Endpoint, object, resources};
+use std::{collections::HashSet, path::Path};
+
+pub(super) struct Saved {
+    pub provider: Value,
+    pub auth: Value,
+}
+
+impl Saved {
+    pub fn read(dir: &Path, id: &str) -> Result<Self, Error> {
+        Ok(Self {
+            provider: resources::config(dir, "models.json")?["providers"][id].clone(),
+            auth: resources::auth_config(dir)?[id].clone(),
+        })
+    }
+
+    pub fn can_edit(&self) -> Result<(), Error> {
+        if self.auth["freepiByo"] == true {
+            return Err("This key is managed by /connect. Use /connect to replace it.".into());
+        }
+        if !self.auth.is_null() && self.auth["type"] != "api_key" {
+            return Err("This provider has an account sign-in. Use /login to reconnect or /logout before adding a key.".into());
+        }
+        Ok(())
+    }
+
+    /// Only reuse a saved key at its configured endpoint. A fresh key is
+    /// required when adding a separate server under another provider ID.
+    pub fn key(&self, endpoint: &Endpoint) -> Option<&str> {
+        let matches = match self.provider["baseUrl"].as_str() {
+            Some(base) => base.trim_end_matches('/') == endpoint.base,
+            None => super::endpoint::builtin(&endpoint.id)
+                .is_some_and(|known| known.id == endpoint.id && known.base == endpoint.base),
+        };
+        if !matches {
+            return None;
+        }
+        self.auth["key"]
+            .as_str()
+            .filter(|s| !s.is_empty() && !s.starts_with('!') && !s.contains('$'))
+    }
+
+    pub fn entry(
+        &self,
+        endpoint: &Endpoint,
+        new_key: Option<&str>,
+        models: &[catalog::DiscoveredModel],
+        manual: Option<&str>,
+    ) -> Value {
+        let mut entry = if self.provider.is_object() {
+            self.provider.clone()
+        } else {
+            Value::new_object()
+        };
+        entry["typoSetup"] = true.into();
+        entry["baseUrl"] = endpoint.base.as_str().into();
+        entry["api"] = endpoint.api.into();
+        if new_key.is_some() {
+            if entry["apiKey"] == "local" {
+                entry.remove("apiKey");
+            }
+        } else if self.auth.is_null() && !entry["apiKey"].is_string() {
+            entry["apiKey"] = "local".into();
+        }
+        // Keep every manual definition, including capabilities and overrides,
+        // across refreshes. An unsuccessful list request never drops a model.
+        let mut defs: Vec<_> = entry["models"]
+            .members()
+            .filter(|model| models.is_empty() || model["typoDiscovered"] != true)
+            .cloned()
+            .collect();
+        let mut known: HashSet<_> = defs
+            .iter()
+            .filter(|m| m["type"].as_str().unwrap_or("chat") == "chat")
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+        let builtin = catalog::provider(&endpoint.id);
+        if let Some(id) = manual
+            && known.insert(id.to_owned())
+        {
+            defs.push(
+                builtin
+                    .and_then(|group| group.get(id))
+                    .cloned()
+                    .unwrap_or_else(|| object! {id: id, name: id}),
+            );
+        }
+        // Keep the live list separate from bundled definitions so filtering
+        // does not erase native capabilities, pricing or hand-edited models.
+        if let Some(builtin) = builtin {
+            if !models.is_empty() {
+                entry["typoModelsAt"] = crate::session::millis().into();
+                entry["typoModelIds"] = models
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>()
+                    .into();
+            }
+            known.extend(builtin.keys().cloned());
+        }
+        for model in models {
+            if !known.insert(model.id.clone()) {
+                continue;
+            }
+            let mut def = object! {
+                id: model.id.as_str(),
+                name: model.name.as_deref().unwrap_or(&model.id),
+                typoDiscovered: true
+            };
+            if let Some(n) = model
+                .context_window
+                .filter(|n| (1..=u32::MAX as u64).contains(n))
+            {
+                def["contextWindow"] = n.into();
+            }
+            if let Some(n) = model
+                .max_tokens
+                .filter(|n| (1..=u32::MAX as u64).contains(n))
+            {
+                def["maxTokens"] = n.into();
+            }
+            defs.push(def);
+        }
+        entry["models"] = defs.into();
+        entry
+    }
+
+    /// Hold the credential lock through both writes. Compare the selected
+    /// record again after the network wait, including when just re-listing.
+    pub fn publish(
+        &self,
+        dir: &Path,
+        id: &str,
+        key: Option<&str>,
+        entry: Option<Value>,
+    ) -> Result<(), Error> {
+        self.can_edit()?;
+        if let Some(next) = &entry
+            && let Some(previous) = self.provider["baseUrl"].as_str()
+            && next["baseUrl"] != previous.trim_end_matches('/')
+        {
+            return Err("Use a different provider name for a new endpoint.".into());
+        }
+        let (path, lock) = resources::lock_auth_json(dir, || false)?;
+        let auth = resources::auth_config(dir)?;
+        if !auth.is_object() || auth[id] != self.auth {
+            return Err("Credentials changed during setup. Reopen the provider to retry.".into());
+        }
+        let write_auth = |doc: &Value| {
+            resources::update_json_if_locked(
+                &lock,
+                &path,
+                "auth.json",
+                || Ok(doc.clone()),
+                |_| Ok(true),
+            )
+        };
+        let mut wrote_key = false;
+        let result = resources::update_json_if(
+            dir,
+            "models.json",
+            || resources::config(dir, "models.json"),
+            |models| {
+                if models["providers"][id] != self.provider {
+                    return Err("Provider changed during setup. Reopen it to retry.".into());
+                }
+                let changed = entry.as_ref().is_some_and(|value| *value != self.provider);
+                if changed && let Some(value) = entry {
+                    if models["providers"].is_null() {
+                        models["providers"] = Value::new_object();
+                    }
+                    models["providers"][id] = value;
+                    crate::model_config::parse(&models.dump(), &dir.join("models.json"))?;
+                }
+                if let Some(key) = key {
+                    let mut next = auth.clone();
+                    if !next[id].is_object() {
+                        next[id] = object! {type:"api_key"};
+                    }
+                    next[id]["key"] = key.into();
+                    write_auth(&next)?;
+                    wrote_key = true;
+                }
+                Ok(changed)
+            },
+        );
+        if result.is_err() && wrote_key {
+            write_auth(&auth).map_err(
+                |_| "Failed to save models and restore the previous key. Check /provider key.",
+            )?;
+        }
+        result.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refreshing_preserves_manual_models_and_drops_only_prior_discovery() {
+        let endpoint = super::super::endpoint::parse("localhost:11434").unwrap();
+        let initial = Saved {
+            provider: object! {
+                apiKey: "local",
+                models: [{id: "a", name: "Manual", contextWindow: 4096}, {id: "b", typoDiscovered: true}],
+                modelOverrides: {a:{reasoning:true}}
+            },
+            auth: Value::Null,
+        };
+        let manual = initial.entry(&endpoint, None, &[], Some("c"));
+        assert_eq!(manual["models"].len(), 3);
+        let models = ["a", "c"].map(|id| catalog::DiscoveredModel {
+            id: id.into(),
+            name: None,
+            context_window: Some(8192),
+            max_tokens: None,
+        });
+        let updated = initial.entry(&endpoint, None, &models, None);
+        assert_eq!(updated["models"].len(), 2);
+        assert_eq!(updated["models"][0]["name"], "Manual");
+        assert_eq!(updated["models"][0]["contextWindow"], 4096);
+        assert_eq!(updated["models"][1]["id"], "c");
+        assert_eq!(updated["modelOverrides"]["a"]["reasoning"], true);
+        crate::model_config::parse(
+            &object! {providers:{ollama:updated}}.dump(),
+            Path::new("models.json"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn native_discovery_keeps_the_catalog_metadata_and_the_exact_live_list() {
+        let ep = super::super::endpoint::builtin("fireworks").unwrap();
+        let bundled = catalog::provider(&ep.id).unwrap();
+        let (id, original) = bundled.first_key_value().unwrap();
+        let found = catalog::DiscoveredModel {
+            id: id.clone(),
+            name: None,
+            context_window: None,
+            max_tokens: None,
+        };
+        let saved = Saved {
+            provider: Value::Null,
+            auth: Value::Null,
+        };
+        let entry = saved.entry(&ep, None, &[found], None);
+        assert_eq!(entry["typoModelIds"].len(), 1);
+        assert_eq!(entry["typoModelIds"][0], id.as_str());
+        assert!(entry["models"].is_empty());
+        let resolved = catalog::resolve(&ep.id, id, &entry);
+        for key in ["cost", "contextWindow", "name", "input"] {
+            assert_eq!(resolved[key], original[key]);
+        }
+        crate::model_config::parse(
+            &object! {providers:{fireworks:entry}}.dump(),
+            Path::new("models.json"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn refresh_only_reuses_literal_keys_and_keeps_the_endpoint_credential_private() {
+        let ep = super::super::endpoint::builtin("fireworks").unwrap();
+        let mut saved = Saved {
+            provider: object! {baseUrl:ep.base.as_str()},
+            auth: object! {type:"api_key", key:"$NOT_A_LITERAL"},
+        };
+        assert!(saved.key(&ep).is_none());
+        saved.auth["key"] = "!do-not-execute".into();
+        assert!(saved.key(&ep).is_none());
+        saved.auth["key"] = "literal".into();
+        assert!(saved.key(&ep).is_some());
+        let other = Endpoint {
+            base: "http://127.0.0.1:40471/v1".into(),
+            ..ep
+        };
+        assert!(saved.key(&other).is_none());
+    }
+
+    #[test]
+    fn changing_credentials_in_another_window_prevents_publishing_either_file() {
+        let dir = std::env::temp_dir().join(format!("typo-provider-store-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let result = std::panic::catch_unwind(|| {
+            let before = Saved::read(&dir, "local").unwrap();
+            let endpoint = super::super::endpoint::parse("127.0.0.1:40471/v1").unwrap();
+            let entry = before.entry(&endpoint, None, &[], Some("stories260K"));
+            let changed = object! {type:"api_key", key:"$CURRENT"};
+            resources::update_json(&dir, "auth.json", |doc| {
+                doc["local"] = changed.clone();
+                Ok(())
+            })
+            .unwrap();
+            assert!(before.publish(&dir, "local", None, Some(entry)).is_err());
+            assert_eq!(resources::auth_config(&dir).unwrap()["local"], changed);
+            assert!(!dir.join("models.json").exists());
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        result.unwrap();
+    }
+
+    #[test]
+    fn ordinary_key_setup_preserves_connected_and_account_credentials() {
+        for auth in [
+            object! {type:"oauth"},
+            object! {type:"api_key", freepiByo:true},
+        ] {
+            assert!(
+                Saved {
+                    provider: Value::Null,
+                    auth
+                }
+                .can_edit()
+                .is_err()
+            );
+        }
+    }
+}

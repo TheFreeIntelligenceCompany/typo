@@ -264,6 +264,21 @@ fn provider_login_rotates_credentials_and_logout_removes_them_live() {
 }
 
 #[test]
+fn chatgpt_sign_in_keeps_the_full_callback_url_and_retries_invalid_input() {
+    let status = Command::new("python3")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/provider_setup.py"
+            ),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn approval_dialog_names_esc_as_deny_and_the_model_is_told_to_stop() {
     let status = Command::new("python3")
         .args([

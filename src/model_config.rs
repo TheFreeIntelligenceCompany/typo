@@ -15,7 +15,7 @@ pub(crate) fn load(path: &Path) -> Result<Value, Error> {
     }
 }
 
-fn parse(input: &str, path: &Path) -> Result<Value, Error> {
+pub(crate) fn parse(input: &str, path: &Path) -> Result<Value, Error> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let config = json::parse(input)
         .or_else(|_| json::parse(&strip_comments(input)))

@@ -39,9 +39,14 @@ fn authorization(host: &str, port: u16) -> Result<(Url, Url, String), Error> {
     Ok((url, redirect, verifier))
 }
 
-fn code(input: &str) -> Result<String, Error> {
-    let input = input.trim();
-    let parsed = Url::parse(input).ok();
+fn code(input: &str, redirect: &Url) -> Result<String, Error> {
+    let input = crate::interactive::sign_in::normalize(input)?;
+    let parsed = Url::parse(&input).ok();
+    if let Some(url) = parsed.as_ref() {
+        if url.origin() != redirect.origin() || url.path() != redirect.path() {
+            return Err("Paste the callback URL from this OpenRouter login".into());
+        }
+    }
     let query = parsed
         .as_ref()
         .map(|u| u.query().unwrap_or(""))
@@ -55,7 +60,7 @@ fn code(input: &str) -> Result<String, Error> {
             .find(|(k, _)| k == "code")
             .map(|(_, v)| v.into_owned())
             .unwrap_or_default(),
-        None => input.into(),
+        None => input,
     };
     if value.is_empty() {
         return Err("Missing authorization code".into());
@@ -106,7 +111,9 @@ fn callback(
         .filter(|m| *m == "GET")
         .and_then(|_| parts.next())
         .and_then(|s| redirect.join(s).ok());
-    let Some(url) = target.filter(|u| u.path() == redirect.path()) else {
+    let Some(url) =
+        target.filter(|u| u.origin() == redirect.origin() && u.path() == redirect.path())
+    else {
         return ("404 Not Found", None);
     };
     let field = |k: &str| {
@@ -160,74 +167,91 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "127.0.0.1".into());
-    let listener = TcpListener::bind((host.as_str(), 0))?;
-    listener.set_nonblocking(true)?;
+    let listener = TcpListener::bind((host.as_str(), 0)).map_err(|_| {
+        Error::from(
+            "Could not start the OpenRouter callback listener. Check PI_OAUTH_CALLBACK_HOST or retry sign-in.",
+        )
+    })?;
+    listener.set_nonblocking(true).map_err(|_| {
+        Error::from("Could not start the OpenRouter callback listener. Retry sign-in.")
+    })?;
     let (url, redirect, verifier) = authorization(&host, listener.local_addr()?.port())?;
     let mut term = Terminal::open(Mode::DialogInput)?;
-    writeln!(
-        term.output,
-        "\x1b[H\x1b[2JListening for OpenRouter OAuth callback on {redirect}\r\n{url}\r\nComplete sign-in in your browser, or paste the authorization code / redirect URL here:\r"
-    )?;
-    term.output.flush()?;
-    crate::mcp::open_browser(&url);
-    let start = Instant::now();
-    let mut input = String::new();
-    loop {
-        if start.elapsed() >= Duration::from_secs(300) {
-            return Err("OpenRouter sign-in timed out".into());
-        }
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-                if let Some(line) = crate::oauth_http::callback_request(&stream) {
-                    let (status, result) =
-                        callback(&line, &redirect, |code| redeem(code, &verifier, &mut term));
-                    let text = match status {
-                        "200 OK" => "Signed in to OpenRouter. You may now close this page.",
-                        "404 Not Found" => "Callback route not found.",
-                        "400 Bad Request" if result.is_none() => "Missing authorization code.",
-                        _ => "OpenRouter sign-in failed. See your terminal for details.",
-                    };
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
-                        text.len()
-                    );
-                    if let Some(r) = result {
-                        return completed(r);
+    let started = Instant::now();
+    let result = term.on_main_screen(|term| {
+        let mut prompt = crate::interactive::sign_in::Prompt::new(
+            term,
+            "OpenRouter",
+            url.as_str(),
+            "Waiting for your browser.",
+            "Paste the code or full callback URL, then press Enter.",
+        )?;
+        crate::mcp::open_browser(&url);
+        loop {
+            if started.elapsed() >= Duration::from_secs(300) {
+                return Err("OpenRouter sign-in timed out".into());
+            }
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    if stream.set_nonblocking(false).is_err()
+                        || stream
+                            .set_read_timeout(Some(Duration::from_millis(250)))
+                            .is_err()
+                    {
+                        prompt.notice(
+                            term,
+                            "Callback read failed. Paste the code or URL, or retry.",
+                        )?;
+                    } else if let Some(line) = crate::oauth_http::callback_request(&stream) {
+                        let (status, result) = callback(&line, &redirect, |code| {
+                            prompt.finish(term, "Exchanging code for an API key...")?;
+                            redeem(code, &verifier, term)
+                        });
+                        let text = match status {
+                            "200 OK" => "Signed in to OpenRouter. You may now close this page.",
+                            "404 Not Found" => "Callback route not found.",
+                            "400 Bad Request" if result.is_none() => "Missing authorization code.",
+                            _ => "OpenRouter sign-in failed. See your terminal for details.",
+                        };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                            text.len()
+                        );
+                        if let Some(result) = result {
+                            return result.map(Some);
+                        }
                     }
                 }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => prompt.notice(
+                    term,
+                    "Callback listener failed. Paste the code or URL, or retry.",
+                )?,
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => return Err(e.into()),
+            if let Some(key) = term.wait_key(Duration::from_millis(25))? {
+                match prompt.key(term, key, |input| code(input, &redirect))? {
+                    crate::interactive::sign_in::Decision::Continue => {}
+                    crate::interactive::sign_in::Decision::Accepted(code) => {
+                        prompt.finish(term, "Exchanging code for an API key...")?;
+                        return redeem(&code, &verifier, term).map(Some);
+                    }
+                    crate::interactive::sign_in::Decision::Cancelled => return Ok(None),
+                }
+            }
         }
-        match term.wait_key(Duration::from_millis(25))? {
-            Some(Key::Cancel | Key::Interrupt | Key::Eof) => return Ok(None),
-            Some(Key::Enter) => {
-                let code = code(&input)?;
-                writeln!(
-                    term.output,
-                    "\r\nExchanging authorization code for an API key...\r"
-                )?;
-                term.output.flush()?;
-                return completed(redeem(&code, &verifier, &mut term));
-            }
-            Some(Key::Text(c)) if !c.is_control() => input.push(c),
-            Some(Key::Erase) => {
-                input.pop();
-            }
-            Some(Key::Clear) => input.clear(),
-            Some(Key::Paste) => input.push_str(term.paste()?.trim()),
-            _ => {}
-        }
-    }
+    })?;
+    completed(result)
 }
 
-fn completed(result: Result<Value, Error>) -> Result<Option<Value>, Error> {
+fn completed(result: Result<Option<Value>, Error>) -> Result<Option<Value>, Error> {
     match result {
         Err(e) if e.to_string() == "Login cancelled" => Ok(None),
-        r => r.map(Some),
+        result => result,
     }
 }
 
@@ -272,13 +296,14 @@ mod tests {
             result.unwrap().unwrap(),
             object! {"type":"oauth",access:"issued-fixture-key",refresh:"",expires:9007199254740991u64}
         );
-        for form in [
-            "grant+abc",
-            "code=grant%2Babc",
-            "https://localhost/path?code=grant%2Babc",
-        ] {
-            assert_eq!(code(form).unwrap(), "grant+abc")
+        for form in ["grant+abc", "code=grant%2Babc"] {
+            assert_eq!(code(form, &redirect).unwrap(), "grant+abc")
         }
+        assert_eq!(
+            code(&format!("{redirect}?code=grant%2Babc"), &redirect).unwrap(),
+            "grant+abc"
+        );
+        assert!(code("https://localhost/path?code=grant%2Babc", &redirect).is_err());
         assert_eq!(
             callback("GET /other?code=z HTTP/1.1", &redirect, |_| unreachable!()).0,
             "404 Not Found"
@@ -296,10 +321,20 @@ mod tests {
             callback(&line, &redirect, |_| Err("rejected".into())).0,
             "502 Bad Gateway"
         );
+        assert_eq!(
+            callback(
+                &format!("GET http://localhost{}?code=x HTTP/1.1", redirect.path()),
+                &redirect,
+                |_| unreachable!()
+            )
+            .0,
+            "404 Not Found"
+        );
     }
     #[test]
     fn invalid_grants_and_responses_report_the_reason() {
-        assert!(code("https://local/").is_err());
+        let redirect = authorization("127.0.0.1", 14323).unwrap().1;
+        assert!(code("https://local/", &redirect).is_err());
         for (status, body, detail) in [
             (400, r#"{"error":{"message":"denied"}}"#, "denied"),
             (200, "oops", "invalid JSON"),

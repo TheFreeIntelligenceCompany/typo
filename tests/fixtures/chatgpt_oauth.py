@@ -62,20 +62,23 @@ with tempfile.TemporaryDirectory() as d:
             assert time.monotonic()<end,(buf[-500:],)
             if select.select([master],[],[],0.05)[0]:
                 buf.extend(os.read(master,32768))
-    def login():
-        expect(b"\x1b[7m \x1b[0m")
+    def login(expect_ready=True):
+        if expect_ready:
+            expect(b"\x1b[7m \x1b[0m")
         send("/login openai\t")
         expect(b"Select authentication method")
         send("")
-        screen=expect(b"paste the final redirect URL here:")
+        screen=expect(b"Tab copies the full URL")
         uri=re.search(rb"https://auth.openai.com/api/accounts/authorize[^\r\n]+",screen).group().decode()
         return parse_qs(urlsplit(uri).query)
     try:
         q=login()
         send("http://127.0.0.1:1455/auth/callback?code=bad&state=wrong&client_id=issued-test")
-        expect(b"OAuth state mismatch")
+        expect(b"Wrong login")
+        os.write(master,b"\x1b")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
-        again=login()
+        again=login(False)
         assert q["ext_agent_host_id"] == again["ext_agent_host_id"] == ["urn:uuid:"+json.loads((root/"settings.json").read_text())["deviceId"]]
         assert again["state"]!=q["state"] and again["nonce"]!=again["state"] and again["client_id"]==["dynamic_agent_client"]
         (root/"challenge").write_text(again["code_challenge"][0])

@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for mode in ("invalid","browser","copy"):
             send("/login anthropic\t");expect("Sign in with an account");send("");expect("Select Anthropic login method")
             if mode=="copy":os.write(master,b"\x1b[B")
-            send("");screen=expect("Paste the code Anthropic" if mode=="copy" else "paste the authorization code")
+            send("");screen=expect("Tab copies the full URL")
             raw=re.search(rb"https://claude\.ai/oauth/authorize\?[^\s\x1b]+",screen)[0].decode()
             fields=parse_qs(urlsplit(raw).query)
             assert fields["scope"]==["org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"]
@@ -89,7 +89,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert redirect==("https://platform.claude.com/oauth/code/callback" if mode=="copy" else "http://localhost:53692/callback")
             (root/"challenge").write_text(fields["code_challenge"][0]);(root/"redirect").write_text(redirect);(root/"state").write_text(fields["state"][0])
             if mode=="invalid":
-                send("fixture-grant#wrong-state");expect("OAuth state mismatch");assert (root/"auth.json").read_bytes() == b"{}"
+                send("fixture-grant#wrong-state");expect("Wrong login")
+                os.write(master,b"\x1b");expect("\x1b[7m \x1b[0m")
+                assert (root/"auth.json").read_bytes() == b"{}"
+                continue
             else:
                 state=fields["state"][0]
                 send("fixture-grant#"+state if mode=="copy" else redirect+"?code=fixture-grant&state="+state)

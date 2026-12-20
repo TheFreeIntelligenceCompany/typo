@@ -49,40 +49,50 @@ mod interactive {
     use crate::terminal::{Key, Mode, Terminal};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
-    use std::{io::Write, net::TcpListener, time::Duration};
+    use std::{net::TcpListener, time::Duration};
     use url::Url;
 
     const REDIRECT: &str = "http://localhost:53692/callback";
     const COPY: &str = "https://platform.claude.com/oauth/code/callback";
     const SCOPE: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
-    fn input_code(input: &str, expected: &str) -> Result<String, Error> {
-        let input = input.trim();
-        let url = Url::parse(input).ok();
-        let (code, state) = if url.is_none() && input.contains('#') {
+    fn input_code(input: &str, expected: &str, redirect: &Url) -> Result<String, Error> {
+        let input = crate::interactive::sign_in::normalize(input)?;
+        let url = Url::parse(&input).ok();
+        let (code, state) = if let Some(url) = url.as_ref() {
+            if url.origin() != redirect.origin() || url.path() != redirect.path() {
+                return Err("Paste the callback URL from this Anthropic login".into());
+            }
+            let fields: std::collections::HashMap<_, _> =
+                url::form_urlencoded::parse(url.query().unwrap_or_default().as_bytes())
+                    .into_owned()
+                    .collect();
+            (
+                fields.get("code").cloned().unwrap_or_default(),
+                fields.get("state").cloned(),
+            )
+        } else if input.contains('#') {
             let mut fields = input.split('#');
             (
                 fields.next().unwrap_or("").to_owned(),
                 fields.next().map(str::to_owned),
             )
-        } else if url.is_some() || input.contains("code=") {
-            let query = url
-                .as_ref()
-                .map(|u| u.query().unwrap_or(""))
-                .unwrap_or(input.trim_start_matches('?'));
-            let get = |name: &str| {
-                url::form_urlencoded::parse(query.as_bytes())
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.into_owned())
-            };
-            (get("code").unwrap_or_default(), get("state"))
+        } else if input.contains("code=") {
+            let fields: std::collections::HashMap<_, _> =
+                url::form_urlencoded::parse(input.trim_start_matches('?').as_bytes())
+                    .into_owned()
+                    .collect();
+            (
+                fields.get("code").cloned().unwrap_or_default(),
+                fields.get("state").cloned(),
+            )
         } else {
-            (input.to_owned(), None)
+            (input, None)
         };
-        if state
-            .as_deref()
-            .is_some_and(|v| !v.is_empty() && v != expected)
-        {
+        if url.is_some() && state.is_none() {
+            return Err("The callback URL is missing OAuth state".into());
+        }
+        if state.as_deref().is_some_and(|value| value != expected) {
             return Err("OAuth state mismatch".into());
         }
         if code.is_empty() {
@@ -103,13 +113,12 @@ mod interactive {
                 .ok()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "127.0.0.1".into());
-            TcpListener::bind((host.as_str(), 53692)).ok()
+            TcpListener::bind((host.as_str(), 53692))
+                .ok()
+                .and_then(|listener| listener.set_nonblocking(true).ok().map(|()| listener))
         } else {
             None
         };
-        if let Some(l) = &listener {
-            l.set_nonblocking(true)?
-        }
         let mut entropy = [0u8; 32];
         getrandom::getrandom(&mut entropy).map_err(|e| e.to_string())?;
         let verifier = URL_SAFE_NO_PAD.encode(entropy);
@@ -129,63 +138,121 @@ mod interactive {
             ("state", &state),
         ]);
         let mut term = Terminal::open(Mode::DialogInput)?;
-        let prompt = if method == 0 {
-            "Complete login in your browser, or paste the authorization code / redirect URL here:"
+        let (guidance, manual_hint) = if method == 0 && listener.is_some() {
+            (
+                "Waiting for your browser.",
+                "Paste the code or full callback URL, then press Enter.",
+            )
+        } else if method == 0 {
+            (
+                "Automatic callback unavailable. Finish sign-in in your browser.",
+                "Paste the code or full callback URL, then press Enter.",
+            )
         } else {
-            "Paste the code Anthropic shows after you sign in:"
+            (
+                "Complete sign-in in your browser.",
+                "Paste the authorization code, then press Enter.",
+            )
         };
-        writeln!(term.output, "\x1b[H\x1b[2J{url}\r\n{prompt}\r")?;
-        term.output.flush()?;
-        crate::mcp::open_browser(&url);
-        let mut input = String::new();
-        let code = loop {
-            if let Some((mut stream, _)) = listener.as_ref().and_then(|l| l.accept().ok()) {
-                stream.set_read_timeout(Some(Duration::from_millis(300)))?;
-                if let Ok(Some(callback)) =
-                    crate::mcp::browser_request(&mut stream, &redirect, &state)
-                {
-                    if let Some((_, error)) = callback.query_pairs().find(|(k, _)| k == "error") {
-                        let reason = callback
-                            .query_pairs()
-                            .find(|(k, _)| k == "error_description")
-                            .map_or(error, |(_, v)| v);
-                        return Err(format!("Anthropic authorization failed: {reason}").into());
-                    }
-                    if let Ok(code) = input_code(callback.as_str(), &state) {
-                        break code;
+        term.on_main_screen(|term| {
+            let mut prompt = crate::interactive::sign_in::Prompt::new(
+                term,
+                "Anthropic",
+                url.as_str(),
+                guidance,
+                manual_hint,
+            )?;
+            crate::mcp::open_browser(&url);
+            let code = loop {
+                if let Some(listener) = &listener {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            if stream
+                                .set_read_timeout(Some(Duration::from_millis(300)))
+                                .is_err()
+                            {
+                                prompt.notice(
+                                    term,
+                                    "Callback read failed. Paste the code or URL, or retry.",
+                                )?;
+                            } else {
+                                match crate::mcp::browser_request(
+                                    &mut stream,
+                                    &redirect,
+                                    &state,
+                                ) {
+                                    Ok(Some(callback)) => {
+                                        if let Some((_, error)) = callback
+                                            .query_pairs()
+                                            .find(|(key, _)| key == "error")
+                                        {
+                                            let reason = callback
+                                                .query_pairs()
+                                                .find(|(key, _)| key == "error_description")
+                                                .map_or(error, |(_, value)| value);
+                                            prompt.notice(
+                                                term,
+                                                &format!("Authorization failed: {reason}"),
+                                            )?;
+                                        } else {
+                                            match input_code(
+                                                callback.as_str(),
+                                                &state,
+                                                &redirect,
+                                            ) {
+                                                Ok(code) => break code,
+                                                Err(_) => prompt.notice(
+                                                    term,
+                                                    "Callback rejected. Paste the current URL or retry.",
+                                                )?,
+                                            }
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(_) => prompt.notice(
+                                        term,
+                                        "Callback read failed. Paste the code or URL, or retry.",
+                                    )?,
+                                }
+                            }
+                        }
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::WouldBlock
+                                    | std::io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(_) => prompt.notice(
+                            term,
+                            "Callback listener failed. Paste the code or URL.",
+                        )?,
                     }
                 }
-            }
-            match term.wait_key(Duration::from_millis(25))? {
-                Some(Key::Cancel | Key::Interrupt | Key::Eof) => return Ok(None),
-                Some(Key::Enter) => break input_code(&input, &state)?,
-                Some(Key::Text(c)) if !c.is_control() => input.push(c),
-                Some(Key::Paste) => input.push_str(term.paste()?.trim()),
-                Some(Key::Erase) => {
-                    input.pop();
+                if let Some(key) = term.wait_key(Duration::from_millis(25))? {
+                    match prompt.key(term, key, |input| input_code(input, &state, &redirect))? {
+                        crate::interactive::sign_in::Decision::Continue => {}
+                        crate::interactive::sign_in::Decision::Accepted(code) => break code,
+                        crate::interactive::sign_in::Decision::Cancelled => {
+                            return Err("Login cancelled".into());
+                        }
+                    }
                 }
-                Some(Key::Clear) => input.clear(),
-                _ => {}
-            }
-        };
-        writeln!(
-            term.output,
-            "\r\nExchanging authorization code for tokens...\r"
-        )?;
-        term.output.flush()?;
-        let value = grant(
-            object! {grant_type:"authorization_code",code:code,state:state.as_str(),redirect_uri:redirect.as_str(),code_verifier:verifier.as_str()},
-            || {
-                matches!(
-                    term.poll_key(),
-                    Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
-                )
-            },
-        );
-        match value {
-            Err(e) if e.to_string() == "Login cancelled" => Ok(None),
-            r => r.map(Some),
-        }
+            };
+            prompt.finish(term, "Exchanging authorization code for tokens...")?;
+            grant(
+                object! {grant_type:"authorization_code",code:code,state:state.as_str(),redirect_uri:redirect.as_str(),code_verifier:verifier.as_str()},
+                || {
+                    matches!(
+                        term.poll_key(),
+                        Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
+                    )
+                },
+            )
+        })
+        .and_then(|value| match value {
+            Err(error) if error.to_string() == "Login cancelled" => Ok(None),
+            result => result.map(Some),
+        })
     }
 }
 #[cfg(any(unix, windows))]

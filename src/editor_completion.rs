@@ -10,8 +10,8 @@ use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
-    ("provider", "Add provider, API key, subscription harness, or custom model"),
-    ("setup", "Guided setup for provider, API key, and model"),
+    ("provider", "Add a provider, replace a key, sign in or load models"),
+    ("setup", "Manage providers, keys and models"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
@@ -105,7 +105,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "Duplicate the current session at the current position",
     ),
     ("trust", "Save project trust decision for future sessions"),
-    ("login", "<provider|guest> — Sign in or start a FreePi guest trial"),
+    ("login", "<provider|guest> — Sign in with Claude, Codex, ChatGPT or a key"),
     ("logout", "Remove provider authentication"),
     ("new", "Start a new session"),
     ("clear", "Clear conversation and start a new session"),
@@ -329,6 +329,19 @@ impl Catalog {
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
+                "provider" | "setup" if !prefix.contains(' ') => ranked(
+                    [
+                        ("custom", "Add a provider by endpoint or name"),
+                        ("key", "Add or replace an API key"),
+                        ("models", "Load a provider's models"),
+                        ("account", "Sign in with an account"),
+                        ("model", "Add a model ID manually"),
+                        ("harnesses", "Manage external CLI harnesses"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
                 "peers" if !prefix.is_empty() => ranked(
                     [
                         ("on", "Enable same-folder workspace peer bus"),
@@ -434,6 +447,11 @@ impl Catalog {
                             .as_ref()
                             .map(crate::interactive::auth::completion_rows)
                             .unwrap_or_default();
+                        for (alias, name) in [("claude", "Claude"), ("codex", "Codex"), ("chatgpt", "ChatGPT")] {
+                            if !rows.iter().any(|(_, id, _)| id == alias) {
+                                rows.push((alias.into(), alias.into(), format!("Sign in with {name}")));
+                            }
+                        }
                         if !rows.iter().any(|(_, id, _)| id == "guest") {
                             rows.push(("guest free-pi trial".into(), "guest".into(), "Start a FreePi guest trial".into()));
                         }

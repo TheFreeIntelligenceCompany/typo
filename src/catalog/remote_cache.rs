@@ -20,6 +20,11 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
         let mut positions = HashMap::new();
         let mut models = Vec::new();
         let cfg = &config["providers"][provider];
+        // Filter before merging so cached catalog rows cannot masquerade as
+        // manually added models when the picker applies the live model list.
+        let visible = cfg["typoModelIds"].is_array()
+            .then(|| super::account_models::allowed_models(provider, store, cfg))
+            .flatten();
         for model in entry["models"].members() {
             let Some(id) = model["id"].as_str() else {
                 continue;
@@ -34,6 +39,9 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
                 continue;
             }
             let kind = model["type"].as_str().unwrap_or("chat");
+            if kind == "chat" && visible.as_ref().is_some_and(|ids| !ids.contains(id)) {
+                continue;
+            }
             let pos = *positions
                 .entry((kind.to_owned(), id.to_owned()))
                 .or_insert(models.len());

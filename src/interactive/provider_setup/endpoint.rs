@@ -1,0 +1,666 @@
+//! Safe normalization for endpoint and API-key text pasted into provider setup.
+use url::Url;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Endpoint {
+    pub id: String,
+    pub base: String,
+    pub api: &'static str,
+}
+
+const OPENAI: &str = "openai-completions";
+const RESPONSES: &str = "openai-responses";
+const ANTHROPIC: &str = "anthropic-messages";
+const GOOGLE: &str = "google-generative-ai";
+const BAD_ENDPOINT: &str = "Enter a valid HTTP or HTTPS provider endpoint.";
+const BAD_KEY: &str = "Enter a valid API key value.";
+const BUILTINS: &[(&str, &str, &str)] = &[
+    ("anthropic", "https://api.anthropic.com", ANTHROPIC),
+    (
+        "boundless",
+        "https://api.inference.boundless.network/v1",
+        OPENAI,
+    ),
+    ("fireworks", "https://api.fireworks.ai/inference/v1", OPENAI),
+    (
+        "google",
+        "https://generativelanguage.googleapis.com/v1beta",
+        GOOGLE,
+    ),
+    ("lmstudio", "http://127.0.0.1:1234/v1", OPENAI),
+    ("ollama", "http://127.0.0.1:11434/v1", OPENAI),
+    ("openai", "https://api.openai.com/v1", OPENAI),
+    ("openrouter", "https://openrouter.ai/api/v1", OPENAI),
+];
+
+/// Return the canonical endpoint for a recognized hosted or local provider.
+pub(super) fn builtin(id: &str) -> Option<Endpoint> {
+    let id = normalize_name(id)?;
+    let (id, base, api) = BUILTINS
+        .iter()
+        .copied()
+        .find(|(known, _, _)| *known == id.as_str())?;
+    Some(Endpoint {
+        id: id.to_owned(),
+        base: base.to_owned(),
+        api,
+    })
+}
+
+/// Parse either a provider name or a pasted HTTP(S) base/endpoint URL.
+pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
+    if raw.chars().any(char::is_control) {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    let text = unquote(raw.trim()).ok_or_else(|| BAD_ENDPOINT.to_owned())?;
+    if text.is_empty() {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    if let Some(endpoint) = builtin(text) {
+        return Ok(endpoint);
+    }
+    if has_controls_or_whitespace(text) {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    let lower_text = text.to_ascii_lowercase();
+    if text.contains('\\') || lower_text.contains("%2f") || lower_text.contains("%5c") {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    if !text.contains(['/', ':']) && is_reserved_id(&slug(text)) {
+        return Err("Choose a provider name that is not reserved.".into());
+    }
+
+    let has_scheme = text.contains("://");
+    let address_like = has_scheme
+        || text.contains('/')
+        || text.contains(':')
+        || text.contains('.')
+        || text.eq_ignore_ascii_case("localhost");
+    if !address_like {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    let candidate = if has_scheme {
+        text.to_owned()
+    } else {
+        let authority = text.split('/').next().unwrap_or_default();
+        let host =
+            if let Some((host, _)) = authority.strip_prefix('[').and_then(|s| s.split_once(']')) {
+                host
+            } else {
+                authority.split(':').next().unwrap_or_default()
+            };
+        let local = is_local_host(host)
+            || host.eq_ignore_ascii_case("ollama")
+            || host.eq_ignore_ascii_case("lmstudio");
+        format!("{}://{text}", if local { "http" } else { "https" })
+    };
+    let authority_is_missing = candidate
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+        .is_none_or(str::is_empty);
+    if authority_is_missing {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    let mut url = Url::parse(&candidate).map_err(|_| BAD_ENDPOINT.to_owned())?;
+    let authority_has_userinfo = candidate
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .is_none_or(|authority| authority.contains('@'));
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || authority_has_userinfo
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+
+    let host = url
+        .host_str()
+        .ok_or_else(|| BAD_ENDPOINT.to_owned())?
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let port = url.port();
+    let (mut id, mut api) = identify_host(&host, port);
+    if let Some((_, _, native_api)) = canonical_host(&host) {
+        api = native_api;
+    }
+
+    let mut path = url.path().trim_end_matches('/').to_owned();
+    if host == "api.fireworks.ai" {
+        if path == "/v1" {
+            path = "/inference/v1".into();
+        } else if path.starts_with("/v1/") {
+            path = format!("/inference{path}");
+        } else if matches!(path.as_str(), "/inference" | "/") {
+            path = "/inference/v1".into();
+        } else if matches!(
+            path.as_str(),
+            "/chat/completions" | "/responses" | "/models"
+        ) {
+            path = format!("/inference/v1{path}");
+        }
+    }
+    url.set_path(&path);
+    if path.ends_with("/chat/completions") {
+        url.set_path(path.trim_end_matches("/chat/completions"));
+        api = OPENAI;
+    } else if path.ends_with("/responses") {
+        url.set_path(path.trim_end_matches("/responses"));
+        api = RESPONSES;
+    } else if path.ends_with("/v1/messages") {
+        url.set_path(path.trim_end_matches("/v1/messages"));
+        api = ANTHROPIC;
+    } else if path.ends_with("/messages") {
+        url.set_path(path.trim_end_matches("/messages"));
+        api = ANTHROPIC;
+    } else if path.ends_with("/api/chat")
+        || path.ends_with("/api/tags")
+        || path.ends_with("/api/generate")
+    {
+        let prefix = path
+            .strip_suffix("/api/chat")
+            .or_else(|| path.strip_suffix("/api/tags"))
+            .or_else(|| path.strip_suffix("/api/generate"))
+            .unwrap_or_default();
+        url.set_path(&format!("{prefix}/v1"));
+        api = OPENAI;
+    } else if path.ends_with("/models") {
+        url.set_path(path.trim_end_matches("/models"));
+    } else {
+        url.set_path(&path);
+    }
+
+    if url.path() == "/"
+        && let Some((_, canonical_base, _)) = canonical_host(&host)
+    {
+        let canonical_path = Url::parse(canonical_base)
+            .map_err(|_| BAD_ENDPOINT.to_owned())?
+            .path()
+            .to_owned();
+        url.set_path(&canonical_path);
+    }
+    if url.path() == "/" && is_local_host(&host) {
+        url.set_path("/v1");
+    }
+
+    // The request builders append these suffixes. Keep only the base path.
+    if api == ANTHROPIC && url.path().ends_with("/v1") {
+        let base = url.path().trim_end_matches("/v1").to_owned();
+        url.set_path(&base);
+    }
+    if url.path().is_empty() {
+        url.set_path("/");
+    }
+
+    // Canonical native provider hosts have a fixed API and endpoint. Other
+    // hosts cannot claim a native ID merely by resembling its name.
+    let canonical = canonical_host(&host);
+    if let Some((canonical_id, canonical_base, canonical_api)) = canonical {
+        let normalized = trim_root_slash(url.as_str());
+        let boundless_anthropic = canonical_id == "boundless"
+            && api == ANTHROPIC
+            && normalized == "https://api.inference.boundless.network";
+        let fireworks_anthropic = canonical_id == "fireworks"
+            && api == ANTHROPIC
+            && normalized == "https://api.fireworks.ai/inference";
+        if normalized != canonical_base && !boundless_anthropic && !fireworks_anthropic {
+            return Err(BAD_ENDPOINT.to_owned());
+        }
+        id = canonical_id.to_owned();
+        if api == OPENAI {
+            api = canonical_api;
+        }
+    } else if builtin(&id).is_some() && !matches!(id.as_str(), "ollama" | "lmstudio") {
+        id.push_str("-custom");
+    }
+    if is_reserved_id(&id) {
+        id.push_str("-custom");
+    }
+
+    Ok(Endpoint {
+        id,
+        base: trim_root_slash(url.as_str()).to_owned(),
+        api,
+    })
+}
+
+/// Normalize a provider name or infer a safe provider slug from an endpoint.
+pub(super) fn provider_id(raw: &str) -> Result<String, String> {
+    if let Some(endpoint) = builtin(raw) {
+        return Ok(endpoint.id);
+    }
+    let text = unquote(raw.trim()).ok_or_else(|| BAD_ENDPOINT.to_owned())?;
+    if text.contains("://") || text.contains('/') || text.contains(':') {
+        return parse(text).map(|endpoint| endpoint.id);
+    }
+    let id = slug(text);
+    if id.is_empty() || is_reserved_id(&id) {
+        return Err("Choose a provider name that is not reserved.".into());
+    }
+    Ok(id)
+}
+
+/// Extract a key from common copied header or environment assignment forms.
+pub(super) fn api_key(raw: &str) -> Result<String, String> {
+    if raw.chars().any(char::is_control) {
+        return Err(BAD_KEY.into());
+    }
+    let original = raw.trim();
+    if original.is_empty() {
+        return Ok(String::new());
+    }
+    let text = outer_quote_contents(original)
+        .ok_or_else(|| BAD_KEY.to_owned())?
+        .trim();
+    if text.is_empty() {
+        return Err(BAD_KEY.into());
+    }
+
+    let mut value = text;
+    let mut bearer_required = false;
+    let mut header_value = false;
+    let exported = value.starts_with("export ");
+    if let Some((name, rest)) = value.split_once(':') {
+        if name.eq_ignore_ascii_case("authorization") {
+            value = rest.trim();
+            bearer_required = true;
+            header_value = true;
+        } else if name.eq_ignore_ascii_case("x-api-key") {
+            value = rest.trim();
+            header_value = true;
+        }
+    }
+    if !header_value {
+        if let Some(rest) = value.strip_prefix("export ") {
+            value = rest.trim_start();
+        }
+        if let Some((name, rest)) = value.split_once('=') {
+            let name = name.trim();
+            if is_env_name(name) && !rest.is_empty() && !rest.trim_start().starts_with('=') {
+                value = rest.trim();
+            } else if exported
+                || is_env_name(name) && (name.eq_ignore_ascii_case("key") || name.ends_with("_KEY"))
+            {
+                return Err(BAD_KEY.into());
+            }
+        } else if exported {
+            return Err(BAD_KEY.into());
+        }
+    }
+    let has_bearer = value
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "));
+    if (bearer_required && !has_bearer) || value.eq_ignore_ascii_case("bearer") {
+        return Err(BAD_KEY.into());
+    }
+    if has_bearer {
+        value = value[7..].trim();
+    }
+    let value = unquote(value).ok_or_else(|| BAD_KEY.to_owned())?.trim();
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+        || value.contains(['$', '`', '!', ';', '|', '&', '<', '>'])
+        || value.contains("://")
+    {
+        return Err(BAD_KEY.into());
+    }
+    Ok(value.to_owned())
+}
+
+/// Copy an endpoint while selecting one of the caller's known API types.
+pub(super) fn with_api(endpoint: &Endpoint, api: &'static str) -> Endpoint {
+    let base = if api == ANTHROPIC {
+        endpoint
+            .base
+            .strip_suffix("/v1")
+            .or_else(|| endpoint.base.strip_suffix("/v1beta"))
+            .unwrap_or(&endpoint.base)
+            .to_owned()
+    } else if endpoint.api == ANTHROPIC {
+        let suffix = if api == GOOGLE { "/v1beta" } else { "/v1" };
+        if endpoint.base.ends_with(suffix) {
+            endpoint.base.clone()
+        } else {
+            format!("{}{suffix}", endpoint.base.trim_end_matches('/'))
+        }
+    } else {
+        endpoint.base.clone()
+    };
+    Endpoint {
+        id: endpoint.id.clone(),
+        base,
+        api,
+    }
+}
+
+fn normalize_name(raw: &str) -> Option<String> {
+    let value = raw.trim().trim_matches(['\'', '"']).to_ascii_lowercase();
+    let alias = match value.as_str() {
+        "anthropic" | "claude" => "anthropic",
+        "boundless" | "boundless network" => "boundless",
+        "fireworks" | "fireworks ai" | "fireworks.ai" | "firework" => "fireworks",
+        "google" | "gemini" | "google gemini" => "google",
+        "lm studio" | "lmstudio" => "lmstudio",
+        "ollama" => "ollama",
+        "openai" | "open ai" => "openai",
+        "openrouter" | "open router" => "openrouter",
+        _ => return None,
+    };
+    Some(alias.to_owned())
+}
+
+fn identify_host(host: &str, port: Option<u16>) -> (String, &'static str) {
+    if host == "ollama" {
+        return ("ollama".into(), OPENAI);
+    }
+    if host == "lmstudio" {
+        return ("lmstudio".into(), OPENAI);
+    }
+    if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+        return match port {
+            Some(11434) => ("ollama".into(), OPENAI),
+            Some(1234) => ("lmstudio".into(), OPENAI),
+            Some(port) => (format!("local-{port}"), OPENAI),
+            None => ("local".into(), OPENAI),
+        };
+    }
+    let id = slug(host);
+    (id, OPENAI)
+}
+
+fn canonical_host(host: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    BUILTINS.iter().copied().find(|(_, base, _)| {
+        Url::parse(base)
+            .ok()
+            .filter(|url| url.scheme() == "https")
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .is_some_and(|known_host| known_host.eq_ignore_ascii_case(host))
+    })
+}
+
+fn is_local_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost")
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+        }
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_unspecified()
+        }
+        Err(_) => false,
+    }
+}
+
+fn slug(value: &str) -> String {
+    let mut result = String::new();
+    let mut dash = false;
+    for ch in value.chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_alphanumeric() {
+            if dash && !result.is_empty() {
+                result.push('-');
+            }
+            result.push(ch);
+            dash = false;
+        } else {
+            dash = true;
+        }
+    }
+    result
+}
+
+fn is_reserved_id(id: &str) -> bool {
+    matches!(id, "pi-virtual" | "free-pi" | "freepi" | "radius")
+}
+
+fn trim_root_slash(url: &str) -> &str {
+    url.strip_suffix('/').unwrap_or(url)
+}
+
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_uppercase() || b == b'_' || (i > 0 && b.is_ascii_digit()))
+}
+
+fn unquote(value: &str) -> Option<&str> {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2
+        && ((bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\'')
+            || (bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"'))
+    {
+        Some(&value[1..value.len() - 1])
+    } else if bytes.iter().any(|b| *b == b'\'' || *b == b'"') {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn outer_quote_contents(value: &str) -> Option<&str> {
+    let bytes = value.as_bytes();
+    if value.starts_with('\'') || value.starts_with('"') {
+        if bytes.len() < 2 {
+            return None;
+        }
+        let quote = bytes[0];
+        (bytes.last() == Some(&quote)).then(|| &value[1..value.len() - 1])
+    } else {
+        Some(value)
+    }
+}
+
+fn has_controls_or_whitespace(value: &str) -> bool {
+    value
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Endpoint, api_key, builtin, parse, provider_id, with_api};
+
+    #[test]
+    fn normalizes_catalog_providers_and_chat_endpoint_suffixes() {
+        let fireworks = parse("fireworks").unwrap();
+        assert_eq!(fireworks.id, "fireworks");
+        assert_eq!(fireworks.base, "https://api.fireworks.ai/inference/v1");
+        assert_eq!(fireworks.api, "openai-completions");
+        assert_eq!(parse("Fireworks AI").unwrap(), fireworks);
+        assert_eq!(parse("api.fireworks.ai").unwrap(), fireworks);
+        assert_eq!(parse("api.fireworks.ai/v1").unwrap(), fireworks);
+        assert_eq!(
+            parse("https://api.fireworks.ai/v1/chat/completions").unwrap(),
+            fireworks
+        );
+        assert_eq!(
+            parse("api.inference.boundless.network").unwrap().id,
+            "boundless"
+        );
+        assert_eq!(parse("LM Studio").unwrap().id, "lmstudio");
+
+        let pasted = parse("'https://api.openai.com/v1/chat/completions'").unwrap();
+        assert_eq!(pasted.id, "openai");
+        assert_eq!(pasted.base, "https://api.openai.com/v1");
+        assert_eq!(pasted.api, "openai-completions");
+
+        let responses = parse("https://api.openai.com/v1/responses").unwrap();
+        assert_eq!(responses.base, "https://api.openai.com/v1");
+        assert_eq!(responses.api, "openai-responses");
+        let models = parse("https://api.openai.com/v1/models").unwrap();
+        assert_eq!(models.base, "https://api.openai.com/v1");
+
+        let boundless = builtin("boundless").unwrap();
+        assert_eq!(boundless.base, "https://api.inference.boundless.network/v1");
+        assert_eq!(
+            parse("https://api.inference.boundless.network/v1/chat/completions")
+                .unwrap()
+                .id,
+            "boundless"
+        );
+        let boundless_messages =
+            parse("https://api.inference.boundless.network/v1/messages").unwrap();
+        assert_eq!(
+            boundless_messages.base,
+            "https://api.inference.boundless.network"
+        );
+        assert_eq!(boundless_messages.api, "anthropic-messages");
+    }
+
+    #[test]
+    fn keeps_proxy_paths_and_maps_local_service_routes() {
+        let proxy = parse("gateway.example/team-a/v1/chat/completions").unwrap();
+        assert_eq!(proxy.base, "https://gateway.example/team-a/v1");
+        assert_eq!(proxy.api, "openai-completions");
+
+        let ollama = parse("localhost:11434/api/chat").unwrap();
+        assert_eq!(ollama.id, "ollama");
+        assert_eq!(ollama.base, "http://localhost:11434/v1");
+        assert_eq!(ollama.api, "openai-completions");
+
+        assert_eq!(
+            parse("localhost:11434").unwrap().base,
+            "http://localhost:11434/v1"
+        );
+        assert_eq!(
+            parse("localhost:1234").unwrap().base,
+            "http://localhost:1234/v1"
+        );
+        assert_eq!(
+            parse("http://127.0.0.1:8000").unwrap().base,
+            "http://127.0.0.1:8000/v1"
+        );
+        assert_eq!(
+            parse("http://127.0.0.1:8000/custom").unwrap().base,
+            "http://127.0.0.1:8000/custom"
+        );
+        assert_eq!(
+            parse("http://host:8000/v1").unwrap().base,
+            "http://host:8000/v1"
+        );
+
+        let studio = parse("http://[::1]:1234/v1/models").unwrap();
+        assert_eq!(studio.id, "lmstudio");
+        assert_eq!(studio.base, "http://[::1]:1234/v1");
+
+        let gemini = parse("generativelanguage.googleapis.com/v1beta").unwrap();
+        assert_eq!(gemini.id, "google");
+        assert_eq!(
+            gemini.base,
+            "https://generativelanguage.googleapis.com/v1beta"
+        );
+        assert_eq!(gemini.api, "google-generative-ai");
+
+        let anthropic = parse("https://api.anthropic.com/v1/messages").unwrap();
+        assert_eq!(anthropic.base, "https://api.anthropic.com");
+        assert_eq!(anthropic.api, "anthropic-messages");
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_credential_bearing_endpoint_text_without_echoing_it() {
+        for input in [
+            "https://user:private-value@example.test/v1",
+            "https://example.test/v1?key=private-value",
+            "https://example.test/v1#private-value",
+            "https://two words.test/v1",
+            "https://example.test/v1\nother",
+            "https://api.openai.com/custom/v1",
+            "https:////api.openai.com/v1",
+            "https://example.test\\@evil.test/v1",
+            "api.openai.com\\@evil.test/v1",
+            "unknown service",
+            "!!!",
+        ] {
+            let error = parse(input).unwrap_err();
+            assert!(!error.contains("private-value"));
+            assert!(!error.contains("two words"));
+        }
+        let local_http = parse("http://my-llm.local:8000/v1/chat/completions").unwrap();
+        assert_eq!(local_http.base, "http://my-llm.local:8000/v1");
+        for input in ["pi-virtual", "free-pi", "radius"] {
+            assert!(provider_id(input).is_err());
+            assert!(parse(input).is_err());
+        }
+        assert!(provider_id("freepi").is_err());
+        assert!(parse("freepi").is_err());
+        assert!(provider_id("!!!").is_err());
+        assert_eq!(parse("Firework").unwrap(), builtin("fireworks").unwrap());
+        assert_eq!(provider_id("unknown").unwrap(), "unknown");
+    }
+
+    #[test]
+    fn extracts_plain_and_wrapped_api_keys_and_rejects_shell_text() {
+        for (input, expected) in [
+            ("sk-example", "sk-example"),
+            ("  'sk-example'  ", "sk-example"),
+            ("Bearer sk-example", "sk-example"),
+            ("Authorization: Bearer sk-example", "sk-example"),
+            ("Authorization: Bearer 'sk-example'", "sk-example"),
+            ("Authorization: Bearer YWJjZA==", "YWJjZA=="),
+            ("x-api-key: sk-example", "sk-example"),
+            ("OPENAI_API_KEY=sk-example", "sk-example"),
+            ("OPENAI_API_KEY = sk-example", "sk-example"),
+            ("export OPENAI_API_KEY=sk-example", "sk-example"),
+            ("OPENAI_API_KEY='sk-example'", "sk-example"),
+            ("opaque=key", "opaque=key"),
+            ("YWJjZA==", "YWJjZA=="),
+            ("   ", ""),
+        ] {
+            assert_eq!(api_key(input).unwrap(), expected);
+        }
+        for input in [
+            "$(cat secret-file)",
+            "`cat secret-file`",
+            "!secret",
+            "Bearer",
+            "Authorization: Bearer",
+            "https://example.test/v1",
+            "key with spaces",
+            "key'with-quote",
+            "OPENAI_API_KEY=",
+            "'",
+            "\"",
+            "key\nsecond-line",
+            "key\u{1b}[31m",
+        ] {
+            let error = api_key(input).unwrap_err();
+            assert!(!error.contains(input.trim()));
+        }
+    }
+
+    #[test]
+    fn provider_aliases_and_api_override_are_normalized_without_internal_ids() {
+        assert_eq!(provider_id("OpenAI"), Ok("openai".into()));
+        assert_eq!(provider_id("Ollama"), Ok("ollama".into()));
+        assert_eq!(provider_id("LM Studio"), Ok("lmstudio".into()));
+
+        let endpoint = parse("https://example.test/proxy/v1/models").unwrap();
+        let anthropic = with_api(&endpoint, "anthropic-messages");
+        assert_eq!(anthropic.id, endpoint.id);
+        assert_eq!(anthropic.base, "https://example.test/proxy");
+        assert_eq!(anthropic.api, "anthropic-messages");
+        let openai = with_api(&anthropic, "openai-completions");
+        assert_eq!(openai.base, "https://example.test/proxy/v1");
+    }
+
+    #[test]
+    fn endpoint_contract_has_plain_owned_fields() {
+        let endpoint: Endpoint = parse("http://127.0.0.1:8000/v1").unwrap();
+        assert_eq!(endpoint.base, "http://127.0.0.1:8000/v1");
+    }
+}

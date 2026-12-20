@@ -10,6 +10,8 @@ pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
 mod provider_setup;
 #[cfg(any(unix, windows))]
+pub(crate) mod sign_in;
+#[cfg(any(unix, windows))]
 mod scoped_models;
 #[cfg(any(unix, windows))]
 pub(crate) mod settings;
@@ -1169,10 +1171,12 @@ fn select_model(
                     crate::provider_names::display_name(provider).to_owned()
                 };
                 let default_tag = if is_default(m) { " · default" } else { "" };
-                let label = if provider == crate::freepi::PRIVATE_PROVIDER_ID {
-                    format!("🔒 {id} · Private TEE{default_tag}")
+                let picker_id = crate::freepi::catalog::picker_id(provider, id);
+                let model_id = picker_id.to_lowercase();
+                let search_name = name.to_lowercase();
+                let (display_id, display_name) = if provider == crate::freepi::PRIVATE_PROVIDER_ID {
+                    (format!("🔒 {id} · Private TEE{default_tag}"), String::new())
                 } else if is_free_provider {
-                    let id = crate::freepi::catalog::picker_id(provider, id);
                     let is_unlimited = crate::freepi::credits::model_tier(m)
                         == crate::freepi::credits::ModelTier::Unlimited;
                     let cost_tag = crate::freepi::credits::model_badge(m);
@@ -1182,17 +1186,22 @@ fn select_model(
                     } else {
                         ""
                     };
-                    format!("{prefix}{defense_prefix}{id}  {name}{cost_tag}{default_tag}")
+                    (
+                        format!("{prefix}{defense_prefix}{picker_id}"),
+                        format!("{name}{cost_tag}{default_tag}"),
+                    )
                 } else if name.is_empty() || name == id {
-                    format!("{provider}/{id}{default_tag}")
+                    (format!("{id}{default_tag}"), String::new())
                 } else {
-                    format!("{provider}/{id}  {name}{default_tag}")
+                    (id.to_owned(), format!("{name}{default_tag}"))
                 };
                 crate::session_picker::ModelPickerItem {
                     provider_key,
                     provider_label,
-                    label,
-                    search_text: format!("{provider}/{id} {name} {}", crate::freepi::catalog::picker_id(provider, id)),
+                    model_id,
+                    search_name,
+                    display_id,
+                    display_name,
                     scoped: scope.contains(&key(m)),
                 }
             })

@@ -847,7 +847,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
-                EditorEvent::RoomActivity => Vec::new(),
+                EditorEvent::RoomActivity | EditorEvent::DreamActivity => Vec::new(),
                 EditorEvent::PasteImage => {
                     match crate::clipboard_image::paste_changes(&before, &after) {
                         Ok(changes) => changes,

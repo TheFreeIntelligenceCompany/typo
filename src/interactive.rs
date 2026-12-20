@@ -1811,6 +1811,7 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/login" => {
+            crate::freepi::dream::stop();
             crate::freepi::video_notify::stop();
             crate::freepi::video_models::clear();
             crate::freepi::rooms::stop();
@@ -1821,6 +1822,7 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/logout" if arg.trim().is_empty() => {
+            crate::freepi::dream::stop();
             crate::freepi::video_notify::stop();
             crate::freepi::rooms::stop();
             crate::freepi::recap::shutdown(false);
@@ -3395,7 +3397,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
     row(&mut out, "/journal [now|off]", "Periodic/on-demand cheap-model session journal (/journal html)");
     row(&mut out, "/sound [on|off|max]", "Toggle subtle interface sounds (off, on, or max)");
-    row(&mut out, "/dream", "Review past sessions. On FreePi use --dry-run to preview or --reset to include older sessions");
+    row(&mut out, "/dream", "Review past sessions. On FreePi use status, apply, discard, --dry-run or --reset");
     row(&mut out, "/tools", "Choose compact, full or hidden tool output in FreePi sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
@@ -3779,6 +3781,8 @@ pub fn run(
     struct InteractiveGuard;
     impl Drop for InteractiveGuard {
         fn drop(&mut self) {
+            #[cfg(any(unix, windows))]
+            crate::freepi::dream::stop();
             crate::media::clear();
             crate::media_file::clear_pastes();
             crate::freepi::rooms::stop();
@@ -4181,6 +4185,7 @@ pub fn run(
             }
         } else {
             herdr = None;
+            crate::freepi::dream::stop();
             if crate::freepi::video_notify::active() {
                 crate::freepi::video_notify::stop();
             }
@@ -4273,6 +4278,14 @@ pub fn run(
                                 let idle = before.is_empty() && after.is_empty() && images.is_empty();
                                 if let Err(error) = freepi::room_activity(&mut agent, editor, idle) {
                                     editor.show_status(&printable(&error.to_string()));
+                                }
+                            }
+                            crate::terminal::EditorEvent::DreamActivity => {
+                                let idle = before.is_empty() && after.is_empty() && images.is_empty();
+                                match crate::freepi::dream::poll(&agent, idle) {
+                                    Ok(Some(message)) => editor.show_status(&strip_ansi_and_controls(&message, true)),
+                                    Ok(None) => {}
+                                    Err(error) => editor.show_status(&printable(&error.to_string())),
                                 }
                             }
                             crate::terminal::EditorEvent::PasteImage => {
@@ -5050,6 +5063,15 @@ pub fn run(
         };
         #[cfg(any(unix, windows))]
         if ran_turn {
+            // A proposal that completed during a turn must wait for explicit
+            // review. Do not open a selector over the resumed editor.
+            if crate::freepi::dream::ready() {
+                match crate::freepi::dream::poll(&agent, false) {
+                    Ok(Some(message)) => emit_notice(fullscreen, strip_ansi_and_controls(&message, true)),
+                    Ok(None) => {}
+                    Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
+                }
+            }
             idle_plan = if result.is_ok() && !sink.cancel.aborted() && pending_commands.is_empty() {
                 crate::idle_compaction::Plan::for_turn(&agent)
             } else {

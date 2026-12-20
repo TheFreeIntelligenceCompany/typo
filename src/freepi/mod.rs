@@ -319,12 +319,18 @@ pub fn set_session_id(session_id: &str) {
         guard.pending_tool_errors.clear();
         guard.pending_compacted = None;
         guard.active_ad_token = None;
+        drop(guard);
+        // Joining a review worker can require the FreePi state lock.
+        #[cfg(any(unix, windows))]
+        dream::stop();
     }
 }
 
 /// Drop all account-scoped state on sign-in, guest conversion and logout.
 /// Only the active Typo session, public catalog and local model choices survive.
 pub(crate) fn clear_account_state() {
+    #[cfg(any(unix, windows))]
+    dream::stop();
     video_notify::stop();
     video_models::clear();
     rooms::stop();

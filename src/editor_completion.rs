@@ -203,7 +203,7 @@ impl Catalog {
         let mut immediate: Vec<String> = BUILTINS.iter().map(|&(n, _)| n.to_string()).collect();
         let freepi_dream = crate::freepi::dream::available(agent);
         if freepi_dream {
-            entries.push(("dream".into(), "[--dry-run | --reset] — Review sessions and suggest instruction and skill changes".into()));
+            entries.push(("dream".into(), "[status | apply | discard | --dry-run | --reset] — Review sessions in the background".into()));
         }
         if agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
             && crate::freepi::state().lock().is_ok_and(|s| s.latest_me.as_ref().is_some_and(|me| me.owner_unlimited))

@@ -2199,6 +2199,9 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::App(EditorEvent::RoomActivity)));
                     }
                 }
+                if editor.turn.is_none() && crate::freepi::dream::ready() {
+                    return Ok(Key::Edit(EditKey::App(EditorEvent::DreamActivity)));
+                }
                 if editor.turn.is_none() && crate::freepi::video_notify::active() {
                     let completed = crate::freepi::video_notify::drain();
                     if !completed.is_empty() {
@@ -2361,6 +2364,7 @@ impl Editor {
                     || idle.is_some()
                     || crate::freepi::rooms::active()
                     || crate::freepi::video_notify::active()
+                    || crate::freepi::dream::active()
                     || editor.binary_watch.is_some()
                     || (crate::auto_update::active() && !editor.update_notified)
                 {
@@ -2887,7 +2891,7 @@ impl Editor {
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
                             event,
-                            EditorEvent::RefreshHeader | EditorEvent::TerminalColors | EditorEvent::Debug | EditorEvent::CopyMessage | EditorEvent::CopyCode(_) | EditorEvent::RoomActivity
+                            EditorEvent::RefreshHeader | EditorEvent::TerminalColors | EditorEvent::Debug | EditorEvent::CopyMessage | EditorEvent::CopyCode(_) | EditorEvent::RoomActivity | EditorEvent::DreamActivity
                         )
                         // Fullscreen keeps its view and replaces the messages; the
                         // loop then draws it at the prompt's real height.

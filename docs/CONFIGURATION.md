@@ -216,7 +216,7 @@ The upload settings are separate. `images.autoResize` defaults to `true` and res
 
 For a Chrome installation outside the usual browser folders, set `TYPO_CHROME_PATH` to its absolute executable path. URL capture uses a temporary profile. The desktop viewport is 1440 × 900 and mobile is 390 × 844.
 
-`freepiSecretShield` and `spendBonusCredits` default to `false`. The first eligible local FreePi session offers Secret Shield. The footer shows its status when enabled. Set them with `/secret-shield on|off` and `/spend-bonus-credits ask|auto` in FreePi mode. See [FreePi account and session controls](FREEPI.md#account-and-session-controls).
+`freepiSecretShield` and `spendBonusCredits` default to `false`. The first eligible local FreePi session offers Secret Shield. The footer shows its status when enabled. Secret Shield also masks recognized secrets in arguments sent to hosted tools. In Ask mode, Typo checks the expanded text and any queued follow-up before sending. Set them with `/secret-shield on|off` and `/spend-bonus-credits ask|auto` in FreePi mode. See [FreePi account and session controls](FREEPI.md#account-and-session-controls).
 
 ## Status line (`statusLine`)
 
@@ -272,7 +272,7 @@ The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unr
 
 Typo keeps a `typo` skill in the skill list of every session. It teaches the agent to change settings (which key, which file, `/reload` afterwards), to pick the smallest mechanism for a new capability (setting, MCP server, skill, hook, schedule, extension) and to follow the secrets rule. Its guide topics are written beside it as files, so the agent reads text that matches the running version and does not depend on the `typo` found on the PATH.
 
-With a FreePi model, `/dream` reviews completed sessions in this folder and proposes instruction and skill updates. Use `/dream --dry-run` for a preview or `/dream --reset` to include previously reviewed sessions. See [reviewing past sessions](FREEPI.md#reviewing-past-sessions) for scope, model use and backups.
+With a FreePi model, `/dream` reviews completed sessions in this folder in the background and proposes instruction and skill updates. Check progress with `/dream status`, review pending changes with `/dream apply` or drop them with `/dream discard`. Use `/dream --dry-run` for a preview or `/dream --reset` to include previously reviewed sessions. See [reviewing past sessions](FREEPI.md#reviewing-past-sessions) for scope, model use and backups.
 
 With a personal provider, `/dream` reviews how agents have been working. It runs `typo dream`, a digest of your recorded sessions (tools that fail, shell commands and file reads that repeat, the largest tool outputs, how sessions start, where you corrected the agent), then looks at the few most expensive signals in the session files and proposes changes: better prompts or `AGENTS.md` rules, new skills, scripts that return less output, settings. It changes nothing until you say which suggestions to apply. `/dream 7d` limits the period (`24h`, `7d`, `all`; default 14 days).
 

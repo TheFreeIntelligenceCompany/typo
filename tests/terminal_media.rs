@@ -117,6 +117,7 @@ fn offline_help_lists_preview_and_opt_in_freepi_controls() {
         "/preview",
         "/hive",
         "/remote",
+        "/dream [status|apply|discard]",
         "/secret-shield",
         "/spend-bonus-credits",
         "/undo",

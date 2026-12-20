@@ -1884,6 +1884,7 @@ pub enum EditorEvent {
     AbortTurn,
     PasteImage,
     RoomActivity,
+    DreamActivity,
     TerminalColors,
 }
 

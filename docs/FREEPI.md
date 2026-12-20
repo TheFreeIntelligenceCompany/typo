@@ -46,7 +46,13 @@ To collect an existing job after an interruption, ask Typo to use `resume_video`
 
 In a trusted FreePi session, use `/dream --dry-run` to preview improvements to project and global instructions and skills. Typo asks before sending review material to the selected model. It uses up to ten previous sessions from this folder, excluding the current conversation, shared sessions and private-model sessions. The review uses the selected model’s credits. The dry run leaves the files and review date unchanged.
 
-On macOS or Linux, use `/dream` to review proposed edits and choose whether to save them. On Windows, use `/dream --dry-run` to see the edits and apply them manually. Typo checks the files again before applying a change and backs up existing files under `dream-backups/` in the agent directory. Use `/dream --reset` to include older sessions again. A user-defined `dream` prompt or extension keeps its existing behavior. The local `typo dream` digest is available independently of FreePi.
+On macOS or Linux, run `/dream` to start a review in the background. You can keep using the terminal. Only one review runs per folder. If a proposal arrives while you’re working, Typo holds it until you’re ready.
+
+- `/dream status` shows whether the review is running or a proposal is ready.
+- `/dream apply` opens the proposal so you can review the changes and decide whether to save them.
+- `/dream discard` drops the pending proposal and leaves your files alone.
+
+The pending proposal stays in memory for the current session. Changing sessions or accounts clears it. On Windows, use `/dream --dry-run` to see the edits and apply them manually. Typo checks the files again before applying a change and backs up existing files under `dream-backups/` in the agent directory. Use `/dream --reset` to include older sessions again. A user-defined `dream` prompt or extension keeps its existing behavior. The local `typo dream` digest is available independently of FreePi.
 
 ### Workflows and connected tools
 
@@ -54,7 +60,7 @@ Use `web_search` for search, `docs_lookup` for library documentation and `freepi
 
 `create_artifact` saves a self-contained HTML file and refreshes `artifacts/index.html`. `draft_tweet` prepares a draft. For queued SVG or post jobs, Typo uses the configured FreePi endpoint even if the reply omits a polling URL. Use `/drive setup` with the Agent Drive CLI to enable `agent_drive_save`, `agent_drive_get` and `agent_drive_list`. Drive checks the resolved upload path, including symlinks, and installs a download only after it finishes within the size limit. `mobile_device` controls supported local simulators and emulators when the platform tools are installed.
 
-The FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
+The FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). Typo supplies its own browser skill and a defensive `freepi-security-audit` workflow for configuration, user data, dependencies and verification of fixes. User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
 
 ### Private models and personal keys
 

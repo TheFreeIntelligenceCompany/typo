@@ -109,6 +109,8 @@ typo
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.
 - **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
 
+In a trusted FreePi session, use [`/dream`](FREEPI.md#reviewing-past-sessions) to review past work in the background. Check progress with `/dream status` and choose whether to apply or discard a proposal.
+
 ### Print Mode (`-p`)
 
 Runs one or more prompts to completion, executes tool calls, and prints the final assistant reply:

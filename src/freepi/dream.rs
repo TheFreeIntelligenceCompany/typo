@@ -1,14 +1,15 @@
 //! FreePi's local session review. The Typo digest and personal-provider template
 //! are separate from this interactive, opt-in consolidation pass.
+mod background;
 mod history;
 mod tree;
 
 use super::{credits, room_policy, rooms};
 use crate::{
-    Args, Error, agent::Agent, events::Events, interactive::strip_ansi_and_controls, provider,
-    resources, session::Session, session_picker, stream::Stream,
+    Args, Error, agent::Agent, events::Events, interactive::strip_ansi_and_controls, resources,
+    session::Session, session_picker,
 };
-use json::{JsonValue as Value, object};
+use json::object;
 use std::io::IsTerminal;
 
 const CAN_APPLY: bool = cfg!(any(target_os = "linux", target_vendor = "apple"));
@@ -21,14 +22,26 @@ enum Action {
     Run,
     Preview,
     Reset,
+    Status,
+    Apply,
+    Discard,
+}
+
+enum PreparedReview {
+    NoSessions,
+    Cancelled,
+    Ready(background::Task),
 }
 
 impl Action {
     fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "" => Some(Self::Run),
+            "" | "run" => Some(Self::Run),
             "--dry-run" | "dry-run" | "preview" => Some(Self::Preview),
             "--reset" | "reset" => Some(Self::Reset),
+            "--status" | "status" => Some(Self::Status),
+            "--apply" | "apply" => Some(Self::Apply),
+            "--discard" | "discard" => Some(Self::Discard),
             _ => None,
         }
     }
@@ -68,109 +81,114 @@ fn local(agent: &Agent) -> bool {
             .is_some_and(|s| room_policy::trust_for_session(s).is_none())
 }
 
-// Use the selected model's regular transport, including its private route,
-// credential binding, cancellation and shield. Never provide tools or a lease
-// on the user's conversation to this separate summary request.
-fn propose(
-    agent: &Agent,
-    sink: &Events,
-    context: &str,
-    snapshot: &tree::Snapshot,
-) -> Result<Option<tree::Plan>, Error> {
+fn binding(agent: &Agent) -> Result<background::Binding, Error> {
     let selected = agent.selected()?;
-    let mut feedback = String::new();
-    for attempt in 0..2 {
-        let messages = json::array![
-            object! {role:"system",content:SYSTEM},
-            object! {role:"user",content:format!("{context}{feedback}")}
-        ];
-        let connection = agent.direct_model(selected, &messages, sink, &sink.cancel)?;
-        if !super::is_freepi_provider(&connection.provider)
-            || (selected.provider == super::PRIVATE_PROVIDER_ID
-                && connection.provider != selected.provider)
-        {
-            return Err("The selected model cannot review FreePi sessions.".into());
-        }
-        let output_limit = connection.descriptor["maxTokens"]
-            .as_u64()
-            .unwrap_or(6000)
-            .min(6000);
-        let count = crate::context::transcript_tokens(&messages);
-        if connection.descriptor["contextWindow"]
-            .as_u64()
-            .is_some_and(|limit| count.saturating_add(output_limit) > limit)
-        {
-            return Err("These instructions and session summaries exceed the selected model’s context window. Choose a model with a larger window.".into());
-        }
-        let label = credits::switch_label(&connection.descriptor);
-        let approve = if attempt == 0 {
-            "Review sessions"
-        } else {
-            "Retry review"
-        };
-        let reason = if attempt == 0 {
-            ""
-        } else {
-            "The first response did not pass validation. "
-        };
-        let detail = format!(
-            "{reason}Send recent session summaries and project and global instructions to {label}? This uses the selected model’s credits. About {count} input tokens, up to {output_limit} output tokens. You can review changes before saving."
-        );
-        if session_picker::select_dialog_with_message(
-            "Review sessions with FreePi?",
-            Some(&detail),
-            &["Cancel", approve],
-            None,
-            false,
-        )?
-        .as_deref()
-            != Some(approve)
-        {
-            return Ok(None);
-        }
-        let options = provider::RequestOptions {
-            message_start: None,
-            observer: None,
-            output_limit,
-            block_images: true,
-            cache_retention: Some("none"),
-            cache_session: None,
-            sdk_hooks: None,
-            request_metadata: None,
-        };
-        let mut events = Events::new(false);
-        events.cancel = sink.cancel.clone();
-        let (response, reason) = provider::complete(
-            &connection,
-            &messages,
-            &Value::new_array(),
-            &options,
-            &mut Stream::default(),
-            &mut events,
-        )?;
-        if !matches!(reason.as_str(), "stop" | "end") || !response["tool_calls"].is_empty() {
-            return Err("FreePi did not finish the review. No files changed.".into());
-        }
-        match snapshot.propose(response["content"].as_str().unwrap_or_default()) {
-            Ok(plan) => return Ok(Some(plan)),
-            Err(error) if attempt == 0 => {
-                let reason =
-                    super::import::redact(&strip_ansi_and_controls(&error.to_string(), false));
-                feedback = format!(
-                    "\nReturn a corrected proposal. Validation failed. {}",
-                    reason.chars().take(600).collect::<String>()
-                );
-            }
-            Err(_) => return Err("The proposal failed validation twice. No files changed.".into()),
-        }
+    let session_id = agent
+        .session
+        .as_ref()
+        .and_then(|session| session.header["id"].as_str())
+        .ok_or("Missing session ID.")?;
+    let cwd = agent.settings.shell.cwd.canonicalize()?;
+    let base = super::base_url();
+    Ok(background::Binding {
+        cwd,
+        session_id: session_id.to_owned(),
+        provider: selected.provider.clone(),
+        model: selected.model.clone(),
+        credential_fingerprint: super::video_notify::credential_fingerprint(&base),
+        base,
+    })
+}
+
+// Resolve and approve the paid request on the editor thread. The worker gets
+// only this private request and a cancellation handle; it never receives Agent.
+fn prepare(
+    agent: &Agent,
+    args: &Args,
+    binding: background::Binding,
+    dry_run: bool,
+    sink: &Events,
+    dir: &std::path::Path,
+) -> Result<PreparedReview, Error> {
+    let sessions = Session::directory(args, &binding.cwd.to_string_lossy())?;
+    let digests = history::digests(dir, &binding.cwd, &sessions, &binding.session_id)?;
+    if digests.is_empty() {
+        return Ok(PreparedReview::NoSessions);
     }
-    Ok(None)
+    if resources::offline(args.offline) {
+        return Err("Connect to FreePi to review these sessions.".into());
+    }
+    if binding.credential_fingerprint.is_none() {
+        return Err("Connect to FreePi before starting a /dream review.".into());
+    }
+    let snapshot = tree::Snapshot::read(&binding.cwd, dir)?;
+    let context = format!(
+        "Current instructions and skills\n{}\n\nRecent sessions\n{}",
+        snapshot.context(),
+        digests.join("\n\n")
+    );
+    let context = crate::secret_command::redact(&context).unwrap_or(context);
+    let messages = json::array![
+        object! {role:"system",content:SYSTEM},
+        object! {role:"user",content:context.as_str()}
+    ];
+    let selected = agent.selected()?;
+    let connection = agent.direct_model(selected, &messages, sink, &sink.cancel)?;
+    if !super::is_freepi_provider(&connection.provider)
+        || (selected.provider == super::PRIVATE_PROVIDER_ID
+            && connection.provider != selected.provider)
+    {
+        return Err("The selected model cannot review FreePi sessions.".into());
+    }
+    let output_limit = connection.descriptor["maxTokens"]
+        .as_u64()
+        .unwrap_or(6000)
+        .min(6000);
+    let count = crate::context::transcript_tokens(&messages);
+    if connection.descriptor["contextWindow"]
+        .as_u64()
+        .is_some_and(|limit| count.saturating_add(output_limit) > limit)
+    {
+        return Err("These instructions and session summaries exceed the selected model’s context window. Choose a model with a larger window.".into());
+    }
+    let label = credits::switch_label(&connection.descriptor);
+    let dry_run_detail = if dry_run {
+        " This is a dry run; no files will be written."
+    } else {
+        " You can review changes before saving."
+    };
+    let detail = format!(
+        "Send recent session summaries and project and global instructions to {label}? This uses the selected model’s credits. About {count} input tokens, up to {output_limit} output tokens.{dry_run_detail}"
+    );
+    if session_picker::select_dialog_with_message(
+        "Review sessions with FreePi?",
+        Some(&detail),
+        &["Cancel", "Review sessions"],
+        None,
+        false,
+    )?
+    .as_deref()
+        != Some("Review sessions")
+    {
+        return Ok(PreparedReview::Cancelled);
+    }
+    Ok(PreparedReview::Ready(background::Task {
+        binding,
+        connection,
+        messages,
+        output_limit,
+        snapshot,
+        agent_dir: dir.to_path_buf(),
+        dry_run,
+        session_count: digests.len(),
+    }))
 }
 
 // The regular selector truncates oversized messages. Split the full proposal
 // over review pages so every file can be inspected before applying the plan.
 fn approve_plan(review: &str) -> Result<bool, Error> {
     let mut index = 0usize;
+    let mut previous_dimensions = None;
     loop {
         let (cols, rows) = crate::interactive::terminal_dimensions();
         if cols < 24 || rows < 12 {
@@ -178,6 +196,10 @@ fn approve_plan(review: &str) -> Result<bool, Error> {
                 "Make the terminal at least 24 columns by 12 rows to review changes.".into(),
             );
         }
+        if previous_dimensions.is_some_and(|dimensions| dimensions != (cols, rows)) {
+            index = 0;
+        }
+        previous_dimensions = Some((cols, rows));
         let body: Vec<_> = review
             .lines()
             .flat_map(|line| session_picker::wrap_with_hang(line, "", "", cols - 2))
@@ -221,60 +243,166 @@ pub(crate) fn command(
     arg: &str,
     sink: &Events,
 ) -> Result<String, Error> {
-    let action = Action::parse(arg).ok_or("Usage: /dream [--dry-run | --reset]")?;
+    let action = Action::parse(arg)
+        .ok_or("Usage: /dream [status | apply | discard | --dry-run | --reset]")?;
     if !local(agent) {
         return Err("Use /dream from a trusted, unshared interactive session.".into());
     }
     action.check_support(CAN_APPLY)?;
-    let cwd = &agent.settings.shell.cwd;
+    let binding = binding(agent)?;
+    background::invalidate_stale(&binding);
+    let cwd = &binding.cwd;
     let dir = resources::agent_dir()?;
     if action == Action::Reset {
+        background::cancel(&binding);
+        background::discard(&binding);
         history::reset(&dir, cwd)?;
         return Ok(
             "Cleared this folder’s review history. /dream can review older sessions again.".into(),
         );
     }
-    let sessions = Session::directory(args, &cwd.to_string_lossy())?;
-    let id = agent
-        .session
-        .as_ref()
-        .and_then(|s| s.header["id"].as_str())
-        .ok_or("Missing session ID.")?;
-    let digests = history::digests(&dir, cwd, &sessions, id)?;
-    if digests.is_empty() {
-        return Ok("No new completed sessions here with at least four messages. Use /dream --reset to include previously reviewed sessions.".into());
-    }
-    if resources::offline(args.offline) {
-        return Err("Connect to FreePi to review these sessions.".into());
-    }
-    let snapshot = tree::Snapshot::read(cwd, &dir)?;
-    let context = format!(
-        "Current instructions and skills\n{}\n\nRecent sessions\n{}",
-        snapshot.context(),
-        digests.join("\n\n")
-    );
-    let context = crate::secret_command::redact(&context).unwrap_or(context);
-    let Some(plan) = propose(agent, sink, &context, &snapshot)? else {
-        return Ok("Review cancelled. No files changed.".into());
-    };
-    let review = strip_ansi_and_controls(&plan.review(), true);
-    if action == Action::Preview {
-        return Ok(format!("{review}\nDry run. No files changed."));
-    }
-    let outcome = if plan.unchanged() {
-        review
-    } else {
-        if !approve_plan(&review)? {
-            return Ok("Discarded the proposal. No files changed.".into());
+    match action {
+        Action::Status => Ok(match background::status(&binding) {
+            Some("running") => "/dream is running in the background for this folder.".into(),
+            Some("ready") => "/dream proposal is ready and will be shown when the editor is idle.".into(),
+            Some("pending") => "/dream proposal is ready. Run /dream apply to review it before writing, or /dream discard to drop it.".into(),
+            _ => "No /dream job is running or waiting in this folder.".into(),
+        }),
+        Action::Apply => {
+            let Some(proposal) = background::take_pending(&binding) else {
+                return Ok(if background::status(&binding) == Some("running") {
+                    "/dream is still running in the background.".into()
+                } else {
+                    "No pending /dream proposal to apply.".into()
+                });
+            };
+            apply_pending(agent, &binding, proposal)
         }
-        plan.apply()?
-    };
-    if history::complete(&dir, cwd).is_err() {
-        return Ok(format!(
-            "{outcome}\nCould not save the review date. The next /dream may include these sessions."
-        ));
+        Action::Discard => Ok(if background::discard(&binding) {
+            "Discarded the pending /dream proposal. No files changed.".into()
+        } else {
+            "No pending /dream proposal to discard.".into()
+        }),
+        Action::Run | Action::Preview => {
+            if let Some(status) = background::status(&binding) {
+                match status {
+                    "running" => return Ok("/dream is already running in the background for this folder.".into()),
+                    "ready" => return Ok("/dream proposal is ready and will be shown when the editor is idle.".into()),
+                    "pending" if action == Action::Preview => {
+                        return Ok("A /dream proposal is already waiting. Run /dream apply or /dream discard first.".into());
+                    }
+                    _ => {}
+                }
+            }
+            if action == Action::Run
+                && let Some(proposal) = background::take_pending(&binding)
+            {
+                return apply_pending(agent, &binding, proposal);
+            }
+            let task = match prepare(
+                agent,
+                args,
+                binding.clone(),
+                action == Action::Preview,
+                sink,
+                &dir,
+            )? {
+                PreparedReview::NoSessions => return Ok("No new completed sessions here with at least four messages. Use /dream --reset to include previously reviewed sessions.".into()),
+                PreparedReview::Cancelled => return Ok("Review cancelled. No files changed.".into()),
+                PreparedReview::Ready(task) => task,
+            };
+            let count = task.session_count;
+            ensure_current_binding(agent, &binding)?;
+            background::start(task)?;
+            Ok(format!(
+                "Dreaming in the background over {count} recent session{} in this folder. Run /dream status to check progress.",
+                if count == 1 { "" } else { "s" }
+            ))
+        }
+        Action::Reset => unreachable!(),
     }
-    Ok(outcome)
+}
+
+fn apply_pending(
+    agent: &Agent,
+    binding: &background::Binding,
+    proposal: background::PendingProposal,
+) -> Result<String, Error> {
+    ensure_current_binding(agent, binding)?;
+    if proposal.unchanged() {
+        return proposal.apply();
+    }
+    let review = strip_ansi_and_controls(&proposal.review(), true);
+    match approve_plan(&review) {
+        Ok(true) => {
+            ensure_current_binding(agent, binding)?;
+            proposal.apply()
+        }
+        Ok(false) => Ok("Discarded the proposal. No files changed.".into()),
+        Err(error) => {
+            background::hold(proposal)?;
+            Err(error)
+        }
+    }
+}
+
+fn ensure_current_binding(agent: &Agent, expected: &background::Binding) -> Result<(), Error> {
+    if !local(agent) || binding(agent)? != *expected {
+        return Err(
+            "The active session or FreePi account changed during /dream. Run /dream again.".into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn active() -> bool {
+    background::active()
+}
+
+pub(crate) fn ready() -> bool {
+    background::ready()
+}
+
+pub(crate) fn stop() {
+    background::stop();
+}
+
+pub(crate) fn poll(agent: &Agent, idle: bool) -> Result<Option<String>, Error> {
+    if !local(agent) {
+        background::stop();
+        return Ok(None);
+    }
+    let Ok(binding) = binding(agent) else {
+        background::stop();
+        return Ok(None);
+    };
+    background::invalidate_stale(&binding);
+    let Some(result) = background::take_completed(&binding) else {
+        return Ok(None);
+    };
+    let proposal = match result {
+        Ok(proposal) => proposal,
+        Err(error) => return Ok(Some(error)),
+    };
+    ensure_current_binding(agent, &binding)?;
+    let review = strip_ansi_and_controls(&proposal.review(), true);
+    if proposal.dry_run {
+        return Ok(Some(format!("{review}\nDry run. No files changed.")));
+    }
+    if proposal.unchanged() {
+        return Ok(Some(proposal.apply()?));
+    }
+    if !idle {
+        let count = proposal.session_count;
+        background::hold(proposal)?;
+        return Ok(Some(format!(
+            "/dream ready — {count} recent sessions were reviewed. Run /dream apply to review the changes before writing, or /dream discard to drop them."
+        )));
+    }
+    match apply_pending(agent, &binding, proposal) {
+        Ok(result) => Ok(Some(result)),
+        Err(error) => Err(error),
+    }
 }
 
 /// Evaluate tips only on entry or new friction in a local session. Do not

@@ -1,15 +1,15 @@
-//! Bundled Freepi workflows, compiled in verbatim from `free-pi-cli` 0.6.41
-//! (MIT, see `builtin_skills/freepi/LICENSE`). Mirrors `packages/cli/src/
-//! pi-launch.ts` + `stack-skills.ts`: every `skills/` workflow is always
+//! Bundled Freepi workflows, mostly compiled in verbatim from `free-pi-cli`
+//! 0.6.41 (MIT, see `builtin_skills/freepi/LICENSE`), plus Typo's defensive
+//! `freepi-security-audit` workflow. Mirrors `packages/cli/src/pi-launch.ts`
+//! + `stack-skills.ts`: every `skills/` workflow is always
 //! offered, `skills-gated/create-video` rides the video tool's `video_enabled`
 //! flag (it is only advertised to accounts whose startup probe enabled video),
 //! and the remaining gated workflows load only when the project stack at `cwd`
 //! matches — a strictly top-level check that never walks subdirectories, so
 //! non-matching repos pay nothing.
 //!
-//! Omissions vs the upstream bundle: `browser` (Typo ships its own `browser`
-//! builtin; skills that reference `../browser/SKILL.md` resolve against it) and
-//! `freepi-security-audit` (out of scope for this bundle).
+//! Omission vs the upstream bundle: `browser` (Typo ships its own `browser`
+//! builtin; skills that reference `../browser/SKILL.md` resolve against it).
 //!
 //! `files` returns `(path, text)` pairs where `path` is relative to the skills
 //! root (`"3d-cad/SKILL.md"`), so entries land beside the `typo`, `browser` and
@@ -23,7 +23,7 @@ const MAX_SNIFF_BYTES: u64 = 32 * 1024;
 /// Upstream license, synced at the skills root alongside the skill folders.
 const LICENSE: (&str, &str) = ("LICENSE", include_str!("../builtin_skills/freepi/LICENSE"));
 
-/// `skills/` minus `browser` and `freepi-security-audit`, in sorted order.
+/// `skills/` minus `browser`, in sorted order.
 const ALWAYS: &[(&str, &str)] = &[
     (
         "3d-cad/SKILL.md",
@@ -60,6 +60,10 @@ const ALWAYS: &[(&str, &str)] = &[
     (
         "documents-pdf/SKILL.md",
         include_str!("../builtin_skills/freepi/skills/documents-pdf/SKILL.md"),
+    ),
+    (
+        "freepi-security-audit/SKILL.md",
+        include_str!("../builtin_skills/freepi/skills/freepi-security-audit/SKILL.md"),
     ),
     (
         "freepi-sites/SKILL.md",
@@ -359,10 +363,10 @@ mod tests {
             .collect()
     }
 
-    /// The offered names match the upstream package — every bundled workflow
-    /// except the deliberately omitted `browser` and `freepi-security-audit`.
+    /// The offered names match the supported built-in workflow set; `browser`
+    /// remains omitted because Typo ships its own browser builtin.
     #[test]
-    fn always_on_names_match_the_package() {
+    fn always_on_names_match_supported_workflows() {
         let root = dir("names");
         let names = skill_names(&files(&root, false));
         let _ = fs::remove_dir_all(&root);
@@ -378,6 +382,7 @@ mod tests {
                 "database-diagrams",
                 "desktop-and-live-browser",
                 "documents-pdf",
+                "freepi-security-audit",
                 "freepi-sites",
                 "image-studio",
                 "knowledge-work",

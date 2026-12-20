@@ -331,7 +331,7 @@ fn credential_matches(base: &str, jwt: &str) -> bool {
     credential_fingerprint(base) == Some(fingerprint(jwt))
 }
 
-fn credential_fingerprint(base: &str) -> Option<[u8; 32]> {
+pub(super) fn credential_fingerprint(base: &str) -> Option<[u8; 32]> {
     if crate::freepi::base_url() != base {
         return None;
     }

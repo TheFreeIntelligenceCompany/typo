@@ -2,6 +2,8 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use json::{JsonValue as V, object};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
@@ -9,8 +11,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-#[cfg(unix)]
-use std::ffi::OsString;
 
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
 const STATE_MAX: u64 = 16 * 1024;
@@ -236,6 +236,25 @@ fn hard_secret_path(path: &Path) -> bool {
             crate::resources::agent_dir().ok().as_deref(),
         )
         || is_drive_state_path(path)
+}
+
+fn upload_path_guard(
+    lexical: &str,
+    resolved: &Path,
+    allow_secret: bool,
+) -> Result<(), crate::Error> {
+    let resolved_name = resolved.to_string_lossy();
+    if hard_secret_path(resolved) || hard_secret_name(lexical) || hard_secret_name(&resolved_name) {
+        return Err(error(
+            "Agent Drive cannot upload account credentials or encryption keys.",
+        ));
+    }
+    if (secret(lexical) || secret(&resolved_name)) && !allow_secret {
+        return Err(error(
+            "This file name looks like a secret; only save it when the user explicitly requested it.",
+        ));
+    }
+    Ok(())
 }
 
 fn is_drive_state_path(path: &Path) -> bool {
@@ -672,11 +691,11 @@ fn cli(
         .ok_or_else(|| error("Agent Drive CLI output unavailable."))?;
     let output = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), false)));
     let copy = output.clone();
-    let reader = thread::spawn(move || {
+    let reader = thread::spawn(move || -> io::Result<()> {
         use std::io::Read;
         let mut b = [0; 8192];
         loop {
-            let Ok(n) = out.read(&mut b) else { break };
+            let n = out.read(&mut b)?;
             if n == 0 {
                 break;
             }
@@ -687,6 +706,7 @@ fn cli(
                 state.0.extend_from_slice(&b[..n]);
             }
         }
+        Ok(())
     });
     let writer = input.map(|bytes| {
         let mut stdin = child.stdin.take();
@@ -741,17 +761,35 @@ fn cli(
                     "Agent Drive command failed. Check the installed CLI and account status.",
                 ));
             }
-            let _ = reader.join();
+            let reader_failed = !matches!(reader.join(), Ok(Ok(())));
             if let Some(writer) = writer {
                 writer
                     .join()
                     .map_err(|_| error("Agent Drive upload input failed."))?
                     .map_err(|_| error("Agent Drive upload input could not be written."))?;
             }
-            return Ok(output.lock().unwrap().0.clone());
+            let (bytes, exceeded) = {
+                let state = output.lock().unwrap();
+                (state.0.clone(), state.1)
+            };
+            return finish_cli_output(bytes, exceeded, reader_failed);
         }
         thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn finish_cli_output(
+    bytes: Vec<u8>,
+    exceeded: bool,
+    reader_failed: bool,
+) -> Result<Vec<u8>, crate::Error> {
+    if exceeded || bytes.len() as u64 > MAX_BYTES {
+        return Err(error("Agent Drive response exceeded 100 MB."));
+    }
+    if reader_failed {
+        return Err(error("Agent Drive response could not be read."));
+    }
+    Ok(bytes)
 }
 
 fn remote(p: &str) -> Result<String, crate::Error> {
@@ -935,16 +973,7 @@ pub(crate) fn execute(
             let rel = local_relative_path(raw)?;
             let root = cwd.canonicalize()?;
             let (path, file) = crate::media_file::open(cwd, raw, MAX_BYTES)?;
-            if hard_secret_path(&path) || hard_secret_name(raw) {
-                return Err(error(
-                    "Agent Drive cannot upload account credentials or encryption keys.",
-                ));
-            }
-            if secret(raw) && args["allow_secret"] != true {
-                return Err(error(
-                    "This file name looks like a secret; only save it when the user explicitly requested it.",
-                ));
-            }
+            upload_path_guard(raw, &path, args["allow_secret"] == true)?;
             if !path.starts_with(&root) {
                 return Err(error("Agent Drive only saves project files."));
             }
@@ -1300,6 +1329,53 @@ fn write_private_new(path: &Path, bytes: &[u8]) -> Result<(), crate::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn upload_secret_policy_checks_lexical_and_resolved_names_without_allowlisting_credentials() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "typo-drive-secret-link-{}",
+            crate::freepi::new_uuid()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let secret_target = root.join(".env.production");
+        let public_link = root.join("report.txt");
+        fs::write(&secret_target, b"placeholder, not a credential").unwrap();
+        symlink(&secret_target, &public_link).unwrap();
+        let resolved = public_link.canonicalize().unwrap();
+
+        let target_requires_choice = upload_path_guard("report.txt", &resolved, false).is_err();
+        let lexical_requires_choice =
+            upload_path_guard(".env.local", &root.join("report.md"), false).is_err();
+        let explicit_choice_allows_soft_name =
+            upload_path_guard("report.txt", &resolved, true).is_ok();
+        let hard_name_cannot_be_allowed =
+            upload_path_guard("report.txt", &root.join("credentials.json"), true).is_err();
+        let hard_lexical_name_cannot_be_allowed =
+            upload_path_guard("id_ed25519", &root.join("report.md"), true).is_err();
+        let _ = fs::remove_dir_all(root);
+
+        assert!(
+            target_requires_choice,
+            "resolved .env names need explicit choice"
+        );
+        assert!(
+            lexical_requires_choice,
+            "lexical .env names need explicit choice"
+        );
+        assert!(explicit_choice_allows_soft_name);
+        assert!(hard_name_cannot_be_allowed);
+        assert!(hard_lexical_name_cannot_be_allowed);
+    }
+
+    #[test]
+    fn cli_output_finalization_rejects_late_overflow_and_reader_errors() {
+        assert!(finish_cli_output(Vec::new(), true, false).is_err());
+        assert!(finish_cli_output(Vec::new(), false, true).is_err());
+    }
+
     #[test]
     fn remote_path_rejects_traversal_and_reserved_directory() {
         assert!(remote("project/report.txt").is_ok());

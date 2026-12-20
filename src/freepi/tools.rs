@@ -233,11 +233,32 @@ pub(crate) fn active_jwt() -> Result<String, Error> {
 /// Host capabilities are passed by the runtime, never taken from tool arguments.
 pub(crate) struct Context<'a> {
     pub call_id: Option<&'a str>,
+    pub session_id: Option<&'a str>,
     pub cwd: &'a Path,
     pub model: &'a Value,
     pub resize: bool,
     pub cancel: &'a crate::provider::Cancellation,
     pub interactive: bool,
+}
+
+fn sends_arguments_to_service(name: &str) -> bool {
+    matches!(
+        name,
+        "web_search"
+            | "docs_lookup"
+            | "freepi_stack"
+            | "create_website"
+            | "manage_websites"
+            | "generate_image"
+            | "look_at_image"
+            | "image_to_svg"
+            | "draft_tweet"
+            | "agent_drive_save"
+            | "agent_drive_get"
+            | "agent_drive_list"
+            | "create_video"
+            | "resume_video"
+    )
 }
 
 pub(crate) fn execute_for(
@@ -255,6 +276,22 @@ pub(crate) fn execute_for(
     if ctx.cancel.aborted() {
         return Err("Cancelled".into());
     }
+    // Streaming restores placeholders for local display and local operations.
+    // Never forward the restored arguments to a hosted tool. Keep the session
+    // lock out of network I/O, confirmation dialogs and background jobs.
+    let mut masked;
+    let args = if sends_arguments_to_service(name)
+        && let Some(shield) = freepi::shield::for_provider(provider, ctx.session_id)?
+    {
+        masked = args.clone();
+        shield
+            .lock()
+            .map_err(|_| "Secret Shield unavailable")?
+            .scrub_hosted_args(&mut masked)?;
+        &masked
+    } else {
+        args
+    };
     let cwd = ctx.cwd;
     let base = freepi::base_url();
     let mut result = match name {
@@ -327,6 +364,7 @@ pub(crate) fn execute_for(
 pub fn execute(name: &str, args: &Value, cwd: &Path) -> Result<String, Error> {
     let ctx = Context {
         call_id: None,
+        session_id: None,
         cwd,
         model: &Value::Null,
         resize: true,
@@ -399,6 +437,40 @@ mod mode_tests {
     use super::*;
 
     #[test]
+    fn hosted_queries_mask_session_secrets_without_changing_local_input() {
+        let mut shield = freepi::shield::SecretShield::new(true).unwrap();
+        let key = "a1b2c3d4".repeat(8);
+        let marked = shield.scrub(&format!("private key: {key}"));
+        assert!(!marked.contains(&key));
+        let local = object! {query:key.as_str(), arguments:[{type:"image", value:key.as_str()}]};
+        let mut hosted = local.clone();
+        shield.scrub_hosted_args(&mut hosted).unwrap();
+        assert!(!hosted.dump().contains(&key));
+        assert_eq!(shield.restore(hosted["query"].as_str().unwrap()), key);
+        assert_eq!(local["arguments"][0]["value"], key);
+        let mut unsafe_name = Value::new_object();
+        unsafe_name[key.as_str()] = "value".into();
+        assert!(shield.scrub_hosted_args(&mut unsafe_name).is_err());
+        for name in [
+            "web_search",
+            "freepi_stack",
+            "create_video",
+            "generate_image",
+            "agent_drive_save",
+        ] {
+            assert!(sends_arguments_to_service(name));
+        }
+        for name in [
+            "preview_media",
+            "preview_3d_model",
+            "ask_user",
+            "create_artifact",
+        ] {
+            assert!(!sends_arguments_to_service(name));
+        }
+    }
+
+    #[test]
     fn builtin_argument_aliases_preserve_canonical_keys_and_use_freepi_precedence() {
         for (name, mut args, key, expected) in [
             (
@@ -457,7 +529,11 @@ mod mode_tests {
             .push(crate::subagent::definition_for("subagent").unwrap())
             .unwrap();
         set_active(&mut tools, &args, true);
-        assert_eq!(available(&tools), cfg!(unix), "the external harness needs a supported subagent runtime");
+        assert_eq!(
+            available(&tools),
+            cfg!(unix),
+            "the external harness needs a supported subagent runtime"
+        );
         set_active(&mut tools, &args, false);
         assert!(!available(&tools));
     }
@@ -491,6 +567,7 @@ mod mode_tests {
         assert_eq!(active, own);
         let ctx = Context {
             call_id: None,
+            session_id: None,
             cwd: Path::new("."),
             model: &Value::Null,
             resize: false,

@@ -2808,6 +2808,7 @@ mod tests {
         let cancel = crate::provider::Cancellation::default();
         let ctx = Context {
             call_id: None,
+            session_id: None,
             cwd: &cwd,
             model: &JsonValue::Null,
             cancel: &cancel,

@@ -52,12 +52,13 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SavedDecision {
     NoPrompt,
+    Unknown,
     Ask { credits: i64 },
 }
 
 pub fn saved_credit_stake(access: Option<&str>, balances: Balances) -> i64 {
     match access {
-        Some("premium_only") => balances.premium_credits.unwrap_or(0).max(0),
+        Some("premium_only" | "saved_free") => balances.premium_credits.unwrap_or(0).max(0),
         Some("free") if balances.remaining_credits_today.is_some_and(|n| n <= 0) => {
             balances.bonus_credits.unwrap_or(0).max(0)
         }
@@ -66,6 +67,17 @@ pub fn saved_credit_stake(access: Option<&str>, balances: Balances) -> i64 {
 }
 
 fn saved_decision(access: Option<&str>, balances: Balances) -> SavedDecision {
+    let missing = match access {
+        Some("unknown") => true,
+        Some("premium_only" | "saved_free") => balances.premium_credits.is_none(),
+        Some("free") => balances
+            .remaining_credits_today
+            .is_none_or(|remaining| remaining <= 0 && balances.bonus_credits.is_none()),
+        _ => false,
+    };
+    if missing {
+        return SavedDecision::Unknown;
+    }
     match saved_credit_stake(access, balances) {
         credits if credits > 0 => SavedDecision::Ask { credits },
         _ => SavedDecision::NoPrompt,
@@ -383,8 +395,36 @@ fn display_name(model: &CatalogModel) -> &str {
     model.display_name.as_deref().unwrap_or(&model.name)
 }
 
-fn model_access<'a>(models: &'a [CatalogModel], id: &str) -> Option<&'a CatalogModel> {
-    models.iter().find(|m| m.id == id)
+fn model_access<'a>(
+    models: &'a [CatalogModel],
+    provider: &str,
+    id: &str,
+) -> Option<&'a CatalogModel> {
+    let id = if provider == freepi::PROVIDER_ID {
+        super::catalog::alias_target(id).unwrap_or(id)
+    } else {
+        id
+    };
+    models.iter().find(|m| {
+        let route = match m.section.as_deref() {
+            Some("defense") => freepi::DEFENSE_PROVIDER_ID,
+            Some("private") => freepi::PRIVATE_PROVIDER_ID,
+            _ => freepi::PROVIDER_ID,
+        };
+        m.id == id && route == provider
+    })
+}
+
+fn consent_key(access: Option<&str>, cached: bool) -> Option<&'static str> {
+    match access {
+        // An old daily allowance price may have changed to premium. Permission
+        // to spend the daily overflow must not also cover this uncertainty.
+        Some("free") if cached => Some("saved_free"),
+        Some("free") => Some("free"),
+        Some("premium_only") => Some("premium_only"),
+        Some("free_unlimited") => None,
+        _ => Some("unknown"),
+    }
 }
 
 fn next_long_threshold(input_tokens: u64, previous: u64) -> Option<u64> {
@@ -402,36 +442,57 @@ fn format_credits(n: i64) -> String {
 /// Check one real interactive submission before it can spend saved or premium credits.
 /// The caller applies `Compact`/`Fresh` and restores the prompt on `Edit`.
 pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
-    let trimmed_prompt = prompt.trim_start();
-    if trimmed_prompt.trim().is_empty()
-        || (trimmed_prompt.starts_with('/') && !trimmed_prompt.starts_with("/skill:"))
-        || !agent.interactive_prompt_available
-    {
+    check_submission(agent, prompt, false)
+}
+
+pub(crate) fn check_queued(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
+    check_submission(agent, prompt, true)
+}
+
+fn check_submission(agent: &mut Agent, prompt: &str, queued: bool) -> Result<Action, Error> {
+    // The caller has already dispatched local slash commands. A template,
+    // literal slash prefix or image-only input can still make a paid request.
+    if !agent.interactive_prompt_available {
         return Ok(Action::Send);
     }
-    let (provider, model_id) = {
-        let selected = agent.selected()?;
-        (selected.provider.clone(), selected.model.clone())
-    };
+    let selected = agent.selected()?;
+    let (provider, model_id) = (selected.provider.clone(), selected.model.clone());
     if !freepi::is_freepi_provider(&provider) {
         return Ok(Action::Send);
     }
     let models = catalog_models();
-    let Some(model) = model_access(&models, &model_id) else {
-        // The server controls access. A cold catalog is normal at startup,
-        // and virtual models never appear in the server's physical rows.
-        if super::fusion::is_model(&provider, &model_id) {
-            return if super::fusion::premium_available() == Some(false) {
-                Err(super::fusion::PREMIUM_REFUSAL.into())
-            } else {
-                Ok(Action::Send)
-            };
-        }
-        return Ok(Action::Send);
+    let fusion = super::fusion::is_model(&provider, &model_id);
+    if fusion && super::fusion::premium_available() == Some(false) {
+        return Err(super::fusion::PREMIUM_REFUSAL.into());
+    }
+    let live = model_access(&models, &provider, &model_id);
+    let cached = live.is_none() || super::catalog::using_cached_list();
+    let descriptor = &selected.descriptor;
+    let (name, tier, access, input, output) = if let Some(model) = live {
+        (
+            display_name(model),
+            model.tier.as_deref(),
+            model.access.as_deref(),
+            model.input_credits_per_mtok,
+            model.output_credits_per_mtok,
+        )
+    } else {
+        (
+            descriptor["name"].as_str().unwrap_or(&model_id),
+            descriptor["freepiTier"].as_str(),
+            descriptor["freepiAccess"].as_str(),
+            descriptor["freepiInputCreditsPerMtok"].as_f64(),
+            descriptor["freepiOutputCreditsPerMtok"].as_f64(),
+        )
     };
-    let rates = model
-        .input_credits_per_mtok
-        .zip(model.output_credits_per_mtok)
+    let premium = tier == Some("premium");
+    let access = if fusion || (premium && access.is_none()) {
+        Some("premium_only")
+    } else {
+        access
+    };
+    let rates = input
+        .zip(output)
         .filter(|(input, output)| {
             input.is_finite() && *input >= 0.0 && output.is_finite() && *output >= 0.0
         })
@@ -439,18 +500,13 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
             input_credits_per_mtok: input,
             output_credits_per_mtok: output,
         });
-    if model.tier.as_deref() == Some("premium") && rates.is_none() {
+    if premium && rates.is_none() {
         return Err(
             "Could not verify the selected FreePi model's credit rates; nothing was sent.".into(),
         );
     }
-    let access = model.access.as_deref();
     let session = session_id(agent);
-    let saved_key = match access {
-        Some("free") => Some("free"),
-        Some("premium_only") => Some("premium_only"),
-        _ => None,
-    };
+    let saved_key = consent_key(access, cached);
     let auto = read_auto();
     let accepted_saved = if let Some(key) = saved_key {
         STATE
@@ -462,60 +518,87 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
     } else {
         false
     };
-    let needs_balances = model.tier.as_deref() == Some("premium")
-        || (!auto && saved_key.is_some() && !accepted_saved);
+    let needs_balances =
+        premium || (!auto && saved_key.is_some_and(|key| key != "unknown") && !accepted_saved);
     let balances = if needs_balances {
         current_balances()
     } else {
         None
     };
-    let saved = if auto {
+    let saved = if auto || accepted_saved {
         SavedDecision::NoPrompt
     } else {
-        balances.map_or(SavedDecision::NoPrompt, |b| saved_decision(access, b))
+        saved_decision(saved_key, balances.unwrap_or_default())
     };
-    if !accepted_saved {
-        if let SavedDecision::Ask { credits } = saved {
-            let title = if access == Some("free") {
-                format!(
-                    "Today's free credits are used up. This message will use the credits you bought or were given ({} left). Use them?",
-                    format_credits(credits)
-                )
-            } else {
-                format!(
-                    "{} uses premium credits, not the daily free credits ({} left). Use them?",
-                    display_name(model),
-                    format_credits(credits)
-                )
-            };
-            let answer = match crate::session_picker::select_dialog_with_message(
-                &title,
-                None,
-                &[USE_THEM, NOT_NOW, ALWAYS_USE_THEM],
-                Some(0),
-                false,
-            ) {
-                Ok(answer) => answer,
-                Err(e) => return Err(format!("Could not confirm credit use: {e}").into()),
-            };
-            if saved_credit_answer(answer.as_deref()) == Action::Edit {
-                return Ok(Action::Edit);
-            }
-            if answer.as_deref() == Some(ALWAYS_USE_THEM) {
-                if write_auto(true).is_err() {
-                    return Ok(Action::SendWithNotice(
-                        "Could not save the preference, so you will be asked again next time."
-                            .into(),
-                    ));
-                }
-            } else if let Some(key) = saved_key {
-                STATE
-                    .get_or_init(Default::default)
-                    .lock()
-                    .map_err(|_| "Spending state unavailable")?
-                    .accepted_saved
-                    .insert(key);
-            }
+    // An unavailable balance is different from a verified zero balance.
+    // Consent to this message must not waive subsequent checks.
+    if saved == SavedDecision::Unknown
+        || (premium && balances.and_then(|b| b.premium_credits).is_none())
+    {
+        let estimate = rates.map(|r| {
+            format!(
+                "Estimated cost for this message is {} credits.",
+                estimate_turn_credits(input_tokens(agent, prompt), r)
+            )
+        });
+        let title = if saved_key == Some("unknown") {
+            "FreePi couldn't verify this model’s price. This message may use saved credits."
+        } else {
+            "FreePi couldn't check your balance. This message may use saved credits."
+        };
+        let answer = crate::session_picker::select_dialog_with_message(
+            title,
+            estimate.as_deref(),
+            &["Edit message", "Send once"],
+            Some(0),
+            false,
+        )?;
+        return Ok(if answer.as_deref() == Some("Send once") {
+            Action::Send
+        } else {
+            Action::Edit
+        });
+    }
+    if let SavedDecision::Ask { credits } = saved {
+        let title = if saved_key == Some("saved_free") {
+            format!(
+                "FreePi couldn't confirm current prices. This message may use premium credits ({} left). Use them?",
+                format_credits(credits)
+            )
+        } else if access == Some("free") {
+            format!(
+                "Today's free credits are used up. This message will use the credits you bought or were given ({} left). Use them?",
+                format_credits(credits)
+            )
+        } else {
+            format!(
+                "{} uses premium credits, not the daily free credits ({} left). Use them?",
+                name,
+                format_credits(credits)
+            )
+        };
+        let answer = match crate::session_picker::select_dialog_with_message(
+            &title,
+            None,
+            &[USE_THEM, NOT_NOW, ALWAYS_USE_THEM],
+            Some(0),
+            false,
+        ) {
+            Ok(answer) => answer,
+            Err(e) => return Err(format!("Could not confirm credit use: {e}").into()),
+        };
+        if saved_credit_answer(answer.as_deref()) == Action::Edit {
+            return Ok(Action::Edit);
+        }
+        if answer.as_deref() == Some(ALWAYS_USE_THEM) {
+            write_auto(true).map_err(|_| "Could not save the credit preference. Choose “Use them” to continue for this session.")?;
+        } else if let Some(key) = saved_key {
+            STATE
+                .get_or_init(Default::default)
+                .lock()
+                .map_err(|_| "Spending state unavailable")?
+                .accepted_saved
+                .insert(key);
         }
     }
 
@@ -539,7 +622,7 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
     let notice = long_threshold.map(|_| {
         format!("Long session (about {}k tokens): each turn resends the full conversation history, which uses more credits per turn. Run /compact to summarize history or /new to start fresh.", context_tokens.saturating_add(500) / 1_000)
     });
-    if model.tier.as_deref() != Some("premium") {
+    if !premium {
         let switch_notice = if access == Some("free")
             && after_switch
             && context_tokens >= SWITCH_MIN_TOKENS
@@ -547,7 +630,7 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
             let key = (session.clone(), model_id.clone());
             state.notified_model_switch.insert(key).then(|| format!(
                 "You switched to {}. This first message reloads the prompt cache and sends the whole conversation again (about {} tokens), so it uses more of today's credits than usual. /new starts fresh.",
-                display_name(model), context_tokens.div_ceil(1_000).saturating_mul(1_000)
+                name, context_tokens.div_ceil(1_000).saturating_mul(1_000)
             ))
         } else {
             notice
@@ -573,7 +656,7 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
         let title = if switch_resend {
             format!(
                 "You switched to {}. This first message reloads the prompt cache and sends the whole conversation again: about {} credits. Send it?",
-                display_name(model),
+                name,
                 crate::freepi::credits::format_number(estimate.min(i64::MAX as u64) as i64)
             )
         } else {
@@ -583,10 +666,13 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
                 estimate.saturating_mul(100) / balance as u64
             )
         };
-        let can_compact = provider != freepi::PRIVATE_PROVIDER_ID
+        let can_compact = !queued
+            && provider != freepi::PRIVATE_PROVIDER_ID
             && context_tokens >= COMPACT_OFFER_MIN_TOKENS
             && compact_free_model(&models, &model_id).is_some();
-        let options: &[&str] = if can_compact {
+        let options: &[&str] = if queued {
+            &["Send it", "Cancel"]
+        } else if can_compact {
             &[
                 "Compact with free model first",
                 "Send it",
@@ -618,11 +704,11 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
                 state.last_sent_model.insert(session, model_id);
                 return Ok(Action::Send);
             }
-            Some("Start fresh with /new") => return Ok(Action::Fresh),
+            Some("Start fresh with /new") if !queued => return Ok(Action::Fresh),
             _ => return Ok(Action::Edit),
         }
     }
-    let switch_notice = if model.access.as_deref() == Some("free")
+    let switch_notice = if access == Some("free")
         && after_switch
         && context_tokens >= SWITCH_MIN_TOKENS
     {
@@ -630,7 +716,7 @@ pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
         if state.notified_model_switch.insert(key) {
             Some(format!(
                 "You switched to {}. This first message reloads the prompt cache and sends the whole conversation again (about {} tokens), so it uses more of today's credits than usual. /new starts fresh.",
-                display_name(model),
+                name,
                 context_tokens.div_ceil(1_000).saturating_mul(1_000)
             ))
         } else {
@@ -698,7 +784,15 @@ pub fn command(arg: &str) -> Result<String, Error> {
     }
 }
 
-/// Clear this process's one-time saved-credit consent after a user selects Ask.
+/// A new account has its own balance, model history and large-turn thresholds.
+pub(super) fn reset_account() {
+    *STATE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = GuardState::default();
+}
+
+/// A different session must ask again, even when the account stays the same.
 pub fn reset_saved_credit_consent() {
     if let Ok(mut state) = STATE.get_or_init(Default::default).lock() {
         state.accepted_saved.clear();
@@ -708,6 +802,197 @@ pub fn reset_saved_credit_consent() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slash_prompts_and_queued_followups_cannot_skip_price_checks() {
+        use std::fs;
+        let Some(root) = freepi::isolated_test_home(
+            "freepi::spending::tests::slash_prompts_and_queued_followups_cannot_skip_price_checks",
+        ) else {
+            return;
+        };
+        fs::create_dir(root.join("prompts")).unwrap();
+        let file = root.join("prompts/review.md");
+        fs::write(&file, format!("/Review $1\n{}", "detail ".repeat(6000))).unwrap();
+        let args = crate::Args {
+            offline: true,
+            no_extensions: true,
+            ..Default::default()
+        };
+        let mut agent = Agent::load(&args, None).unwrap();
+        agent.set_interactive_prompt_available(true);
+        let mut entry = freepi::catalog::fallback_model(freepi::DEFAULT_BASE_URL, None);
+        entry["freepiTier"] = "premium".into();
+        entry["freepiAccess"] = "premium_only".into();
+        entry.remove("freepiInputCreditsPerMtok");
+        agent.connection = Some(
+            crate::connection::Connection::catalog_model(&entry, &agent.prompt_resources.providers)
+                .unwrap(),
+        );
+        let mut sink = crate::events::Events::terminal(false, false, false);
+        let (expanded, _) = agent
+            .prepare_interactive_prompt(("/review file".into(), Vec::new()), &mut sink)
+            .unwrap()
+            .unwrap();
+        assert!(expanded.starts_with("/Review file"));
+        assert!(input_tokens(&agent, &expanded) > input_tokens(&agent, "/review file") + 10_000);
+        assert!(
+            check(&mut agent, &expanded)
+                .unwrap_err()
+                .to_string()
+                .contains("credit rates")
+        );
+        agent.args.offline = false;
+        sink.queue = Some(Default::default());
+        sink.set_editor_cursor("keep ".into(), "typing".into());
+        for (delivery, line) in [("steer", "/review file"), ("followUp", "then summarize")] {
+            sink.queue
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .push_user((line.into(), Vec::new()), &delivery.into())
+                .unwrap();
+        }
+        assert!(agent.dequeue_checked(&sink, false).unwrap().is_empty());
+        assert_eq!(
+            sink.draft_handle().lock().unwrap().declined_prompts,
+            ["/review file"]
+        );
+        assert!(agent.dequeue_checked(&sink, true).unwrap().is_empty());
+        assert!(
+            sink.queue
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .restore()
+                .is_empty()
+        );
+        let draft = sink.draft_handle();
+        let draft = draft.lock().unwrap();
+        assert_eq!(draft.declined_prompts, ["/review file", "then summarize"]);
+        assert_eq!((&*draft.before, &*draft.after), ("keep ", "typing"));
+        drop(draft);
+
+        let model = &mut agent.connection.as_mut().unwrap().descriptor;
+        model["freepiTier"] = "free".into();
+        model["freepiAccess"] = "free_unlimited".into();
+        sink.queue
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .push_user(("/review file".into(), Vec::new()), &"followUp".into())
+            .unwrap();
+        let accepted = agent.dequeue_checked(&sink, true).unwrap();
+        assert!(
+            matches!(&accepted[..], [crate::rpc::TurnInput::User((text, _))] if text == &expanded)
+        );
+    }
+
+    #[test]
+    fn missing_access_metadata_is_not_an_unlimited_model() {
+        for access in [None, Some("unrecognized")] {
+            assert_eq!(
+                saved_decision(consent_key(access, true), Balances::default()),
+                SavedDecision::Unknown
+            );
+        }
+        assert_eq!(
+            saved_decision(
+                consent_key(Some("free_unlimited"), true),
+                Balances::default()
+            ),
+            SavedDecision::NoPrompt
+        );
+    }
+
+    #[test]
+    fn cached_free_list_needs_its_own_premium_credit_decision() {
+        assert_eq!(consent_key(Some("free"), true), Some("saved_free"));
+        assert_ne!(
+            consent_key(Some("free"), true),
+            consent_key(Some("free"), false)
+        );
+        assert_eq!(consent_key(Some("free_unlimited"), true), None);
+        assert_eq!(
+            consent_key(Some("premium_only"), true),
+            Some("premium_only")
+        );
+        let balances = Balances {
+            remaining_credits_today: Some(3_000),
+            bonus_credits: Some(20),
+            premium_credits: Some(800),
+        };
+        assert_eq!(
+            saved_decision(Some("free"), balances),
+            SavedDecision::NoPrompt
+        );
+        assert_eq!(
+            saved_decision(Some("saved_free"), balances),
+            SavedDecision::Ask { credits: 800 }
+        );
+        assert_eq!(
+            saved_decision(Some("saved_free"), Balances::default()),
+            SavedDecision::Unknown
+        );
+    }
+
+    #[test]
+    fn cached_catalog_preserves_pricing_for_turn_estimates() {
+        let mut paid = model("paid", "premium_only", "main", false);
+        paid.tier = Some("premium".into());
+        paid.input_credits_per_mtok = Some(20_000.0);
+        paid.output_credits_per_mtok = Some(100_000.0);
+        let descriptor = freepi::catalog::catalog_model_to_json(
+            freepi::PROVIDER_ID,
+            freepi::DEFAULT_BASE_URL,
+            &paid,
+        );
+        assert_eq!(
+            descriptor["freepiInputCreditsPerMtok"].as_f64(),
+            paid.input_credits_per_mtok
+        );
+        assert_eq!(
+            descriptor["freepiOutputCreditsPerMtok"].as_f64(),
+            paid.output_credits_per_mtok
+        );
+    }
+
+    #[test]
+    fn unknown_balances_cannot_silently_authorize_saved_credit_use() {
+        for access in ["premium_only", "free"] {
+            assert_ne!(
+                saved_decision(Some(access), Balances::default()),
+                SavedDecision::NoPrompt
+            );
+        }
+        assert_ne!(
+            saved_decision(
+                Some("free"),
+                Balances {
+                    remaining_credits_today: Some(0),
+                    ..Default::default()
+                }
+            ),
+            SavedDecision::NoPrompt,
+        );
+        assert_eq!(
+            saved_decision(
+                Some("free"),
+                Balances {
+                    remaining_credits_today: Some(2),
+                    ..Default::default()
+                }
+            ),
+            SavedDecision::NoPrompt,
+        );
+        assert_eq!(
+            saved_decision(Some("free_unlimited"), Balances::default()),
+            SavedDecision::NoPrompt
+        );
+    }
 
     #[test]
     fn saved_credit_stake_uses_only_the_wallet_the_model_would_draw() {

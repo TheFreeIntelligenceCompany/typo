@@ -83,20 +83,25 @@ pub fn write_secret_file(path: &Path, content: &str) -> Result<(), Error> {
     {
         return Err(format!("Refusing to write through symlink: {}", path.display()).into());
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let tmp = path.with_extension(format!("tmp.{}", crate::session::uuid_v4()?));
     let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
     let mut file = opts.open(&tmp)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)?;
-    Ok(())
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(Into::into)
 }
 
 /// Decode the unverified JWT payload object (middle base64url segment).
@@ -223,6 +228,24 @@ fn freepi_credential_file_exists(agent_dir: &Path) -> Result<bool, Error> {
     Ok(false)
 }
 
+/// Keep the standard auth.json mirror bound to the same origin as credentials.json.
+pub(crate) fn account_record(token: &str, base_url: &str) -> Value {
+    object! {
+        type: "api_key", key: token,
+        freepiIssuer: freepi::normalize_origin(base_url).unwrap_or_else(|| base_url.to_owned()),
+    }
+}
+
+/// A mirror is never an independent API key. Older Typo builds did not mark
+/// the mirror, so recognize the copy while the original record still exists.
+pub(crate) fn is_account_mirror(dir: &Path, record: &Value) -> bool {
+    record.has_key("freepiIssuer")
+        || record["key"].as_str().is_some_and(|key| {
+            read_json_no_symlink(&credentials_path(dir))
+                .is_some_and(|original| original["token"].as_str() == Some(key))
+        })
+}
+
 /// Save a FreePi JWT bound to `base_url`'s normalized origin into `agent_dir`.
 pub fn save_credential(agent_dir: &Path, token: &str, base_url: &str) -> Result<(), Error> {
     let (auth_path, lock) = crate::resources::lock_auth_json(agent_dir, || false)?;
@@ -243,10 +266,7 @@ pub fn save_credential(agent_dir: &Path, token: &str, base_url: &str) -> Result<
             if !auth.is_object() {
                 return Err("Expected auth.json to contain an object".into());
             }
-            auth[freepi::PROVIDER_ID] = object! {
-                "type": "api_key",
-                "key": token,
-            };
+            auth[freepi::PROVIDER_ID] = account_record(token, base_url);
             Ok(true)
         },
     );
@@ -300,10 +320,7 @@ pub fn save_guest_credential_if_missing(
                         .into(),
                 );
             }
-            auth[freepi::PROVIDER_ID] = object! {
-                "type": "api_key",
-                "key": token,
-            };
+            auth[freepi::PROVIDER_ID] = account_record(token, base_url);
             Ok(true)
         },
     );
@@ -439,6 +456,62 @@ pub fn load_attribution(agent_dir: &Path) -> Attribution {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn account_writes_never_follow_a_preexisting_temporary_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(crate::session::uuid_v4().unwrap());
+        fs::create_dir(&dir).unwrap();
+        let path = credentials_path(&dir);
+        let other = dir.join("keep");
+        fs::write(&other, "unchanged").unwrap();
+        symlink(
+            &other,
+            path.with_extension(format!("tmp.{}", std::process::id())),
+        )
+        .unwrap();
+        let result = write_secret_file(&path, "{}");
+        let untouched = fs::read_to_string(&other).unwrap();
+        let output = fs::symlink_metadata(path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert_eq!(untouched, "unchanged");
+        assert!(output.is_file());
+        assert_eq!(output.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn guest_and_signed_in_records_remember_their_issuer() {
+        let Some(root) = freepi::isolated_test_home(
+            "freepi::credentials::tests::guest_and_signed_in_records_remember_their_issuer",
+        ) else {
+            return;
+        };
+        for guest in [false, true] {
+            let dir = root.join(freepi::new_uuid());
+            fs::create_dir(&dir).unwrap();
+            let id = freepi::new_uuid();
+            let base = "https://example.org/gateway/";
+            if guest {
+                save_guest_credential_if_missing(&dir, &id, base).unwrap();
+            } else {
+                save_credential(&dir, &id, base).unwrap();
+            }
+            let auth = crate::resources::auth_config(&dir).unwrap();
+            assert!(is_account_mirror(&dir, &auth[freepi::PROVIDER_ID]));
+            assert!(is_account_mirror(
+                &dir,
+                &object! {type:"api_key", key:id.as_str()}
+            ));
+            assert!(load_from_path(&credentials_path(&dir), "https://example.com").is_none());
+            fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(
+                auth[freepi::PROVIDER_ID]["freepiIssuer"],
+                "https://example.org"
+            );
+        }
+    }
 
     #[test]
     fn guest_write_conflicts_with_any_existing_freepi_credential_record() {

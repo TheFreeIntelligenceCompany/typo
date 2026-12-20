@@ -144,6 +144,14 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
     if let Some(ref access) = m.access {
         entry["freepiAccess"] = access.as_str().into();
     }
+    // These are FreePi credits per million tokens. The standard model cost
+    // fields are dollar amounts and cannot safely be used for this estimate.
+    if let Some(input) = m.input_credits_per_mtok.filter(|n| n.is_finite() && *n >= 0.0) {
+        entry["freepiInputCreditsPerMtok"] = input.into();
+    }
+    if let Some(output) = m.output_credits_per_mtok.filter(|n| n.is_finite() && *n >= 0.0) {
+        entry["freepiOutputCreditsPerMtok"] = output.into();
+    }
     entry["freepiFree"] = m.free.into();
     if let Some(ref usage_x) = m.usage_x {
         entry["freepiUsageX"] = usage_x.as_str().into();

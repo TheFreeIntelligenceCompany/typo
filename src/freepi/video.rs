@@ -50,7 +50,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     vec![
         tool_def(
             "create_video",
-            "Render a short video from a structured prompt and save the MP4 under videos/. The model must be in the live FreePi video catalog. A real terminal confirmation of the quoted premium-credit price is required before submission. Omit wait or set it false to return the paid job id immediately for background resume; set wait=true to wait here.",
+            "Render a short video from a structured prompt and save the MP4 under videos/. The model must be in the live FreePi video catalog. A real terminal confirmation of the quoted wallet and credit price is required before submission. Omit wait or set it false to return the paid job id immediately for background resume; set wait=true to wait here.",
             object! {
                 type: "object",
                 properties: {
@@ -123,6 +123,88 @@ pub(crate) fn execute(
         "resume_video" => resume_video(args, cwd, base, jwt, cancel),
         _ => Err(format!("Unknown FreePi video tool: {name}").into()),
     }
+}
+
+struct ConfirmedVideoQuote {
+    title: String,
+    details: String,
+    price: u64,
+    model: String,
+    resolution: String,
+    duration: u64,
+}
+
+fn confirmation_for_quote(
+    quote: &Value,
+    expected_model: &str,
+    model_label: &str,
+    requested_duration: u64,
+) -> Result<ConfirmedVideoQuote, String> {
+    let Some(price) = quote["price_credits"].as_u64().filter(|price| *price > 0) else {
+        return Err("Could not get a valid video price, so nothing was charged.".into());
+    };
+    let Some(quoted_model) = quote["model"].as_str().filter(|model| !model.is_empty()) else {
+        return Err("Could not get a valid video price, so nothing was charged.".into());
+    };
+    if quoted_model != expected_model {
+        return Err(
+            "The server returned a price for a different model. Nothing was submitted.".into(),
+        );
+    }
+    let Some(resolution) = quote["resolution"]
+        .as_str()
+        .filter(|resolution| !resolution.is_empty())
+    else {
+        return Err(
+            "Could not get a valid video resolution and price, so nothing was charged.".into(),
+        );
+    };
+    let wallet = match quote["paid_with"].as_str() {
+        Some("purchased") => "purchased",
+        Some("premium") | None => "premium",
+        Some(_) => {
+            return Err(
+                "The server returned an unsupported video credit wallet. Nothing was submitted."
+                    .into(),
+            );
+        }
+    };
+    let Some(balance) = quote["premium_balance_credits"].as_u64() else {
+        return Err(
+            "The server returned an invalid video credit balance. Nothing was submitted.".into(),
+        );
+    };
+    if balance < price {
+        return Err(format!(
+            "Video uses {wallet} credits only. This render costs {price} credits and the {wallet} balance is {balance}. Get more with /buy-credits."
+        ));
+    }
+
+    let duration = if quote["duration_seconds"].is_null() {
+        requested_duration
+    } else {
+        quote["duration_seconds"]
+            .as_u64()
+            .filter(|duration| *duration > 0)
+            .ok_or_else(|| {
+                "The server returned an invalid video duration. Nothing was submitted.".to_owned()
+            })?
+    };
+    let wallet_label = if wallet == "purchased" {
+        "Purchased"
+    } else {
+        "Premium"
+    };
+    Ok(ConfirmedVideoQuote {
+        title: format!("Render this video for {price} {wallet} credits?"),
+        details: format!(
+            "Model: {model_label} · {resolution} · {duration} s\n{wallet_label} credits available: {balance}\n\nCharged when the render starts."
+        ),
+        price,
+        model: quoted_model.to_owned(),
+        resolution: resolution.to_owned(),
+        duration,
+    })
 }
 
 fn create_video(
@@ -269,59 +351,17 @@ fn create_video(
             return Ok(response_failure(&quote, "quote"));
         }
         let q = quote.json();
-        let Some(price) = q["price_credits"].as_u64().filter(|n| *n > 0) else {
-            return Ok(failure(
-                "Could not get a valid video price, so nothing was charged.",
-            ));
-        };
-        let Some(quoted_model) = q["model"].as_str().filter(|s| !s.is_empty()) else {
-            return Ok(failure(
-                "Could not get a valid video price, so nothing was charged.",
-            ));
-        };
-        if quoted_model != model.id() {
-            return Ok(failure(
-                "The server returned a price for a different model. Nothing was submitted.",
-            ));
-        }
-        let Some(resolution) = q["resolution"].as_str().filter(|s| !s.is_empty()) else {
-            return Ok(failure(
-                "Could not get a valid video resolution and price, so nothing was charged.",
-            ));
-        };
-        let wallet = match q["paid_with"].as_str() {
-            Some("purchased") => "purchased",
-            Some("premium") | None => "premium",
-            Some(_) => {
-                return Ok(failure(
-                    "The server returned an unsupported video credit wallet. Nothing was submitted.",
-                ));
-            }
-        };
-        let balance = q["premium_balance_credits"].as_u64();
-        if balance.is_some_and(|available| available < price) {
-            return Ok(failure(format!(
-                "This render costs {price} {wallet} credits and the video balance is {}. Get more with /buy-credits.",
-                balance.unwrap_or_default()
-            )));
-        }
-        let duration = q["duration_seconds"]
-            .as_u64()
-            .unwrap_or_else(|| args["duration_seconds"].as_u64().unwrap_or_default());
-        let mut confirmation_text = format!(
-            "Model: {} · {} · {} s\n{} credits available: {}\n\nCharged when the render starts.",
+        let validated_quote = match confirmation_for_quote(
+            &q,
+            model.id(),
             model.name(),
-            resolution,
-            duration,
-            if wallet == "purchased" {
-                "Purchased"
-            } else {
-                "Premium"
-            },
-            balance
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| "unknown".to_owned())
-        );
+            args["duration_seconds"].as_u64().unwrap_or_default(),
+        ) {
+            Ok(confirmation) => confirmation,
+            Err(error) => return Ok(failure(error)),
+        };
+        let title = validated_quote.title.as_str();
+        let mut confirmation_text = validated_quote.details.clone();
         for label in &reference_labels {
             confirmation_text.push('\n');
             confirmation_text.push_str(label);
@@ -333,7 +373,6 @@ fn create_video(
             confirmation_text.push_str("\nCamera reference file: ");
             confirmation_text.push_str(path);
         }
-        let title = format!("Render this video for {price} premium credits?");
         if cancel.aborted() {
             return Ok(failure(
                 "Video creation was cancelled before the price confirmation.",
@@ -354,7 +393,7 @@ fn create_video(
         for (key, value) in &image_payload {
             submit_spec[key] = value.clone();
         }
-        submit_spec["confirmed_price_credits"] = price.into();
+        submit_spec["confirmed_price_credits"] = validated_quote.price.into();
         // Deliberately ignore any model supplied approval fields. Only the live quote
         // and the real confirmation callback reach this submit payload.
         let mut nonce = [0u8; 16];
@@ -403,10 +442,12 @@ fn create_video(
         };
         let seed = object! {
             job_id: job_id.as_str(),
-            model: receipt["model"].as_str().unwrap_or(quoted_model),
-            resolution: resolution,
-            duration_seconds: duration,
-            price_credits: receipt["price_credits"].as_u64().unwrap_or(price),
+            model: receipt["model"]
+                .as_str()
+                .unwrap_or(validated_quote.model.as_str()),
+            resolution: validated_quote.resolution.as_str(),
+            duration_seconds: validated_quote.duration,
+            price_credits: receipt["price_credits"].as_u64().unwrap_or(validated_quote.price),
             price_usd: receipt["price_usd"].as_str().unwrap_or("")
         };
         if !wait {
@@ -956,8 +997,11 @@ fn mapped_error(
         "invalid_request" => message.map(|m| format!("The server rejected the video request: {m}")).unwrap_or_else(|| "The server rejected the video request. Check the model and structured inputs.".into()),
         "price_confirmation_required" => "The server requires a confirmed video price. Nothing was charged.".into(),
         "premium_required" => {
-            if paid_with == "purchased" { "Video needs purchased credits. Get some with /buy-credits.".into() }
-            else { "Video needs premium credits. Get some with /buy-credits.".into() }
+            match paid_with {
+                "purchased" => "Video needs purchased credits. Get some with /buy-credits.".into(),
+                "premium" => "Video needs premium credits. Get some with /buy-credits.".into(),
+                _ => "The server returned an unsupported video credit wallet. Check the balance before trying again.".into(),
+            }
         }
         "video_busy" => "Another video is already rendering on this account. Wait for it or resume its job id.".into(),
         "rate_limited" => "Too many video requests right now. Wait before asking for another render.".into(),
@@ -987,10 +1031,14 @@ fn mapped_error(
 }
 
 fn refund_note(paid_with: &str) -> &'static str {
-    if paid_with == "purchased" {
-        "The charge was refunded as premium credit, which purchased-only video mode cannot use for another video."
-    } else {
-        "The charge was refunded as premium credit."
+    match paid_with {
+        "purchased" => {
+            "The charge was refunded as premium credit, which purchased-only video mode cannot use for another video."
+        }
+        "premium" => "The charge was refunded as premium credit.",
+        _ => {
+            "The server reported a refund but returned an unsupported wallet. Check the balance before another video."
+        }
     }
 }
 
@@ -1614,6 +1662,141 @@ mod tests {
         input["reference_images"] = Value::Null;
         input["reference_videos"] = json::array!["camera.mp4"];
         assert!(validate_create_input(&input).is_err());
+    }
+
+    #[test]
+    fn quote_confirmation_uses_the_selected_wallet_for_price_and_balance() {
+        let purchased = object! {
+            model: "wan-3.0",
+            resolution: "1080p",
+            duration_seconds: 5,
+            price_credits: 42,
+            paid_with: "purchased",
+            premium_balance_credits: 87
+        };
+        let confirmation = confirmation_for_quote(&purchased, "wan-3.0", "Wan 3.0", 5).unwrap();
+        assert!(
+            confirmation.title.contains("42 purchased credits"),
+            "{}",
+            confirmation.title
+        );
+        assert!(
+            confirmation
+                .details
+                .contains("Purchased credits available: 87"),
+            "{}",
+            confirmation.details
+        );
+        assert_eq!(confirmation.price, 42);
+        assert_eq!(confirmation.model, "wan-3.0");
+        assert_eq!(confirmation.resolution, "1080p");
+        assert_eq!(confirmation.duration, 5);
+
+        let premium = object! {
+            model: "wan-3.0",
+            resolution: "1080p",
+            duration_seconds: 5,
+            price_credits: 42,
+            paid_with: "premium",
+            premium_balance_credits: 87
+        };
+        let confirmation = confirmation_for_quote(&premium, "wan-3.0", "Wan 3.0", 5).unwrap();
+        assert!(
+            confirmation.title.contains("42 premium credits"),
+            "{}",
+            confirmation.title
+        );
+        assert!(
+            confirmation
+                .details
+                .contains("Premium credits available: 87"),
+            "{}",
+            confirmation.details
+        );
+    }
+
+    #[test]
+    fn quote_confirmation_rejects_ambiguous_wallet_or_balance() {
+        for quote in [
+            object! {
+                model: "wan-3.0",
+                resolution: "1080p",
+                duration_seconds: 5,
+                price_credits: 42,
+                paid_with: "gift",
+                premium_balance_credits: 87
+            },
+            object! {
+                model: "wan-3.0",
+                resolution: "1080p",
+                duration_seconds: 5,
+                price_credits: 42,
+                paid_with: "purchased"
+            },
+            object! {
+                model: "wan-3.0",
+                resolution: "1080p",
+                duration_seconds: 5,
+                price_credits: 42,
+                paid_with: "premium",
+                premium_balance_credits: -1
+            },
+            object! {
+                model: "wan-3.0",
+                resolution: "1080p",
+                duration_seconds: 5,
+                price_credits: 42,
+                paid_with: "purchased",
+                premium_balance_credits: 41
+            },
+            object! {
+                model: "wan-3.0",
+                resolution: "1080p",
+                duration_seconds: -1,
+                price_credits: 42,
+                paid_with: "premium",
+                premium_balance_credits: 87
+            },
+        ] {
+            assert!(confirmation_for_quote(&quote, "wan-3.0", "Wan 3.0", 5).is_err());
+        }
+    }
+
+    #[test]
+    fn quote_confirmation_keeps_legacy_wallet_default_as_premium() {
+        let quote = object! {
+            model: "wan-3.0",
+            resolution: "1080p",
+            duration_seconds: 5,
+            price_credits: 42,
+            premium_balance_credits: 87
+        };
+        let confirmation = confirmation_for_quote(&quote, "wan-3.0", "Wan 3.0", 5).unwrap();
+        assert!(
+            confirmation.title.contains("42 premium credits"),
+            "{}",
+            confirmation.title
+        );
+        assert!(
+            confirmation
+                .details
+                .contains("Premium credits available: 87"),
+            "{}",
+            confirmation.details
+        );
+    }
+
+    #[test]
+    fn refund_message_distinguishes_charged_wallet_from_refund_destination() {
+        assert_eq!(
+            refund_note("purchased"),
+            "The charge was refunded as premium credit, which purchased-only video mode cannot use for another video."
+        );
+        assert_eq!(
+            refund_note("premium"),
+            "The charge was refunded as premium credit."
+        );
+        assert!(refund_note("gift").contains("unsupported wallet"));
     }
 
     #[test]

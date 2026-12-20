@@ -6,6 +6,7 @@ use crate::{
 };
 use json::{JsonValue as Value, object};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
@@ -18,6 +19,7 @@ const HARD_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const HARD_SITE_BYTES: u64 = 50 * 1024 * 1024;
 const HARD_FILE_COUNT: usize = 500;
 const MAX_DEPTH: usize = 32;
+const MAX_ARTIFACT_ID_SCAN_FILES: usize = 10_000;
 const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
@@ -131,11 +133,10 @@ fn create_website(
         (collected.files, collected.skipped)
     } else {
         let dir = args["dir"].as_str().unwrap_or("");
+        let project = cwd.canonicalize()?;
+        let local_artifacts = project.join("artifacts");
         let root = site_directory(cwd, dir)?;
-        if root == cwd.canonicalize()?.join("artifacts") {
-            return Err("The artifacts/ folder is local and cannot be published as a website. Nothing was published.".into());
-        }
-        let collected = collect_directory(&root, &limits)?;
+        let collected = collect_directory(&root, &limits, &local_artifacts)?;
         (collected.files, collected.skipped)
     };
     if !files.iter().any(|file| file.path == "index.html") {
@@ -581,30 +582,122 @@ fn site_directory(cwd: &Path, dir: &str) -> Result<PathBuf, Error> {
             }
         }
     }
+    if is_same_or_child_path(&root, &project.join("artifacts")) {
+        return Err("The artifacts/ folder is local and cannot be published as a website. Nothing was published.".into());
+    }
     Ok(root)
 }
 
-fn collect_directory(root: &Path, limits: &Limits) -> Result<CollectedFiles, Error> {
+fn collect_directory(
+    root: &Path,
+    limits: &Limits,
+    local_artifacts: &Path,
+) -> Result<CollectedFiles, Error> {
     if root.canonicalize()? != root
         || !root.is_dir()
         || fs::symlink_metadata(root)?.file_type().is_symlink()
     {
         return Err("Site folder must be a real directory without symlinks.".into());
     }
+    if is_same_or_child_path(root, local_artifacts) {
+        return Err("The artifacts/ folder is local and cannot be published as a website. Nothing was published.".into());
+    }
+    let artifact_ids = local_artifact_file_ids(local_artifacts)?;
     let mut collected = CollectedFiles {
         files: Vec::new(),
         skipped: Vec::new(),
         total_bytes: 0,
     };
-    walk_directory(root, root, limits, &mut collected, 0)?;
+    walk_directory(
+        root,
+        local_artifacts,
+        &artifact_ids,
+        root,
+        limits,
+        &mut collected,
+        0,
+    )?;
     if !collected.files.iter().any(|file| file.path == "index.html") {
         return Err("The site needs an index.html at its top level. Nothing was published.".into());
     }
     Ok(collected)
 }
 
+fn is_same_or_child_path(path: &Path, parent: &Path) -> bool {
+    fn component_eq(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+        if cfg!(any(target_os = "macos", windows)) {
+            left.to_string_lossy()
+                .eq_ignore_ascii_case(&right.to_string_lossy())
+        } else {
+            left == right
+        }
+    }
+
+    let mut path = path.components();
+    for expected in parent.components() {
+        let Some(actual) = path.next() else {
+            return false;
+        };
+        if !component_eq(actual.as_os_str(), expected.as_os_str()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn local_artifact_file_ids(root: &Path) -> Result<HashSet<(u64, u64)>, Error> {
+    let metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(error) => return Err(error.into()),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Ok(HashSet::new());
+    }
+    let mut ids = HashSet::new();
+    let mut scanned = 0;
+    collect_artifact_file_ids(root, 0, &mut scanned, &mut ids)?;
+    Ok(ids)
+}
+
+fn collect_artifact_file_ids(
+    directory: &Path,
+    depth: usize,
+    scanned: &mut usize,
+    ids: &mut HashSet<(u64, u64)>,
+) -> Result<(), Error> {
+    if depth > MAX_DEPTH {
+        return Err(
+            "The local artifacts/ folder is too large to check safely for linked files.".into(),
+        );
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        *scanned += 1;
+        if *scanned > MAX_ARTIFACT_ID_SCAN_FILES {
+            return Err(
+                "The local artifacts/ folder is too large to check safely for linked files.".into(),
+            );
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
+            collect_artifact_file_ids(&entry.path(), depth + 1, scanned, ids)?;
+        } else if metadata.is_file() {
+            let identity = crate::permissions::path_id(&entry.path())
+                .ok_or("Could not verify a local artifact file identity safely.")?;
+            ids.insert(identity);
+        }
+    }
+    Ok(())
+}
+
 fn walk_directory(
     root: &Path,
+    local_artifacts: &Path,
+    artifact_ids: &HashSet<(u64, u64)>,
     current: &Path,
     limits: &Limits,
     collected: &mut CollectedFiles,
@@ -627,6 +720,10 @@ fn walk_directory(
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
         let metadata = fs::symlink_metadata(&path)?;
+        if is_same_or_child_path(&path, local_artifacts) {
+            collected.skipped.push(rel);
+            continue;
+        }
         if metadata.file_type().is_symlink() || name.starts_with('.') || name == "node_modules" {
             collected.skipped.push(rel);
             continue;
@@ -644,7 +741,15 @@ fn walk_directory(
             .into());
         }
         if metadata.is_dir() {
-            walk_directory(root, &path, limits, collected, depth + 1)?;
+            walk_directory(
+                root,
+                local_artifacts,
+                artifact_ids,
+                &path,
+                limits,
+                collected,
+                depth + 1,
+            )?;
             continue;
         }
         if !metadata.is_file() {
@@ -668,7 +773,10 @@ fn walk_directory(
             )
             .into());
         }
-        let file = read_site_file(root, &rel, limits.file_bytes)?;
+        let Some(file) = read_site_file(root, &rel, limits.file_bytes, artifact_ids)? else {
+            collected.skipped.push(rel);
+            continue;
+        };
         collected.total_bytes = collected.total_bytes.saturating_add(file.bytes);
         if collected.total_bytes > limits.site_bytes {
             return Err(
@@ -680,7 +788,12 @@ fn walk_directory(
     Ok(())
 }
 
-fn read_site_file(root: &Path, relative: &str, limit: u64) -> Result<SiteFile, Error> {
+fn read_site_file(
+    root: &Path,
+    relative: &str,
+    limit: u64,
+    artifact_ids: &HashSet<(u64, u64)>,
+) -> Result<Option<SiteFile>, Error> {
     if !valid_site_path(relative) {
         return Err("Unsafe website path.".into());
     }
@@ -714,15 +827,17 @@ fn read_site_file(root: &Path, relative: &str, limit: u64) -> Result<SiteFile, E
     };
     #[cfg(not(unix))]
     let file = File::open(&path)?;
+    let agent_dir = crate::resources::agent_dir().ok();
+    if crate::permissions::is_credential_handle(&file, agent_dir.as_deref()) {
+        return Err("Refused to publish a protected credential file.".into());
+    }
+    let identity = crate::permissions::handle_id(&file)
+        .ok_or("Could not verify a website file identity safely.")?;
+    if artifact_ids.contains(&identity) {
+        return Ok(None);
+    }
     let meta = file.metadata()?;
-    if !meta.is_file()
-        || meta.len() > limit
-        || !crate::permissions::same_open_file(&file, &path)
-        || crate::permissions::is_credential_handle(
-            &file,
-            crate::resources::agent_dir().ok().as_deref(),
-        )
-    {
+    if !meta.is_file() || meta.len() > limit || !crate::permissions::same_open_file(&file, &path) {
         return Err("Refused a changed, oversized or protected website file.".into());
     }
     let mut bytes = Vec::new();
@@ -747,12 +862,12 @@ fn read_site_file(root: &Path, relative: &str, limit: u64) -> Result<SiteFile, E
         )
         .into());
     }
-    Ok(SiteFile {
+    Ok(Some(SiteFile {
         path: relative.to_owned(),
         content_type: mime.to_owned(),
         bytes: bytes.len() as u64,
         content_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes),
-    })
+    }))
 }
 
 fn inline_files(files: &Value, limits: Limits) -> Result<CollectedFiles, Error> {
@@ -1525,7 +1640,8 @@ mod tests {
         std::os::unix::fs::symlink(temp.0.join("outside.txt"), root.join("linked.txt")).unwrap();
 
         let root = root.canonicalize().unwrap();
-        let collected = collect_directory(&root, &default_limits()).unwrap();
+        let collected =
+            collect_directory(&root, &default_limits(), &root.join("artifacts")).unwrap();
         assert!(collected.files.iter().any(|file| file.path == "index.html"));
         assert!(collected.files.iter().any(|file| {
             file.path == "assets/icon.png"
@@ -1553,6 +1669,97 @@ mod tests {
     }
 
     #[test]
+    fn artifact_subtree_is_excluded_when_publishing_project_root() {
+        let temp = TestDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(project.join("artifacts/assets")).unwrap();
+        fs::create_dir_all(project.join("preview/artifacts")).unwrap();
+        fs::write(project.join("index.html"), "<title>Public site</title>").unwrap();
+        fs::write(
+            project.join("artifacts/index.html"),
+            "<title>Local artifact</title>",
+        )
+        .unwrap();
+        fs::write(
+            project.join("artifacts/assets/private.css"),
+            "body{display:none}",
+        )
+        .unwrap();
+        fs::write(
+            project.join("preview/artifacts/preview.html"),
+            "<title>Legitimate nested site asset</title>",
+        )
+        .unwrap();
+        let project = project.canonicalize().unwrap();
+
+        let collected =
+            collect_directory(&project, &default_limits(), &project.join("artifacts")).unwrap();
+        assert!(collected.files.iter().any(|file| file.path == "index.html"));
+        assert!(
+            !collected
+                .files
+                .iter()
+                .any(|file| file.path.starts_with("artifacts/"))
+        );
+        assert!(
+            collected
+                .files
+                .iter()
+                .any(|file| file.path == "preview/artifacts/preview.html")
+        );
+        assert!(collected.skipped.iter().any(|path| path == "artifacts"));
+    }
+
+    #[test]
+    fn explicit_artifact_subdirectories_cannot_be_selected_for_publish() {
+        let temp = TestDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(project.join("artifacts/subdirectory")).unwrap();
+        let project = project.canonicalize().unwrap();
+
+        assert!(site_directory(&project, "artifacts/subdirectory").is_err());
+        let case_alias = project.join("ARTIFACTS/subdirectory");
+        if case_alias.is_dir() {
+            assert!(site_directory(&project, "ARTIFACTS/subdirectory").is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_linked_artifact_files_are_not_published() {
+        let temp = TestDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(project.join("artifacts")).unwrap();
+        fs::write(project.join("index.html"), "<title>Public site</title>").unwrap();
+        fs::write(
+            project.join("artifacts/local.html"),
+            "<title>Local artifact</title>",
+        )
+        .unwrap();
+        fs::hard_link(
+            project.join("artifacts/local.html"),
+            project.join("local-copy.html"),
+        )
+        .unwrap();
+        let project = project.canonicalize().unwrap();
+
+        let collected =
+            collect_directory(&project, &default_limits(), &project.join("artifacts")).unwrap();
+        assert!(
+            !collected
+                .files
+                .iter()
+                .any(|file| file.path == "local-copy.html")
+        );
+        assert!(
+            collected
+                .skipped
+                .iter()
+                .any(|path| path == "local-copy.html")
+        );
+    }
+
+    #[test]
     fn credential_named_files_and_secret_content_block_the_entire_publish() {
         let temp = TestDir::new();
         let raw_root = temp.0.join("project");
@@ -1560,7 +1767,7 @@ mod tests {
         fs::write(raw_root.join("index.html"), "<!doctype html>").unwrap();
         fs::write(raw_root.join("auth.json"), "{} ").unwrap();
         let root = raw_root.canonicalize().unwrap();
-        assert!(collect_directory(&root, &default_limits()).is_err());
+        assert!(collect_directory(&root, &default_limits(), &root.join("artifacts")).is_err());
 
         fs::remove_file(root.join("auth.json")).unwrap();
         fs::write(
@@ -1568,6 +1775,6 @@ mod tests {
             "<!doctype html><script>const token='sk-1234567890abcdef'</script>",
         )
         .unwrap();
-        assert!(collect_directory(&root, &default_limits()).is_err());
+        assert!(collect_directory(&root, &default_limits(), &root.join("artifacts")).is_err());
     }
 }

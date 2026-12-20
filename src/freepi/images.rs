@@ -134,6 +134,7 @@ mod tests {
     fn native_vision_uses_project_image_without_account_or_upload() {
         let ctx = Context {
             call_id: None,
+            session_id: None,
             cwd: Path::new(env!("CARGO_MANIFEST_DIR")),
             model: &object! {input:["text","image"]},
             cancel: &Default::default(),

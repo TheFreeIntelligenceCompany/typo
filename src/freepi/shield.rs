@@ -16,6 +16,8 @@ const MAX_SECRET_BYTES: usize = 32 * 1024;
 const MAX_SESSIONS: usize = 64;
 const MAX_SESSION_SECRETS: usize = 4096;
 const MAX_SESSION_SECRET_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PEM_HEADER_BYTES: usize = 256;
+const MAX_PEM_BODY_CHARS: usize = 20_000;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static SESSIONS: OnceLock<Mutex<HashMap<String, Arc<Mutex<SecretShield>>>>> = OnceLock::new();
@@ -114,22 +116,30 @@ struct Span {
 }
 fn patterns() -> &'static Vec<(regex::Regex, &'static str)> {
     static P: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
-    P.get_or_init(||[
-        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\sA-Za-z0-9+/=\\]{0,20000}-----END [A-Z ]*PRIVATE KEY-----","PRIVATE_KEY"),
-        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\sA-Za-z0-9+/=\\]{20,20000}","PRIVATE_KEY"),
+    P.get_or_init(|| {
+        [
         (r"\bsk-ant-[A-Za-z0-9_-]{20,255}","API_KEY"),(r"\bsk-or-v1-[A-Za-z0-9]{32,255}","API_KEY"),(r"\bsk-[A-Za-z0-9_-]{20,255}","API_KEY"),
-        (r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])","API_KEY"),(r"\b[sr]k_(?:live|test)_[0-9A-Za-z]{20,255}","API_KEY"),
+        (r"\bAIza[0-9A-Za-z_-]{35}","API_KEY"),(r"\b[sr]k_(?:live|test)_[0-9A-Za-z]{20,255}","API_KEY"),
         (r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}","API_KEY"),(r"\bgithub_pat_[A-Za-z0-9_]{22,255}","API_KEY"),
         (r"\bglpat-[A-Za-z0-9_-]{20,255}","API_KEY"),(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b","API_KEY"),
         (r"\bxox[baprs]-[A-Za-z0-9-]{10,255}","API_KEY"),(r"\bhf_[A-Za-z0-9]{30,255}","API_KEY"),
         (r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,512}","TOKEN"),(r"\bBasic\s+[A-Za-z0-9+/=]{8,}","TOKEN"),
         (r#"(?i)(?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s,;]{8,})"#,"CREDENTIAL"),
-        (r"(?i)(?:^|[^\w-])eyJ[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,1024}(?![A-Za-z0-9_-])","TOKEN"),
+        (r"(?i)(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,1024}","TOKEN"),
         (r"\b(?:nsec1[02-9ac-hj-np-z]{58}|AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}|suiprivkey1[02-9ac-hj-np-z]{58,64})\b","PRIVATE_KEY"),
         (r"\b[xyzt]prv[1-9A-HJ-NP-Za-km-z]{100,115}\b","PRIVATE_KEY"),
         (r"\b[5KL9c][1-9A-HJ-NP-Za-km-z]{50,51}\b","PRIVATE_KEY"),
         (r"\b(?:0x)?[0-9a-fA-F]{64}\b","PRIVATE_KEY"),
-    ].into_iter().filter_map(|(p,k)|regex::Regex::new(p).ok().map(|r|(r,k))).collect())
+        ]
+        .into_iter()
+        .map(|(pattern, kind)| {
+            let regex = regex::Regex::new(pattern).unwrap_or_else(|error| {
+                panic!("invalid built-in Secret Shield pattern {pattern:?}: {error}")
+            });
+            (regex, kind)
+        })
+        .collect()
+    })
 }
 fn crypto_context(s: &str) -> bool {
     let low = s.to_ascii_lowercase();
@@ -156,8 +166,67 @@ fn crypto_context(s: &str) -> bool {
     .iter()
     .any(|x| low.contains(x))
 }
-fn spans(text: &str) -> Vec<Span> {
+fn pem_marker_end(text: &str, marker: &str) -> Option<usize> {
+    let after_marker = text.strip_prefix(marker)?;
+    let delimiter = after_marker.find("-----")?;
+    if delimiter > MAX_PEM_HEADER_BYTES {
+        return None;
+    }
+    let header = &after_marker[..delimiter];
+    if !header.ends_with("PRIVATE KEY")
+        || !header
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte == b' ')
+    {
+        return None;
+    }
+    Some(marker.len() + delimiter + 5)
+}
+fn pem_spans(text: &str) -> Vec<Span> {
     let mut found = Vec::new();
+    let mut search = 0;
+    while let Some(relative) = text[search..].find("-----BEGIN ") {
+        let start = search + relative;
+        let Some(header_end) = pem_marker_end(&text[start..], "-----BEGIN ") else {
+            search = start + "-----BEGIN ".len();
+            continue;
+        };
+        let body_start = start + header_end;
+        let mut body_end = body_start;
+        let mut chars = 0;
+        for (offset, ch) in text[body_start..].char_indices() {
+            if chars == MAX_PEM_BODY_CHARS
+                || !(ch.is_whitespace()
+                    || ch.is_ascii_alphanumeric()
+                    || matches!(ch, '+' | '/' | '=' | '\\'))
+            {
+                break;
+            }
+            body_end = body_start + offset + ch.len_utf8();
+            chars += 1;
+        }
+        if let Some(end_len) = pem_marker_end(&text[body_end..], "-----END ") {
+            found.push(Span {
+                start,
+                end: body_end + end_len,
+                kind: "PRIVATE_KEY",
+            });
+            search = body_end + end_len;
+        } else if chars >= 20 {
+            found.push(Span {
+                start,
+                end: body_end,
+                kind: "PRIVATE_KEY",
+            });
+            search = body_end;
+        } else {
+            search = body_start;
+        }
+    }
+    found
+}
+fn spans(text: &str) -> Vec<Span> {
+    let mut found = pem_spans(text);
     for (re, kind) in patterns() {
         if *kind == "PRIVATE_KEY"
             && (re.as_str().contains("[0-9a-fA-F]{64}")
@@ -171,8 +240,28 @@ fn spans(text: &str) -> Vec<Span> {
             if m.len() > MAX_SECRET_BYTES {
                 continue;
             }
+            let mut start = m.start();
+            if re.as_str().contains("AIza")
+                && text[m.end()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                continue;
+            }
+            if re.as_str().contains("eyJ") {
+                if text[m.end()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    continue;
+                }
+                let lower = m.as_str().to_ascii_lowercase();
+                start += lower.find("eyj").unwrap_or(0);
+            }
             found.push(Span {
-                start: m.start(),
+                start,
                 end: m.end(),
                 kind: *kind,
             });
@@ -337,6 +426,7 @@ impl SecretShield {
             return;
         }
         match value {
+            JsonValue::Short(s) => *value = self.scrub(s).into(),
             JsonValue::String(s) => *s = self.scrub(s),
             JsonValue::Array(a) => {
                 for v in a {
@@ -366,6 +456,7 @@ impl SecretShield {
     }
     fn scrub_data(&mut self, value: &mut JsonValue) {
         match value {
+            JsonValue::Short(text) => *value = self.scrub(text).into(),
             JsonValue::String(text) => *text = self.scrub(text),
             JsonValue::Array(items) => {
                 for item in items {
@@ -373,20 +464,60 @@ impl SecretShield {
                 }
             }
             JsonValue::Object(fields) => {
-                if fields["type"] == "image" || fields["type"] == "image_url" {
-                    return;
-                }
-                let image = fields["mimeType"]
-                    .as_str()
-                    .is_some_and(|mime| mime.starts_with("image/"));
-                for (key, item) in fields.iter_mut() {
-                    if !(image && key == "data") {
-                        self.scrub_data(item);
-                    }
+                // Tool arguments are data, even when the model supplies a
+                // field named "type". Only message blocks can contain images.
+                for (_, item) in fields.iter_mut() {
+                    self.scrub_data(item);
                 }
             }
             _ => {}
         }
+    }
+    /// A tool can receive restored text without the original context that
+    /// identified it as sensitive. Reuse the session's placeholders and refuse
+    /// unchecked input or secret field names before handing it to a service.
+    pub(crate) fn scrub_hosted_args(&mut self, args: &mut JsonValue) -> Result<(), crate::Error> {
+        if !self.enabled {
+            return Ok(());
+        }
+        fn check(shield: &mut SecretShield, value: &mut JsonValue) -> Result<(), crate::Error> {
+            match value {
+                JsonValue::Array(items) => {
+                    for item in items {
+                        check(shield, item)?;
+                    }
+                }
+                JsonValue::Object(fields) => {
+                    for (key, item) in fields.iter_mut() {
+                        if key.len() > MAX_SCAN_BYTES
+                            || shield.scrub(key) != key
+                            || shield.secrets.values().any(|raw| key.contains(raw))
+                        {
+                            return Err(
+                                "Secret Shield blocked a sensitive tool argument name.".into()
+                            );
+                        }
+                        check(shield, item)?;
+                    }
+                }
+                JsonValue::String(text) => {
+                    if text.len() > MAX_SCAN_BYTES {
+                        return Err(
+                            "Secret Shield could not check an oversized tool argument.".into()
+                        );
+                    }
+                    for (token, raw) in &shield.secrets {
+                        if text.contains(raw) {
+                            *text = text.replace(raw, token);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        self.scrub_data(args);
+        check(self, args)
     }
     /// Scrub user-visible request content only; provider metadata and tool schemas stay untouched.
     pub(crate) fn scrub_request(&mut self, request: &mut JsonValue) {
@@ -552,6 +683,44 @@ impl StreamRestorer {
 mod tests {
     use super::*;
     #[test]
+    fn all_builtin_secret_patterns_compile() {
+        assert_eq!(patterns().len(), 19);
+    }
+    #[test]
+    fn masks_and_restores_multiline_pem_shaped_text() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let raw = "-----BEGIN RSA PRIVATE KEY-----\nExamplePlaceholderData\n-----END RSA PRIVATE KEY-----";
+        let masked = shield.scrub(raw);
+        assert!(!masked.contains("ExamplePlaceholderData"));
+        assert_eq!(shield.restore(&masked), raw);
+    }
+    #[test]
+    fn masks_google_key_with_unicode_and_adjacent_separators() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let key = format!("AIza{}", "g".repeat(35));
+        let raw = format!("前({key}),後");
+        let masked = shield.scrub(&raw);
+        assert!(!masked.contains(&key));
+        assert!(masked.starts_with("前(") && masked.ends_with("),後"));
+        assert_eq!(shield.restore(&masked), raw);
+    }
+    #[test]
+    fn masks_jwt_with_unicode_and_adjacent_separators() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let jwt = "eyJHeaderAB.eyJPayloadAB.eyJSignatureAB";
+        let raw = format!("前({jwt}),後");
+        let masked = shield.scrub(&raw);
+        assert!(!masked.contains(jwt));
+        assert!(masked.starts_with("前(") && masked.ends_with("),後"));
+        assert_eq!(shield.restore(&masked), raw);
+    }
+    #[test]
+    fn does_not_mask_jwt_with_oversized_signature() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let raw = format!("eyJHeaderAB.eyJPayloadAB.{}", "S".repeat(1025));
+        assert_eq!(shield.scrub(&raw), raw);
+    }
+    #[test]
     fn masks_and_restores_unicode_context() {
         let mut s = SecretShield::new(true).unwrap();
         let original = format!("你好 sk-ant-{} 世界", "A".repeat(32));
@@ -611,6 +780,25 @@ mod tests {
         assert_eq!(r.push(&token[..cut]), "");
         assert_eq!(r.push(&token[cut..]), raw);
         assert_eq!(r.flush(), "");
+    }
+
+    #[test]
+    fn masks_short_strings_and_restored_values_inside_nested_tool_arguments() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let secret = format!("Basic {}", "T".repeat(12));
+        let placeholder = shield.scrub(&secret);
+        let mut request = json::object! {messages: [
+            {role:"user", content:secret.as_str()},
+            {role:"assistant", tool_calls:[{function:{arguments:{
+                type:"image", query:shield.restore(&placeholder), options:[secret.as_str()]
+            }}}]}
+        ]};
+        shield.scrub_request(&mut request);
+        assert_eq!(request["messages"][0]["content"], placeholder);
+        let args = &request["messages"][1]["tool_calls"][0]["function"]["arguments"];
+        assert_eq!(args["query"], placeholder);
+        assert_eq!(args["options"][0], placeholder);
+        assert_eq!(args["type"], "image");
     }
 
     #[test]

@@ -1148,18 +1148,12 @@ impl Agent {
         let existing = session.as_ref().is_some_and(|s| !s.history.is_empty());
         let startup_preference = resources.user_settings["freeModeAtStartup"].as_bool();
         let default_provider = resources.setting("defaultProvider").as_str();
+        let private_default = default_provider == Some(crate::freepi::PRIVATE_PROVIDER_ID);
         let initial = if args.model.is_none() && args.provider.is_none() && !existing {
-            let mode = crate::catalog::startup_mode(default_provider, startup_preference);
-            let mut eligible = scope.iter().filter(|s| {
-                !args.models.is_empty() || mode.is_none_or(|free| {
-                    s.model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
-                })
-            });
-            eligible.clone().find(|s| {
-                s.model["provider"] == *resources.setting("defaultProvider")
-                    && resources.setting("defaultModel").as_str()
-                        .is_some_and(|id| crate::freepi::catalog::matches_id(&s.model, id))
-            }).or_else(|| eligible.next())
+            crate::model_scope::startup(
+                &scope, default_provider, resources.setting("defaultModel").as_str(),
+                startup_preference, !args.models.is_empty(),
+            )
         } else {
             None
         };
@@ -1220,6 +1214,13 @@ impl Agent {
             Some((m.provider.clone(), m.id.clone()))
         } else if let Some(m) = initial {
             Some((m.model["provider"].to_string(), m.model["id"].to_string()))
+        } else if !existing && private_default
+            && (!scope.is_empty() || !args.models.is_empty())
+        {
+            model_fallback_message = Some(
+                "The saved private FreePi model is outside the available selection. Use /model to choose a model.".into()
+            );
+            None
         } else {
             let models = crate::catalog::available(&resources.providers())?;
             let resumed = session.as_ref().filter(|_| existing).and_then(|s| {
@@ -3771,7 +3772,7 @@ impl Agent {
         if !self.auto_compact(sink, "overflow", true, true)? || sink.cancel.aborted() {
             return Ok(false);
         }
-        let pending = sink.dequeue(false)?;
+        let pending = self.dequeue_checked(sink, false)?;
         self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
         *turn_index = 0;
         self.start_turn(turn_index, sink)?;
@@ -3881,6 +3882,10 @@ impl Agent {
             .into();
         Ok(context)
     }
+    fn cache_session_id(&self) -> Option<&str> {
+        self.session.as_ref().and_then(|s| s.header["id"].as_str())
+    }
+
     fn execute_builtin(
         &self,
         call_id: Option<&str>,
@@ -3897,12 +3902,12 @@ impl Agent {
                 &connection.provider, name, &args,
                 &crate::freepi::tools::Context {
                     cwd: &self.settings.shell.cwd, model: &connection.descriptor, resize: self.settings.resize_images,
-                    cancel, call_id, interactive: self.interactive_prompt_available,
+                    cancel, call_id, session_id: self.cache_session_id(), interactive: self.interactive_prompt_available,
                 },
             );
         }
         let connection = self.selected()?;
-        let shell = if matches!(name, "bash" | "powershell") {
+        let shell = if matches!(name, "bash" | "powershell" | "ls" | "grep" | "find") {
             Some(self.contextual_shell(connection))
         } else {
             None
@@ -3930,6 +3935,7 @@ impl Agent {
     fn contextual_shell(&self, connection: &Connection) -> crate::shell::Settings {
         let mut contextual = self.settings.shell.clone();
         let session = self.session.as_ref();
+        contextual.shared_session = session.and_then(crate::freepi::room_policy::trust_for_session).is_some();
         contextual.session_env = vec![
             (
                 "PI_SESSION_ID",
@@ -4483,6 +4489,7 @@ impl Agent {
                 } else {
                     model.clone()
                 };
+                let session_id = self.cache_session_id().map(str::to_owned);
                 let previous_entry = if *kind == ParallelToolKind::Extension {
                     pending_entries.push(index);
                     let gate = std::sync::mpsc::sync_channel::<()>(1);
@@ -4540,6 +4547,7 @@ impl Agent {
                     } else {
                         Self::run_parallel_builtin(
                             call["id"].as_str(),
+                            session_id.as_deref(),
                             name,
                             args,
                             &cancel,
@@ -4958,6 +4966,7 @@ impl Agent {
                         let sender = sender.clone();
                         let resize = self.settings.resize_images;
                         let callable_tools = callable_tools.clone();
+                        let session_id = self.cache_session_id().map(str::to_owned);
                         scope.spawn(move || {
                             // Notify the dispatcher before the next mutation of this file may finish.
                             if let Some(reservation) = &reservation {
@@ -4983,6 +4992,7 @@ impl Agent {
                             } else {
                                 Self::run_parallel_builtin(
                                     id.as_str(),
+                                    session_id.as_deref(),
                                     &name,
                                     &input,
                                     &cancel,
@@ -5307,6 +5317,7 @@ impl Agent {
 
     fn run_parallel_builtin(
         call_id: Option<&str>,
+        session_id: Option<&str>,
         name: &str,
         args: &Value,
         cancel: &provider::Cancellation,
@@ -5326,7 +5337,7 @@ impl Agent {
                 model["provider"].as_str().unwrap_or_default(), name, args,
                 &crate::freepi::tools::Context {
                     cwd: &shell.cwd, model: model, resize: resize,
-                    cancel, call_id, interactive: false,
+                    cancel, call_id, session_id, interactive: false,
                 },
             );
         }
@@ -7148,6 +7159,56 @@ impl Agent {
         Ok(())
     }
 
+    /// A previous turn can exhaust the daily allowance after Enter was
+    /// pressed. Review the actual batch just before appending it, after the
+    /// queue lock has been released. Never retry a declined item automatically.
+    pub(crate) fn dequeue_checked(
+        &mut self,
+        sink: &Events,
+        allow_follow: bool,
+    ) -> Result<Vec<crate::rpc::TurnInput>, Error> {
+        use crate::{freepi::spending, rpc::TurnInput};
+        let mut inputs = sink.dequeue(allow_follow)?;
+        if sink.mode() != "tui" || !self.interactive_prompt_available
+            || resources::offline(self.args.offline)
+            || !inputs.iter().any(|item| matches!(item, TurnInput::User(_)))
+        {
+            return Ok(inputs);
+        }
+        self.sync_rpc_selection();
+        if !self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
+            return Ok(inputs);
+        }
+        let original: Vec<_> = inputs.iter().filter_map(|item| match item {
+            TurnInput::User((text, _)) => Some(text.clone()),
+            TurnInput::Custom(_) => None,
+        }).collect();
+        let check = (|| {
+            let mut messages = Vec::new();
+            for item in &mut inputs {
+                if let TurnInput::User((text, _)) = item {
+                    *text = self.expand_prompt(std::mem::take(text), sink)?;
+                    messages.push(text.as_str());
+                }
+            }
+            spending::check_queued(self, &messages.join("\n\n"))
+        })();
+        match check {
+            Ok(spending::Action::Send) => {}
+            Ok(spending::Action::SendWithNotice(message)) => sink.notice(&message)?,
+            declined => {
+                inputs.retain(|item| matches!(item, TurnInput::Custom(_)));
+                sink.draft_handle().lock().unwrap().declined_prompts.extend(original);
+                let message = match declined {
+                    Err(error) => crate::interactive::strip_ansi_and_controls(&error.to_string(), true),
+                    _ => "Queued message not sent. It will return to the editor after this turn.".into(),
+                };
+                sink.notice(&message)?;
+            }
+        }
+        Ok(inputs)
+    }
+
     fn append_turn_input(
         &mut self,
         input: crate::rpc::TurnInput,
@@ -7654,7 +7715,7 @@ impl Agent {
             message_start,
             output_limit,
             block_images: self.settings.block_images,
-            cache_session: self.session.as_ref().and_then(|s| s.header["id"].as_str()),
+            cache_session: self.cache_session_id(),
             cache_retention: None,
             sdk_hooks: None,
             request_metadata: None,
@@ -7900,10 +7961,34 @@ impl Agent {
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
         let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+        self.finish_prompt(result, sink)
+    }
+
+    fn finish_prompt(&mut self, result: Result<String, Error>, sink: &mut Events) -> Result<String, Error> {
         self.note_goal_still_active(result.is_err(), sink)?;
         let text = result?;
         self.run_triggered_messages(sink)?;
         Ok(text)
+    }
+
+    /// The TUI has already dispatched local commands. Resolve hooks, skills and
+    /// templates once so the credit estimate and the submitted prompt agree.
+    pub(crate) fn prepare_interactive_prompt(
+        &mut self,
+        prompt: crate::rpc::Prompt,
+        sink: &mut Events,
+    ) -> Result<Option<crate::rpc::Prompt>, Error> {
+        self.run_triggered_messages(sink)?;
+        self.prepare_user_input(prompt, "interactive", true, sink)
+    }
+
+    pub(crate) fn send_prepared_prompt(
+        &mut self,
+        (text, images): crate::rpc::Prompt,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        let result = self.prompt_ready_with_expansion(text, images, false, sink);
+        self.finish_prompt(result, sink)
     }
 
     /// A Deny means "stop and ask me": like Esc, it keeps the goal but sends no more
@@ -7995,10 +8080,23 @@ impl Agent {
         if expand && self.handle_prompt_command(&prompt.0, sink)? {
             return Ok(String::new());
         }
+        let Some((text, images)) = self.prepare_user_input(prompt, source, expand, sink)? else {
+            return Ok(String::new());
+        };
+        self.prompt_ready_with_expansion(text, images, false, sink)
+    }
+
+    fn prepare_user_input(
+        &mut self,
+        prompt: crate::rpc::Prompt,
+        source: &str,
+        expand: bool,
+        sink: &mut Events,
+    ) -> Result<Option<crate::rpc::Prompt>, Error> {
         let Some((mut text, images)) =
             self.intercept_prompt(prompt, source, &Value::Null, false, sink)?
         else {
-            return Ok(String::new());
+            return Ok(None);
         };
         let outcome = self.run_config_hooks(
             crate::hooks::Event::UserPromptSubmit,
@@ -8008,14 +8106,17 @@ impl Agent {
         );
         if let Some(reason) = outcome.block {
             Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
-            return Ok(String::new());
+            return Ok(None);
         }
         let mut context = std::mem::take(&mut self.hook_context);
         context.extend(outcome.context);
         if !context.is_empty() {
             text = format!("{text}\n\n{}", context.join("\n\n"));
         }
-        self.prompt_ready_with_expansion(text, images, expand, sink)
+        if expand {
+            text = self.expand_prompt(text, sink)?;
+        }
+        Ok(Some((text, images)))
     }
 
     fn intercept_prompt(
@@ -9732,7 +9833,7 @@ impl Agent {
                 }
             }
         }
-        for input in sink.dequeue(allow_follow)? {
+        for input in self.dequeue_checked(sink, allow_follow)? {
             self.append_turn_input(input, sink, &mut new_messages)?;
         }
         let mut attempts = 0;
@@ -10282,7 +10383,7 @@ impl Agent {
                     .as_str()
                     .ok_or("Missing assistant text")?
                     .to_owned();
-                let mut pending = sink.dequeue(true)?;
+                let mut pending = self.dequeue_checked(sink, true)?;
                 let inbox_arrived = if sink.cancel.aborted() {
                     self.subagents.abort_all();
                     0
@@ -10380,7 +10481,7 @@ impl Agent {
                     pending.clear();
                 }
                 if pending.is_empty() {
-                    pending = sink.dequeue(false)?;
+                    pending = self.dequeue_checked(sink, false)?;
                 }
                 // Only the dropped nudge was driving this turn: settle instead.
                 if goal_nudge && pending.is_empty() {
@@ -10522,7 +10623,7 @@ impl Agent {
                 self.end_agent_run(new_messages, false, sink)?;
                 return Ok(reply["content"].as_str().unwrap_or("").to_owned());
             }
-            let mut pending = sink.dequeue(terminate_batch)?;
+            let mut pending = self.dequeue_checked(sink, terminate_batch)?;
             if terminate_batch && pending.is_empty() && !requested {
                 self.end_agent_run(new_messages, false, sink)?;
                 self.check_threshold(sink, true)?;
@@ -10530,7 +10631,7 @@ impl Agent {
             }
             self.compact_before_next_turn(sink)?;
             if pending.is_empty() {
-                pending = sink.dequeue(false)?;
+                pending = self.dequeue_checked(sink, false)?;
             }
             self.start_turn(&mut turn_index, sink)?;
             for input in pending {

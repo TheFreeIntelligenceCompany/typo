@@ -4992,9 +4992,23 @@ pub fn run(
             }
             Ok(false) => {
                 if let Some(h) = &herdr { h.blocked(); }
-                let decision = freepi::before_send(&mut agent, args, &line, &sink, fullscreen, &mut decisions);
+                let mut prepared = None;
+                let decision = (|| {
+                    if freepi::active(&agent) && !crate::resources::offline(args.offline) {
+                        prepared = agent.prepare_interactive_prompt((line.clone(), images.clone()), &mut sink)?;
+                        if prepared.is_none() {
+                            return Ok(None);
+                        }
+                    }
+                    let text = prepared.as_ref().map_or(line.as_str(), |(text, _)| text.as_str());
+                    freepi::before_send(&mut agent, args, text, &sink, fullscreen, &mut decisions).map(Some)
+                })();
                 if let Some(h) = &herdr { h.unblocked(); }
-                if !matches!(decision, Ok(true)) {
+                if matches!(decision, Ok(None)) {
+                    images.clear();
+                    continue;
+                }
+                if !matches!(decision, Ok(Some(true))) {
                     crate::freepi::rooms::busy(true);
                     sink.edit_draft(crate::events::EditorChange::Set(line));
                     if let Err(error) = decision {
@@ -5017,7 +5031,7 @@ pub fn run(
                         &crate::freepi::ads::redact_secrets(&line),
                     );
                 }
-                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images));
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
                     |turn| {

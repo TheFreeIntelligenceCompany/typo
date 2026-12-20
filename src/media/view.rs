@@ -290,35 +290,47 @@ fn render(
 ) -> Result<String, Error> {
     let want_pixels = images.show && (images.protocol.is_some() || truecolor());
     let mut cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
-    let mut card = if let Some(index) = cards.iter().position(|c| {
+    let existing = cards.iter().rposition(|c| {
         c.media.cwd == cwd
             && c.media.paths == paths
             && ((!id.is_empty() && c.id == id)
                 || !action.is_empty() && matches!(c.media.body, Body::Mesh(_)))
-    }) {
-        cards.remove(index).unwrap()
+    });
+    let (mut card, cached) = if let Some(index) = existing {
+        (cards.remove(index).unwrap(), true)
     } else {
         drop(cards);
-        let media = Media::load(cwd, paths, want_pixels, document)?;
+        let media = Media::load(cwd, paths.clone(), want_pixels, document)?;
         cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
-        Card {
-            id: if id.is_empty() {
-                crate::freepi::new_uuid()
-            } else {
-                id.to_string()
+        (
+            Card {
+                id: if id.is_empty() {
+                    crate::freepi::new_uuid()
+                } else {
+                    id.to_string()
+                },
+                media,
+                images,
+                width,
+                fullscreen,
+                max_rows: 0,
+                yaw: 0.65,
+                pitch: -0.42,
+                text: String::new(),
+                cols: 0,
+                rows: 0,
             },
-            media,
-            images,
-            width,
-            fullscreen,
-            max_rows: 0,
-            yaw: 0.65,
-            pitch: -0.42,
-            text: String::new(),
-            cols: 0,
-            rows: 0,
-        }
+            false,
+        )
     };
+    if cached && !action.is_empty() && matches!(card.media.body, Body::Mesh(_)) {
+        // Keyboard rotation is a new request against the current file contents.
+        // Re-open through Media::load's bounded path checks before rendering so
+        // replacing a model cannot leave stale geometry in the card cache.
+        drop(cards);
+        card.media = Media::load(cwd, paths.clone(), want_pixels, document)?;
+        cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
+    }
     if !action.is_empty() {
         if !matches!(card.media.body, Body::Mesh(_)) {
             return Err("Rotate an OBJ or STL file.".into());
@@ -359,7 +371,7 @@ pub(crate) fn command(
         action = paths.remove(0)
     }
     if action == "--stop" && paths.is_empty() {
-        audio_card::stop();
+        audio_card::stop_for_redraw();
         return Ok("Audio stopped.".into());
     }
     if paths.is_empty() && matches!(action.as_str(), "" | "--help") {
@@ -601,5 +613,83 @@ mod tests {
             action_hint(true, 41, "Drag to rotate", keyboard),
             "Drag to rotate · /preview --left FILE"
         );
+    }
+
+    #[test]
+    fn keyboard_rotation_reloads_mesh_replaced_at_the_same_path() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-mesh-refresh-{}",
+            crate::freepi::new_uuid()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("model.obj");
+        let first = "v 0 0 0\nv 2 0 0\nv 0 3 0\nf 1 2 3\n";
+        let replacement = "v 0 0 0\nv 5 0 0\nv 0 7 0\nf 1 2 3\n";
+        std::fs::write(&file, first).unwrap();
+        let images = Images::default();
+        let initial = command(&root, vec!["model.obj".into()], images.clone(), false, 80).unwrap();
+        assert!(initial.contains("2.00 × 3.00 × 0.00"), "{initial}");
+        std::fs::write(&file, replacement).unwrap();
+        let refreshed = command(
+            &root,
+            vec!["--right".into(), "model.obj".into()],
+            images,
+            false,
+            80,
+        )
+        .unwrap();
+        assert!(refreshed.contains("5.00 × 7.00 × 0.00"), "{refreshed}");
+        clear();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keyboard_rotation_uses_the_newest_matching_mesh_card() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-mesh-latest-{}",
+            crate::freepi::new_uuid()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("model.obj"),
+            "v 0 0 0\nv 2 0 0\nv 0 3 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        clear();
+        let media = || Media::load(&root, vec!["model.obj".into()], false, false).unwrap();
+        let card = |id: &str, yaw: f32| Card {
+            id: id.into(),
+            media: media(),
+            images: Images::default(),
+            width: 80,
+            fullscreen: false,
+            max_rows: 0,
+            yaw,
+            pitch: -0.42,
+            text: String::new(),
+            cols: 0,
+            rows: 0,
+        };
+        {
+            let mut cards = CARDS.lock().unwrap();
+            cards.push_back(card("older", -0.8));
+            cards.push_back(card("newer", 1.1));
+        }
+        command(
+            &root,
+            vec!["--right".into(), "model.obj".into()],
+            Images::default(),
+            false,
+            80,
+        )
+        .unwrap();
+        let cards = CARDS.lock().unwrap();
+        let older = cards.iter().find(|card| card.id == "older").unwrap();
+        let newer = cards.iter().find(|card| card.id == "newer").unwrap();
+        assert!((older.yaw - -0.8).abs() < f32::EPSILON);
+        assert!((newer.yaw - 1.4).abs() < 0.0001);
+        drop(cards);
+        clear();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

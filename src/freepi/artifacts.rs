@@ -289,24 +289,7 @@ fn media_job(
         {
             return Err("FreePi returned an invalid media job ID.".into());
         }
-        let poll = if let Some(raw) = data["poll_url"].as_str() {
-            let mut url = root.join(raw)?;
-            if url.origin() != root.origin()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || !url.path().starts_with(&format!("{route}/jobs/"))
-            {
-                return Err("FreePi returned an unsafe media job URL.".into());
-            }
-            url.query_pairs_mut().append_pair("wait", "25");
-            url.to_string()
-        } else {
-            format!(
-                "{}/{}?wait=25",
-                route.trim_end_matches('/').to_owned() + "/jobs",
-                job_id
-            )
-        };
+        let poll = resolve_poll_url(base, route, data["poll_url"].as_str(), job_id)?;
         loop {
             if cancel.aborted() || Instant::now() >= deadline || polls >= JOB_LIMIT {
                 return Err("Media job polling was cancelled or exceeded its time limit.".into());
@@ -330,6 +313,64 @@ fn media_job(
         }
     }
     Ok(response)
+}
+
+fn resolve_poll_url(
+    base: &str,
+    route: &str,
+    poll_url: Option<&str>,
+    job_id: &str,
+) -> Result<String, Error> {
+    let root = url::Url::parse(base)?;
+    if !matches!(root.scheme(), "https" | "http")
+        || !root.username().is_empty()
+        || root.password().is_some()
+        || root.query().is_some()
+        || root.fragment().is_some()
+    {
+        return Err("Invalid FreePi API URL.".into());
+    }
+    let mut service = root.clone();
+    let prefix = service.path().trim_end_matches('/');
+    service.set_path(&format!("{prefix}/{}", route.trim_start_matches('/')));
+    service.set_query(None);
+    service.set_fragment(None);
+    let expected = format!("{}/jobs/", service.path().trim_end_matches('/'));
+    let raw = poll_url
+        .filter(|s| !s.trim().is_empty())
+        .map(str::trim)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{}{}", expected, job_id));
+    if raw.starts_with("//") {
+        return Err("FreePi returned an unsafe media job URL.".into());
+    }
+    let url = if raw.starts_with("http://") || raw.starts_with("https://") {
+        url::Url::parse(&raw)?
+    } else {
+        let route_prefix = format!("{}/", route.trim_matches('/'));
+        let relative = raw.trim_start_matches('/');
+        let suffix = relative
+            .strip_prefix(&route_prefix)
+            .ok_or("FreePi returned an unsafe media job URL.")?;
+        let mut url = service.clone();
+        url.set_path(&format!(
+            "{}/{}",
+            service.path().trim_end_matches('/'),
+            suffix
+        ));
+        url
+    };
+    if url.origin() != root.origin()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != format!("{expected}{job_id}")
+        || url.path().contains("..")
+    {
+        return Err("FreePi returned an unsafe media job URL.".into());
+    }
+    let mut url = url;
+    url.query_pairs_mut().append_pair("wait", "25");
+    Ok(url.to_string())
 }
 
 fn send(
@@ -705,6 +746,52 @@ fn html_escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_poll_url_resolves_relative_path_under_service_prefix() {
+        let url = resolve_poll_url(
+            "https://api.freepi.ai/gateway/v1",
+            "/tools/svg",
+            Some("/tools/svg/jobs/job-123"),
+            "job-123",
+        )
+        .unwrap();
+        assert_eq!(
+            url,
+            "https://api.freepi.ai/gateway/v1/tools/svg/jobs/job-123?wait=25"
+        );
+    }
+
+    #[test]
+    fn media_poll_url_rejects_foreign_origin_and_wrong_job_path() {
+        assert!(
+            resolve_poll_url(
+                "https://api.freepi.ai/gateway/v1",
+                "/tools/svg",
+                Some("https://evil.example/tools/svg/jobs/job-123"),
+                "job-123",
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_poll_url(
+                "https://api.freepi.ai/gateway/v1",
+                "/tools/svg",
+                Some("/gateway/v1/tools/tweet/jobs/job-123"),
+                "job-123",
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_poll_url(
+                "https://api.freepi.ai/gateway/v1",
+                "/tools/svg",
+                Some("//evil.example/tools/svg/jobs/job-123"),
+                "job-123",
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn writes_local_artifact_and_index_and_rejects_escape() {
         let root = std::env::temp_dir().join(format!("typo-artifact-test-{}", std::process::id()));

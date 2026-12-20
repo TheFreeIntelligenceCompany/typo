@@ -325,6 +325,41 @@ fn inside_project_with_agent_dir(
     })
 }
 
+/// A per-call path guard for room search results. The project and protected
+/// agent roots are resolved once, then every emitted candidate is checked
+/// against them before its name or contents can reach the model.
+pub(crate) struct SearchPathPolicy {
+    root: PathBuf,
+    protected_agent_dir: Option<PathBuf>,
+}
+
+impl SearchPathPolicy {
+    pub(crate) fn new(cwd: &Path, agent_dir: Option<&Path>) -> Option<Self> {
+        Some(Self {
+            root: cwd.canonicalize().ok()?,
+            protected_agent_dir: agent_dir.and_then(real_path_deepest),
+        })
+    }
+
+    pub(crate) fn allows(&self, candidate: &Path) -> bool {
+        let lexical = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            self.root.join(candidate)
+        };
+        let Some(real) = real_path_deepest(&lexical) else {
+            return false;
+        };
+        path_is_within(&self.root, &real)
+            && !is_sensitive_path(&lexical)
+            && !is_sensitive_path(&real)
+            && !self
+                .protected_agent_dir
+                .as_deref()
+                .is_some_and(|agent| path_is_within(agent, &real))
+    }
+}
+
 fn push_path_arg(args: &Value, paths: &mut Vec<String>, keys: &[&str]) -> bool {
     for key in keys {
         if let Some(value) = args[*key].as_str() {

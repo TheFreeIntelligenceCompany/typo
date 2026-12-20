@@ -482,15 +482,25 @@ fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
     Ok(Some(stored))
 }
 
+fn refresh_target<'a>(active: &'a str, changed: &str) -> Option<&'a str> {
+    // All three routes share the FreePi sign-in. Keep the selected route,
+    // especially a private one, while rebuilding its credentials.
+    (active == changed
+        || (crate::freepi::is_freepi_provider(active) && crate::freepi::is_freepi_provider(changed)))
+        .then_some(active)
+}
+
 fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
-    if agent
+    if let Some(active) = agent
         .connection
         .as_ref()
-        .is_some_and(|c| c.provider == provider)
+        .and_then(|c| refresh_target(&c.provider, provider))
+        .map(str::to_owned)
     {
+        // A failed reload must not leave an old account connected.
         let old = agent.connection.take().unwrap();
         let mut next = Connection::load(
-            provider,
+            &active,
             &old.model,
             old.fallback_template.as_deref(),
             &agent.prompt_resources.providers,
@@ -811,7 +821,7 @@ pub(super) fn login(
                 let result = freepi_guest_login(&dir, args.offline, first_task_project)?;
                 let token = result.token.clone();
                 guest_result = Some(result);
-                Some(object! {"type": "api_key", "key": token})
+                Some(crate::freepi::credentials::account_record(&token, &crate::freepi::base_url()))
             } else if registry.has_extension_oauth(&p.id) {
                 registry
                     .host
@@ -825,7 +835,7 @@ pub(super) fn login(
                     })?
             } else if p.id == "free-pi" {
                 let token = freepi_login(&dir, args.device_login)?;
-                Some(object! {"type": "api_key", "key": token})
+                Some(crate::freepi::credentials::account_record(&token, &crate::freepi::base_url()))
             } else if p.id == "anthropic" {
                 crate::anthropic_oauth::login()?
             } else if p.id == "openrouter" {
@@ -1043,6 +1053,17 @@ mod tests {
 
     fn model(provider: &str, id: &str) -> Value {
         object! {provider: provider, id: id}
+    }
+
+    #[test]
+    fn changing_freepi_accounts_refreshes_all_freepi_routes_in_place() {
+        for active in ["free-pi", "free-pi-defense", "free-pi-private"] {
+            assert_eq!(refresh_target(active, "free-pi"), Some(active));
+            assert_eq!(refresh_target(active, "openai"), None);
+            assert_eq!(refresh_target("openai", active), None);
+        }
+        assert_eq!(refresh_target("anthropic", "anthropic"), Some("anthropic"));
+        assert_eq!(refresh_target("free-pi-other", "free-pi"), None);
     }
 
     #[test]

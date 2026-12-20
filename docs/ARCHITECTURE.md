@@ -24,6 +24,8 @@ Terminal media separates local decoding, presentation and transport. `src/media.
 
 For FreePi sessions, `src/freepi/tool_view.rs` applies the local display preference to live and replayed tool output. `src/freepi/dream.rs` reviews bounded session summaries using the selected connection, with no tools. `dream/history.rs` selects eligible records and tracks review dates per folder. `dream/tree.rs` restricts proposed updates to instructions, skills and their scripts. The interface requests approval before sending context and again before saving a reviewed proposal.
 
+In the interactive FreePi path, Typo resolves commands, applies input hooks and expands templates before the credit check. The worker checks steering and follow-up batches again when it removes them from the queue. Secret Shield stores placeholders by session and masks restored arguments again at the hosted tool boundary. Shared-session search applies the project path policy to each result.
+
 ## Module Map (`src/`)
 
 | Layer | Key Modules | Responsibility |

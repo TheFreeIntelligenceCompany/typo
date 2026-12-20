@@ -518,14 +518,6 @@ pub fn run_logout(agent_dir: &Path) -> Result<String, Error> {
     }
     credentials::clear_credentials(agent_dir)?;
     freepi::clear_account_state();
-    freepi::video_models::clear();
-    freepi::shield::clear_all();
-    freepi::spending::reset_saved_credit_consent();
-    freepi::rooms::stop();
-    if let Ok(mut st) = freepi::state().lock() {
-        st.latest_me = None;
-        st.is_guest = false;
-    }
     if revoked {
         Ok("Signed out of FreePi (server sessions revoked and local credentials cleared).".into())
     } else {

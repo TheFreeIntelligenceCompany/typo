@@ -7,6 +7,164 @@ use crate::freepi::{
 };
 use crate::permissions::PermissionMode;
 use crate::session_picker::{select_dialog, select_dialog_with_message};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+fn remote_prompt_pages(text: &str, columns: usize, rows: usize) -> Option<Vec<String>> {
+    if columns < 24 || rows < 12 || text.trim().is_empty() || text.chars().count() > 8192 {
+        return None;
+    }
+    let visible = strip_ansi_and_controls(text, true);
+    if visible != text {
+        return None;
+    }
+    let width = columns.checked_sub(2)?;
+    let rows_per_page = rows.checked_sub(11)?.max(1);
+    let mut wrapped = Vec::new();
+    for line in text.split('\n') {
+        wrapped.extend(wrap_remote_prompt_line(line, width));
+    }
+    Some(
+        wrapped
+            .chunks(rows_per_page)
+            .map(|page| page.join("\n"))
+            .collect(),
+    )
+}
+
+fn wrap_remote_prompt_line(line: &str, width: usize) -> Vec<String> {
+    let mut groups: Vec<(bool, String, usize)> = Vec::new();
+    for grapheme in line.graphemes(true) {
+        let whitespace = grapheme.chars().next().is_some_and(char::is_whitespace);
+        if let Some((last_whitespace, text, used)) = groups.last_mut()
+            && *last_whitespace == whitespace
+        {
+            text.push_str(grapheme);
+            *used += grapheme.width();
+        } else {
+            groups.push((whitespace, grapheme.to_owned(), grapheme.width()));
+        }
+    }
+
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_width = 0usize;
+    for (_whitespace, text, group_width) in groups {
+        if current_width > 0 && current_width + group_width > width {
+            lines.push(std::mem::take(&mut current));
+            current_width = 0;
+        }
+
+        for grapheme in text.graphemes(true) {
+            let grapheme_width = grapheme.width();
+            if current_width > 0 && current_width + grapheme_width > width {
+                lines.push(std::mem::take(&mut current));
+                current_width = 0;
+            }
+            current.push_str(grapheme);
+            current_width += grapheme_width;
+        }
+    }
+    lines.push(current);
+    lines
+}
+
+fn remote_prompt_page_options(index: usize, count: usize) -> Vec<&'static str> {
+    if count == 0 || index >= count {
+        return vec!["Cancel"];
+    }
+    let mut options = vec!["Cancel"];
+    if index > 0 {
+        options.push("Previous page");
+    }
+    options.push(if index + 1 == count {
+        "Send"
+    } else {
+        "Next page"
+    });
+    options
+}
+
+fn confirm_remote_prompt(source: &str, text: &str) -> Result<bool, Error> {
+    let mut last_dimensions = crate::interactive::terminal_dimensions();
+    let mut index = 0usize;
+    loop {
+        let dimensions = crate::interactive::terminal_dimensions();
+        if dimensions != last_dimensions {
+            index = 0;
+            last_dimensions = dimensions;
+        }
+        let Some(pages) = remote_prompt_pages(text, dimensions.0, dimensions.1) else {
+            return Ok(false);
+        };
+        if pages.is_empty() {
+            return Ok(false);
+        }
+        index = index.min(pages.len() - 1);
+        let title = format!("Review {source} prompt {}/{}", index + 1, pages.len());
+        let options = remote_prompt_page_options(index, pages.len());
+        let selected =
+            select_dialog_with_message(&title, Some(&pages[index]), &options, None, false)?;
+        let after_dialog = crate::interactive::terminal_dimensions();
+        if after_dialog != dimensions {
+            index = 0;
+            last_dimensions = after_dialog;
+            continue;
+        }
+        match selected.as_deref() {
+            Some("Next page") => index += 1,
+            Some("Previous page") => index = index.saturating_sub(1),
+            Some("Send") if index + 1 == pages.len() => return Ok(true),
+            _ => return Ok(false),
+        }
+    }
+}
+
+#[cfg(test)]
+mod remote_review_tests {
+    use super::*;
+
+    #[test]
+    fn remote_prompt_review_pages_preserve_all_unicode_words_and_newlines() {
+        let prompt = format!("start\n{}\nfinish", "界 token ".repeat(1000));
+        let columns = 32;
+        let rows = 12;
+        let pages = remote_prompt_pages(&prompt, columns, rows).expect("review pages");
+        assert!(pages.len() > 1);
+        for line in pages.iter().flat_map(|page| page.lines()) {
+            assert!(line.width() <= columns - 2);
+        }
+        let shown = pages.join("\n");
+        let expected: Vec<_> = prompt.split_whitespace().collect();
+        let actual: Vec<_> = shown.split_whitespace().collect();
+        assert_eq!(actual, expected);
+        assert!(pages.first().unwrap().contains("start"));
+        assert!(pages.last().unwrap().contains("finish"));
+    }
+
+    #[test]
+    fn remote_prompt_review_send_is_last_page_only_and_navigation_is_reversible() {
+        let pages = remote_prompt_pages(&"界 wide words\n".repeat(100), 32, 12).unwrap();
+        assert!(pages.len() > 2);
+        assert!(!remote_prompt_page_options(0, pages.len()).contains(&"Send"));
+        for index in 1..pages.len() - 1 {
+            let options = remote_prompt_page_options(index, pages.len());
+            assert!(options.contains(&"Previous page"));
+            assert!(options.contains(&"Next page"));
+            assert!(!options.contains(&"Send"));
+        }
+        let last = remote_prompt_page_options(pages.len() - 1, pages.len());
+        assert!(last.contains(&"Previous page"));
+        assert!(last.contains(&"Send"));
+        assert!(!last.contains(&"Next page"));
+    }
+
+    #[test]
+    fn remote_prompt_review_fails_closed_when_terminal_cannot_fit_dialog() {
+        assert!(remote_prompt_pages("Send this", 23, 12).is_none());
+        assert!(remote_prompt_pages("Send this", 32, 11).is_none());
+    }
+}
 
 fn origin(agent: &Agent) -> CommandOrigin {
     if agent.interactive_prompt_available {
@@ -154,11 +312,7 @@ pub(super) fn room_activity(
                 let approve = idle
                     && editor.room_prompt.is_none()
                     && rooms::bound_to(&session_id)
-                    && confirm_room(
-                        &format!("Send this prompt from {source}?"),
-                        &strip_ansi_and_controls(&text, true),
-                        "Send",
-                    )?;
+                    && confirm_remote_prompt(source, &text)?;
                 if !approve {
                     let _ = rooms::deny_prompt(&id, &session_id, origin(agent));
                     continue;

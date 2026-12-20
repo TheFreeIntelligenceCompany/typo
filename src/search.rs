@@ -88,10 +88,22 @@ fn output(lines: &[String], mut details: Value, mut notices: Vec<String>) -> Val
     result
 }
 pub fn ls(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+    ls_filtered(cwd, args, cancel, None)
+}
+
+fn ls_filtered(
+    cwd: &Path,
+    args: &Value,
+    cancel: &Cancellation,
+    policy: Option<&crate::freepi::room_policy::SearchPathPolicy>,
+) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
     let dir = directory(cwd, args)?;
+    if policy.is_some_and(|policy| !policy.allows(&dir)) {
+        return Err("Search path is outside the room project or protected".into());
+    }
     let limit = args["limit"].as_f64().unwrap_or(500.0);
     let collator = icu_collator::Collator::try_new(Default::default(), Default::default())?;
     let read_error = |error| {
@@ -127,6 +139,9 @@ pub fn ls(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Erro
         let Ok(meta) = fs::metadata(entry.path()) else {
             continue;
         };
+        if policy.is_some_and(|policy| !policy.allows(&entry.path())) {
+            continue;
+        }
         lines.push(format!(
             "{}{}",
             entry.file_name().to_string_lossy(),
@@ -236,10 +251,22 @@ fn fd_find(
 }
 
 pub fn find(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+    find_filtered(cwd, args, cancel, None)
+}
+
+fn find_filtered(
+    cwd: &Path,
+    args: &Value,
+    cancel: &Cancellation,
+    policy: Option<&crate::freepi::room_policy::SearchPathPolicy>,
+) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
     let dir = resolve_search_path(cwd, args)?;
+    if policy.is_some_and(|policy| !policy.allows(&dir)) {
+        return Err("Search path is outside the room project or protected".into());
+    }
     let glob = args["pattern"]
         .as_str()
         .ok_or("Expected string field pattern")?;
@@ -250,7 +277,13 @@ pub fn find(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
         return Err("Operation aborted".into());
     }
     let fd = fd.ok_or("fd is not available and could not be downloaded")?;
-    let lines = fd_find(&fd, &dir, glob, limit, cancel)?;
+    let mut lines = fd_find(&fd, &dir, glob, limit, cancel)?;
+    if let Some(policy) = policy {
+        lines.retain(|line| {
+            let candidate = Path::new(line.trim_end_matches('/'));
+            policy.allows(&dir.join(candidate))
+        });
+    }
     if lines.is_empty() {
         return Ok(text_result("No files found matching pattern"));
     }
@@ -272,9 +305,58 @@ pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Er
     grep_with(cwd, args, cancel, agent_dir.as_deref())
 }
 
+/// Room-scoped search. Search roots are constrained to the project and every
+/// candidate is filtered before its path or contents are formatted for output.
+pub fn room_search(
+    name: &str,
+    cwd: &Path,
+    args: &Value,
+    cancel: &Cancellation,
+) -> Result<Value, Error> {
+    if cancel.aborted() {
+        return Err("Operation aborted".into());
+    }
+    let name = name.to_ascii_lowercase();
+    if !matches!(name.as_str(), "ls" | "find" | "grep") {
+        return Err(format!("Unsupported room search tool: {name}").into());
+    }
+    let agent_dir = crate::resources::agent_dir().ok();
+    let policy = crate::freepi::room_policy::SearchPathPolicy::new(cwd, agent_dir.as_deref())
+        .ok_or("Cannot resolve room project directory")?;
+    match name.as_str() {
+        "ls" => ls_filtered(cwd, args, cancel, Some(&policy)),
+        "find" => find_filtered(cwd, args, cancel, Some(&policy)),
+        "grep" => grep_filtered(cwd, args, cancel, agent_dir.as_deref(), Some(&policy)),
+        _ => unreachable!(),
+    }
+}
+
+fn room_candidate_allowed(
+    policy: &crate::freepi::room_policy::SearchPathPolicy,
+    search_root: &Path,
+    candidate: &Path,
+) -> bool {
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        search_root.join(candidate)
+    };
+    policy.allows(&path)
+}
+
 /// `grep` that drops every result from the credential files in `agent_dir`, so a search rooted
 /// above the agent folder (or with no `path`) cannot return their contents, in any mode.
 fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<&Path>) -> Result<Value, Error> {
+    grep_filtered(cwd, args, cancel, agent_dir, None)
+}
+
+fn grep_filtered(
+    cwd: &Path,
+    args: &Value,
+    cancel: &Cancellation,
+    agent_dir: Option<&Path>,
+    policy: Option<&crate::freepi::room_policy::SearchPathPolicy>,
+) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -284,6 +366,9 @@ fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<
         return Err("Operation aborted".into());
     }
     let path = resolve_search_path(cwd, args)?;
+    if policy.is_some_and(|policy| !policy.allows(&path)) {
+        return Err("Search path is outside the room project or protected".into());
+    }
     let is_directory = fs::metadata(&path)
         .map_err(|_| format!("Path not found: {}", path.display()))?
         .is_dir();
@@ -333,6 +418,10 @@ fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<
             }
             let data = &event["data"];
             if let Some(file) = data["path"]["text"].as_str() {
+                let candidate = Path::new(file);
+                if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, candidate)) {
+                    continue;
+                }
                 let hidden = *credential_cache.entry(file.to_owned()).or_insert_with(|| {
                     crate::permissions::is_credential_file(&path.join(file), agent_dir)
                 });
@@ -377,6 +466,9 @@ fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<
     let mut clipped = false;
     let mut cache = HashMap::new();
     for (file, n, line) in matches {
+        if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file)) {
+            continue;
+        }
         let relative = file.strip_prefix(&path).ok().filter(|p| {
             is_directory && !p.as_os_str().is_empty() && !p.to_string_lossy().starts_with("..")
         });
@@ -412,7 +504,9 @@ fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<
             // Re-check the opened file's identity: the path may have been swapped for a link to
             // a credential file since ripgrep read it.
             let mut handle = fs::File::open(&file).ok()?;
-            if crate::permissions::is_credential_handle(&handle, agent_dir) {
+            if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file))
+                || crate::permissions::is_credential_handle(&handle, agent_dir)
+            {
                 return None;
             }
             let mut bytes = Vec::new();
@@ -566,5 +660,49 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
             assert!(text.contains("notes.md"), "{text}");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn room_grep_filters_protected_matches_and_explicit_globs() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-room-search-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".env"), "ROOM_SEARCH_SENTINEL=private\n").unwrap();
+        fs::write(root.join("visible.txt"), "ROOM_SEARCH_SENTINEL=public\n").unwrap();
+        let result = room_search(
+            "grep",
+            &root,
+            &object! {pattern:"ROOM_SEARCH_SENTINEL",glob:".env"},
+            &Cancellation::default(),
+        );
+        let listed = room_search("ls", &root, &object! {}, &Cancellation::default());
+        let found = room_search(
+            "find",
+            &root,
+            &object! {pattern:"*"},
+            &Cancellation::default(),
+        );
+        let _ = fs::remove_dir_all(&root);
+        let text = result.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!text.contains(".env"), "{text}");
+        assert!(!text.contains("ROOM_SEARCH_SENTINEL=private"), "{text}");
+        let listed = listed.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!listed.lines().any(|line| line == ".env"), "{listed}");
+        assert!(listed.contains("visible.txt"), "{listed}");
+        let found = found.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!found.contains(".env"), "{found}");
+        assert!(found.contains("visible.txt"), "{found}");
     }
 }

@@ -618,6 +618,35 @@ pub(crate) struct RunJournal {
     pub(crate) writer: std::sync::Arc<std::sync::Mutex<Session>>,
 }
 
+impl RunJournal {
+    /// Return entries the consumer has not synced yet. Before file recovery the
+    /// writer contains only this run's tail; after recovery it contains the full
+    /// transcript, so consumers must validate and offset from their current prefix.
+    pub(crate) fn unsynced_entries<'a>(
+        &self,
+        current: &[Value],
+        writer: &'a Session,
+    ) -> Option<&'a [Value]> {
+        let offset = if writer.complete_transcript {
+            if writer.transcript.len() < current.len()
+                || writer.transcript[..current.len()] != current[..]
+            {
+                return None;
+            }
+            current.len()
+        } else {
+            let synced = current.len().checked_sub(self.start)?;
+            if synced > writer.transcript.len()
+                || writer.transcript[..synced] != current[self.start..]
+            {
+                return None;
+            }
+            synced
+        };
+        (offset <= writer.transcript.len()).then(|| &writer.transcript[offset..])
+    }
+}
+
 pub(crate) fn trim_name(name: &str) -> &str {
     name.trim_matches(typo::ecmascript_whitespace)
 }
@@ -657,20 +686,16 @@ impl Session {
         self.journal = Some(journal.clone());
         journal
     }
-    fn sync_run_entries(&mut self, start: usize, writer: &Session) {
-        let offset = if writer.complete_transcript {
-            self.transcript.len()
-        } else {
-            self.transcript.len() - start
-        };
-        self.transcript
-            .extend_from_slice(&writer.transcript[offset..]);
+    fn sync_run_entries(&mut self, journal: &RunJournal, writer: &Session) {
+        if let Some(entries) = journal.unsynced_entries(&self.transcript, writer) {
+            self.transcript.extend_from_slice(entries);
+        }
         self.leaf = writer.leaf.clone();
     }
     pub(crate) fn finish_run_journal(&mut self) {
         if let Some(journal) = self.journal.take() {
             let mut writer = journal.writer.lock().unwrap();
-            self.sync_run_entries(journal.start, &writer);
+            self.sync_run_entries(&journal, &writer);
             self.pending = std::mem::take(&mut writer.pending);
             self.ids = std::mem::take(&mut writer.ids);
             self.size = writer.size;
@@ -678,7 +703,7 @@ impl Session {
     }
     pub(crate) fn sync_run_journal(&mut self) {
         if let Some(journal) = self.journal.clone() {
-            self.sync_run_entries(journal.start, &journal.writer.lock().unwrap());
+            self.sync_run_entries(&journal, &journal.writer.lock().unwrap());
         }
     }
     /// Shared append position and file writer for threads that finish work while
@@ -730,7 +755,7 @@ impl Session {
             }
         }
         let result = append(&mut writer);
-        self.sync_run_entries(journal.start, &writer);
+        self.sync_run_entries(&journal, &writer);
         result
     }
     pub fn boundary_preview(&self) -> Self {

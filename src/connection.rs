@@ -286,6 +286,7 @@ pub(crate) fn expand_environment_by(
 #[derive(Clone, Copy)]
 enum KeySource {
     Literal,
+    FreePiAccount,
     Connected,
     BearerHeader,
     HeaderOnly,
@@ -317,6 +318,11 @@ pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
     };
     if !truthy {
         return StoredKind::Absent;
+    }
+    if stored.has_key("freepiIssuer")
+        && !stored["freepiIssuer"].as_str().is_some_and(crate::freepi::is_freepi_url)
+    {
+        return StoredKind::Unusable;
     }
     match stored["type"].as_str() {
         Some("api_key") => StoredKind::ApiKey,
@@ -384,11 +390,15 @@ fn key_spec(
         if let Some(url) = descriptor["baseUrl"].as_str() {
             check_freepi_origin(provider, url)?;
         }
-        if let Ok(dir) = crate::resources::agent_dir()
-            && let Some(cred) =
+        if let Ok(dir) = crate::resources::agent_dir() {
+            if let Some(cred) =
                 crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-        {
-            return Ok((cred.token, KeySource::Literal));
+            {
+                return Ok((cred.token, KeySource::FreePiAccount));
+            }
+            if crate::freepi::credentials::is_account_mirror(&dir, stored) {
+                return Err("The FreePi sign-in does not match this endpoint. Run /login free-pi.".into());
+            }
         }
     }
     if provider == crate::timp::ID {
@@ -533,6 +543,12 @@ fn sdk_auth_header(api: &str, headers: &Value) -> bool {
 impl KeySource {
     fn resolve(self, key: &str, _credential_env: &Value) -> Result<String, Error> {
         match self {
+            Self::FreePiAccount => {
+                if !crate::freepi::credential_current(&crate::freepi::base_url(), key) {
+                    return Err("The FreePi account changed. Reconnect the model before sending.".into());
+                }
+                Ok(key.to_owned())
+            }
             Self::Literal | Self::Connected | Self::BearerHeader | Self::HeaderOnly => Ok(key.to_owned()),
             Self::ProviderConfig => resolve_value(key, &Value::Null, false),
         }
@@ -852,7 +868,13 @@ impl Connection {
         } else {
             url
         };
-        check_freepi_origin(provider, &url)?;
+        // Fusion itself has no credentials or endpoint. Its physical planner
+        // and executor connections must independently pass the origin check.
+        if !(api == "pi-virtual" && crate::freepi::fusion::is_model(provider, model)
+            && !scripted && !native && !extension && url.is_empty())
+        {
+            check_freepi_origin(provider, &url)?;
+        }
         crate::freepi::private::require_route(provider, model, &entry, &url)?;
         if provider == crate::freepi::PRIVATE_PROVIDER_ID
             && (scripted || native || extension || fallback_template.is_some())
@@ -1461,6 +1483,29 @@ impl Connection {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freepi_fusion_loads_without_a_physical_endpoint() {
+        let descriptor = crate::freepi::fusion::virtual_model(crate::freepi::DEFAULT_MODEL_ID);
+        let connection = Connection::catalog_model(&descriptor, &Default::default()).unwrap();
+        assert_eq!(connection.provider, crate::freepi::PROVIDER_ID);
+        assert_eq!(connection.model, crate::freepi::fusion::ID);
+        assert!(connection.url.is_empty());
+        assert!(connection.key.is_empty());
+        assert!(check_freepi_origin(crate::freepi::PROVIDER_ID, "").is_err());
+    }
+
+    #[test]
+    fn issuer_bound_account_records_do_not_become_generic_keys() {
+        let other = if crate::freepi::is_freepi_url("https://example.com") {
+            "https://example.org"
+        } else {
+            "https://example.com"
+        };
+        let record = object! {type:"api_key",freepiIssuer:other};
+        assert_eq!(stored_kind(&record), StoredKind::Unusable);
+        assert_eq!(stored_kind(&object! {type:"api_key"}), StoredKind::ApiKey);
+    }
 
     #[test]
     fn connected_keys_require_the_provider_origin_and_its_native_adapter() {

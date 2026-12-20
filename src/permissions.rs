@@ -640,36 +640,36 @@ struct CredentialStore {
 }
 
 #[cfg(unix)]
-fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
+pub(crate) fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
 #[cfg(unix)]
-fn path_id(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn path_id(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
 #[cfg(windows)]
-fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
+pub(crate) fn handle_id(file: &std::fs::File) -> Option<(u64, u64)> {
     let info = winapi_util::file::information(file).ok()?;
     Some((info.volume_serial_number(), info.file_index()))
 }
 
 /// Windows needs an open handle for the file index; a folder does not open and has no identity.
 #[cfg(windows)]
-fn path_id(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn path_id(path: &Path) -> Option<(u64, u64)> {
     handle_id(&std::fs::File::open(path).ok()?)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn handle_id(_file: &std::fs::File) -> Option<(u64, u64)> {
+pub(crate) fn handle_id(_file: &std::fs::File) -> Option<(u64, u64)> {
     None
 }
 
 #[cfg(not(any(unix, windows)))]
-fn path_id(_path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn path_id(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 

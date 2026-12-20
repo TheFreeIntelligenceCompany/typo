@@ -11,6 +11,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -380,14 +381,20 @@ impl Drop for Playing {
     }
 }
 static PLAYER: Mutex<Option<Playing>> = Mutex::new(None);
+static FINAL_REDRAW: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn stop() {
     if let Ok(mut p) = PLAYER.lock() {
         *p = None;
     }
 }
+/// Stop playback and request one final refresh of the fullscreen play control.
+pub(crate) fn stop_for_redraw() {
+    stop();
+    FINAL_REDRAW.store(true, Ordering::Release);
+}
 pub(crate) fn running() -> bool {
-    PLAYER.lock().is_ok_and(|p| p.is_some())
+    FINAL_REDRAW.load(Ordering::Acquire) || PLAYER.lock().is_ok_and(|p| p.is_some())
 }
 pub(crate) fn progress(path: &Path) -> Option<f32> {
     let p = PLAYER.lock().ok()?;
@@ -396,6 +403,9 @@ pub(crate) fn progress(path: &Path) -> Option<f32> {
 }
 /// Periodic redraw only while active. Return a final update to restore the play control.
 pub(crate) fn tick() -> bool {
+    if FINAL_REDRAW.swap(false, Ordering::AcqRel) {
+        return true;
+    }
     let Ok(mut playing) = PLAYER.lock() else {
         return false;
     };
@@ -522,5 +532,15 @@ mod tests {
         let row = render_waveform_row(&parsed.envelope, 24, 0.0, false);
         assert_eq!(row.chars().count(), 24);
         assert!(row.chars().all(|c| BARS.contains(&c)));
+    }
+
+    #[test]
+    fn explicit_stop_requests_one_final_audio_redraw() {
+        // This covers the real stop state without starting an OS audio player.
+        stop_for_redraw();
+        assert!(running(), "the pending final redraw must keep the loop alive");
+        assert!(tick(), "stop must schedule the final play-control redraw");
+        assert!(!tick(), "the final redraw must be consumed exactly once");
+        assert!(!running(), "consuming the redraw must let the loop exit");
     }
 }

@@ -330,7 +330,8 @@ pub(crate) fn clear_account_state() {
     rooms::stop();
     recap::shutdown(false);
     private::clear_proof();
-    spending::reset_saved_credit_consent();
+    shield::clear_all();
+    spending::reset_account();
     if let Ok(mut old) = state().lock() {
         *old = RuntimeState {
             session_id: old.session_id.clone(),
@@ -396,6 +397,35 @@ pub fn refresh_session_async(offline: bool) {
             ads::refresh_banner_background(token.clone());
             let _ = video_models::refresh(&base, &token);
         });
+}
+
+/// Isolate the real account store, settings and prompt directories from both
+/// the developer's home and other tests. Never mutate process-wide env vars.
+#[cfg(test)]
+fn isolated_test_home(test: &str) -> Option<std::path::PathBuf> {
+    use std::{env, fs, process::Command};
+    const CHILD: &str = "TYPO_FREEPI_TEST_HOME";
+    if let Some(home) = env::var_os(CHILD) {
+        let root = env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(root, std::path::PathBuf::from(home).canonicalize().unwrap());
+        assert_eq!(root, crate::resources::agent_dir().unwrap().canonicalize().unwrap());
+        return Some(root);
+    }
+    let root = env::temp_dir().join(crate::session::uuid_v4().unwrap());
+    fs::create_dir(&root).unwrap();
+    let result = Command::new(env::current_exe().unwrap())
+        .current_dir(&root)
+        .env_clear()
+        .env("HOME", &root)
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .env("TYPO_AGENT_DIR", &root)
+        .env(CHILD, &root)
+        .args(["--exact", test])
+        .output().unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success() && output.contains("1 passed"), "{output}\n{}", String::from_utf8_lossy(&result.stderr));
+    None
 }
 
 #[cfg(test)]

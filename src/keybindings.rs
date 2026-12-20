@@ -43,6 +43,8 @@ const EDITOR: &[(&str, Key)] = &[
         "app.message.copy",
         Key::Edit(Edit::App(EditorEvent::CopyMessage)),
     ),
+    ("app.message.copyCode", Key::Edit(Edit::App(EditorEvent::CopyCode(false)))),
+    ("app.message.pickCode", Key::Edit(Edit::App(EditorEvent::CopyCode(true)))),
     (
         "app.clipboard.pasteImage",
         Key::Edit(Edit::App(EditorEvent::PasteImage)),
@@ -249,6 +251,8 @@ const NON_RESERVED: &[(&str, &[&str])] = &[
     ("app.thinking.save", &["ctrl+s"]),
     ("app.session.toggleNamedFilter", &["ctrl+n"]),
     ("app.clipboard.pasteImage", &["ctrl+v"]),
+    ("app.message.copyCode", &["alt+c"]),
+    ("app.message.pickCode", &["ctrl+shift+x"]),
     ("app.session.new", &[]),
     ("app.session.tree", &[]),
     ("app.session.fork", &[]),
@@ -453,6 +457,8 @@ impl Bindings {
                 scroll_actions.iter().find(|(action, _, _)| *action == name)
             {
                 defaults.to_vec()
+            } else if matches!(name, "app.message.copyCode" | "app.message.pickCode") {
+                NON_RESERVED.iter().find(|(action, _)| *action == name).unwrap().1.to_vec()
             } else {
                 continue;
             };
@@ -729,6 +735,8 @@ impl Bindings {
                         "Ctrl+X",
                         "Copy last assistant message",
                     ),
+                    (Key::Edit(Edit::App(EditorEvent::CopyCode(false))), "Alt+C", "Copy latest code block"),
+                    (Key::Edit(Edit::App(EditorEvent::CopyCode(true))), "Ctrl+Shift+X", "Choose code block to copy"),
                     (
                         Key::Edit(Edit::App(EditorEvent::PasteImage)),
                         if use_windows_keybindings() {
@@ -1255,6 +1263,15 @@ mod extension_shortcut_tests {
             &keys,
             "built-in shortcut for app.clipboard.pasteImage"
         ));
+    }
+
+    #[test]
+    fn copy_fenced_code_has_distinct_shortcuts() {
+        let keys = Bindings::builtin(crate::terminal::Mode::FullscreenEditor);
+        for (binding, action) in [("alt+c", "app.message.copyCode"), ("ctrl+shift+x", "app.message.pickCode")] {
+            let key = keys.resolve(&encodings(binding)[0], Key::Ignore);
+            assert!(keys.actions.iter().any(|(name, candidate)| *name == action && *candidate == key), "{binding}");
+        }
     }
 
     #[test]

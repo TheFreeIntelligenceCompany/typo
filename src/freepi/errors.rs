@@ -186,7 +186,7 @@ pub fn rewrite_provider_error(raw: &str) -> Option<String> {
             } else {
                 &parsed.message
             };
-            format!("{base} Run /login to sign in for a daily free allowance.")
+            format!("{base} Run /login free-pi to sign in for a daily free allowance.")
         }
         "context_ceiling" | "context_too_long" | "context_too_long_for_fallback" => {
             "This conversation exceeds the context limit. Run /compact or /new to continue.".to_owned()

@@ -431,6 +431,12 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "classify"
             | "workflow_list"
             | "workflow_status"
+            | "preview_3d_model"
+            | "preview_media"
+            | "bg_list"
+            | "bg_output"
+            | "ask_user"
+            | "submit_plan"
     )
 }
 
@@ -609,6 +615,15 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
     None
 }
 
+const CREDENTIAL_FILES: &[&str] = &[
+    "auth.json", "secrets.json", "credentials.json", "byo-credentials.json", "pending-login.json",
+];
+
+fn credential_filename(name: &str) -> bool {
+    CREDENTIAL_FILES.iter().any(|s| name.eq_ignore_ascii_case(s))
+        || (name.starts_with("agent-drive-") && name.ends_with(".json"))
+}
+
 /// Where Typo keeps credentials: `auth.json` (API keys, OAuth tokens) and `secrets.json` (the
 /// vault) in the agent folder. Paths are real, so a symlink or a custom `TYPO_AGENT_DIR` cannot
 /// hide them, and when a credential file is itself a symlink its target is protected too.
@@ -658,6 +673,12 @@ fn path_id(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
+/// Verify that the path still names the file we opened.
+pub(crate) fn same_open_file(file: &std::fs::File, path: &Path) -> bool {
+    handle_id(file).is_some_and(|id| path_id(path) == Some(id))
+        || cfg!(not(any(unix, windows)))
+}
+
 impl CredentialStore {
     fn new(agent_dir: &Path) -> Self {
         let mut roots: Vec<PathBuf> = crate::path_input::home_dir().into_iter().collect();
@@ -667,7 +688,7 @@ impl CredentialStore {
         }
         let mut dirs: Vec<PathBuf> = Vec::new();
         let candidates = std::iter::once(agent_dir.to_path_buf())
-            .chain(roots.iter().flat_map(|root| [root.join(".typo/agent"), root.join(".pi/agent")]));
+            .chain(roots.iter().flat_map(|root| [root.join(".typo/agent"), root.join(".pi/agent"), root.join(".free-pi/agent")]));
         for dir in candidates {
             let dir = dir.canonicalize().unwrap_or(dir);
             if !dirs.iter().any(|d| same_path(d, &dir)) {
@@ -676,8 +697,10 @@ impl CredentialStore {
         }
         let mut files = Vec::new();
         for dir in &dirs {
-            for name in ["auth.json", "secrets.json"] {
-                let file = dir.join(name);
+            let drive = std::fs::read_dir(dir).into_iter().flatten().flatten()
+                .filter(|entry| entry.file_name().to_str().is_some_and(|s| s.starts_with("agent-drive-") && s.ends_with(".json")))
+                .map(|entry| entry.path());
+            for file in CREDENTIAL_FILES.iter().map(|name| dir.join(name)).chain(drive) {
                 let target = real_path(&file);
                 if target != file {
                     files.push(target);
@@ -691,7 +714,9 @@ impl CredentialStore {
 
     /// Is `path` a credential file, by path or by identity?
     fn is_file(&self, path: &Path) -> bool {
-        self.files.iter().any(|f| same_path(f, path))
+        (path.parent().is_some_and(|dir| self.is_dir(dir))
+            && path.file_name().and_then(|s| s.to_str()).is_some_and(credential_filename))
+            || self.files.iter().any(|f| same_path(f, path))
             || (!self.ids.is_empty() && path_id(path).is_some_and(|id| self.ids.contains(&id)))
     }
 
@@ -727,8 +752,11 @@ pub(crate) fn is_credential_file(path: &Path, agent_dir: Option<&Path>) -> bool 
 /// `read` also opens alternate spellings when the name is missing, so `reading` checks that file.
 fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, agent_dir: Option<&Path>) -> bool {
     let lexical = normalize_lexical_path(path).to_ascii_lowercase();
-    let by_name = ["/.typo/agent/auth.json", "/.pi/agent/auth.json", "/.typo/agent/secrets.json", "/.pi/agent/secrets.json"];
-    if by_name.iter().any(|n| lexical.ends_with(n) || lexical == n.trim_start_matches('/')) {
+    if let Some((dir, file)) = lexical.rsplit_once('/')
+        && credential_filename(file)
+        && [".typo/agent", ".pi/agent", ".free-pi/agent"].iter().any(|suffix|
+            dir == *suffix || dir.strip_suffix(suffix).is_some_and(|prefix| prefix.ends_with('/')))
+    {
         return true;
     }
     if lexical.contains("/.ssh/id_") || lexical.starts_with(".ssh/id_") {
@@ -765,9 +793,11 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
         // not a secret, and blocking them would stop anyone working inside the agent folder.
         // `grep` over a folder that contains the agent folder drops the credential files from
         // its results instead (see `search::grep`).
-        "read" | "write" | "edit" | "grep" => {
+        "read" | "write" | "edit" | "grep" | "agent_drive_save" | "agent_drive_get"
+        | "look_at_image" | "preview_media" | "preview_3d_model" | "capture_screenshot"
+        | "image_to_svg" | "create_video" => {
             let recursive = tool_name == "grep";
-            for key in ["path", "file_path", "directory", "dir", "cwd"] {
+            for key in ["path", "file_path", "directory", "dir", "cwd", "local_path", "image_path", "start_image", "end_image"] {
                 if let Some(path) = arguments[key].as_str()
                     && is_credential_path(path, recursive, tool_name == "read", cwd, agent_dir)
                 {
@@ -788,8 +818,8 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
                 dir_names.push(dir.to_string_lossy().to_ascii_lowercase());
                 dir_names.extend(store.dirs.iter().map(|d| d.to_string_lossy().to_ascii_lowercase()));
             }
-            let in_agent_dir = text.contains(".typo/agent") || text.contains(".pi/agent") || dir_names.iter().any(|d| text.contains(d.as_str()));
-            let names_file = text.contains("secrets.json") || text.contains("auth.json");
+            let in_agent_dir = text.contains(".typo/agent") || text.contains(".pi/agent") || text.contains(".free-pi/agent") || dir_names.iter().any(|d| text.contains(d.as_str()));
+            let names_file = CREDENTIAL_FILES.iter().any(|name| text.contains(name)) || text.contains("agent-drive-");
             let guessing = text.contains("secr") || text.contains("auth.") || text.contains('*') || text.contains('?') || text.contains('[');
             // `cat ~/.typo/agent/secrets.json`, `cd ~/.typo/agent && cat secrets.json`,
             // `cat ~/.typo/agent/secr*`: naming the folder and then the file or a glob for it.
@@ -1106,7 +1136,7 @@ impl<'a> ShellCheck<'a> {
         };
         let credential_name = |w: &str| {
             let name = w.rsplit(SEPARATORS).next().unwrap_or(w);
-            name.eq_ignore_ascii_case("auth.json") || name.eq_ignore_ascii_case("secrets.json")
+            credential_filename(name)
         };
         let shell_glob = glob::MatchOptions {
             case_sensitive: !CASE_INSENSITIVE_FS,
@@ -1251,7 +1281,7 @@ fn could_be_credential_name(word: &str) -> bool {
         }
     }
     let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
-    glob::Pattern::new(&pattern).is_ok_and(|p| p.matches_with("auth.json", options) || p.matches_with("secrets.json", options))
+    glob::Pattern::new(&pattern).is_ok_and(|p| CREDENTIAL_FILES.iter().any(|n| p.matches_with(n, options)) || p.matches_with("agent-drive-0.json", options))
 }
 
 enum Scan {
@@ -2055,6 +2085,21 @@ mod tests {
     /// `<S>/agent` holding real credential files and `<S>/work` as the session folder.
     /// A recursive tool on a folder above the agent folder walks into it.
     #[cfg(unix)]
+    #[test]
+    fn credential_floor_includes_freepi_and_drive_files() {
+        let (root, agent, work) = credential_sandbox("freepi");
+        for name in ["credentials.json", "pending-login.json", "byo-credentials.json", "agent-drive-1234abcd.json"] {
+            let path = agent.join(name);
+            std::fs::File::create(&path).unwrap();
+            let alias = work.join(name);
+            std::fs::hard_link(&path, &alias).unwrap();
+            assert!(is_credential_file(&alias, Some(&agent)), "{name}");
+            assert!(credential_violation_in("read", &object!{path: name}, &work, Some(&agent)).is_some());
+        }
+        assert!(!is_credential_file(&agent.join("settings.json"), Some(&agent)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn credential_floor_blocks_recursive_tools_on_ancestors_of_the_agent_folder() {
         let (root, agent, work) = credential_sandbox("ancestor");

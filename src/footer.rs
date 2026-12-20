@@ -641,6 +641,10 @@ impl Footer {
         if let Some(bg_line) = self.background_tasks_line(theme) {
             lines.push(truncate(&bg_line, width, &theme.paint("dim", "...")));
         }
+        if self.is_freepi() && crate::freepi::shield::enabled() {
+            let badge = theme.paint("accent", "◆ Secret Shield on");
+            lines.push(truncate(&badge, width, &theme.paint("dim", "...")));
+        }
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);
             lines.push(truncate(&status, width, &theme.paint("dim", "...")));
@@ -1003,6 +1007,34 @@ mod tests {
 
     fn plain(footer: &Footer, width: usize) -> Vec<String> {
         footer.render(width, &Markdown::with_styles(false), None)
+    }
+
+    #[test]
+    fn secret_shield_badge_is_limited_to_enabled_freepi_and_fits_narrow_footers() {
+        struct RestoreShield(bool);
+        impl Drop for RestoreShield {
+            fn drop(&mut self) {
+                crate::freepi::shield::set_enabled(self.0);
+            }
+        }
+
+        let restore = RestoreShield(crate::freepi::shield::enabled());
+        let mut footer = sample();
+
+        crate::freepi::shield::set_enabled(true);
+        assert!(plain(&footer, 100).iter().all(|line| !line.contains("Shield")));
+
+        footer.model.as_mut().unwrap().provider = crate::freepi::PROVIDER_ID.into();
+        crate::freepi::shield::set_enabled(false);
+        assert!(plain(&footer, 100).iter().all(|line| !line.contains("Shield")));
+
+        crate::freepi::shield::set_enabled(true);
+        assert!(plain(&footer, 100).iter().any(|line| line.contains("Shield")));
+        assert!(plain(&footer, 16)
+            .iter()
+            .all(|line| crate::width::visible_width(line) <= 16));
+
+        drop(restore);
     }
 
     #[test]

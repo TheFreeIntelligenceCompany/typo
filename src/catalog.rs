@@ -276,13 +276,13 @@ pub fn env_name(provider_id: &str) -> Option<String> {
     if chat_group(provider_id).is_none()
         && !matches!(
             provider_id,
-            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense" | "timp"
+            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense" | "free-pi-private" | "timp"
         )
     {
         return None;
     }
     Some(match provider_id {
-        "free-pi" | "free-pi-defense" => "FREEPI_API_KEY".into(),
+        "free-pi" | "free-pi-defense" | "free-pi-private" => "FREEPI_API_KEY".into(),
         "github-copilot" => "COPILOT_GITHUB_TOKEN".into(),
         "amazon-bedrock" => "AWS_BEARER_TOKEN_BEDROCK".into(),
         "azure-openai-responses" => "AZURE_OPENAI_API_KEY".into(),
@@ -430,14 +430,23 @@ pub fn startup_default(
     provider: Option<&str>,
     id: Option<&str>,
 ) -> Option<(String, String)> {
+    // A missing private model must never turn a saved conversation into
+    // plaintext on a default provider, even with a cold or stale catalog.
+    if provider == Some(crate::freepi::PRIVATE_PROVIDER_ID) {
+        return models.iter().find(|m| m["provider"] == crate::freepi::PRIVATE_PROVIDER_ID
+            && id.is_none_or(|id| m["id"] == id))
+            .map(|m| (crate::freepi::PRIVATE_PROVIDER_ID.into(), m["id"].to_string()));
+    }
     let find = |(provider, id): (&str, &str)| {
         models
             .iter()
             .find(|m| m["provider"] == provider && m["id"] == id)
     };
-    let selected = provider
-        .zip(id)
-        .and_then(find)
+    let selected = provider.zip(id)
+        .and_then(|(p, id)| find((p, id)).or_else(|| {
+            if p != crate::freepi::PROVIDER_ID { return None; }
+            find((p, crate::freepi::catalog::alias_target(id)?))
+        }))
         .or_else(|| {
             DEFAULT_MODELS.iter().copied().find_map(|(provider, id)| {
                 // A FreePi user whose cached catalog lacks the built-in
@@ -454,11 +463,16 @@ pub fn startup_default(
 }
 pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
     let base = baseline(provider_id, config);
-    if !base.is_some_and(|models| models.contains_key(id))
-        && !config["models"]
-            .members()
-            .any(|m| m["id"] == id && m["type"].as_str().unwrap_or("chat") == "chat")
-    {
+    let registered = |id: &str| base.is_some_and(|models| models.contains_key(id))
+        || config["models"].members().any(|model| {
+            model["id"] == id && model["type"].as_str().unwrap_or("chat") == "chat"
+        });
+    let id = if provider_id == crate::freepi::PROVIDER_ID && !registered(id) {
+        crate::freepi::catalog::alias_target(id).filter(|target| registered(target)).unwrap_or(id)
+    } else {
+        id
+    };
+    if !registered(id) {
         let template = default_model(provider_id)
             .filter(|preferred| {
                 base.is_some_and(|models| models.contains_key(*preferred))
@@ -1672,7 +1686,12 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         let p = m["provider"].to_string();
         let id = m["id"].to_string();
         if !words.is_empty() {
-            let name = format!("{p} {id}").to_lowercase();
+            let picker = crate::freepi::catalog::picker_id(&p, &id);
+            let mut name = format!("{p} {id} {picker}");
+            if picker != id {
+                name.push_str(" 🔥🔥🔥 ultrafast");
+            }
+            let name = name.to_lowercase();
             if crate::fuzzy::score_tokens(&name, &words).is_none() {
                 continue;
             }
@@ -1723,24 +1742,29 @@ pub fn exact_reference<'a>(
     if reference.is_empty() {
         return None;
     }
-    if let Some((provider, id)) = reference.split_once('/') {
+    let scoped = reference.split_once('/').map(|(p, id)| (p.trim(), id.trim()));
+    // An id can contain a slash, so a failed provider lookup still has to
+    // try the entire id. Only try FreePi aliases after literal ids.
+    for (scope, id) in scoped.map(|(p, id)| (Some(p), id)).into_iter()
+        .chain(std::iter::once((None, reference)))
+    {
         let mut matches = models.clone().into_iter().filter(|m| {
-            m["provider"]
-                .as_str()
-                .is_some_and(|p| p.eq_ignore_ascii_case(provider.trim()))
-                && m["id"]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(id.trim()))
+            scope.is_none_or(|p| m["provider"].as_str().is_some_and(|v| v.eq_ignore_ascii_case(p)))
+                && m["id"].as_str().is_some_and(|v| v.eq_ignore_ascii_case(id))
         });
         if let Some(first) = matches.next() {
             return matches.next().is_none().then_some(first);
         }
     }
-    let mut matches = models.into_iter().filter(|m| {
-        m["id"]
-            .as_str()
-            .is_some_and(|id| id.eq_ignore_ascii_case(reference))
-    });
+    let alias = match scoped {
+        Some((p, id)) if p.eq_ignore_ascii_case(crate::freepi::PROVIDER_ID) => id,
+        Some(_) => return None,
+        None => reference,
+    };
+    let target = crate::freepi::catalog::alias_target(alias)?;
+    let mut matches = models.into_iter().filter(|m|
+        m["provider"] == crate::freepi::PROVIDER_ID && m["id"] == target
+    );
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
 }
@@ -1774,6 +1798,14 @@ mod tests {
     }
 
     #[test]
+    fn private_freepi_sessions_do_not_fall_back_to_a_public_provider() {
+        let default = object! {provider:"free-pi", id:crate::freepi::DEFAULT_MODEL_ID};
+        let cloud = object! {provider:"openai", id:"gpt-4o"};
+        assert_eq!(restored_model(vec![default.clone(), cloud.clone()], "free-pi-private", "missing"), None);
+        assert_eq!(automatic_model(vec![default, cloud], Some("free-pi-private"), Some("missing"), Some(true)), None);
+    }
+
+    #[test]
     fn startup_prefers_freepi_over_env_providers_even_without_its_default_model() {
         let anthropic = object! {provider:"anthropic",id:"claude-opus-4-8"};
         let with_default = [
@@ -1802,6 +1834,53 @@ mod tests {
         assert_eq!(exact_reference(&models, "router/foo/bar"), Some(&models[1]));
         assert_eq!(exact_reference(&models, "bar"), None);
         assert_eq!(exact_reference(&models[1..], "foo/bar"), Some(&models[1]));
+    }
+
+    #[test]
+    fn ultrafast_aliases_resolve_only_to_an_advertised_main_freepi_model() {
+        let physical = "deepseek-v4.1-flash-1017-ultrafast";
+        let picker = "deepseek-v4.1-flash-600tps";
+        let legacy = "🔥🔥🔥 ultrafast";
+        let freepi = object! {provider:"free-pi",id:physical};
+        let other = object! {provider:"personal",id:picker};
+
+        assert_eq!(exact_reference(&[freepi.clone()], "free-pi/deepseek-v4.1-flash-600tps"), Some(&freepi));
+        assert_eq!(exact_reference(&[freepi.clone()], legacy), Some(&freepi));
+        // An exact original personal-provider ID wins over a FreePi alias.
+        assert_eq!(exact_reference(&[freepi.clone(), other.clone()], picker), Some(&other));
+        assert_eq!(exact_reference(&[other.clone()], legacy), None);
+        assert_eq!(exact_reference(&[object! {provider:"free-pi-defense",id:physical}], picker), None);
+
+        assert_eq!(
+            startup_default(&[freepi], Some("free-pi"), Some(legacy)),
+            Some(("free-pi".into(), physical.into()))
+        );
+        assert_eq!(
+            startup_default(&[other.clone()], Some("personal"), Some(picker)),
+            Some(("personal".into(), picker.into()))
+        );
+        // A legacy FreePi name is not an alias for a personal model.
+        // An unknown saved personal id keeps the normal provider fallback.
+        let fallback = object! {provider:"personal", id:"first"};
+        assert_eq!(
+            startup_default(&[fallback, other], Some("personal"), Some(legacy)),
+            Some(("personal".into(), "first".into()))
+        );
+        let slash = object! {provider:"personal", id:"owner/model"};
+        assert_eq!(exact_reference(&[slash.clone()], "owner/model"), Some(&slash));
+    }
+
+    #[test]
+    fn ultrafast_resolution_keeps_the_physical_billed_id() {
+        let physical = "deepseek-v4.1-flash-1017-ultrafast";
+        let picker = "deepseek-v4.1-flash-600tps";
+        let configured = object! {
+            models: [object! {id:physical,api:"openai-completions",baseUrl:"https://api.freepi.ai/v1"}]
+        };
+        assert_eq!(resolve("free-pi", picker, &configured)["id"], physical);
+
+        let absent = object! {models: []};
+        assert_eq!(resolve("free-pi", picker, &absent)["id"], picker);
     }
 }
 

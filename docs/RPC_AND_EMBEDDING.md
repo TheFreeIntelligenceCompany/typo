@@ -175,6 +175,22 @@ typo mcp serve --read-only
 
 ---
 
+## Background shell results
+
+A `bash` request with `background: true` returns `details.shellId`, `details.jobId` and `structuredContent.job_id` for the same command. Pass that ID as `job_id` to `bg_output` or `bg_stop`. `bg_list` lists jobs. A supplied timeout applies to the running process. The `/tools` setting affects the interactive transcript only. Clients continue to receive tool events and results.
+
+## Media results and interactive actions
+
+`typo --describe` lists the local `preview` subcommand and the full set of FreePi function schemas in `freepiTools`. A running agent exposes only the tools available for its provider, account, model, permissions and terminal. The enabled video model list comes from the current account's catalog.
+
+The agent returns media through existing tool-result events. RPC and JSON clients receive data without terminal escape sequences or a new RPC method. `preview_media` accepts a single `path` or an array of up to four image `paths`. `preview_3d_model` accepts one OBJ or STL `path`. Both return text content and `details.ok` plus the path or paths. Mesh results also include `format`, `triangleCount`, and three-coordinate arrays in `bounds.min` and `bounds.max`. Model vision and screenshot tools can include an image block if the model accepts images.
+
+The interactive transcript reconstructs preview cards from project files. Mouse actions and playback stay local to that terminal. The standalone `typo preview` subcommand prints text when stdout is redirected. It does not create a session.
+
+`create_video` requires an interactive price confirmation. A headless caller cannot authorize a new render. `resume_video` can poll and save a previously submitted job by ID without starting a new render. Check `details.pending` before treating a delayed job as an error.
+
+---
+
 ## Sandbox Deployment Tips
 
 - Pass `--offline` (`TYPO_OFFLINE=1`) inside air-gapped sandboxes so Typo skips startup catalog refreshes and tool downloads.

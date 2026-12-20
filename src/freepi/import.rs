@@ -1,0 +1,543 @@
+//! Explicit, read-only import of selected local coding-agent histories.
+use json::{JsonValue as V, object};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, SystemTime},
+};
+
+const MAX_FILES: usize = 500;
+const MAX_FILE: u64 = 8 * 1024 * 1024;
+const MAX_LINE: usize = 1_000_000;
+const MAX_EVENTS: usize = 5_000;
+const MAX_TEXT: usize = 4_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Source {
+    Claude,
+    Codex,
+    OpenCode,
+}
+impl Source {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            "opencode" => Some(Self::OpenCode),
+            _ => None,
+        }
+    }
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub(crate) struct SessionRef {
+    pub(crate) source: Source,
+    pub(crate) path: PathBuf,
+    pub(crate) id: String,
+    pub(crate) cwd: PathBuf,
+    pub(crate) modified: SystemTime,
+}
+#[derive(Clone, Debug)]
+struct Event {
+    role: &'static str,
+    text: String,
+}
+fn err(s: impl Into<String>) -> crate::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, s.into()).into()
+}
+pub(crate) fn redact(text: &str) -> String {
+    static PATTERNS: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
+    let patterns =
+        PATTERNS.get_or_init(|| {
+            [
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\sA-Za-z0-9+/=\\]{20,20000}",
+        r"\b(?:sk-ant-|sk-or-v1-|sk-)[A-Za-z0-9_-]{20,255}",
+        r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}",
+        r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+        r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,512}",
+        r#"(?i)(?:api[_-]?key|secret|token|password)\s*[:=]\s*(?:"[^"]+"|'[^']+'|[^\s,;]{8,})"#,
+    ].iter().filter_map(|p|regex::Regex::new(p).ok()).collect()
+        });
+    let mut out = text.to_owned();
+    for re in patterns {
+        out = re.replace_all(&out, "[REDACTED]").into_owned();
+    }
+    out
+}
+fn canonical(p: &Path) -> Option<PathBuf> {
+    p.canonicalize().ok()
+}
+fn safe_file(p: &Path) -> bool {
+    fs::symlink_metadata(p)
+        .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && m.len() <= MAX_FILE)
+}
+fn home_dir(home: &Path, n: &str) -> PathBuf {
+    home.join(n)
+}
+fn session_cwd(v: &V) -> Option<&str> {
+    v["cwd"]
+        .as_str()
+        .or_else(|| v["payload"]["cwd"].as_str())
+        .or_else(|| v["directory"].as_str())
+        .or_else(|| v["path"]["cwd"].as_str())
+}
+fn read_lines(path: &Path, limit: usize) -> Result<Vec<V>, crate::Error> {
+    if !safe_file(path) {
+        return Err(err("Selected history file is unsafe or exceeds 8 MB."));
+    }
+    let f = fs::File::open(path)?;
+    let mut out = Vec::new();
+    for line in BufReader::new(f).lines().take(limit) {
+        let line = line?;
+        if line.len() > MAX_LINE {
+            continue;
+        }
+        if let Ok(v) = json::parse(&line) {
+            out.push(v);
+        }
+    }
+    Ok(out)
+}
+fn records(source: Source, path: &Path) -> Result<(String, PathBuf, usize), crate::Error> {
+    let vals = read_lines(path, MAX_EVENTS * 4)?;
+    let mut id = String::new();
+    let mut cwd = PathBuf::new();
+    let mut count = 0;
+    for v in vals {
+        if id.is_empty() {
+            id = v["sessionId"]
+                .as_str()
+                .or(v["id"].as_str())
+                .or(v["payload"]["id"].as_str())
+                .unwrap_or("")
+                .to_owned();
+        }
+        if cwd.as_os_str().is_empty() {
+            if let Some(s) = session_cwd(&v) {
+                cwd = PathBuf::from(s);
+            }
+        }
+        let role = if source == Source::Claude {
+            v["type"].as_str()
+        } else {
+            v["payload"]["role"].as_str().or(v["role"].as_str())
+        };
+        if matches!(role, Some("user" | "assistant")) {
+            count += 1;
+        }
+    }
+    Ok((id, cwd, count))
+}
+fn metadata(source: Source, path: &Path) -> Result<(String, PathBuf), crate::Error> {
+    if !safe_file(path) {
+        return Err(err("History file is unsafe or exceeds 8 MB."));
+    }
+    let f = fs::File::open(path)?;
+    let reader = BufReader::new(f);
+    let mut line = String::new();
+    reader.take(256 * 1024).read_line(&mut line)?;
+    let v = json::parse(&line)?;
+    if source == Source::Codex && v["type"] != "session_meta" {
+        return Err(err("Not a Codex session metadata record."));
+    }
+    let id = v["sessionId"]
+        .as_str()
+        .or(v["id"].as_str())
+        .or(v["payload"]["id"].as_str())
+        .unwrap_or("")
+        .to_owned();
+    let cwd = session_cwd(&v).unwrap_or("");
+    Ok((id, PathBuf::from(cwd)))
+}
+
+fn run_opencode(args: &[&str], limit: u64) -> Result<Vec<u8>, crate::Error> {
+    let Some(bin) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|p| p.join("opencode"))
+        .find(|p| p.is_file())
+    else {
+        return Err(err("OpenCode CLI is not installed."));
+    };
+    let mut c = crate::media_file::command(bin);
+    c.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = c.spawn()?;
+    let out = child
+        .stdout
+        .take()
+        .ok_or_else(|| err("OpenCode output unavailable."))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut b = Vec::new();
+        let result = out.take(limit + 1).read_to_end(&mut b);
+        let _ = tx.send((result, b));
+    });
+    let start = std::time::Instant::now();
+    loop {
+        if start.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(err("OpenCode export timed out."));
+        }
+        if let Some(status) = child.try_wait()? {
+            let _ = reader.join();
+            let (_, bytes) = rx.recv().unwrap_or((Ok(0), Vec::new()));
+            if !status.success() || bytes.len() as u64 > limit {
+                return Err(err("OpenCode could not export the selected local session."));
+            }
+            return Ok(bytes);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Enumerate sessions only from the explicitly selected source and current project.
+pub(crate) fn list(
+    source: Source,
+    cwd: &Path,
+    home: &Path,
+) -> Result<Vec<SessionRef>, crate::Error> {
+    let wanted = canonical(cwd).ok_or_else(|| err("Project folder is unavailable."))?;
+    let mut refs = Vec::new();
+    if source == Source::OpenCode {
+        let data = run_opencode(
+            &["session", "list", "--format", "json", "--max-count", "100"],
+            MAX_FILE,
+        )?;
+        let parsed = json::parse(std::str::from_utf8(&data)?)?;
+        let items = if parsed.is_array() {
+            parsed.members().collect::<Vec<_>>()
+        } else {
+            parsed["items"].members().collect()
+        };
+        for v in items {
+            let id = v["id"].as_str().unwrap_or("");
+            let dir = session_cwd(v).unwrap_or("");
+            if id.is_empty()
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                || canonical(Path::new(dir)).as_ref() != Some(&wanted)
+            {
+                continue;
+            }
+            refs.push(SessionRef {
+                source,
+                path: PathBuf::from(format!("opencode:{id}")),
+                id: id.into(),
+                cwd: wanted.clone(),
+                modified: SystemTime::now(),
+            });
+        }
+        return Ok(refs);
+    }
+    let root = match source {
+        Source::Claude => home_dir(home, ".claude/projects").join(
+            wanted
+                .to_string_lossy()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
+        ),
+        Source::Codex => home_dir(home, ".codex/sessions"),
+        Source::OpenCode => unreachable!(),
+    };
+    let root = canonical(&root).ok_or_else(|| {
+        err(format!(
+            "No {} histories found for this project.",
+            source.label()
+        ))
+    })?;
+    let mut stack = vec![(root.clone(), 0usize)];
+    let mut files = Vec::new();
+    let mut scanned = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 4 || scanned >= MAX_FILES {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for ent in entries.flatten() {
+            scanned += 1;
+            if scanned > MAX_FILES {
+                break;
+            }
+            let p = ent.path();
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push((p, depth + 1));
+            } else if p.extension().is_some_and(|x| x == "jsonl") && safe_file(&p) {
+                files.push((p, meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            }
+        }
+    }
+    for (path, modified) in files {
+        let Ok((id, recorded)) = metadata(source, &path) else {
+            continue;
+        };
+        if id.is_empty() || canonical(&recorded).as_ref() != Some(&wanted) {
+            continue;
+        }
+        refs.push(SessionRef {
+            source,
+            path,
+            id,
+            cwd: wanted.clone(),
+            modified,
+        });
+    }
+    refs.sort_by_key(|r| std::cmp::Reverse(r.modified));
+    refs.truncate(100);
+    Ok(refs)
+}
+
+fn content_text(v: &V) -> String {
+    if let Some(s) = v.as_str() {
+        return s.to_owned();
+    }
+    v.members()
+        .filter_map(|b| b["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+fn add_event(events: &mut Vec<Event>, role: &'static str, text: String) {
+    if !text.trim().is_empty() && events.len() < MAX_EVENTS {
+        events.push(Event {
+            role,
+            text: redact(&text).chars().take(MAX_TEXT).collect(),
+        });
+    }
+}
+fn json_events(source: Source, raw: &str) -> Vec<Event> {
+    let mut out = Vec::new();
+    for line in raw.lines().take(MAX_EVENTS * 4) {
+        if line.len() > MAX_LINE {
+            continue;
+        }
+        let Ok(v) = json::parse(line) else {
+            continue;
+        };
+        match source {
+            Source::Claude => {
+                if v["isSidechain"] == true || v["isMeta"] == true {
+                    continue;
+                }
+                let role = v["type"].as_str();
+                if !matches!(role, Some("user" | "assistant")) {
+                    continue;
+                }
+                let msg = &v["message"]["content"];
+                if let Some(s) = msg.as_str() {
+                    add_event(
+                        &mut out,
+                        if role == Some("user") {
+                            "user"
+                        } else {
+                            "assistant"
+                        },
+                        s.into(),
+                    );
+                } else {
+                    for b in msg.members() {
+                        if b["type"] == "text" {
+                            if let Some(s) = b["text"].as_str() {
+                                add_event(
+                                    &mut out,
+                                    if role == Some("user") {
+                                        "user"
+                                    } else {
+                                        "assistant"
+                                    },
+                                    s.into(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Source::Codex => {
+                let p = &v["payload"];
+                if v["type"] != "response_item" || p["type"] != "message" {
+                    continue;
+                }
+                let role = match p["role"].as_str() {
+                    Some("user") => "user",
+                    Some("assistant") => "assistant",
+                    _ => continue,
+                };
+                let text = content_text(&p["content"]);
+                if role == "user" && text.trim_start().starts_with("# AGENTS.md instructions") {
+                    continue;
+                }
+                add_event(&mut out, role, text);
+            }
+            Source::OpenCode => (),
+        }
+    }
+    out
+}
+fn opencode_events(raw: &str) -> Vec<Event> {
+    let Ok(v) = json::parse(raw) else {
+        return vec![];
+    };
+    let msgs = if v["messages"].is_array() {
+        &v["messages"]
+    } else {
+        &v["data"]["messages"]
+    };
+    let mut out = Vec::new();
+    for m in msgs.members() {
+        let r = m["info"]["role"].as_str().or(m["role"].as_str());
+        let role = match r {
+            Some("user") => "user",
+            Some("assistant") => "assistant",
+            _ => continue,
+        };
+        let text = if m["parts"].is_array() {
+            m["parts"]
+                .members()
+                .filter(|p| p["type"] == "text" || p["type"] == "text-delta")
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            content_text(&m["content"])
+        };
+        add_event(&mut out, role, text);
+    }
+    out
+}
+
+/// Import one exact picker selection into a brand new native Typo session.
+pub(crate) fn import(
+    reference: &SessionRef,
+    cwd: &Path,
+    directory: &Path,
+) -> Result<crate::session::Session, crate::Error> {
+    let root = canonical(cwd).ok_or_else(|| err("Project folder is unavailable."))?;
+    if root != reference.cwd {
+        return Err(err("Selected history belongs to a different project."));
+    }
+    let events = if reference.source == Source::OpenCode {
+        if !reference
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(err("Invalid OpenCode session id."));
+        }
+        let raw = run_opencode(&["export", &reference.id, "--sanitize"], MAX_FILE)?;
+        let exported = json::parse(std::str::from_utf8(&raw)?)?;
+        let recorded = session_cwd(&exported["info"]).or_else(|| session_cwd(&exported));
+        if recorded.and_then(|p| canonical(Path::new(p))).as_ref() != Some(&root) {
+            return Err(err(
+                "OpenCode export does not belong to the selected project.",
+            ));
+        }
+        opencode_events(std::str::from_utf8(&raw)?)
+    } else {
+        let (id, recorded, _) = records(reference.source, &reference.path)?;
+        if id != reference.id || canonical(&recorded).as_ref() != Some(&root) {
+            return Err(err(
+                "Selected history changed or belongs to a different project.",
+            ));
+        }
+        let raw = fs::read(&reference.path)?;
+        let text = std::str::from_utf8(&raw)?;
+        json_events(reference.source, text)
+    };
+    if events.is_empty() {
+        return Err(err(
+            "Selected history contains no readable user or assistant messages.",
+        ));
+    }
+    let mut session = crate::session::Session::fresh(None, &root, Some(directory), None)?;
+    session.append_entry(object!{"type":"session_info","name":format!("Imported {} session {}",reference.source.label(),reference.id)})?;
+    for e in events {
+        session.record(&object! {role:e.role,content:e.text})?;
+    }
+    Ok(session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn source_names_are_explicit() {
+        assert_eq!(Source::parse("claude"), Some(Source::Claude));
+        assert_eq!(Source::parse("codex"), Some(Source::Codex));
+        assert_eq!(Source::parse("opencode"), Some(Source::OpenCode));
+        assert_eq!(Source::parse("all"), None);
+        assert_eq!(Source::Claude.label(), "Claude Code");
+    }
+    #[test]
+    fn parses_real_claude_jsonl_message_shape() {
+        let raw = r#"{"type":"user","sessionId":"abc","cwd":"/project","message":{"content":[{"type":"text","text":"你好 — keep Unicode"}]}}"#;
+        let events = json_events(Source::Claude, raw);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].text, "你好 — keep Unicode");
+    }
+    #[test]
+    fn parses_real_codex_response_item_shape() {
+        let raw = r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#;
+        let events = json_events(Source::Codex, raw);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].role, "assistant");
+    }
+    #[test]
+    fn redacts_common_credentials_before_truncating_text() {
+        let text = format!("api_key= sk-ant-{}", "A".repeat(32));
+        let got = redact(&text);
+        assert!(!got.contains("sk-ant-"));
+        assert!(got.contains("[REDACTED]"));
+    }
+    #[test]
+    fn imports_a_real_claude_transcript_into_a_native_session() {
+        let base = std::env::temp_dir().join(format!(
+            "typo-history-import-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        let project = base.join("project");
+        let sessions = base.join("sessions");
+        fs::create_dir_all(&project).unwrap();
+        let root = project.canonicalize().unwrap();
+        let history = base.join("history.jsonl");
+        let one = object! {type:"user",sessionId:"source-id",cwd:root.to_string_lossy().as_ref(),message:{content:"你好"}};
+        let two = object! {type:"assistant",sessionId:"source-id",cwd:root.to_string_lossy().as_ref(),message:{content:[object!{type:"text",text:"世界"}]}};
+        fs::write(&history, format!("{}\n{}\n", one.dump(), two.dump())).unwrap();
+        let reference = SessionRef {
+            source: Source::Claude,
+            path: history,
+            id: "source-id".into(),
+            cwd: root.clone(),
+            modified: SystemTime::now(),
+        };
+        let session = import(&reference, &root, &sessions).unwrap();
+        assert!(session.path.exists());
+        let loaded = crate::session::Session::read_export(session.path.clone()).unwrap();
+        let messages: Vec<_> = loaded
+            .branch_entries()
+            .filter(|e| e["type"] == "message")
+            .collect();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["message"]["content"], "世界");
+        assert_eq!(messages[1]["message"]["content"], "你好");
+        fs::remove_dir_all(base).unwrap();
+    }
+}

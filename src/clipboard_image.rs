@@ -10,6 +10,7 @@
 use crate::events::EditorChange;
 use std::env;
 use std::fs;
+#[cfg(test)]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -555,23 +556,11 @@ fn quote_if_needed(value: &str) -> String {
 }
 
 fn write_clipboard_image(image: &ClipboardImage) -> Result<String, String> {
-    use std::io::Write;
+    if image.bytes.len() > 5 * 1024 * 1024 {
+        return Err("Clipboard image exceeds the 5 MiB limit.".to_owned());
+    }
     let extension = extension_for_image_mime_type(&image.mime_type).unwrap_or("png");
-    let name = format!("pi-clipboard-{}.{}", random_uuid()?, extension);
-    let path: PathBuf = env::temp_dir().join(name);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&path).map_err(|error| error.to_string())?;
-    if let Err(error) = file.write_all(&image.bytes) {
-        let _ = fs::remove_file(&path);
-        return Err(error.to_string());
-    }
-    Ok(path.to_string_lossy().into_owned())
+    crate::media_file::save_pasted_image(&image.bytes, extension).map_err(|error| error.to_string())
 }
 
 pub(crate) fn paste_changes_with(

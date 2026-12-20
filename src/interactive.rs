@@ -17,6 +17,8 @@ pub(crate) mod settings;
 mod settings_thinking;
 mod share;
 #[cfg(any(unix, windows))]
+pub(crate) mod freepi;
+#[cfg(any(unix, windows))]
 mod shells;
 mod startup;
 pub(crate) mod transcript;
@@ -722,6 +724,15 @@ fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Resul
     Ok(())
 }
 
+fn freepi_switch_notice(agent: &Agent, target: &Value) -> Option<String> {
+    if agent.connection.as_ref().is_some_and(|current| {
+        target["provider"] == current.provider.as_str() && target["id"] == current.model.as_str()
+    }) {
+        return None;
+    }
+    crate::freepi::credits::switch_cost_notice(target, agent.history_tokens())
+}
+
 /// Confirm switching from a private provider to FreePi (showing ad/training
 /// disclosure and offering to continue the current session or start fresh),
 /// then perform the switch and refresh FreePi meter/ads.
@@ -733,13 +744,16 @@ fn confirm_and_switch_to_freepi(
     target: &Value,
     sink: &Events,
 ) -> Result<bool, Error> {
-    let current_is_freepi = agent
+    let leaving_private = agent.connection.as_ref().is_some_and(|c|
+        c.provider == crate::freepi::PRIVATE_PROVIDER_ID && target["provider"] != crate::freepi::PRIVATE_PROVIDER_ID);
+    let current_is_freepi = !leaving_private && agent
         .connection
         .as_ref()
         .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
 
     if !current_is_freepi {
         if let Some(conn) = agent.connection.as_ref()
+            && !crate::freepi::is_freepi_provider(&conn.provider)
             && let Ok(mut st) = crate::freepi::state().lock()
         {
             st.previous_non_freepi_model = Some((conn.provider.clone(), conn.model.clone()));
@@ -752,7 +766,10 @@ fn confirm_and_switch_to_freepi(
         if std::io::IsTerminal::is_terminal(&std::io::stdin())
             && std::io::IsTerminal::is_terminal(&std::io::stdout())
         {
-            let choice = crate::session_picker::select_freepi_switch_modal(has_messages)?;
+            let choice = crate::session_picker::select_freepi_switch_modal(
+                has_messages,
+                &crate::freepi::credits::switch_label(target),
+            )?;
             match (has_messages, choice) {
                 (true, Some(0)) | (false, Some(0)) => {
                     if let Ok(dir) = crate::resources::agent_dir() {
@@ -799,8 +816,8 @@ fn confirm_and_switch_to_freepi(
                     emit_notice(
                         fullscreen,
                         format!(
-                            "Started fresh FreePi session ({}/{}) — manage privacy at https://freepi.ai/dashboard. Run /free off to return.",
-                            target["provider"], target["id"]
+                            "Started a new session with {}. Manage privacy at https://freepi.ai/dashboard. Run /free off to return.",
+                            crate::freepi::credits::switch_label(target)
                         ),
                     );
                     return Ok(true);
@@ -813,20 +830,22 @@ fn confirm_and_switch_to_freepi(
         }
     }
 
+    let cost_notice = freepi_switch_notice(agent, target);
     for event in agent.switch_model(target, None, "set")? {
         agent.session_event(event, sink)?;
     }
     crate::freepi::refresh_session_async(args.offline);
     crate::freepi::bump_ui_revision();
+    let label = crate::freepi::credits::switch_label(target);
+    let mut message = format!("Switched to {label}.");
     if !current_is_freepi {
-        emit_notice(
-            fullscreen,
-            format!(
-                "Switched to FreePi free models ({}/{}) — ad-supported; sessions may be used for training. Run /free off to return.",
-                target["provider"], target["id"]
-            ),
-        );
+        message.push_str(" Manage privacy at https://freepi.ai/dashboard. Run /free off to return.");
     }
+    if let Some(notice) = cost_notice {
+        message.push(' ');
+        message.push_str(&notice);
+    }
+    emit_notice(fullscreen, message);
     Ok(true)
 }
 
@@ -900,20 +919,18 @@ fn toggle_free_mode(
         if freepi_models.is_empty() {
             emit_notice(
                 fullscreen,
-                "FreePi is not signed in yet. Run /login free-pi to connect your FreePi account.",
+                "FreePi is not signed in yet. Run /login free-pi to connect your account or /login guest to try FreePi.",
             );
             return Ok(());
         }
         freepi_models.sort_by_key(|m| {
-            let free_tier = m["freepiTier"].as_str() == Some("free_unlimited")
-                || m["freepiFree"] == true;
-            (!free_tier, m["id"].as_str().unwrap_or("").to_owned())
+            (crate::freepi::credits::model_tier(m), m["id"].as_str().unwrap_or("").to_owned())
         });
         let chosen = if let Some(ref q) = model_query {
             freepi_models
                 .iter()
                 .find(|m| {
-                    m["id"]
+                    crate::freepi::catalog::matches_id(m, q) || m["id"]
                         .as_str()
                         .is_some_and(|id| id.to_ascii_lowercase().contains(q.as_str()))
                         || m["name"]
@@ -929,18 +946,13 @@ fn toggle_free_mode(
                 let labels: Vec<String> = freepi_models
                     .iter()
                     .map(|m| {
-                        let badge = if m["freepiTier"].as_str() == Some("free_unlimited")
-                            || m["freepiFree"] == true
-                        {
-                            "🔥 "
-                        } else {
-                            ""
-                        };
-                        format!("{badge}{}/{}  {}", m["provider"], m["id"], m["name"])
+                        let label = crate::freepi::credits::switch_label(m);
+                        let name = strip_ansi_and_controls(m["name"].as_str().unwrap_or(""), false);
+                        format!("{label}  {name}")
                     })
                     .collect();
                 crate::session_picker::select_provider(
-                    "Choose a FreePi model (free, ad-supported; sessions may be used for training):",
+                    "Choose a FreePi model. Some models use paid credits. Sessions may be used for training.",
                     &labels,
                     "",
                 )?
@@ -1129,16 +1141,15 @@ fn select_model(
         )?;
         let is_default = |m: &Value| {
             m["provider"] == *resources.setting("defaultProvider")
-                && m["id"] == *resources.setting("defaultModel")
+                && resources.setting("defaultModel").as_str()
+                    .is_some_and(|id| crate::freepi::catalog::matches_id(m, id))
         };
         models.sort_by_key(|model| {
             let is_free = model["provider"]
                 .as_str()
                 .is_some_and(crate::freepi::is_freepi_provider);
-            let free_tier = model["freepiAccess"].as_str() == Some("free_unlimited")
-                || model["freepiTier"].as_str() == Some("free_unlimited")
-                || model["freepiFree"] == true;
-            (!is_free, !free_tier, !is_default(model))
+            let tier = crate::freepi::credits::model_tier(model);
+            (!is_free, tier, !is_default(model))
         });
         let picker_items: Vec<crate::session_picker::ModelPickerItem> = models
             .iter()
@@ -1158,23 +1169,13 @@ fn select_model(
                     crate::provider_names::display_name(provider).to_owned()
                 };
                 let default_tag = if is_default(m) { " · default" } else { "" };
-                let label = if is_free_provider {
-                    let is_unlimited = m["freepiAccess"].as_str() == Some("free_unlimited")
-                        || m["freepiTier"].as_str() == Some("free_unlimited")
-                        || m["freepiFree"] == true;
-                    let usage_x = m["freepiUsageX"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .or_else(|| m["freepiUsageX"].as_f64().map(|v| format!("{v}")));
-                    let cost_tag = if is_unlimited {
-                        " · Free Unlimited (ads)".to_owned()
-                    } else if let Some(x) = usage_x {
-                        format!(" · ~{x}x usage")
-                    } else if m["freepiAccess"].as_str() == Some("premium_only") {
-                        " · Credits".to_owned()
-                    } else {
-                        String::new()
-                    };
+                let label = if provider == crate::freepi::PRIVATE_PROVIDER_ID {
+                    format!("🔒 {id} · Private TEE{default_tag}")
+                } else if is_free_provider {
+                    let id = crate::freepi::catalog::picker_id(provider, id);
+                    let is_unlimited = crate::freepi::credits::model_tier(m)
+                        == crate::freepi::credits::ModelTier::Unlimited;
+                    let cost_tag = crate::freepi::credits::model_badge(m);
                     let prefix = if is_unlimited { "🔥 " } else { "" };
                     let defense_prefix = if provider == crate::freepi::DEFENSE_PROVIDER_ID {
                         "defense/"
@@ -1191,7 +1192,7 @@ fn select_model(
                     provider_key,
                     provider_label,
                     label,
-                    search_text: format!("{provider}/{id} {name}"),
+                    search_text: format!("{provider}/{id} {name} {}", crate::freepi::catalog::picker_id(provider, id)),
                     scoped: scope.contains(&key(m)),
                 }
             })
@@ -1201,6 +1202,9 @@ fn select_model(
                 m["id"] == c.model.as_str() && m["provider"] == c.provider.as_str()
             })
         });
+        if freepi::active(agent) && crate::freepi::catalog::using_cached_list() {
+            emit_notice(fullscreen, "Using the cached FreePi model list. Prices may have changed.");
+        }
         match crate::session_picker::select_model(&picker_items, query, current)? {
             Some(crate::session_picker::ModelPick::Selected { index, persist }) => {
                 Some((&models[index], persist))
@@ -1259,15 +1263,13 @@ fn select_model(
             agent
                 .extension_commands()
                 .settings_changed(settings, &changed)?;
-            emit_notice(
-                fullscreen,
-                format!(
-                    "Default model: {}/{}",
-                    printable(&model["provider"].to_string()),
-                    printable(&model["id"].to_string())
-                ),
-            );
-        } else {
+            let label = if target_is_freepi {
+                crate::freepi::credits::switch_label(model)
+            } else {
+                format!("{}/{}", printable(&model["provider"].to_string()), printable(&model["id"].to_string()))
+            };
+            emit_notice(fullscreen, format!("Default model: {label}"));
+        } else if !target_is_freepi {
             emit_notice(
                 fullscreen,
                 format!("Model: {}", printable(&agent.selected()?.model)),
@@ -1275,6 +1277,33 @@ fn select_model(
         }
         agent.warn_anthropic_extra_usage(sink)?;
     }
+    Ok(())
+}
+
+fn copy_code(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Error> {
+    let mut entries: Vec<_> = agent.session.as_ref().ok_or("Missing session")?.branch_entries().collect();
+    entries.reverse();
+    let blocks = crate::freepi::copy_blocks::blocks(entries);
+    if blocks.is_empty() {
+        return Err("There are no fenced code blocks in this conversation.".into());
+    }
+    let index = match arg {
+        "" => 1,
+        "pick" | "list" if blocks.len() == 1 => 1,
+        #[cfg(any(unix, windows))]
+        "pick" | "list" => {
+            let labels: Vec<_> = blocks.iter().rev().enumerate().map(|(i, b)| b.label(i + 1)).collect();
+            let choices: Vec<_> = labels.iter().map(String::as_str).collect();
+            let Some(selected) = crate::session_picker::select_dialog("Copy a fenced code block", &choices)?
+                else { return Ok(()) };
+            labels.iter().position(|s| s == &selected).ok_or("Unknown code block.")? + 1
+        }
+        other => other.parse::<usize>().map_err(|_| "Usage: /copy-code [N|pick]")?,
+    };
+    let block = blocks.len().checked_sub(index).and_then(|i| blocks.get(i))
+        .ok_or_else(|| format!("Choose a code block from 1 to {}.", blocks.len()))?;
+    crate::clipboard::copy(&block.code)?;
+    emit_notice(fullscreen, format!("Copied code block #{index} to the clipboard."));
     Ok(())
 }
 
@@ -1340,6 +1369,61 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/bug" => bug::run(agent, arg, args.offline)?,
+        #[cfg(any(unix, windows))]
+        "/remote" | "/hive" => freepi::room_command(agent, name, arg, args.offline, fullscreen)?,
+        #[cfg(any(unix, windows))]
+        "/dream" if crate::freepi::dream::available(agent) => {
+            let output = crate::freepi::dream::command(agent, args, arg, sink)?;
+            emit_notice(fullscreen, strip_ansi_and_controls(&output, true));
+        }
+        #[cfg(any(unix, windows))]
+        "/d" if freepi::active(agent) && arg.trim().is_empty() => crate::freepi::recap::dismiss(),
+        #[cfg(any(unix, windows))]
+        "/connect" | "/disconnect" if freepi::byo_enabled() => {
+            if name == "/connect" {
+                if !arg.trim().is_empty() {
+                    return Err("Use /connect alone, then paste your key in the masked field.".into());
+                }
+                auth::byo_connect(agent)?;
+            } else {
+                auth::byo_disconnect(agent, arg.trim())?;
+            }
+            agent.update_footer_providers()?;
+        }
+        "/jobs" => emit_notice(fullscreen, crate::freepi::jobs::command(arg)?),
+        "/agents" if arg.is_empty() => {
+            let registry = crate::harness::HarnessRegistry::load(
+                &agent.settings.shell.cwd, &crate::resources::agent_dir()?, agent.prompt_resources.trusted,
+            );
+            emit_notice(fullscreen, strip_ansi_and_controls(&crate::freepi::external::list(&registry), true));
+        }
+        #[cfg(any(unix, windows))]
+        "/undo" | "/secret-shield" | "/spend-bonus-credits" => {
+            if !freepi::active(agent) {
+                return Err("Use /free to switch to a FreePi account first.".into());
+            }
+            let output = match name {
+                "/undo" => freepi::undo(agent, arg)?,
+                "/secret-shield" => freepi::shield_command(arg)?,
+                _ => crate::freepi::spending::command(arg)?,
+            };
+            if !output.is_empty() { emit_notice(fullscreen, output); }
+        }
+        "/drive" => {
+            if !agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
+                return Err("Use /free to select your FreePi account first.".into());
+            }
+            if args.offline { return Err("Agent Drive requires an online session.".into()); }
+            let output = crate::freepi::drive::command(arg, &agent.settings.shell.cwd, &crate::freepi::base_url(),
+                &crate::freepi::tools::active_jwt()?, &sink.cancel)?;
+            emit_notice(fullscreen, strip_ansi_and_controls(&output, true));
+        }
+        "/preview" => {
+            let paths = crate::workflows::split_shell_words(arg);
+            let output = crate::media::command(&agent.settings.shell.cwd, paths,
+                transcript::Images::for_agent(agent), fullscreen, terminal_width())?;
+            emit_notice(fullscreen, output);
+        }
         "/buy-credits"
         | "/dashboard"
         | "/tos"
@@ -1362,25 +1446,7 @@ fn command(
                 emit_notice(fullscreen, output);
             }
         }
-        "/copy-code" => {
-            let idx: usize = if arg.trim().is_empty() {
-                1
-            } else {
-                arg.trim()
-                    .parse()
-                    .map_err(|_| "Usage: /copy-code [N] (1 = most recent code block)")?
-            };
-            let session = agent.session.as_ref().ok_or("Missing session")?;
-            let mut entries: Vec<_> = session.branch_entries().collect();
-            entries.reverse();
-            let messages = crate::session_message::project(entries)?;
-            let last = crate::session_message::last_assistant_text(messages.iter())
-                .ok_or("No assistant message to copy code from")?;
-            let block = crate::freepi::commands::extract_code_block(&last, idx)
-                .ok_or("No matching fenced code block found in the last assistant message")?;
-            crate::clipboard::copy(&block)?;
-            emit_notice(fullscreen, format!("Copied code block #{idx} to clipboard."));
-        }
+        "/copy-code" => copy_code(agent, arg.trim(), fullscreen)?,
         "/changelog" if arg.trim().is_empty() => changelog::show()?,
         "/trust" if arg.trim().is_empty() => {
             let current = agent.prompt_resources.trusted;
@@ -1414,6 +1480,50 @@ fn command(
                 fullscreen,
                 format!("Session exported to: {}", printable(&file.to_string_lossy())),
             );
+        }
+        #[cfg(any(unix, windows))]
+        "/import" if arg.trim().is_empty() || crate::freepi::import::Source::parse(arg.trim()).is_some() => {
+            use crate::freepi::import::{self, Source};
+            if args.no_session || agent.session.as_ref().is_some_and(|s| s.path.as_os_str().is_empty()) {
+                return Err("History import needs session storage. Start Typo without --no-session.".into());
+            }
+            let source = if let Some(source) = Source::parse(arg.trim()) {
+                source
+            } else {
+                let sources = [Source::Claude, Source::Codex, Source::OpenCode];
+                let labels = sources.map(Source::label);
+                let Some(choice) = crate::session_picker::select_dialog("Import project history", &labels)?
+                    else { return Ok(true) };
+                let Some(source) = sources.into_iter().find(|s| s.label() == choice) else { return Ok(true) };
+                source
+            };
+            let cwd = agent.settings.shell.cwd.clone();
+            let home = crate::path_input::home_dir().ok_or("Could not find the home directory.")?;
+            let histories = import::list(source, &cwd, &home)?;
+            if histories.is_empty() {
+                emit_notice(fullscreen, format!("No {} histories found for this project.", source.label()));
+                return Ok(true);
+            }
+            let labels: Vec<_> = histories.iter().enumerate().map(|(i, history)| {
+                let id = strip_ansi_and_controls(&history.id, false);
+                format!("{}. {}", i + 1, id.chars().take(90).collect::<String>())
+            }).collect();
+            let options: Vec<_> = labels.iter().map(String::as_str).collect();
+            let title = format!("Import a {} history into a new session · newest first", source.label());
+            let Some(choice) = crate::session_picker::select_dialog(&title, &options)?
+                else { return Ok(true) };
+            let Some(index) = labels.iter().position(|s| *s == choice) else { return Ok(true) };
+            if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
+                emit_notice(fullscreen, "Import cancelled");
+                return Ok(true);
+            }
+            let directory = Session::directory(args, &cwd.to_string_lossy())?;
+            let session = import::import(&histories[index], &cwd, &directory)?;
+            if let Some((imported, _)) = reopen(startup_args, session, decisions)? {
+                agent.replace_session(imported, "resume", sink)?;
+                if !fullscreen { show_document(agent); }
+                emit_notice(fullscreen, format!("Imported {} messages into a new Typo session.", source.label()));
+            }
         }
         "/import" => {
             let input = path_argument(arg)
@@ -1701,16 +1811,32 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/login" => {
+            crate::freepi::video_notify::stop();
+            crate::freepi::video_models::clear();
+            crate::freepi::rooms::stop();
+            crate::freepi::private::clear_proof();
+            crate::freepi::recap::shutdown(false);
             auth::login(agent, args, arg, sink)?;
             agent.update_footer_providers()?;
         }
         #[cfg(any(unix, windows))]
         "/logout" if arg.trim().is_empty() => {
+            crate::freepi::video_notify::stop();
+            crate::freepi::rooms::stop();
+            crate::freepi::recap::shutdown(false);
+            crate::freepi::video_models::clear();
+            crate::freepi::private::clear_proof();
+            crate::freepi::shield::clear_all();
+            crate::media_file::clear_pastes();
+            crate::media::clear();
             auth::logout(agent)?;
             agent.update_footer_providers()?;
         }
         "/model" => select_model(agent, args, fullscreen, arg, sink)?,
         "/timp" | "/wallet" => emit_notice(fullscreen, crate::timp_command::render_tui_timp(arg)),
+        "/proof" if agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID) => {
+            emit_notice(fullscreen, crate::freepi::private::proof(&agent.selected()?.model));
+        }
         "/proof" => emit_notice(fullscreen, crate::timp_command::render_tui_proof()),
         "/keeper" => emit_notice(fullscreen, crate::timp_command::render_tui_keeper()),
         "/free" => toggle_free_mode(agent, args, fullscreen, arg, sink)?,
@@ -2225,12 +2351,15 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
         }
     }
-    let rendered = if calls.is_empty() {
+    let mut rendered = if calls.is_empty() {
         Value::Null
     } else {
         renderers.render_tools(calls, tool_display(agent))
     };
-    let display = agent.settings.transcript_display.lock().unwrap().clone();
+    let mut display = agent.settings.transcript_display.lock().unwrap().clone();
+    display.freepi = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+    let compact = !display.expanded && crate::freepi::tool_view::mode(display.freepi)
+        != crate::freepi::tool_view::Mode::Full;
     let markdown = markdown::Markdown::for_agent(agent);
     let images = transcript::Images::for_agent(agent);
     let misses = if agent.settings.show_cache_miss_notices {
@@ -2287,6 +2416,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             continue;
         }
         let message = &entry["message"];
+        if compact {
+            crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
+        }
         if let Some(item) = transcript::saved(
             message,
             agent.settings.hide_thinking,
@@ -3228,7 +3360,7 @@ fn slash_help_text() -> String {
     };
     section(&mut out, "Quick Start & Appearance");
     row(&mut out, "/provider, /setup", "Guided setup: API key, OAuth, custom provider, or model");
-    row(&mut out, "/login, /logout", "Sign in with OAuth/API key or remove credentials");
+    row(&mut out, "/login, /logout", "Sign in, try /login guest or remove credentials");
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
     row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
@@ -3237,8 +3369,19 @@ fn slash_help_text() -> String {
     row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
     row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
+    row(&mut out, "/preview <file> [images]", "View images, video, audio or 3D. /preview --help lists controls");
+    row(&mut out, "/undo, /copy-code", "Restore project files or copy a code block by number or picker");
+    row(&mut out, "/agents", "List configured external agents");
+    row(&mut out, "/hive, /remote, /d", "Share a session, link Telegram or dismiss the yearly recap");
+    row(&mut out, "/secret-shield", "Mask recognized secrets before sending messages to FreePi");
+    row(&mut out, "/spend-bonus-credits", "Choose when FreePi can use saved credits");
+    #[cfg(any(unix, windows))]
+    if freepi::byo_enabled() {
+        row(&mut out, "/connect, /disconnect", "Add or remove a personal provider key");
+    }
     row(&mut out, "/tasks, /workflow", "3-pane subagent browser (/subagents) or savable workflows (/wf)");
-    row(&mut out, "/shells", "Inspect, tail, or stop background shell tasks");
+    row(&mut out, "/shells, /jobs", "Inspect, tail or stop background shell tasks");
+    row(&mut out, "/drive", "Set up Agent Drive or list files and manage recovery");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
     row(&mut out, "/fast, /freehand", "Toggle speed tier or minimal Freehand mode (bash + editable context)");
     section(&mut out, "Tools, Shortcuts & Utilities");
@@ -3252,7 +3395,8 @@ fn slash_help_text() -> String {
     row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
     row(&mut out, "/journal [now|off]", "Periodic/on-demand cheap-model session journal (/journal html)");
     row(&mut out, "/sound [on|off|max]", "Toggle subtle interface sounds (off, on, or max)");
-    row(&mut out, "/dream", "Suggest prompt, skill and script changes from past sessions");
+    row(&mut out, "/dream", "Review past sessions. On FreePi use --dry-run to preview or --reset to include older sessions");
+    row(&mut out, "/tools", "Choose compact, full or hidden tool output in FreePi sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
     row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
     section(&mut out, "TIMP (TEE Inference)");
@@ -3310,7 +3454,7 @@ fn builtin_header(agent: &Agent) -> String {
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
     } else if agent.settings.free_mode_at_startup {
-        "/login free-pi for Free Mode or /provider for your account."
+        "/login free-pi for Free Mode, /login guest for a trial or /provider for your account."
     } else {
         "Run /provider or /login to get started."
     };
@@ -3570,7 +3714,9 @@ fn cycle_model(
     // explicit disclosure in /model or /free. Leaving may incur paid usage.
     let free = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
     let mut available = crate::catalog::available(&agent.prompt_resources.providers)?;
-    available.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free);
+    let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
+    available.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
+        && (m["provider"] == crate::freepi::PRIVATE_PROVIDER_ID) == private);
     let current = agent
         .connection
         .as_ref()
@@ -3578,6 +3724,7 @@ fn cycle_model(
     if let Some((next, level)) =
         crate::model_scope::cycle(&available, &agent.scope, current, direction)
     {
+        let notice = if free { freepi_switch_notice(agent, next) } else { None };
         for event in agent.switch_model(next, level, "cycle")? {
             agent.session_event(event, sink)?;
         }
@@ -3591,7 +3738,11 @@ fn cycle_model(
         } else {
             String::new()
         };
-        println!("Switched to {}{thinking}", printable(name));
+        let label = if free { crate::freepi::credits::switch_label(next) } else { printable(name) };
+        println!("Switched to {label}{thinking}");
+        if let Some(notice) = notice {
+            println!("{notice}");
+        }
         agent.warn_anthropic_extra_usage(sink)?;
     } else if agent.scope.is_empty() {
         println!("Only one model available");
@@ -3625,14 +3776,20 @@ pub fn run(
     {
         agent.set_interactive_prompt_available(true);
     }
-    struct InteractiveSoundGuard;
-    impl Drop for InteractiveSoundGuard {
+    struct InteractiveGuard;
+    impl Drop for InteractiveGuard {
         fn drop(&mut self) {
+            crate::media::clear();
+            crate::media_file::clear_pastes();
+            crate::freepi::rooms::stop();
+            crate::freepi::recap::shutdown(true);
+            crate::freepi::shield::clear_all();
+            crate::freepi::video_notify::stop();
             crate::sound::set_interactive(false);
         }
     }
     crate::sound::set_interactive(true);
-    let _sound_guard = InteractiveSoundGuard;
+    let _interactive_guard = InteractiveGuard;
     crate::sound::set_level(agent.settings.sound);
     crate::sound::play(crate::sound::Cue::Bloom);
     let binary_fp = crate::hot_reload::BinaryFingerprint::capture_current();
@@ -3687,6 +3844,12 @@ pub fn run(
         handoff_continue = handoff.continue_prompt;
     }
     #[cfg(any(unix, windows))]
+    if handoff_notice.is_none() && prompts.is_empty() && !args.no_context_files {
+        if let Err(error) = crate::freepi::shield_prompt::maybe_prompt(&agent) {
+            eprintln!("Secret Shield preference unchanged. {}", strip_ansi_and_controls(&error.to_string(), false));
+        }
+    }
+    #[cfg(any(unix, windows))]
     let mut editor = crate::editor::Editor::open(if fullscreen {
         crate::terminal::Mode::FullscreenEditor
     } else {
@@ -3703,6 +3866,8 @@ pub fn run(
     );
     editor.set_search_styles(theme_markdown.search_styles());
     editor.set_border_color(crate::canvas::border_pair());
+    editor.media_images = transcript::Images::for_agent(&agent);
+    editor.freepi_mode = freepi::active(&agent);
     editor.set_padding_x(agent.settings.editor_padding_x);
     editor.set_bottom_margin(agent.settings.fullscreen_bottom_margin);
     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
@@ -3837,6 +4002,11 @@ pub fn run(
     // A command submitted mid-turn runs as soon as the turn is over.
     let mut pending_commands = std::collections::VecDeque::<String>::new();
     #[cfg(any(unix, windows))]
+    let mut herdr = None::<crate::freepi::herdr::Reporter>;
+    if let Some(source) = &args.import_source {
+        pending_commands.push_back(format!("/import {source}"));
+    }
+    #[cfg(any(unix, windows))]
     let mut idle_plan: Option<crate::idle_compaction::Plan> = None;
     if let Some(draft) = handoff_draft {
         sink.edit_draft(crate::events::EditorChange::Set(draft));
@@ -3899,6 +4069,8 @@ pub fn run(
         #[cfg(not(any(unix, windows)))]
         println!(" {notice}");
     }
+    #[cfg(any(unix, windows))]
+    let mut dream_tips = crate::freepi::dream::Suggestions::default();
     let mut last_journal_tick = std::time::Instant::now();
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
     let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<(std::path::PathBuf, String)>>> =
@@ -3990,11 +4162,30 @@ pub fn run(
             #[cfg(not(any(unix, windows)))]
             println!(" {note}");
         }
+        #[cfg(any(unix, windows))]
+        if let Some(tip) = dream_tips.check(&agent, args) {
+            if fullscreen { editor.show_status(tip); } else { println!(" {tip}"); }
+        }
         agent.run_triggered_messages(&mut sink)?;
         if agent.prompt_resources.resolved_project_trust {
             decisions
                 .entry(agent.settings.shell.cwd.clone())
                 .or_insert(agent.prompt_resources.trusted);
+        }
+        #[cfg(any(unix, windows))]
+        if freepi::active(&agent) {
+            if let Some(reporter) = &herdr {
+                reporter.switch(agent.session.as_ref());
+            } else {
+                herdr = crate::freepi::herdr::Reporter::start(agent.session.as_ref());
+            }
+        } else {
+            herdr = None;
+            if crate::freepi::video_notify::active() {
+                crate::freepi::video_notify::stop();
+            }
+            crate::freepi::rooms::stop();
+            crate::freepi::recap::shutdown(false);
         }
         let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
         let line = match initial_prompt {
@@ -4027,6 +4218,8 @@ pub fn run(
                     );
                     editor.set_search_styles(markdown.search_styles());
                     editor.set_border_color(crate::canvas::border_pair());
+                    editor.media_images = transcript::Images::for_agent(&agent);
+                    editor.freepi_mode = freepi::active(&agent);
                     editor.set_padding_x(agent.settings.editor_padding_x);
                     editor.set_bottom_margin(agent.settings.fullscreen_bottom_margin);
                     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
@@ -4076,6 +4269,12 @@ pub fn run(
                         sink.set_editor_cursor(before.clone(), after.clone());
                         match event {
                             crate::terminal::EditorEvent::Debug => {}
+                            crate::terminal::EditorEvent::RoomActivity => {
+                                let idle = before.is_empty() && after.is_empty() && images.is_empty();
+                                if let Err(error) = freepi::room_activity(&mut agent, editor, idle) {
+                                    editor.show_status(&printable(&error.to_string()));
+                                }
+                            }
                             crate::terminal::EditorEvent::PasteImage => {
                                 match crate::clipboard_image::paste_changes(&before, &after) {
                                     Ok(changes) => {
@@ -4265,6 +4464,12 @@ pub fn run(
                             crate::terminal::EditorEvent::LoadTranscript => {
                                 editor.set_transcript(viewport_messages(&agent, fullscreen));
                             }
+                            crate::terminal::EditorEvent::CopyCode(pick) => {
+                                match copy_code(&agent, if pick { "pick" } else { "" }, true) {
+                                    Ok(()) => flush_notices(editor),
+                                    Err(error) => editor.show_status(&printable(&error.to_string())),
+                                }
+                            }
                             crate::terminal::EditorEvent::CopyMessage => {
                                 // The editor is live here: report through it, not stdout.
                                 match copy_message(&agent, true) {
@@ -4444,6 +4649,8 @@ pub fn run(
                                 cmd_name,
                                 "/theme"
                                     | "/provider"
+                                    | "/connect"
+                                    | "/disconnect"
                                     | "/setup"
                                     | "/login"
                                     | "/logout"
@@ -4460,6 +4667,8 @@ pub fn run(
                                 );
                                 editor.set_search_styles(md.search_styles());
                                 editor.set_border_color(crate::canvas::border_pair());
+                                editor.media_images = transcript::Images::for_agent(&agent);
+                                editor.freepi_mode = freepi::active(&agent);
                                 editor.set_padding_x(agent.settings.editor_padding_x);
                                 editor.set_bottom_margin(agent.settings.fullscreen_bottom_margin);
                                 editor.markdown = Some(md);
@@ -4472,6 +4681,10 @@ pub fn run(
                                 || matches!(
                                     cmd_name,
                                     "/scoped-models"
+                                        | "/tools"
+                                        | "/dream"
+                                        | "/hive"
+                                        | "/remote"
                                         | "/thinking"
                                         | "/resume"
                                         | "/tree"
@@ -4576,6 +4789,7 @@ pub fn run(
                                     | "/logout"
                                     | "/model"
                                     | "/scoped-models"
+                                    | "/dream"
                                     | "/resume"
                                     | "/tree"
                                     | "/tasks"
@@ -4615,6 +4829,9 @@ pub fn run(
                         let is_builtin_name = matches!(
                             bare,
                             "mcp"
+                                | "preview" | "jobs" | "drive"
+                                | "hive" | "remote" | "undo" | "secret-shield" | "spend-bonus-credits"
+                                | "connect" | "disconnect" | "d"
                                 | "llama"
                                 | "help"
                                 | "provider"
@@ -4744,6 +4961,8 @@ pub fn run(
         };
         sink.hide_thinking = agent.settings.hide_thinking;
         sink.transcript_display = agent.settings.transcript_display.clone();
+        sink.transcript_display.lock().unwrap().freepi = agent.connection.as_ref()
+            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
         sink.set_transcript_renderers(&agent);
         // Upstream resets the abort controller for every prompt, so a turn
         // escaped earlier must not poison this one.
@@ -4752,7 +4971,6 @@ pub fn run(
         {
             *signal_cancel.lock().unwrap() = sink.cancel.clone();
         }
-        let images = std::mem::take(&mut images);
         let mut ran_turn = false;
         #[cfg(any(unix, windows))]
         let result = match agent.handle_prompt_command(&line, &mut sink) {
@@ -4773,9 +4991,35 @@ pub fn run(
                 Err(error)
             }
             Ok(false) => {
+                if let Some(h) = &herdr { h.blocked(); }
+                let decision = freepi::before_send(&mut agent, args, &line, &sink, fullscreen, &mut decisions);
+                if let Some(h) = &herdr { h.unblocked(); }
+                if !matches!(decision, Ok(true)) {
+                    crate::freepi::rooms::busy(true);
+                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                    if let Err(error) = decision {
+                        emit_notice(fullscreen, strip_ansi_and_controls(&error.to_string(), true));
+                    }
+                    if fullscreen {
+                        let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                        flush_notices(&mut editor);
+                    }
+                    continue;
+                }
                 ran_turn = true;
                 crate::sound::play_max(crate::sound::Cue::Click);
-                crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, images).and_then(
+                if let Some(h) = &herdr { h.busy(); }
+                if crate::freepi::rooms::active() {
+                    crate::freepi::rooms::busy(false);
+                    // Share only the submitted line, never expanded files or image data.
+                    crate::freepi::rooms::output(
+                        crate::freepi::rooms::OutputKind::UserPrompt,
+                        &crate::freepi::ads::redact_secrets(&line),
+                    );
+                }
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images));
+                if let Some(h) = &herdr { h.settled(); }
+                turn.and_then(
                     |turn| {
                         pending_commands.extend(turn.commands);
                         turn.result
@@ -4783,11 +5027,12 @@ pub fn run(
                 )
             }
         };
+        crate::freepi::rooms::busy(true);
         #[cfg(not(any(unix, windows)))]
         let result = {
             ran_turn = true;
             crate::sound::play_max(crate::sound::Cue::Click);
-            agent.prompt(line, images, &mut sink)
+            agent.prompt(line, std::mem::take(&mut images), &mut sink)
         };
         #[cfg(any(unix, windows))]
         if ran_turn {

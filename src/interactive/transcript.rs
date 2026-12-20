@@ -9,6 +9,7 @@ use std::{
 pub(crate) struct Display {
     pub expanded: bool,
     pub hidden_label: Option<std::sync::Arc<str>>,
+    pub freepi: bool,
 }
 
 impl Display {
@@ -321,7 +322,7 @@ fn render_image_read_result(
         "   {glyph} {}",
         crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&text, max_w))
     );
-    if images.protocol_for(fullscreen).is_some() {
+    if images.show {
         for line in images.rendered(result, identity, fullscreen, width) {
             out.push('\n');
             out.push_str(&line);
@@ -1671,8 +1672,9 @@ impl Images {
         output: String,
     ) -> String {
         let mut output = output;
-        if self.protocol_for(fullscreen).is_some() {
-            for line in self.rendered(result, identity, fullscreen, width) {
+        let rendered = self.rendered(result, identity, fullscreen, width);
+        if !rendered.is_empty() {
+            for line in rendered {
                 output.push('\n');
                 output.push_str(&line);
             }
@@ -1701,7 +1703,20 @@ impl Images {
         width: usize,
     ) -> Vec<String> {
         let Some(protocol) = self.protocol_for(fullscreen) else {
-            return Vec::new();
+            let cols = self.width_cells.min(width.saturating_sub(3)).min(80);
+            if !self.show || cols < 12 || std::env::var_os("NO_COLOR").is_some()
+                || !crate::terminal_image::get_capabilities().true_color {
+                return Vec::new();
+            }
+            let mut rows = Vec::new();
+            for part in result["content"].members().filter(|p| p["type"] == "image").take(4) {
+                if let Some(data) = part["data"].as_str().filter(|s| s.len() < 14 * 1024 * 1024)
+                    && let Some(image) = crate::image_render::decode_rgba(&crate::image::decode_image_data(data)) {
+                    rows.push(String::new());
+                    rows.extend(crate::image_render::render_half_block(&image, cols, 16, crate::canvas::image_backdrop_rgb()));
+                }
+            }
+            return rows;
         };
         let base_identity = identity
             .or_else(|| result["toolCallId"].as_str())
@@ -1827,6 +1842,30 @@ pub(super) fn saved(
     fullscreen: bool,
     subagent_records: Option<&[crate::subagent::SubagentRecord]>,
 ) -> Option<(bool, String)> {
+    saved_with_tool_mode(
+        message,
+        hide_thinking,
+        display,
+        rendered,
+        markdown,
+        images,
+        fullscreen,
+        subagent_records,
+        crate::freepi::tool_view::mode(display.freepi),
+    )
+}
+
+fn saved_with_tool_mode(
+    message: &Value,
+    hide_thinking: bool,
+    display: &Display,
+    rendered: &Value,
+    markdown: &super::markdown::Markdown,
+    images: &Images,
+    fullscreen: bool,
+    subagent_records: Option<&[crate::subagent::SubagentRecord]>,
+    tool_mode: crate::freepi::tool_view::Mode,
+) -> Option<(bool, String)> {
     match message["role"].as_str()? {
         "bashExecution" => Some((false, bash_block(message, display.expanded, super::terminal_width()))),
         "user" => Some((
@@ -1847,6 +1886,12 @@ pub(super) fn saved(
             for block in message["content"].members() {
                 if block["type"] == "toolCall" {
                     in_thinking_run = false;
+                    if display.freepi
+                        && !display.expanded
+                        && tool_mode != crate::freepi::tool_view::Mode::Full
+                    {
+                        continue;
+                    }
                     let call = &rendered[block["id"].as_str().unwrap_or("")];
                     let header = call["renderShell"]
                         .as_str()
@@ -1886,6 +1931,51 @@ pub(super) fn saved(
         }
         "toolResult" => {
             let rendered = &rendered[message["toolCallId"].as_str().unwrap_or("")];
+            let name = message["toolName"].as_str().unwrap_or("");
+            let has_media = message["content"]
+                .members()
+                .any(|part| part["type"] == "image");
+            if display.freepi
+                && let Some(card) = crate::media::tool_card(
+                name,
+                message,
+                message["toolCallId"].as_str().unwrap_or(""),
+                *images,
+                fullscreen,
+                super::terminal_width(),
+                )
+            {
+                return Some((false, card));
+            }
+            if display.freepi
+                && !display.expanded
+                && tool_mode != crate::freepi::tool_view::Mode::Full
+                && name != "subagent"
+                && !has_media
+            {
+                let is_error = message["isError"] == true;
+                if !crate::freepi::tool_view::tool_visible(
+                    tool_mode,
+                    display.freepi,
+                    display.expanded,
+                    is_error,
+                    has_media,
+                    crate::freepi::tool_view::has_action_link(name, message),
+                ) {
+                    return None;
+                }
+                let args = &rendered["args"];
+                return Some((
+                    false,
+                    crate::freepi::tool_view::compact_result(
+                        name,
+                        args,
+                        message,
+                        is_error,
+                        super::terminal_width().saturating_sub(3),
+                    ),
+                ));
+            }
             // A default-shell tool renders its call and result as one component,
             // so the result is already present at the call site above.
             let output = if rendered["renderShell"].is_string() && rendered["hasResult"] == true {
@@ -1895,6 +1985,12 @@ pub(super) fn saved(
                     .as_str()
                     .map(renderer_text)
                     .unwrap_or_else(|| {
+                        if let Some(card) = crate::media::tool_card(
+                            message["toolName"].as_str().unwrap_or(""), message,
+                            message["toolCallId"].as_str().unwrap_or(""), *images, fullscreen, super::terminal_width(),
+                        ) {
+                            return card;
+                        }
                         if message["toolName"] == "subagent" && message["details"].is_object() {
                             let mut live_details = message["details"].clone();
                             let mut body_text = raw_tool_text(message);
@@ -2081,8 +2177,10 @@ pub(crate) struct Live {
     last: Option<(usize, bool)>,
     partial: Option<(String, usize, bool)>,
     tool_labels: std::collections::HashMap<String, String>,
+    tool_args: std::collections::HashMap<String, Value>,
     in_flight_tools: HashSet<String>,
     subagent_last_tool: std::collections::HashMap<String, String>,
+    hidden_tool_count: usize,
     seen_user_prompt: bool,
     pub(crate) shown_error: Option<String>,
 }
@@ -2097,6 +2195,10 @@ impl Live {
         mut out: impl Write,
     ) -> io::Result<()> {
         let expanded = display.expanded;
+        let tool_mode = crate::freepi::tool_view::mode(display.freepi);
+        let compact_freepi = display.freepi
+            && !expanded
+            && tool_mode != crate::freepi::tool_view::Mode::Full;
         let kind = event["type"].as_str().unwrap_or("");
         let id = event["toolCallId"].as_str().unwrap_or("");
         if kind == "entry_appended"
@@ -2150,7 +2252,11 @@ impl Live {
             }
             return out.flush();
         }
-        if !fullscreen && !matches!(kind, "message_start" | "message_update" | "message_end") {
+        if !fullscreen
+            && !matches!(kind, "message_start" | "message_update" | "message_end")
+            && !(compact_freepi
+                && matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end"))
+        {
             return super::render(event, out);
         }
         let generic_tool = event["toolName"] != "codemode";
@@ -2184,7 +2290,9 @@ impl Live {
                 self.shown_error = None;
                 self.seen_user_prompt = false;
                 self.tool_labels.clear();
+                self.tool_args.clear();
                 self.in_flight_tools.clear();
+                self.hidden_tool_count = 0;
             }
             "message_start" if event["message"]["role"] == "user" => {
                 if !self.seen_user_prompt {
@@ -2335,6 +2443,68 @@ impl Live {
                 } else {
                     &event["partialResult"]
                 };
+                if compact_freepi && kind == "tool_execution_start" && !id.is_empty() {
+                    self.tool_args.insert(
+                        id.to_owned(),
+                        if rendered["args"].is_object() {
+                            rendered["args"].clone()
+                        } else {
+                            event["args"].clone()
+                        },
+                    );
+                }
+                let args = if compact_freepi && is_end && !id.is_empty() {
+                    self.tool_args.remove(id).unwrap_or_else(|| {
+                        if rendered["args"].is_object() {
+                            rendered["args"].clone()
+                        } else {
+                            event["args"].clone()
+                        }
+                    })
+                } else if compact_freepi && rendered["args"].is_object() {
+                    rendered["args"].clone()
+                } else {
+                    event["args"].clone()
+                };
+                let has_media = result["content"]
+                    .members()
+                    .any(|part| part["type"] == "image");
+                let media_card = (compact_freepi && is_end).then(|| {
+                    crate::media::tool_card(
+                        event["toolName"].as_str().unwrap_or("tool"),
+                        result,
+                        id,
+                        self.images,
+                        fullscreen,
+                        super::terminal_width(),
+                    )
+                }).flatten();
+                if compact_freepi && (!is_end || !has_media || media_card.is_some()) {
+                    if is_end {
+                        let name = event["toolName"].as_str().unwrap_or("tool");
+                        let error = event["isError"] == true;
+                        if let Some(card) = media_card {
+                            writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
+                        } else if crate::freepi::tool_view::tool_visible(
+                            tool_mode,
+                            display.freepi,
+                            expanded,
+                            error,
+                            false,
+                            crate::freepi::tool_view::has_action_link(name, result),
+                        )
+                        {
+                            let line = crate::freepi::tool_view::compact_result(
+                                name,
+                                &args,
+                                result,
+                                error,
+                                super::terminal_width().saturating_sub(3),
+                            );
+                            writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+                        }
+                    }
+                } else {
                 let text = if let Some(shell) = rendered["renderShell"].as_str() {
                     renderer_text(shell)
                 } else {
@@ -2398,6 +2568,7 @@ impl Live {
                         #[cfg(not(any(unix, windows)))]
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
+                }
                 }
             }
             "agent_message" => {
@@ -2474,32 +2645,39 @@ impl Live {
             "tool_execution_start" if generic_tool => {
                 if !id.is_empty() {
                     self.in_flight_tools.insert(id.to_owned());
+                    if compact_freepi {
+                        self.tool_args.insert(id.to_owned(), event["args"].clone());
+                    }
                     if let Some(name) = event["toolName"].as_str()
                         && let Some(label) = short_tool_label(name, &event["args"])
                     {
                         self.tool_labels.insert(id.to_owned(), label);
                     }
                 }
-                let header = event["toolName"]
-                    .as_str()
-                    .and_then(|n| render_bus_tool_call(n, &event["args"], super::terminal_width()))
-                    .unwrap_or_else(|| generic_header(&event["toolName"], &event["args"]));
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                if !compact_freepi {
+                    let header = event["toolName"]
+                        .as_str()
+                        .and_then(|n| render_bus_tool_call(n, &event["args"], super::terminal_width()))
+                        .unwrap_or_else(|| generic_header(&event["toolName"], &event["args"]));
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                }
             }
             "tool_execution_update" if generic_tool => {
-                let snapshot = tool_text(&event["partialResult"]);
-                if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
-                    let width = super::terminal_width().saturating_sub(5).max(16);
-                    #[cfg(any(unix, windows))]
-                    let line = crate::session_picker::clipped_ellipsis(
-                        &crate::width::normalize_terminal_text(line),
-                        width,
-                    );
-                    #[cfg(not(any(unix, windows)))]
-                    let line = crate::codemode::preview(line, width);
-                    write!(out, "   {}", crate::canvas::dim(&line))?;
-                    self.partial = Some((id.to_owned(), 1, true));
-                    crate::working_indicator::clear_partial_if_framed();
+                if !compact_freepi {
+                    let snapshot = tool_text(&event["partialResult"]);
+                    if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
+                        let width = super::terminal_width().saturating_sub(5).max(16);
+                        #[cfg(any(unix, windows))]
+                        let line = crate::session_picker::clipped_ellipsis(
+                            &crate::width::normalize_terminal_text(line),
+                            width,
+                        );
+                        #[cfg(not(any(unix, windows)))]
+                        let line = crate::codemode::preview(line, width);
+                        write!(out, "   {}", crate::canvas::dim(&line))?;
+                        self.partial = Some((id.to_owned(), 1, true));
+                        crate::working_indicator::clear_partial_if_framed();
+                    }
                 }
             }
             "tool_execution_end" if generic_tool => {
@@ -2507,6 +2685,14 @@ impl Live {
                 if !id.is_empty() {
                     self.in_flight_tools.remove(id);
                 }
+                let stored_args = (!id.is_empty()).then(|| self.tool_args.remove(id)).flatten();
+                let args = if compact_freepi {
+                    stored_args.unwrap_or_else(|| event["args"].clone())
+                } else {
+                    event["args"].clone()
+                };
+                let name = event["toolName"].as_str().unwrap_or("tool");
+                let error = event["isError"] == true;
                 let call_label = if !id.is_empty() {
                     self.tool_labels.remove(id)
                 } else {
@@ -2516,11 +2702,35 @@ impl Live {
                 let has_image = event["result"]["content"]
                     .members()
                     .any(|p| p["type"] == "image");
-                let output = if has_image && event["toolName"] == "read" {
+                let output = if let Some(card) = crate::media::tool_card(
+                    name, &event["result"],
+                    id, self.images, fullscreen, super::terminal_width(),
+                ) {
+                    card
+                } else if compact_freepi && !has_image {
+                    if crate::freepi::tool_view::tool_visible(
+                        tool_mode,
+                        display.freepi,
+                        expanded,
+                        error,
+                        false,
+                        crate::freepi::tool_view::has_action_link(name, &event["result"]),
+                    ) {
+                        crate::freepi::tool_view::compact_result(
+                            name,
+                            &args,
+                            &event["result"],
+                            error,
+                            super::terminal_width().saturating_sub(3),
+                        )
+                    } else {
+                        String::new()
+                    }
+                } else if has_image && event["toolName"] == "read" {
                     render_image_read_result(
                         &event["result"],
                         event["toolCallId"].as_str(),
-                        event["isError"] == true,
+                        error,
                         parallel_label,
                         &self.images,
                         fullscreen,
@@ -2533,7 +2743,7 @@ impl Live {
                                 render_bus_tool_result_labeled(
                                     n,
                                     &event["result"]["details"],
-                                    event["isError"] == true,
+                                    error,
                                     &raw_tool_text(&event["result"]),
                                     expanded,
                                     super::terminal_width(),
@@ -2545,7 +2755,7 @@ impl Live {
                         .unwrap_or_else(|| {
                             generic_result(
                                 &event["result"],
-                                event["isError"] == true,
+                                error,
                                 expanded,
                                 &self.images,
                                 fullscreen,
@@ -2559,13 +2769,26 @@ impl Live {
             }
             _ => return super::render(event, out),
         }
+        if compact_freepi
+            && tool_mode == crate::freepi::tool_view::Mode::Hidden
+            && kind == "tool_execution_end"
+        {
+            self.hidden_tool_count = self.hidden_tool_count.saturating_add(1);
+            let noun = if self.hidden_tool_count == 1 { "tool call" } else { "tool calls" };
+            writeln!(
+                out,
+                "{}",
+                crate::canvas::dim(&format!("· {} {noun}", self.hidden_tool_count))
+            )?;
+            self.partial = Some(("hidden-tool-count".into(), 1, true));
+        }
         out.flush()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Display, Images, Live, saved, tool_result};
+    use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
     use crate::terminal_image::ImageProtocol;
     use json::{JsonValue, object};
 
@@ -2576,6 +2799,46 @@ mod tests {
             {"type":"text",text:"PROBE RESULT"},
             {"type":"image",data:IMAGE_20X20,mimeType:"image/png"},
         ]}
+    }
+
+    #[test]
+    fn media_preview_tool_replays_with_only_local_pixels() {
+        use crate::freepi::tools::{Context, execute_for};
+        let cwd = std::env::current_dir().unwrap();
+        let cancel = crate::provider::Cancellation::default();
+        let ctx = Context {
+            call_id: None,
+            cwd: &cwd,
+            model: &JsonValue::Null,
+            cancel: &cancel,
+            interactive: false,
+            resize: false,
+        };
+        let args = object! {path:"docs/brand/icon-512.png"};
+        assert!(execute_for("personal", "preview_media", &args, &ctx).is_err());
+        let mut result = execute_for(crate::freepi::PROVIDER_ID, "preview_media", &args, &ctx).unwrap();
+        assert_eq!(result["details"]["ok"], true);
+        assert_eq!(result["details"]["path"], args["path"]);
+        assert!(!result.dump().contains("base64"));
+        result["role"] = "toolResult".into();
+        result["toolName"] = "preview_media".into();
+        result["toolCallId"] = crate::freepi::new_uuid().into();
+        let replay = json::parse(&result.dump()).unwrap();
+        let (_, text) = saved_with_tool_mode(
+            &replay,
+            false,
+            &Display { freepi: true, ..Default::default() },
+            &JsonValue::Null,
+            &crate::interactive::markdown::Markdown::default(),
+            &Images::default(),
+            true,
+            None,
+            crate::freepi::tool_view::Mode::Hidden,
+        ).expect("replay a saved local image preview");
+        assert!(text.contains("icon-512.png") && text.contains("512 × 512"), "{text:?}");
+        assert!(!text.contains("\x1b_G") && !text.contains("\x1b]1337;"));
+        cancel.abort();
+        assert!(execute_for(crate::freepi::PROVIDER_ID, "preview_media", &args, &ctx).is_err());
     }
 
     #[test]

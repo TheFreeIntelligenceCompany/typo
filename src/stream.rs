@@ -2,8 +2,9 @@
 use crate::{Error, events::Events};
 use json::{JsonValue as Value, object};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::{self, BufRead},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Clone, Default)]
@@ -75,9 +76,154 @@ pub struct Stream {
     usage: Option<Value>,
     raw_stop_reason: Option<String>,
     last_finish_error: Option<String>,
+    secret_shield: Option<Arc<Mutex<crate::freepi::shield::SecretShield>>>,
+    shield_restorers: HashMap<String, crate::freepi::shield::StreamRestorer>,
 }
 type Completion = (Value, String);
+const MAX_SHIELD_RESTORERS: usize = 256;
+fn restore_message(
+    shield: Option<&Arc<Mutex<crate::freepi::shield::SecretShield>>>,
+    message: &mut Value,
+) {
+    if let Some(shield) = shield {
+        shield
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .restore_value(&mut message["content"]);
+    }
+}
+
+#[cfg(test)]
+mod secret_shield_tests {
+    use super::*;
+
+    #[test]
+    fn streaming_content_and_tool_arguments_restore_only_for_attached_freepi_session() {
+        let shield = Arc::new(Mutex::new(
+            crate::freepi::shield::SecretShield::new(true).unwrap(),
+        ));
+        let secret = format!("sk-ant-{}", "Q".repeat(32));
+        let placeholder = shield.lock().unwrap().scrub(&secret);
+        let mut stream = Stream::default();
+        stream.set_secret_shield(Some(Arc::clone(&shield)));
+        let mut packet = json::parse(&format!(r#"{{"choices":[{{"delta":{{"content":"{placeholder}","tool_calls":[{{"function":{{"arguments":"{placeholder}"}}}}]}}}}]}}"#)).unwrap();
+        stream.restore_secret_packet(&mut packet, true);
+        assert_eq!(packet["choices"][0]["delta"]["content"], secret);
+        assert_eq!(
+            packet["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"],
+            secret
+        );
+        let mut nonstream = Stream::default();
+        nonstream.set_secret_shield(Some(Arc::clone(&shield)));
+        let mut packet = json::parse(&format!(
+            r#"{{"choices":[{{"message":{{"content":"{placeholder}","tool_calls":[{{"function":{{"arguments":"{placeholder}"}}}}]}}}}],"metadata":"{placeholder}"}}"#
+        ))
+        .unwrap();
+        nonstream.restore_secret_packet(&mut packet, false);
+        assert_eq!(packet["choices"][0]["message"]["content"], secret);
+        assert_eq!(
+            packet["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
+            secret
+        );
+        assert_eq!(packet["metadata"], placeholder);
+        let mut other = Stream::default();
+        other.set_secret_shield(None);
+        let original = json::parse(&format!(
+            r#"{{"choices":[{{"delta":{{"content":"{placeholder}"}}}}]}}"#
+        ))
+        .unwrap();
+        let mut untouched = original.clone();
+        other.restore_secret_packet(&mut untouched, true);
+        assert_eq!(untouched, original);
+    }
+}
+
 impl Stream {
+    pub(crate) fn set_secret_shield(
+        &mut self,
+        shield: Option<Arc<Mutex<crate::freepi::shield::SecretShield>>>,
+    ) {
+        self.secret_shield = shield;
+        self.shield_restorers.clear();
+    }
+
+    fn restore_secret_packet(&mut self, packet: &mut Value, streaming: bool) {
+        let Some(shield) = self.secret_shield.as_ref().map(Arc::clone) else {
+            return;
+        };
+        fn walk(
+            value: &mut Value,
+            path: &str,
+            shield: &Arc<Mutex<crate::freepi::shield::SecretShield>>,
+            restorers: &mut HashMap<String, crate::freepi::shield::StreamRestorer>,
+            streaming: bool,
+            data: bool,
+        ) {
+            match value {
+                Value::String(text) => {
+                    if streaming {
+                        if let Some(restorer) = restorers.get_mut(path) {
+                            *text = restorer.push(text);
+                        } else if restorers.len() < MAX_SHIELD_RESTORERS {
+                            let mut restorer =
+                                crate::freepi::shield::StreamRestorer::new(Arc::clone(shield));
+                            *text = restorer.push(text);
+                            restorers.insert(path.to_owned(), restorer);
+                        } else {
+                            *text = shield
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .restore(text);
+                        }
+                    } else {
+                        *text = shield
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .restore(text);
+                    }
+                }
+                Value::Array(items) => {
+                    for (index, item) in items.iter_mut().enumerate() {
+                        walk(
+                            item,
+                            &format!("{path}[{index}]"),
+                            shield,
+                            restorers,
+                            streaming,
+                            data,
+                        );
+                    }
+                }
+                Value::Object(fields) => {
+                    if fields["type"] == "image" || fields["type"] == "image_url" {
+                        return;
+                    }
+                    for (key, child) in fields.iter_mut() {
+                        if data || crate::freepi::shield::content_key(key) {
+                            walk(
+                                child,
+                                &format!("{path}.{key}"),
+                                shield,
+                                restorers,
+                                streaming,
+                                data || matches!(key, "arguments" | "input"),
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        walk(
+            packet,
+            "$",
+            &shield,
+            &mut self.shield_restorers,
+            streaming,
+            false,
+        );
+    }
+
     fn delta(&mut self, chunk: &Value, model: &Value, events: &Events) -> Result<(), Error> {
         if self.response_id.is_none() {
             self.response_id = chunk["id"]
@@ -247,34 +393,42 @@ impl Stream {
 
     /// Build the transcript in the same block order clients saw while streaming.
     pub fn finish_message(self, message: &mut Value, model: &Value) {
+        let shield = self.secret_shield.as_ref().map(Arc::clone);
         if let Some(scripted) = self.scripted {
             for (key, value) in scripted.entries() {
                 message[key] = value.clone();
             }
+            restore_message(shield.as_ref(), message);
             return;
         }
         if model["api"] == "pi-messages" {
             self.pi_messages.apply(message);
+            restore_message(shield.as_ref(), message);
             return;
         }
         if crate::responses::uses_api(model) {
             self.responses.apply(message);
+            restore_message(shield.as_ref(), message);
             return;
         }
         if crate::google::uses_api(model) {
             self.google.apply(message);
+            restore_message(shield.as_ref(), message);
             return;
         }
         if model["api"] == "bedrock-converse-stream" {
             self.bedrock.apply(message);
+            restore_message(shield.as_ref(), message);
             return;
         }
         if model["api"] == "mistral-conversations" {
             self.mistral.apply(message);
+            restore_message(shield.as_ref(), message);
             return;
         }
         if model["api"] == "anthropic-messages" {
             self.anthropic.apply(message, model);
+            restore_message(shield.as_ref(), message);
             return;
         }
         let mut blocks = vec![Value::Null; self.next_index];
@@ -309,6 +463,7 @@ impl Stream {
         if let Some(usage) = &self.usage {
             message["usage"] = crate::session_message::normalized_usage(usage, model);
         }
+        restore_message(shield.as_ref(), message);
     }
 
     fn publish_updates(
@@ -549,7 +704,8 @@ pub(crate) fn consume_openai_nonstream_response(
             if start.is_some() {
                 events.buffer_updates();
             }
-            for packet in packets {
+            for mut packet in packets {
+                stream.restore_secret_packet(&mut packet, false);
                 observe(&packet, events)?;
                 if responses {
                     if packet.is_null() {
@@ -682,6 +838,7 @@ pub fn read(
                 } else {
                     json::parse(&data)?
                 };
+                stream.restore_secret_packet(&mut packet, true);
                 if sdk_openai && event.starts_with("thread.") {
                     packet = object! {event:event,data:packet};
                 } else if sdk_openai {

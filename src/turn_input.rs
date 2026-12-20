@@ -74,6 +74,9 @@ impl Hooks {
     pub(crate) fn shutdown_requested(&self) -> bool {
         self.shutdown.load(Ordering::SeqCst)
     }
+    pub(crate) fn stop_from_remote(&self) {
+        self.cancel.abort();
+    }
     /// An extension dialog is drawing and reading the console itself.
     pub(crate) fn blocked(&self) -> bool {
         crate::working_indicator::open_dialogs() > 0
@@ -841,6 +844,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
+                EditorEvent::RoomActivity => Vec::new(),
                 EditorEvent::PasteImage => {
                     match crate::clipboard_image::paste_changes(&before, &after) {
                         Ok(changes) => changes,

@@ -189,6 +189,71 @@ fn refresh_current_provider(agent: &mut Agent, provider: &str) -> Result<(), Err
     Ok(())
 }
 
+fn is_byo_provider(provider: &str) -> bool {
+    matches!(
+        provider,
+        "openai" | "anthropic" | "opencode-go" | "opencode" | "openrouter"
+    )
+}
+
+/// Store a key chosen through Freepi's opt-in `/connect` flow using Typo's
+/// locked auth store. The marker lets `/disconnect` remove only this record.
+pub(super) fn save_byo_api_key(
+    agent: &mut Agent,
+    provider: &str,
+    key: &str,
+    expected_record: &Value,
+) -> Result<(), Error> {
+    if !is_byo_provider(provider) {
+        return Err("Unsupported Freepi BYO provider.".into());
+    }
+    let dir = resources::agent_dir()?;
+    resources::update_json(&dir, "auth.json", |doc| {
+        if doc[provider].dump() != expected_record.dump() {
+            return Err("Stored credentials changed during setup. Nothing was changed.".into());
+        }
+        if doc[provider]["type"] == "oauth" {
+            return Err("This provider already has OAuth credentials. Nothing was changed.".into());
+        }
+        doc[provider] = object! {"type":"api_key", "key":key, "freepiByo":true};
+        Ok(())
+    })?;
+    refresh_current_provider(agent, provider)?;
+    agent.update_footer_providers()?;
+    Ok(())
+}
+
+/// Remove only a marked BYO API-key record. Other credential types and
+/// ordinary `/login` API-key records are never modified by `/disconnect`.
+pub(super) fn remove_byo_api_key(agent: &mut Agent, provider: &str) -> Result<bool, Error> {
+    if !is_byo_provider(provider) {
+        return Ok(false);
+    }
+    let dir = resources::agent_dir()?;
+    let mut removed = false;
+    resources::update_json_if(
+        &dir,
+        "auth.json",
+        || resources::auth_config(&dir),
+        |doc| {
+            let record = &doc[provider];
+            if record["type"] != "api_key" || record["freepiByo"] != true {
+                return Ok(false);
+            }
+            doc.remove(provider);
+            removed = true;
+            Ok(true)
+        },
+    )?;
+    if removed {
+        refresh_current_provider(agent, provider)?;
+        agent.update_footer_providers()?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 /// Direct API-key setup for any built-in or configured provider.
 pub(super) fn add_api_key(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;

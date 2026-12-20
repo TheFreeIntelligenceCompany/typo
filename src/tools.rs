@@ -203,12 +203,25 @@ pub(crate) fn execute_prepared(
         "grep" => return crate::search::grep(&shell.cwd, args, cancel),
         "bash" | "powershell" => {
             if args["background"] == true {
-                let snap = crate::background_shells::manager().spawn(
+                if cancel.aborted() {
+                    return Err("Background command cancelled".into());
+                }
+                let snap = crate::background_shells::manager().spawn_with_timeout(
                     name == "powershell",
                     shell,
                     string(args, "command")?,
                     args["label"].as_str(),
+                    args["timeout"].as_f64(),
                 )?;
+                if model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) {
+                    let id = snap.id.as_str();
+                    let text = format!("Started background job {id}. Use bg_output or bg_stop with job_id {id}, or /jobs to see all jobs.");
+                    return Ok(object! {
+                        content: [{type:"text", text:text.as_str()}],
+                        details: {shellId:id, jobId:id, label:snap.label.as_str(), status:"running", background:true},
+                        structuredContent: {job_id:id, status:"running"}
+                    });
+                }
                 let msg = format!(
                     "Started background shell {} ({}) — status: running. Inspect or stop anytime with /shells.",
                     snap.id, snap.label

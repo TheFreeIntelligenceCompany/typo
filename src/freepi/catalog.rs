@@ -1,8 +1,9 @@
 //! Dynamic FreePi model catalog synchronized from `GET /client-version`.
 //!
 //! Follows the same `models-store.json` caching pattern as `radius_catalog`,
-//! splitting `section == "defense"` into `free-pi-defense` and setting
-//! `compat.supportsDeveloperRole = false` so server prompt-cache breakpoints stay intact.
+//! separating defense and attested private models from the main provider,
+//! and setting `compat.supportsDeveloperRole = false` so server prompt-cache
+//! breakpoints stay intact.
 
 use crate::{
     Error,
@@ -11,25 +12,103 @@ use crate::{
     resources,
 };
 use json::{JsonValue as Value, object};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-/// Context window margin per FreePi model ID (keeps ~16% headroom below server caps).
-pub fn context_window_for(model_id: &str) -> u64 {
-    let id = model_id.to_ascii_lowercase();
-    if id.contains("savant") {
-        3_400_000
-    } else if id.contains("claude") || id.contains("gemini") || id.contains("gpt-5") {
-        420_000
-    } else if id.contains("kimi") || id.contains("qwen") {
-        262_144
-    } else if id.contains("deepseek") {
-        200_000
-    } else if id.contains("glm") || id.contains("minimax") {
-        195_000
-    } else if id.contains("llama") || id.contains("mistral") {
-        131_072
+const ULTRAFAST_CATALOG_ID: &str = "deepseek-v4.1-flash-1017-ultrafast";
+const ULTRAFAST_PICKER_ID: &str = "deepseek-v4.1-flash-600tps";
+const ULTRAFAST_LEGACY_PICKER_ID: &str = "🔥🔥🔥 ultrafast";
+static USING_CACHED_LIST: AtomicBool = AtomicBool::new(false);
+
+/// Return the display ID used by FreePi's model picker for a physical model.
+/// The selected and billed ID remains the physical catalog ID.
+pub(crate) fn picker_id<'a>(provider: &str, id: &'a str) -> &'a str {
+    if provider == freepi::PROVIDER_ID && id == ULTRAFAST_CATALOG_ID {
+        ULTRAFAST_PICKER_ID
     } else {
-        262_144
+        id
+    }
+}
+
+pub(crate) fn alias_target(id: &str) -> Option<&'static str> {
+    (id.eq_ignore_ascii_case(ULTRAFAST_PICKER_ID) || id == ULTRAFAST_LEGACY_PICKER_ID)
+        .then_some(ULTRAFAST_CATALOG_ID)
+}
+
+pub(crate) fn matches_id(model: &Value, requested: &str) -> bool {
+    model["id"].as_str().is_some_and(|id| {
+        id.eq_ignore_ascii_case(requested)
+            || (model["provider"] == freepi::PROVIDER_ID && alias_target(requested) == Some(id))
+    })
+}
+
+/// Whether the active model catalog is being served from the last good cache
+/// after a refresh attempt failed.
+pub(crate) fn using_cached_list() -> bool {
+    USING_CACHED_LIST.load(Ordering::Acquire)
+}
+
+/// Window reported to Typo's compactor for models whose upstream window is 1M
+/// or more and for the Fusion pickers (~85% of the server's 1M estimated-token
+/// prompt cap). Mirrors `CONTEXT_WINDOW` in free-pi-cli `provider.ts`.
+pub const CONTEXT_WINDOW: u64 = 850_000;
+/// Window for a catalog model absent from `context_windows` — the smallest
+/// upstream window seeded in the server catalog. Mirrors `UNKNOWN_MODEL_WINDOW`.
+const UNKNOWN_MODEL_WINDOW: u64 = 262_144;
+
+/// Exact known windows, mirroring `CONTEXT_WINDOWS` in free-pi-cli `provider.ts`.
+fn context_windows(id: &str) -> Option<u64> {
+    Some(match id {
+        "particle"
+        | "deepseek-v4-flash"
+        | "deepseek-v4-pro"
+        | "glm-5.3-flash"
+        | "hy4-flash"
+        | "ling-3.1-flash"
+        | "fusion"
+        | "🧨 fusion"
+        | "gemini-4-hydrogen"
+        | "gemini-4-argon"
+        | "gemini-4-argon-flex" => CONTEXT_WINDOW,
+        // Solar Mini 4 has a 524,288-token context window; 85% margin here.
+        "solar-mini-4" => 445_000,
+        "ling-3.0-tiny" | "ling-3.0-flash" | "qwen3.5-35b-darkbloom" => 262_144,
+        "gpt-oss-20b" => 131_072,
+        "qwen3.7-flash" => 185_000,
+        "gpt-6.2-astra" | "gpt-6.3-astra" => 195_000,
+        // Savant 1.4: 4M-token window; the server caps it at 4,000,000 estimated
+        // tokens (prompt-size-cap-savant-1-4), 85% of that here.
+        "savant-1.4" => 3_400_000,
+        // Real windows unverified; pinned low until confirmed.
+        "deepseek-v4.1-flash-1017-ultrafast"
+        | "deepseek-v4.1-flash-600tps"
+        | "abliterated-large-v2" => 200_000,
+        "qwen4-35b-a3b-fp8-uncensored" => 131_072,
+        _ => return None,
+    })
+}
+
+/// Context window for a FreePi catalog model ID. Mirrors `contextWindowFor` in
+/// free-pi-cli `provider.ts`: match on the segment after the last `/`
+/// (request ids look like `deepseek/deepseek-v4-flash`), exact then lowercase
+/// table lookup, then the deepseek-v4*-flash prefix exception, else the unknown
+/// window.
+pub fn context_window_for(model_id: &str) -> u64 {
+    let id = &model_id[model_id.rfind('/').map_or(0, |i| i + 1)..];
+    if let Some(window) = context_windows(id) {
+        return window;
+    }
+    let lower = id.to_lowercase();
+    if let Some(window) = context_windows(&lower) {
+        return window;
+    }
+    if lower.starts_with("deepseek-v4.1-flash") || lower.starts_with("deepseek-v4-flash") {
+        CONTEXT_WINDOW
+    } else {
+        UNKNOWN_MODEL_WINDOW
     }
 }
 
@@ -43,7 +122,10 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
         provider: provider,
         baseUrl: freepi::completions_base_url(base_url),
         reasoning: true,
-        input: ["text"],
+        // `vision: true` from /client-version advertises native image inputs;
+        // everything else stays text-only (look_at_image), matching
+        // `input: m.vision ? ["text","image"] : ["text"]` in provider.ts.
+        input: if m.vision { vec!["text", "image"] } else { vec!["text"] },
         cost: {
             input: 0.0,
             output: 0.0,
@@ -88,6 +170,7 @@ pub fn fallback_model(base_url: &str, model_id: Option<&str>) -> Value {
         free: true,
         note: None,
         unavailable: false,
+        vision: false,
     };
     catalog_model_to_json(freepi::PROVIDER_ID, base_url, &m)
 }
@@ -100,7 +183,11 @@ pub fn split_catalog_models(
     let mut main = Vec::new();
     let mut defense = Vec::new();
     for m in &info.models {
-        if m.unavailable {
+        if m.unavailable || freepi::fusion::is_model(freepi::PROVIDER_ID, &m.id) {
+            continue;
+        }
+        // Only the TIMP-E2EE transport may handle private model IDs.
+        if m.section.as_deref() == Some("private") {
             continue;
         }
         if m.section.as_deref() == Some("defense") {
@@ -113,13 +200,38 @@ pub fn split_catalog_models(
             main.push(catalog_model_to_json(freepi::PROVIDER_ID, base_url, m));
         }
     }
+    let available = |id: &str| main.iter().any(|model| model["id"] == id);
+    if (info.fusion_planner.as_deref().is_some_and(available)
+        && info.fusion_executor.as_deref().is_some_and(available))
+        || available(freepi::fusion::EXECUTOR_ID)
+    {
+        let fallback = info
+            .default_model
+            .as_deref()
+            .filter(|id| available(id))
+            .or_else(|| main[0]["id"].as_str())
+            .unwrap_or(freepi::DEFAULT_MODEL_ID);
+        main.push(freepi::fusion::virtual_model(fallback));
+    }
     if main.is_empty() {
         let fallback_id = info
             .default_model
             .as_deref()
             .or(info.model.as_deref())
+            .filter(|id| {
+                !info
+                    .models
+                    .iter()
+                    .any(|m| m.id == *id && (m.section.is_some() || m.unavailable))
+            })
             .or(Some(freepi::DEFAULT_MODEL_ID));
-        main.push(fallback_model(base_url, fallback_id));
+        if !info
+            .models
+            .iter()
+            .any(|m| Some(m.id.as_str()) == fallback_id && m.section.as_deref() == Some("private"))
+        {
+            main.push(fallback_model(base_url, fallback_id));
+        }
     }
     (main, defense)
 }
@@ -129,7 +241,11 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
     let base = freepi::base_url();
     let completions_base = freepi::completions_base_url(&base);
 
-    for provider_id in [freepi::PROVIDER_ID, freepi::DEFENSE_PROVIDER_ID] {
+    for provider_id in [
+        freepi::PROVIDER_ID,
+        freepi::DEFENSE_PROVIDER_ID,
+        freepi::PRIVATE_PROVIDER_ID,
+    ] {
         let saved = &store[provider_id];
         let mut cached: Vec<Value> = if saved.is_object() {
             saved["models"]
@@ -142,6 +258,20 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
         };
         if cached.is_empty() && provider_id == freepi::PROVIDER_ID {
             cached.push(fallback_model(&base, None));
+        }
+        if provider_id == freepi::PRIVATE_PROVIDER_ID {
+            cached.retain(|m| {
+                m["baseUrl"] == completions_base.as_str()
+                    && freepi::private::valid_target(
+                        &m["freepiTimp"],
+                        m["id"].as_str().unwrap_or_default(),
+                    )
+            });
+            if let Some(model) = freepi::private::configured_model(&base)
+                && !cached.iter().any(|m| m["id"] == model["id"])
+            {
+                cached.push(model);
+            }
         }
         if cached.is_empty() {
             continue;
@@ -169,8 +299,16 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
 pub fn refresh(dir: &Path, jwt: Option<&str>) -> Result<api::ClientVersionResponse, Error> {
     let base = freepi::base_url();
     let started = crate::session::millis();
-    let info = api::check_client_version(&base, jwt)?;
+    let info = match api::check_client_version(&base, jwt) {
+        Ok(info) => info,
+        Err(error) => {
+            USING_CACHED_LIST.store(true, Ordering::Release);
+            return Err(error);
+        }
+    };
+    USING_CACHED_LIST.store(false, Ordering::Release);
     let (main, defense) = split_catalog_models(&base, &info);
+    let private = freepi::private::catalog_models(&base, &info);
 
     if let Ok(mut st) = freepi::state().lock() {
         st.cost_experiment_arm = info.cost_experiment_arm.clone();
@@ -183,11 +321,15 @@ pub fn refresh(dir: &Path, jwt: Option<&str>) -> Result<api::ClientVersionRespon
             models: main,
             checkedAt: started,
         };
-        if !defense.is_empty() {
-            store[freepi::DEFENSE_PROVIDER_ID] = object! {
-                models: defense,
-                checkedAt: started,
-            };
+        for (id, models) in [
+            (freepi::DEFENSE_PROVIDER_ID, &defense),
+            (freepi::PRIVATE_PROVIDER_ID, &private),
+        ] {
+            if models.is_empty() {
+                store.remove(id);
+            } else {
+                store[id] = object! { models:models.clone(), checkedAt:started };
+            }
         }
         Ok(())
     });
@@ -203,10 +345,8 @@ pub fn refresh_scoped(
     cancel: &crate::provider::Cancellation,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut errors = BTreeMap::new();
-    let explicitly_requested = providers.is_some_and(|ids| {
-        ids.iter()
-            .any(|id| freepi::is_freepi_provider(id.as_str()))
-    });
+    let explicitly_requested =
+        providers.is_some_and(|ids| ids.iter().any(|id| freepi::is_freepi_provider(id.as_str())));
     let jwt = freepi::credentials::load_credential(dir, &freepi::base_url()).map(|c| c.token);
     let has_env_key = std::env::var("FREEPI_API_KEY")
         .ok()
@@ -251,6 +391,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ultrafast_picker_id_is_scoped_to_the_physical_main_freepi_model() {
+        let physical = "deepseek-v4.1-flash-1017-ultrafast";
+        let picker = "deepseek-v4.1-flash-600tps";
+        let legacy = "🔥🔥🔥 ultrafast";
+        assert_eq!(picker_id(freepi::PROVIDER_ID, physical), picker);
+        assert_eq!(picker_id(freepi::DEFENSE_PROVIDER_ID, physical), physical);
+        assert_eq!(picker_id("personal", physical), physical);
+
+        let model = object! {provider:freepi::PROVIDER_ID,id:physical};
+        assert!(matches_id(&model, physical));
+        assert!(matches_id(&model, picker));
+        assert!(matches_id(&model, legacy));
+        let defense = object! {provider:freepi::DEFENSE_PROVIDER_ID,id:physical};
+        let personal = object! {provider:"personal",id:physical};
+        assert!(!matches_id(&defense, picker));
+        assert!(!matches_id(&personal, picker));
+        assert!(!matches_id(&personal, legacy));
+        let unrelated = object! {provider:freepi::PROVIDER_ID,id:"other-model"};
+        assert!(!matches_id(&unrelated, picker));
+    }
+
+    #[test]
+    fn offers_fusion_only_with_catalogued_physical_routes() {
+        let mut info = api::ClientVersionResponse::default();
+        let base = "https://api.freepi.ai";
+        assert!(
+            !split_catalog_models(base, &info)
+                .0
+                .iter()
+                .any(|m| m["api"] == "pi-virtual")
+        );
+        info.models = api::parse_client_version(json::object! {
+            models: [{id:"deepseek-v4-flash", name:"DeepSeek Flash", free:true}]
+        })
+        .models;
+        let rows = split_catalog_models(base, &info).0;
+        assert!(rows.iter().any(|m| m["api"] == "pi-virtual"
+            && m["id"] == "fusion"
+            && m["defaultModel"] == "deepseek-v4-flash"));
+    }
+
+    #[test]
     fn split_catalog_separates_defense_and_filters_unavailable() {
         let info = api::ClientVersionResponse {
             models: vec![
@@ -267,6 +449,7 @@ mod tests {
                     free: true,
                     note: None,
                     unavailable: false,
+                    vision: false,
                 },
                 api::CatalogModel {
                     id: "defense/secure".into(),
@@ -281,6 +464,22 @@ mod tests {
                     free: false,
                     note: None,
                     unavailable: false,
+                    vision: false,
+                },
+                api::CatalogModel {
+                    id: "private/enclave".into(),
+                    name: "Enclave".into(),
+                    display_name: None,
+                    section: Some("private".into()),
+                    tier: Some("premium".into()),
+                    access: None,
+                    usage_x: None,
+                    input_credits_per_mtok: None,
+                    output_credits_per_mtok: None,
+                    free: false,
+                    note: None,
+                    unavailable: false,
+                    vision: false,
                 },
                 api::CatalogModel {
                     id: "offline/model".into(),
@@ -295,6 +494,7 @@ mod tests {
                     free: false,
                     note: None,
                     unavailable: true,
+                    vision: false,
                 },
             ],
             ..Default::default()
@@ -305,5 +505,70 @@ mod tests {
         assert_eq!(main[0]["compat"]["supportsDeveloperRole"], false);
         assert_eq!(main[0]["baseUrl"], "https://api.freepi.ai/v1");
         assert_eq!(defense[0]["provider"], freepi::DEFENSE_PROVIDER_ID);
+        // Neither plaintext route may claim a private model.
+        assert!(main.iter().all(|m| m["id"] != "private/enclave"));
+        assert!(defense.iter().all(|m| m["id"] != "private/enclave"));
+    }
+
+    #[test]
+    fn context_window_for_mirrors_freepi_table_and_precedence() {
+        // Slash-qualified request ids match on the segment after the last '/'.
+        assert_eq!(context_window_for("deepseek/deepseek-v4-flash"), 850_000);
+        assert_eq!(context_window_for("deepseek-v4-pro"), 850_000);
+        assert_eq!(context_window_for("particle"), 850_000);
+        assert_eq!(context_window_for("🧨 fusion"), 850_000);
+        assert_eq!(context_window_for("savant-1.4"), 3_400_000);
+        assert_eq!(context_window_for("solar-mini-4"), 445_000);
+        assert_eq!(context_window_for("qwen3.7-flash"), 185_000);
+        assert_eq!(context_window_for("gpt-6.3-astra"), 195_000);
+        assert_eq!(context_window_for("gpt-oss-20b"), 131_072);
+        assert_eq!(context_window_for("qwen4-35b-a3b-fp8-uncensored"), 131_072);
+        // Exact table entries win over the deepseek-v4*-flash prefix rule.
+        assert_eq!(
+            context_window_for("deepseek-v4.1-flash-1017-ultrafast"),
+            200_000
+        );
+        assert_eq!(context_window_for("deepseek-v4.1-flash-600tps"), 200_000);
+        assert_eq!(context_window_for("abliterated-large-v2"), 200_000);
+        // Unlisted deepseek-v4*-flash ids fall to the prefix exception at 850k.
+        assert_eq!(context_window_for("deepseek-v4.1-flash-next"), 850_000);
+        // Case-insensitive fallback after the exact lookup misses.
+        assert_eq!(context_window_for("vendor/DeepSeek-V4-Flash"), 850_000);
+        // Unknown models get the smallest seeded upstream window.
+        assert_eq!(context_window_for("ling-3.0-tiny"), 262_144);
+        assert_eq!(context_window_for("vendor/never-heard-of-it"), 262_144);
+    }
+
+    #[test]
+    fn catalog_model_json_advertises_image_input_only_when_vision() {
+        let model = |vision: bool| api::CatalogModel {
+            id: "glm-5.3-flash".into(),
+            name: "GLM 5.3 Flash".into(),
+            display_name: None,
+            section: None,
+            tier: None,
+            access: None,
+            usage_x: None,
+            input_credits_per_mtok: None,
+            output_credits_per_mtok: None,
+            free: true,
+            note: None,
+            unavailable: false,
+            vision,
+        };
+        let entry =
+            catalog_model_to_json(freepi::PROVIDER_ID, "https://api.freepi.ai", &model(true));
+        let inputs: Vec<_> = entry["input"]
+            .members()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(inputs, ["text", "image"]);
+        let entry =
+            catalog_model_to_json(freepi::PROVIDER_ID, "https://api.freepi.ai", &model(false));
+        let inputs: Vec<_> = entry["input"]
+            .members()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(inputs, ["text"]);
     }
 }

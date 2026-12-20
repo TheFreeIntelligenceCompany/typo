@@ -83,8 +83,10 @@ impl TodoItem {
     }
 
     pub fn from_json(v: &Value, fallback_id: String) -> Result<Self, Error> {
+        // `text` is the Freepi todo tool's name for the task title.
         let title = v["title"]
             .as_str()
+            .or_else(|| v["text"].as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or("Todo item requires a non-empty `title`")?
@@ -94,6 +96,7 @@ impl TodoItem {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
+            .or_else(|| v["id"].as_u64().map(|n| n.to_string()))
             .unwrap_or(fallback_id);
         let status = match v["status"].as_str() {
             Some(s) => TodoStatus::parse(s)?,
@@ -121,7 +124,33 @@ pub struct TodoList {
     next_seq: usize,
 }
 
+/// The `id` argument for `update`/`toggle`/`remove`: a string id or a
+/// non-negative integer (`1` resolves like `"t1"`/`"1"`, Freepi-style).
+fn todo_id_arg(args: &Value, action: &str) -> Result<String, Error> {
+    if let Some(id) = args["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(id.to_owned());
+    }
+    if let Some(n) = args["id"].as_u64() {
+        return Ok(n.to_string());
+    }
+    Err(format!("todo(action=\"{action}\") requires `id`").into())
+}
+
 impl TodoList {
+    /// Map a caller-supplied id onto an existing item's stable id: a bare
+    /// integer `N` also addresses a generated `tN`. Exact IDs always win.
+    fn resolve_id(&self, id: &str) -> Option<String> {
+        if self.items.iter().any(|i| i.id == id) {
+            return Some(id.to_owned());
+        }
+        let generated = format!("t{}", id.parse::<u64>().ok()?);
+        self.items.iter().any(|i| i.id == generated).then_some(generated)
+    }
+
     fn next_id(&mut self) -> String {
         loop {
             self.next_seq += 1;
@@ -213,15 +242,19 @@ impl TodoList {
                 true
             }
             "update" => {
-                let id = args["id"]
+                let raw = todo_id_arg(args, "update")?;
+                let Some(id) = self.resolve_id(&raw) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                let was_done = item.status == TodoStatus::Done;
+                if let Some(title) = args["title"]
                     .as_str()
+                    .or_else(|| args["text"].as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or("todo(action=\"update\") requires `id`")?;
-                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
-                    return Err(format!("Todo item `{id}` not found").into());
-                };
-                if let Some(title) = args["title"].as_str().map(str::trim).filter(|s| !s.is_empty())
                 {
                     item.title = title.to_owned();
                 }
@@ -235,24 +268,43 @@ impl TodoList {
                 if let Some(verified) = args["verified"].as_bool() {
                     item.verified = verified;
                 }
+                // Reopening a finished task voids its verification evidence
+                // unless the caller resupplied it in this call.
+                if was_done && item.status != TodoStatus::Done {
+                    if args["verified"].is_null() {
+                        item.verified = false;
+                    }
+                }
+                true
+            }
+            "toggle" => {
+                let raw = todo_id_arg(args, "toggle")?;
+                let Some(id) = self.resolve_id(&raw) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                if item.status == TodoStatus::Done {
+                    // Reopen: back to pending with its verification reset.
+                    item.status = TodoStatus::Pending;
+                    item.verified = false;
+                } else {
+                    item.status = TodoStatus::Done;
+                }
                 true
             }
             "remove" => {
-                let id = args["id"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("todo(action=\"remove\") requires `id`")?;
-                let before = self.items.len();
+                let raw = todo_id_arg(args, "remove")?;
+                let Some(id) = self.resolve_id(&raw) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
                 self.items.retain(|i| i.id != id);
-                if self.items.len() == before {
-                    return Err(format!("Todo item `{id}` not found").into());
-                }
                 true
             }
             other => {
                 return Err(format!(
-                    "Unknown todo action `{other}` (expected list, set, add, update, remove, or clear)"
+                    "Unknown todo action `{other}` (expected list, set, add, update, toggle, remove, or clear)"
                 )
                 .into());
             }
@@ -1070,13 +1122,13 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             "type": "function",
             function: {
                 name: "todo",
-                description: "Manage the session task checklist (persisted across /resume, /fork, and /reload-app). Use `set` to replace the plan, `add` to append a task, `update` to change status (`pending`, `in_progress`, `done`, `blocked`) or mark `verified: true` with a verification `note`, `remove` to drop a task, `clear` to empty, or `list` to inspect.",
+                description: "Manage the session task checklist (persisted across /resume, /fork, and /reload-app). Use `set` to replace the plan, `add` to append a task (accepts `title` or `text`), `update` to change status (`pending`, `in_progress`, `done`, `blocked`) or mark `verified: true` with a verification `note`, `toggle` to flip a task between done and pending (reopening resets its verification), `remove` to drop a task, `clear` to empty, or `list` to inspect.",
                 parameters: {
                     "type": "object",
                     properties: {
                         action: {
                             "type": "string",
-                            "enum": ["list", "set", "add", "update", "remove", "clear"],
+                            "enum": ["list", "set", "add", "update", "toggle", "remove", "clear"],
                             description: "Checklist operation (default: list)."
                         },
                         items: {
@@ -1085,7 +1137,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                             items: {
                                 "type": "object",
                                 properties: {
-                                    id: { "type": "string" },
+                                    id: { "type": ["string", "integer"] },
                                     title: { "type": "string" },
                                     status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
                                     note: { "type": "string" },
@@ -1094,8 +1146,9 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                                 required: ["title"]
                             }
                         },
-                        id: { "type": "string", description: "Task ID for `update` or `remove` (e.g. `t1`)." },
+                        id: { "type": ["string", "integer"], description: "Task ID for `update`, `toggle`, or `remove` (e.g. `t1` or `1`)." },
                         title: { "type": "string", description: "Task title for `add` or `update`." },
+                        text: { "type": "string", description: "Alias for `title`." },
                         status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
                         note: { "type": "string", description: "Optional verification evidence or blocker note." },
                         verified: { "type": "boolean", description: "Whether completion has been verified with checks/tests." }
@@ -1397,5 +1450,143 @@ mod tests {
         let (s2, p2) = parse_loop_command("*/10 * * * * run health check").unwrap();
         assert_eq!(s2, "*/10 * * * *");
         assert_eq!(p2, "run health check");
+    }
+
+    #[test]
+    fn todo_freepi_compat_text_alias_toggle_and_numeric_ids() {
+        let mut list = TodoList::default();
+        // Freepi `add` sends `text` instead of `title`.
+        let (_, mutated) = list
+            .execute(&object! { action: "add", text: "Reproduce the bug" })
+            .unwrap();
+        assert!(mutated);
+        assert_eq!(list.items[0].id, "t1");
+        assert_eq!(list.items[0].title, "Reproduce the bug");
+        let (_, _) = list
+            .execute(&object! { action: "add", title: "Fix it" })
+            .unwrap();
+        assert_eq!(list.items[1].id, "t2");
+        // `add` still rejects a missing title/text.
+        assert!(list.execute(&object! { action: "add" }).is_err());
+
+        // `toggle` completes a pending task; a bare integer id maps to `tN`.
+        let (summary, mutated) = list
+            .execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert!(mutated);
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+        assert!(summary.contains("[t1] Reproduce the bug"), "{summary}");
+
+        // Verified + noted, then reopened: verification is reset.
+        list.execute(&object! { action: "update", id: "t1", verified: true, note: "reproduced" })
+            .unwrap();
+        assert!(list.items[0].verified);
+        let (_, mutated) = list
+            .execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert!(mutated);
+        assert_eq!(list.items[0].status, TodoStatus::Pending);
+        assert!(!list.items[0].verified);
+        assert_eq!(list.items[0].note.as_deref(), Some("reproduced"));
+
+        // String "N" resolves the same way; re-completing stays unverified.
+        let (_, _) = list
+            .execute(&object! { action: "toggle", id: "1" })
+            .unwrap();
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+        assert!(!list.items[0].verified);
+
+        // Unknown and missing ids error without mutating the list.
+        let err = list
+            .execute(&object! { action: "toggle", id: 99 })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`99` not found"), "{err}");
+        let err = list
+            .execute(&object! { action: "toggle" })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("requires `id`"), "{err}");
+        assert_eq!(list.items.len(), 2);
+    }
+
+    #[test]
+    fn todo_numeric_id_resolves_exact_then_tn_for_update_and_remove() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "a" }, { title: "b" }] })
+            .unwrap();
+        list.execute(&object! { action: "update", id: 2, status: "done" })
+            .unwrap();
+        assert_eq!(list.items[1].status, TodoStatus::Done);
+        list.execute(&object! { action: "remove", id: 2 })
+            .unwrap();
+        assert_eq!(list.items.len(), 1);
+
+        // An item whose stable id is literally `1` resolves via exact-N.
+        let mut exact = TodoList::default();
+        exact
+            .execute(&object! { action: "set", items: [{ id: "1", title: "kept" }] })
+            .unwrap();
+        exact
+            .execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert_eq!(exact.items[0].status, TodoStatus::Done);
+
+        // Preserve pre-existing string IDs even when a generated alias exists.
+        let mut both = TodoList::default();
+        both.execute(&object! {
+            action: "set",
+            items: [{ id: "t1", title: "gen" }, { id: "1", title: "exact" }]
+        })
+        .unwrap();
+        both.execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert_eq!(both.items[0].status, TodoStatus::Pending);
+        assert_eq!(both.items[1].status, TodoStatus::Done);
+    }
+
+    #[test]
+    fn reopening_a_done_task_via_update_resets_verification() {
+        let mut list = TodoList::default();
+        list.execute(&object! {
+            action: "set",
+            items: [{ title: "a", status: "done", verified: true, note: "tested" }]
+        })
+        .unwrap();
+        list.execute(&object! { action: "update", id: "t1", status: "pending" })
+            .unwrap();
+        assert!(!list.items[0].verified);
+        assert_eq!(list.items[0].note.as_deref(), Some("tested"));
+        // A reopened task marked done again is unverified for the goal gate.
+        list.execute(&object! { action: "update", id: 1, status: "done" })
+            .unwrap();
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+        assert!(!list.items[0].verified);
+    }
+
+    #[test]
+    fn todo_schema_advertises_toggle_text_alias_and_integer_ids() {
+        let defs = tool_definitions();
+        let todo = defs
+            .iter()
+            .find(|d| d["function"]["name"] == "todo")
+            .expect("todo tool definition");
+        let actions: Vec<&str> = todo["function"]["parameters"]["properties"]["action"]["enum"]
+            .members()
+            .filter_map(Value::as_str)
+            .collect();
+        for expected in ["list", "set", "add", "update", "toggle", "remove", "clear"] {
+            assert!(actions.contains(&expected), "missing action {expected}");
+        }
+        let props = &todo["function"]["parameters"]["properties"];
+        let id_types: Vec<&str> = props["id"]["type"]
+            .members()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            id_types.contains(&"string") && id_types.contains(&"integer"),
+            "{id_types:?}"
+        );
+        assert_eq!(props["text"]["type"], "string");
     }
 }

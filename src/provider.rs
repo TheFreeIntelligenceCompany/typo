@@ -967,6 +967,17 @@ fn complete_inner(
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
     let model = &connection.descriptor;
+    crate::freepi::private::require_route(
+        &connection.provider, &connection.model, model, &connection.url,
+    )?;
+    if connection.requires_native_transport()
+        && (connection.stream_host.is_some() || options.sdk_hooks.is_some_and(|hooks| hooks.has_fetch()))
+    {
+        return Err("This model requires a built-in transport. Remove the custom fetch adapter.".into());
+    }
+    let secret_shield =
+        crate::freepi::shield::for_provider(&connection.provider, options.cache_session)?;
+    stream.set_secret_shield(secret_shield.clone());
     // Also cover warm requests, model routing and RPC model changes during a turn.
     let filtered;
     let definitions = if !crate::freepi::is_freepi_provider(&connection.provider)
@@ -1059,17 +1070,35 @@ fn complete_inner(
             );
             &filtered
         };
+        let shielded_messages = if let Some(shield) = &secret_shield {
+            let mut copy = messages.clone();
+            shield
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .scrub_value(&mut copy);
+            Some(copy)
+        } else {
+            None
+        };
+        let messages = shielded_messages.as_ref().unwrap_or(messages);
         if !warming && !sink.print_run.request_ready() {
             return Err("Request aborted".into());
         }
-        return host.stream_provider(
+        let (mut reply, reason) = host.stream_provider(
             connection.description(),
             messages,
             options_json,
             options.message_start,
             stream,
             sink,
-        );
+        )?;
+        if let Some(shield) = &secret_shield {
+            shield
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .restore_value(&mut reply);
+        }
+        return Ok((reply, reason));
     }
     let prepared;
     let messages = if model["api"] == "pi-messages" {
@@ -1159,6 +1188,12 @@ fn complete_inner(
             &stream.chat_grammar_properties,
         )?
     };
+    if let Some(shield) = &secret_shield {
+        shield
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .scrub_request(&mut request);
+    }
     if let Some(hook) = observer.filter(|h| h.listens("before_provider_request")) {
         if !warming && !sink.print_run.enter_request_hook() {
             return Err("Request aborted".into());
@@ -1170,6 +1205,12 @@ fn complete_inner(
     }
     if let Some(hooks) = options.sdk_hooks.filter(|hooks| hooks.has_payload()) {
         request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
+    }
+    if let Some(shield) = &secret_shield {
+        shield
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .scrub_request(&mut request);
     }
     if !warming && !sink.print_run.request_ready() {
         return Err("Request aborted".into());
@@ -1400,6 +1441,7 @@ fn complete_inner(
                     &url,
                     &request,
                     headers.clone(),
+                    Some(&key),
                     include_headers,
                     &cancel,
                     |mut reader, head| {
@@ -1475,6 +1517,7 @@ pub(crate) fn post<T>(
         &connection.url,
         request,
         headers,
+        None,
         false,
         cancel,
         |reader, _| read(reader),
@@ -1563,10 +1606,13 @@ fn codex_retryable_error(status: u16, body: &str) -> bool {
 struct TempBody(std::path::PathBuf);
 impl TempBody {
     fn write(bytes: &[u8]) -> Result<Self, Error> {
+        Self::write_as(bytes, "tmp")
+    }
+    fn write_as(bytes: &[u8], suffix: &str) -> Result<Self, Error> {
         let mut random = [0u8; 16];
         getrandom::getrandom(&mut random).map_err(|e| std::io::Error::other(e.to_string()))?;
         let path = std::env::temp_dir().join(format!(
-            "typo-request-body-{:032x}.tmp",
+            "typo-request-body-{:032x}.{suffix}",
             u128::from_ne_bytes(random)
         ));
         let mut options = std::fs::OpenOptions::new();
@@ -1588,18 +1634,13 @@ impl Drop for TempBody {
     }
 }
 
-fn post_with_headers<T>(
+fn curl_request(
     connection: &crate::connection::Connection,
     url: &str,
-    request: &json::JsonValue,
+    request: &Value,
     headers: Vec<String>,
     include_headers: bool,
-    cancel: &Cancellation,
-    read: impl FnOnce(
-        std::io::BufReader<http_idle::Reader>,
-        Option<(u16, String, json::JsonValue)>,
-    ) -> Result<T, Error>,
-) -> Result<T, Error> {
+) -> Result<(std::process::Command, String, Option<TempBody>), Error> {
     let payload = crate::unicode::sanitized_dump(request);
     let mut config = if connection.descriptor["api"] == "bedrock-converse-stream" {
         let bearer = headers
@@ -1635,24 +1676,47 @@ fn post_with_headers<T>(
     } else {
         command.args(["--dump-header", "-", "--suppress-connect-headers"]);
     }
-    // The provider adapter reports HTTP failures from the status and response body.
-    // curl's stderr is piped, never inherited: it is only shown when the transport fails
-    // before any response byte arrives (see below), so it stays off the CLI and RPC stderr.
+    command.args([
+        "--silent", "--show-error", "--no-buffer", "--fail-with-body", "--config", "-", url,
+    ]);
+    Ok((command, config, file_body))
+}
+
+fn post_with_headers<T>(
+    connection: &crate::connection::Connection,
+    url: &str,
+    request: &json::JsonValue,
+    headers: Vec<String>,
+    account: Option<&str>,
+    include_headers: bool,
+    cancel: &Cancellation,
+    read: impl FnOnce(
+        std::io::BufReader<http_idle::Reader>,
+        Option<(u16, String, json::JsonValue)>,
+    ) -> Result<T, Error>,
+) -> Result<T, Error> {
+    use crate::freepi::{PRIVATE_PROVIDER_ID, private};
+    private::require_route(&connection.provider, &connection.model, &connection.descriptor, url)?;
+    let mut private_session = None;
+    let (mut command, config, _file_body) = if connection.provider == PRIVATE_PROVIDER_ID {
+        let key = account.ok_or("Private FreePi requires the chat transport.")?;
+        let (input, session) = private::input(connection, request, key)?;
+        // The temporary script contains only published code. Request data and
+        // credentials go through stdin, never argv, an env var, or the file.
+        let script = TempBody::write_as(private::BRIDGE.as_bytes(), "cjs")?;
+        let mut node = crate::media_file::command("node");
+        node.args(["--no-addons", "--no-warnings"]).arg(&script.0);
+        private_session = Some(session);
+        (node, input, Some(script))
+    } else {
+        curl_request(connection, url, request, headers, include_headers)?
+    };
     let mut child = command
-        .args([
-            "--silent",
-            "--show-error",
-            "--no-buffer",
-            "--fail-with-body",
-            "--config",
-            "-",
-            url,
-        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    // Drain stderr while curl runs so a chatty failure cannot fill the pipe and stall the
+    // Drain stderr while the transport runs so a chatty failure cannot fill the pipe and stall the
     // request; keep only the first 4 KiB for the error message.
     let stderr = child.stderr.take().map(|mut pipe| {
         std::thread::spawn(move || {
@@ -1735,6 +1799,22 @@ fn post_with_headers<T>(
             return Err(format!("Codex SSE response headers timed out after {ms}ms").into());
         }
         return Err(failure.into());
+    }
+    if let Some(session) = private_session {
+        let kept = stderr.and_then(|thread| thread.join().ok()).unwrap_or_default();
+        if !status.success() {
+            let reason = match String::from_utf8_lossy(&kept).trim() {
+                "E_ATTESTATION" => "The enclave did not pass verification.",
+                "E_UNENCRYPTED" => "The enclave returned an unencrypted response.",
+                "E_UPSTREAM" => "The gateway rejected the request. Check your login and model access.",
+                "E_INCOMPLETE" => "The response ended before completion.",
+                _ => "Check Node.js 24, the pinned model, and your connection.",
+            };
+            return Err(format!("Private FreePi request failed. {reason} No public fallback was used.").into());
+        }
+        let value = response?;
+        private::record_proof(&connection.descriptor["freepiTimp"], &session, &kept)?;
+        return Ok(value);
     }
     // curl failed before the server sent anything (connection refused, DNS, proxy, TLS):
     // report curl's own message instead of the parser's "Stream ended" error. Exit 22 is an
@@ -1822,6 +1902,7 @@ mod transcript_tests {
             &format!("http://127.0.0.1:{port}/chat/completions"),
             &object! {},
             vec![],
+            None,
             false,
             &Cancellation::default(),
             |_, _| -> Result<(), Error> { Err("Stream ended without finish_reason".into()) },

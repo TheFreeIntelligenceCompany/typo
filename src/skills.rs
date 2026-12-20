@@ -48,6 +48,10 @@ pub struct Skills {
     /// Typo's own skill: listed in the prompt only, so it is not a `/skill:` command or part of the
     /// skill set that extensions and RPC clients see.
     builtin: Vec<Skill>,
+    /// FreePi entry points currently offered in memory. Installed files are
+    /// shared across sessions and are never removed by this state.
+    freepi_paths: HashSet<PathBuf>,
+    freepi_mode: Option<bool>,
     by_name: HashMap<String, usize>,
     files: HashSet<PathBuf>,
     pub commands: Vec<json::JsonValue>,
@@ -139,6 +143,39 @@ impl Skills {
             source_info: crate::resource_paths::discovered_info(path, "builtin", None),
             hidden: false,
         });
+    }
+
+    pub(crate) fn freepi_mode(&self) -> Option<bool> {
+        self.freepi_mode
+    }
+
+    /// Sync FreePi's project and always-on workflows alongside the existing
+    /// builtins. Only entry points returned by FreePi's manifest are tracked
+    /// and removed from the in-memory list when the mode changes.
+    pub(crate) fn sync_freepi(&mut self, agent_dir: &Path, cwd: &Path, mode: Option<bool>) -> bool {
+        if self.freepi_mode == mode {
+            return false;
+        }
+
+        self.builtin
+            .retain(|skill| !self.freepi_paths.contains(&skill.path));
+        self.freepi_paths.clear();
+        if let Some(video) = mode {
+            for path in crate::builtin_files::sync_freepi(agent_dir, cwd, video) {
+                let existing = self.builtin.len();
+                self.add_builtin(&path);
+                if self.builtin.len() > existing
+                    && self
+                        .builtin
+                        .last()
+                        .is_some_and(|skill| skill.path == path)
+                {
+                    self.freepi_paths.insert(path);
+                }
+            }
+        }
+        self.freepi_mode = mode;
+        true
     }
 
     pub(crate) fn diagnostics(&self) -> &[Diagnostic] {
@@ -396,6 +433,7 @@ impl Skills {
             .items
             .iter()
             .chain(&self.builtin)
+            .filter(|skill| !self.freepi_paths.contains(&skill.path))
             .filter(|s| !s.hidden)
             .count();
         if total_visible <= SKILL_SEARCH_THRESHOLD {
@@ -672,6 +710,155 @@ mod tests {
             });
         }
         instance.section(&[file_read_tool])
+    }
+
+    struct TempSkillHome(PathBuf);
+
+    impl TempSkillHome {
+        fn new() -> Self {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "typo-freepi-skill-sync-{}-{nonce}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempSkillHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn freepi_skill_modes_switch_video_and_deactivate_only_freepi_entries() {
+        let temp = TempSkillHome::new();
+        let agent_dir = temp.0.join("agent");
+        let cwd = temp.0.join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("project.godot"), "local project marker").unwrap();
+
+        let builtins = crate::builtin_files::sync(&agent_dir).unwrap();
+        let mut skills = Skills::default();
+        skills.add_builtin(&builtins.skill);
+        skills.add_builtin(&builtins.browser_skill);
+        skills.add_builtin(&builtins.timp_skill);
+
+        let checked_in = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/builtin_skills/freepi/skills/3d-cad/SKILL.md");
+        let user_skill = cwd.join("skills/3d-cad/SKILL.md");
+        std::fs::create_dir_all(user_skill.parent().unwrap()).unwrap();
+        std::fs::copy(&checked_in, &user_skill).unwrap();
+        skills.add_discovered(&user_skill, "local", None);
+        let commands_before = skills.commands.clone();
+        assert_eq!(skills.metadata().len(), 1);
+        assert!(!skills.needs_search());
+
+        let untouched = agent_dir.join("builtin/skills/unrelated/SKILL.md");
+        std::fs::create_dir_all(untouched.parent().unwrap()).unwrap();
+        std::fs::write(&untouched, "user-managed file").unwrap();
+
+        assert_eq!(skills.freepi_mode(), None);
+        assert!(!skills.sync_freepi(&agent_dir, &cwd, None));
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(false)));
+        assert_eq!(skills.freepi_mode(), Some(false));
+        assert!(
+            agent_dir
+                .join("builtin/skills/mobile-dev/SKILL.md")
+                .is_file()
+        );
+        assert!(
+            agent_dir
+                .join("builtin/skills/godot-game-ui/SKILL.md")
+                .is_file()
+        );
+        assert!(
+            !agent_dir
+                .join("builtin/skills/create-video/SKILL.md")
+                .exists()
+        );
+        assert!(
+            skills
+                .builtin
+                .iter()
+                .any(|skill| skill.name == "mobile-dev")
+        );
+        assert!(!skills.needs_search());
+
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(true)));
+        assert_eq!(skills.freepi_mode(), Some(true));
+        let video = agent_dir.join("builtin/skills/create-video/SKILL.md");
+        let video_reference =
+            agent_dir.join("builtin/skills/create-video/references/camera-references.md");
+        assert!(video.is_file() && video_reference.is_file());
+        assert!(!skills.sync_freepi(&agent_dir, &cwd, Some(true)));
+
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(false)));
+        assert_eq!(skills.freepi_mode(), Some(false));
+        assert!(
+            skills
+                .builtin
+                .iter()
+                .all(|skill| skill.name != "create-video")
+        );
+        assert!(video.is_file() && video_reference.is_file());
+        assert!(
+            agent_dir
+                .join("builtin/skills/mobile-dev/SKILL.md")
+                .is_file()
+        );
+
+        assert!(skills.sync_freepi(&agent_dir, &cwd, None));
+        assert_eq!(skills.freepi_mode(), None);
+        assert!(skills.freepi_paths.is_empty());
+        assert!(skills.builtin.iter().all(|skill| {
+            !matches!(
+                skill.name.as_str(),
+                "mobile-dev" | "godot-game-ui" | "create-video"
+            )
+        }));
+        assert!(
+            agent_dir
+                .join("builtin/skills/mobile-dev/SKILL.md")
+                .is_file()
+        );
+        assert!(
+            agent_dir
+                .join("builtin/skills/godot-game-ui/SKILL.md")
+                .is_file()
+        );
+        assert!(video.is_file() && video_reference.is_file());
+        assert!(untouched.is_file());
+        assert!(builtins.skill.is_file());
+        assert!(builtins.browser_skill.is_file());
+        assert!(builtins.timp_skill.is_file());
+        for name in ["typo", "browser", "timp"] {
+            assert!(
+                skills.builtin.iter().any(|skill| skill.name == name),
+                "unrelated builtin {name} remains active"
+            );
+        }
+
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(true)));
+        assert_eq!(skills.freepi_mode(), Some(true));
+        assert!(video.is_file());
+        assert!(
+            skills
+                .builtin
+                .iter()
+                .any(|skill| skill.name == "create-video")
+        );
+        assert_eq!(skills.commands, commands_before);
+        assert_eq!(skills.metadata().len(), 1);
+        assert_eq!(
+            skills.items[skills.by_name["3d-cad"]].path, user_skill,
+            "the user's overlapping skill keeps precedence"
+        );
     }
 
     #[test]

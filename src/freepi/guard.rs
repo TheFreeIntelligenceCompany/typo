@@ -138,6 +138,9 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
 
     if !st.session_id.is_empty() {
         headers.push(("x-session-id".into(), st.session_id.clone()));
+        if !is_subagent && super::rooms::remote_turn(&st.session_id) {
+            headers.push(("x-freepi-remote-turn".into(), "1".into()));
+        }
     }
     if !st.turn_id.is_empty() {
         headers.push(("x-turn-id".into(), st.turn_id.clone()));

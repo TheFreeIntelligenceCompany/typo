@@ -4,16 +4,23 @@
 
 use crate::{
     Error,
-    freepi::{self, api, auth, credentials, credits},
+    freepi::{self, api, auth, credentials, credits, tools::active_jwt},
     resources,
 };
 
-fn active_jwt() -> Result<String, Error> {
-    let dir = resources::agent_dir()?;
-    let base = freepi::base_url();
-    credentials::load_credential(&dir, &base)
-        .map(|c| c.token)
-        .ok_or_else(|| "Not signed in to FreePi. Run /login first.".into())
+fn parse_gift_credits(raw: &str) -> Option<u64> {
+    let mut digits = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        match byte {
+            b'0'..=b'9' => digits.push(char::from(byte)),
+            b',' | b'_' => {}
+            _ => return None,
+        }
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// Dispatch a FreePi slash command. Returns `Ok(Some(output))` if handled,
@@ -28,8 +35,8 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
         "buy-credits" => {
             let jwt = active_jwt()?;
             let me = api::fetch_me(&base, &jwt)?;
-            if let Ok(mut st) = freepi::state().lock() {
-                st.latest_me = Some(me.clone());
+            if !freepi::publish_account(&base, &jwt, me.clone()) {
+                return Err("FreePi sign-in changed. Run the command again.".into());
             }
             let url = me
                 .buy_url
@@ -56,9 +63,13 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
             let val = api::reset_session(&base, &jwt)?;
             let released = val["released"].as_bool().unwrap_or(true);
             if released {
-                Ok(Some("Released the other active FreePi session lease.".into()))
+                Ok(Some(
+                    "Released the other active FreePi session lease.".into(),
+                ))
             } else {
-                Ok(Some("No other active FreePi session lease was held.".into()))
+                Ok(Some(
+                    "No other active FreePi session lease was held.".into(),
+                ))
             }
         }
         "invite" => {
@@ -80,7 +91,7 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
         "referrals" => {
             let jwt = active_jwt()?;
             let val = api::fetch_referral_status(&base, &jwt)?;
-            Ok(Some(val.pretty(2)))
+            Ok(Some(credits::format_referral_status(&val)))
         }
         "redeem" => {
             let code = arg.trim();
@@ -93,7 +104,9 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
                 .as_i64()
                 .map(credits::format_number)
                 .unwrap_or_else(|| "credits".into());
-            Ok(Some(format!("Redeemed code {code}: +{added} credits added.")))
+            Ok(Some(format!(
+                "Redeemed code {code}: +{added} credits added."
+            )))
         }
         "feedback" => {
             let text = arg.trim();
@@ -101,37 +114,32 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
                 return Err("Usage: /feedback <message>".into());
             }
             let jwt = active_jwt()?;
-            let sid = freepi::state()
-                .lock()
-                .ok()
-                .map(|s| s.session_id.clone());
-            let val = api::send_bug_report(
-                &base,
-                &jwt,
-                &format!("[feedback] {text}"),
-                sid.as_deref(),
-            )?;
+            let sid = freepi::state().lock().ok().map(|s| s.session_id.clone());
+            let val =
+                api::send_bug_report(&base, &jwt, &format!("[feedback] {text}"), sid.as_deref())?;
             let id = val["id"].as_str().unwrap_or("recorded");
             Ok(Some(format!("Feedback submitted (id: {id}). Thank you!")))
         }
         "gift" => {
             let jwt = active_jwt()?;
+            if !api::fetch_me(&base, &jwt)?.owner_unlimited {
+                return Err("Gift codes require the FreePi owner account.".into());
+            }
             let trimmed = arg.trim();
-            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("list") {
+            if trimmed.eq_ignore_ascii_case("list") {
                 let val = api::list_gift_codes(&base, &jwt)?;
-                Ok(Some(val.pretty(2)))
+                Ok(Some(credits::format_gift_codes(&val).unwrap_or_else(
+                    || "FreePi returned an invalid gift code list.".into(),
+                )))
             } else {
-                let amount: u64 = trimmed
-                    .parse()
-                    .map_err(|_| "Usage: /gift <credits|list>")?;
+                let amount = parse_gift_credits(trimmed)
+                    .filter(|amount| *amount > 0)
+                    .ok_or("Usage: /gift <credits|list>")?;
                 let val = api::mint_gift_code(&base, &jwt, amount)?;
-                let code = val["code"].as_str().unwrap_or("");
-                let share = val["share"].as_str().unwrap_or("");
-                Ok(Some(if share.is_empty() {
-                    format!("Minted gift code ({amount} credits): {code}")
-                } else {
-                    format!("Minted gift code ({amount} credits): {code}\n{share}")
-                }))
+                Ok(Some(
+                    credits::format_gift_mint(&val, amount)
+                        .unwrap_or_else(|| "FreePi returned an invalid gift code response.".into()),
+                ))
             }
         }
         "update" => {
@@ -141,7 +149,8 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
                 let latest = crate::packages::latest_version()?;
                 lines.push(format!("Latest Typo release: v{latest}"));
             }
-            if free && let Ok(info) = api::check_client_version(&base, active_jwt().ok().as_deref()) {
+            if free && let Ok(info) = api::check_client_version(&base, active_jwt().ok().as_deref())
+            {
                 if let Some(ref typo_latest) = info.typo_latest {
                     lines.push(format!("Latest Typo release: v{typo_latest}"));
                 }
@@ -150,7 +159,10 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
                 }
             }
             if arg.trim().eq_ignore_ascii_case("--check") {
-                lines.push("Run /update (or `typo update --self`) to install the latest Typo binary.".into());
+                lines.push(
+                    "Run /update (or `typo update --self`) to install the latest Typo binary."
+                        .into(),
+                );
                 return Ok(Some(lines.join("\n")));
             }
             // Invoke Typo's built-in SHA-256-verified self-updater (`typo update --self`).
@@ -170,27 +182,7 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
                 }
             }
         }
-        "tools" => {
-            let dir = resources::agent_dir()?;
-            let path = dir.join("tools-mode");
-            let mode = arg.trim().to_ascii_lowercase();
-            if mode.is_empty() {
-                let current = std::fs::read_to_string(&path)
-                    .ok()
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "compact".into());
-                Ok(Some(format!(
-                    "Tool output display mode: {current} (usage: /tools compact|full|hidden)"
-                )))
-            } else if matches!(mode.as_str(), "compact" | "full" | "hidden") {
-                std::fs::create_dir_all(&dir)?;
-                std::fs::write(&path, format!("{mode}\n"))?;
-                Ok(Some(format!("Tool output display mode set to: {mode}")))
-            } else {
-                Err("Usage: /tools [compact|full|hidden]".into())
-            }
-        }
+        "tools" => super::tool_view::command(arg).map(Some),
         "whats-new" => {
             let mut out = format!("Typo FreePi Harness v{}", freepi::client_version());
             if let Ok(st) = freepi::state().lock()
@@ -209,28 +201,25 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::parse_gift_credits;
+
+    #[test]
+    fn parses_grouped_gift_amounts_and_rejects_zero_invalid_or_overflow() {
+        assert_eq!(parse_gift_credits("50,000"), Some(50_000));
+        assert_eq!(parse_gift_credits("50_000"), Some(50_000));
+        assert_eq!(parse_gift_credits("0"), Some(0));
+        assert_eq!(parse_gift_credits(""), None);
+        assert_eq!(parse_gift_credits("1.5"), None);
+        assert_eq!(parse_gift_credits("-10"), None);
+        assert_eq!(parse_gift_credits("18446744073709551616"), None);
+    }
+}
+
 /// Extract the Nth-most-recent fenced code block (1-indexed) from markdown text.
 pub fn extract_code_block(markdown: &str, index_from_end: usize) -> Option<String> {
-    let mut blocks = Vec::new();
-    let mut in_fence = false;
-    let mut current = Vec::new();
-    for line in markdown.lines() {
-        if line.trim_start().starts_with("```") {
-            if in_fence {
-                blocks.push(current.join("\n"));
-                current.clear();
-                in_fence = false;
-            } else {
-                in_fence = true;
-            }
-        } else if in_fence {
-            current.push(line);
-        }
-    }
-    if blocks.is_empty() || index_from_end == 0 || index_from_end > blocks.len() {
-        return None;
-    }
-    Some(blocks[blocks.len() - index_from_end].clone())
+    super::copy_blocks::extract(markdown, index_from_end)
 }
 
 /// Fetch live FreePi `/usage` report when signed in to FreePi.
@@ -242,8 +231,8 @@ pub fn live_usage_report() -> Result<Option<String>, Error> {
     };
     let me = api::fetch_me(&base, &cred.token)?;
     let stats = api::fetch_stats(&base, &cred.token).ok();
-    if let Ok(mut st) = freepi::state().lock() {
-        st.latest_me = Some(me.clone());
+    if !freepi::publish_account(&base, &cred.token, me.clone()) {
+        return Err("FreePi sign-in changed. Run the command again.".into());
     }
     Ok(Some(credits::format_usage_report(&me, stats.as_ref())))
 }

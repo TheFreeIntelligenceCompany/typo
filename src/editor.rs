@@ -82,15 +82,31 @@ fn word_bytes(text: &str, backward: bool) -> usize {
 static MARKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[paste #([1-9][0-9]*)((?: (?:\+[0-9]+ lines|[0-9]+ chars))?)\]").unwrap()
 });
+static IMAGE_MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[Image #([1-9][0-9]*)\]").unwrap());
 
 #[derive(Default)]
-pub(crate) struct Pastes(Vec<String>);
+pub(crate) struct Pastes(Vec<String>, bool);
 
 impl Pastes {
     fn insert(&mut self, text: String) -> String {
+        if self.1 {
+            let trimmed = text.trim();
+            if let Some(id) =
+                crate::media_file::pasted_image_id_for_path(std::path::Path::new(trimmed))
+            {
+                let start = text.len() - text.trim_start().len();
+                let end = text.trim_end().len();
+                return format!("{}[Image #{id}]{}", &text[..start], &text[end..]);
+            }
+        }
         let lines = text.split('\n').count();
         let chars = text.encode_utf16().count();
-        let size = if lines > 10 {
+        let size = if self.1 && lines >= 4 {
+            format!("+{lines} lines")
+        } else if self.1 && chars > 400 {
+            format!("{chars} chars")
+        } else if lines > 10 {
             format!("+{lines} lines")
         } else if chars > 1000 {
             format!("{chars} chars")
@@ -101,29 +117,88 @@ impl Pastes {
         format!("[paste #{} {size}]", self.0.len())
     }
 
+    fn prepare_paste(&self, text: &str, before: &str, after: &str) -> String {
+        if !self.1 {
+            return text.to_owned();
+        }
+        let image =
+            crate::media_file::pasted_image_id_for_path(std::path::Path::new(text)).is_some();
+        let windows_path = text
+            .trim_start()
+            .as_bytes()
+            .get(0..3)
+            .is_some_and(|prefix| {
+                prefix[0].is_ascii_alphabetic()
+                    && prefix[1] == b':'
+                    && matches!(prefix[2], b'\\' | b'/')
+            });
+        if !image && (!windows_path || text.contains(['\n', '\r'])) {
+            return text.to_owned();
+        }
+        let left = before.chars().last();
+        let right = after.chars().next();
+        let mut prepared = String::with_capacity(text.len() + 2);
+        if left.is_some_and(|character| !character.is_whitespace()) {
+            prepared.push(' ');
+        }
+        prepared.push_str(text);
+        if image && right.is_some_and(|character| !character.is_whitespace()) {
+            prepared.push(' ');
+        }
+        prepared
+    }
+
     fn content(&self, captures: &regex_lite::Captures<'_>) -> Option<&str> {
         let id = captures[1].parse::<usize>().ok()?;
         self.0.get(id.checked_sub(1)?).map(String::as_str)
     }
 
+    fn image_path(&self, captures: &regex_lite::Captures<'_>) -> Option<std::path::PathBuf> {
+        if !self.1 {
+            return None;
+        }
+        let id = captures[1].parse::<u64>().ok()?;
+        crate::media_file::pasted_image_path(id)
+    }
+
+    fn marker_spans(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        if (self.0.is_empty() || !text.contains("[paste #"))
+            && (!self.1 || !text.contains("[Image #"))
+        {
+            return Vec::new();
+        }
+        let mut spans = MARKER
+            .captures_iter(text)
+            .filter(|captures| self.content(captures).is_some())
+            .filter_map(|captures| captures.get(0).map(|marker| marker.range()))
+            .collect::<Vec<_>>();
+        if self.1 {
+            spans.extend(
+                IMAGE_MARKER
+                    .captures_iter(text)
+                    .filter(|captures| self.image_path(captures).is_some())
+                    .filter_map(|captures| captures.get(0).map(|marker| marker.range())),
+            );
+        }
+        spans.sort_by_key(|span| span.start);
+        spans
+    }
+
     pub fn units<'a>(&self, text: &'a str) -> Box<dyn Iterator<Item = (usize, &'a str)> + 'a> {
-        if self.0.is_empty() || !text.contains("[paste #") {
+        let spans = self.marker_spans(text);
+        if spans.is_empty() {
             return Box::new(text.grapheme_indices(true));
         }
         let mut result = Vec::new();
         let mut pos = 0;
-        for marker in MARKER
-            .captures_iter(text)
-            .filter(|c| self.content(c).is_some())
-            .map(|c| c.get(0).unwrap())
-        {
+        for span in spans {
             result.extend(
-                text[pos..marker.start()]
+                text[pos..span.start]
                     .grapheme_indices(true)
                     .map(|(i, g)| (pos + i, g)),
             );
-            result.push((marker.start(), marker.as_str()));
-            pos = marker.end();
+            result.push((span.start, &text[span.clone()]));
+            pos = span.end;
         }
         result.extend(
             text[pos..]
@@ -134,23 +209,29 @@ impl Pastes {
     }
 
     pub fn snap(&self, text: &str, pos: usize) -> usize {
-        if !self.0.is_empty()
-            && let Some(start) = text[..pos].rfind('[')
-            && let Some(c) = MARKER.captures(&text[start..])
-            && self.content(&c).is_some()
-            && let Some(m) = c.get(0)
-            && m.start() == 0
-            && start + m.end() > pos
-        {
-            return start;
+        for span in self.marker_spans(text) {
+            if span.start < pos && pos < span.end {
+                return span.start;
+            }
         }
         pos
     }
 
     fn expand(&self, text: &str) -> String {
-        MARKER
+        let expanded = MARKER
             .replace_all(text, |c: &regex_lite::Captures<'_>| {
                 self.content(c).unwrap_or(&c[0]).to_owned()
+            })
+            .into_owned();
+        if !self.1 {
+            return expanded;
+        }
+        IMAGE_MARKER
+            .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
+                self.image_path(c).map_or_else(
+                    || c[0].to_owned(),
+                    |path| format!("{} ({})", &c[0], path.display()),
+                )
             })
             .into_owned()
     }
@@ -185,25 +266,18 @@ impl Pastes {
 
     pub(super) fn motion(&self, text: &str, back: bool, word: bool) -> usize {
         let mut plain = text;
-        if !self.0.is_empty() && text.contains("[paste #") {
-            let mut spans = MARKER
-                .captures_iter(text)
-                .filter(|c| self.content(c).is_some())
-                .map(|c| c.get(0).unwrap());
-            let nearest = if back { spans.last() } else { spans.next() };
-            if let Some(marker) = nearest {
-                plain = if back {
-                    &text[marker.end()..]
-                } else {
-                    &text[..marker.start()]
-                };
-                if plain.is_empty()
-                    || (word
-                        && !plain.contains('\n')
-                        && plain.chars().all(typo::ecmascript_whitespace))
-                {
-                    return plain.len() + marker.len();
-                }
+        let spans = self.marker_spans(text);
+        let nearest = if back { spans.last() } else { spans.first() };
+        if let Some(marker) = nearest {
+            plain = if back {
+                &text[marker.end..]
+            } else {
+                &text[..marker.start]
+            };
+            if plain.is_empty()
+                || (word && !plain.contains('\n') && plain.chars().all(typo::ecmascript_whitespace))
+            {
+                return plain.len() + marker.len();
             }
         }
         if word {
@@ -405,7 +479,9 @@ fn apply_changes(
                     after.clone(),
                     PasteUndo::Truncate(pastes.0.len()),
                 ));
-                before.push_str(&pastes.insert(text));
+                let text = pastes.prepare_paste(&text, before, after);
+                let inserted = pastes.insert(text);
+                before.push_str(&inserted);
             }
             EditorChange::Restore { text, cursor } => {
                 undo.push((
@@ -773,6 +849,8 @@ pub struct Editor {
     continued_input: Option<EditingState>,
     /// Development hot-reload: the executable as started, when `TYPO_DEV_RELOAD` is set.
     binary_watch: Option<crate::hot_reload::BinaryFingerprint>,
+    pub(crate) room_notices: Vec<crate::freepi::rooms::Notice>,
+    pub(crate) room_prompt: Option<String>,
     /// The executable as started, to notice an auto-update replacing it while the prompt is idle.
     exe_fingerprint: Option<crate::hot_reload::BinaryFingerprint>,
     update_notified: bool,
@@ -792,6 +870,8 @@ pub struct Editor {
     freepi_ad_hovered: bool,
     freepi_ad_rows: Option<std::ops::Range<usize>>,
     freepi_ui_revision: u64,
+    pub(crate) media_images: crate::interactive::transcript::Images,
+    pub(crate) freepi_mode: bool,
     viewport: Option<crate::editor_viewport::Viewport>,
     /// The view must be drawn before the next wait for input: it was just
     /// created, or a turn added lines to it.
@@ -902,6 +982,8 @@ impl Editor {
             turn: None,
             continued_input: None,
             binary_watch: crate::hot_reload::dev_reload_watch(),
+            room_notices: Vec::new(),
+            room_prompt: None,
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
@@ -917,6 +999,8 @@ impl Editor {
             freepi_ad_hovered: false,
             freepi_ad_rows: None,
             freepi_ui_revision: 0,
+            media_images: Default::default(),
+            freepi_mode: false,
             viewport: None,
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -965,6 +1049,8 @@ impl Editor {
             turn: None,
             continued_input: None,
             binary_watch: crate::hot_reload::dev_reload_watch(),
+            room_notices: Vec::new(),
+            room_prompt: None,
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
@@ -980,6 +1066,8 @@ impl Editor {
             freepi_ad_hovered: false,
             freepi_ad_rows: None,
             freepi_ui_revision: 0,
+            media_images: Default::default(),
+            freepi_mode: false,
             viewport: None,
             viewport_pending: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
@@ -1077,6 +1165,7 @@ impl Editor {
         let state = self
             .continued_input
             .get_or_insert_with(|| EditingState::new(self.history.len()));
+        state.pastes.1 = self.freepi_mode;
         apply_changes(
             std::mem::take(&mut draft.changes),
             &mut state.before,
@@ -1669,6 +1758,17 @@ impl Editor {
                 }
             }
         }
+        match viewport.media_pointer(mouse) {
+            Ok(true) => return Ok(()),
+            Err(error) => {
+                self.show_status(&crate::interactive::strip_ansi_and_controls(
+                    &error.to_string(),
+                    false,
+                ));
+                return Ok(());
+            }
+            Ok(false) => {}
+        }
         if mouse.left_press() && row < vp_height {
             viewport.start_selection(row, column);
         } else if viewport.selecting() {
@@ -2052,6 +2152,17 @@ impl Editor {
                     if turn.finished() {
                         return Ok(Key::Eof);
                     }
+                    if crate::freepi::rooms::active() {
+                        // Reject new prompts while busy, but process a Telegram
+                        // stop even when a local approval dialog owns the TTY.
+                        for notice in crate::freepi::rooms::poll(false) {
+                            if notice == crate::freepi::rooms::Notice::StopTurn {
+                                turn.stop_from_remote();
+                            } else if editor.room_notices.len() < 32 {
+                                editor.room_notices.push(notice);
+                            }
+                        }
+                    }
                     // An extension dialog reads the console itself; stay out of
                     // its way until it closes, then repaint once.
                     if turn.blocked() {
@@ -2073,6 +2184,49 @@ impl Editor {
                 }
                 if editor.expire_viewport_flashes_if_due() {
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                if crate::audio_card::tick()
+                    && let Some(viewport) = &mut editor.viewport
+                {
+                    viewport.refresh_audio();
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                if editor.turn.is_none()
+                    && (crate::freepi::rooms::active() || !editor.room_notices.is_empty())
+                {
+                    editor.room_notices.extend(crate::freepi::rooms::poll(true));
+                    if !editor.room_notices.is_empty() {
+                        return Ok(Key::Edit(EditKey::App(EditorEvent::RoomActivity)));
+                    }
+                }
+                if editor.turn.is_none() && crate::freepi::video_notify::active() {
+                    let completed = crate::freepi::video_notify::drain();
+                    if !completed.is_empty() {
+                        for (cwd, id, result) in completed {
+                            let summary = result["content"][0]["text"]
+                                .as_str()
+                                .unwrap_or("Check video status with resume_video.");
+                            let card = if std::env::current_dir().is_ok_and(|dir| dir == cwd) {
+                                crate::media::tool_card(
+                                    "resume_video",
+                                    &result,
+                                    &id,
+                                    editor.media_images,
+                                    editor.term.is_fullscreen(),
+                                    editor.term.width,
+                                )
+                            } else {
+                                None
+                            };
+                            editor.show_status(&card.unwrap_or_else(|| {
+                                format!(
+                                    "Video {id} · {}",
+                                    crate::interactive::strip_ansi_and_controls(summary, true)
+                                )
+                            }));
+                        }
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
                 }
                 let mut idle_subagent_active = false;
                 if editor.turn.is_none()
@@ -2198,11 +2352,15 @@ impl Editor {
                     || editor.widget_host.is_some()
                     || warming
                     || idle_subagent_active
+                    || crate::audio_card::running()
                     || editor.viewport_hide_pending().is_some()
                     || editor.viewport_flash_pending().is_some()
                 {
                     Duration::from_millis(80)
-                } else if has_crons || idle.is_some()
+                } else if has_crons
+                    || idle.is_some()
+                    || crate::freepi::rooms::active()
+                    || crate::freepi::video_notify::active()
                     || editor.binary_watch.is_some()
                     || (crate::auto_update::active() && !editor.update_notified)
                 {
@@ -2309,6 +2467,7 @@ impl Editor {
             .continued_input
             .take()
             .unwrap_or_else(|| EditingState::new(self.history.len()));
+        pastes.1 = self.freepi_mode;
         #[cfg(test)]
         if self.suite.is_some() {
             menu.set_virtual_clock();
@@ -2728,7 +2887,7 @@ impl Editor {
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
                             event,
-                            EditorEvent::RefreshHeader | EditorEvent::TerminalColors | EditorEvent::Debug | EditorEvent::CopyMessage
+                            EditorEvent::RefreshHeader | EditorEvent::TerminalColors | EditorEvent::Debug | EditorEvent::CopyMessage | EditorEvent::CopyCode(_) | EditorEvent::RoomActivity
                         )
                         // Fullscreen keeps its view and replaces the messages; the
                         // loop then draws it at the prompt's real height.
@@ -2757,6 +2916,11 @@ impl Editor {
                     let changes = on_event(self, event, left, right);
                     self.staging = false;
                     let changes = changes?;
+                    if event == EditorEvent::RoomActivity
+                        && let Some(prompt) = self.room_prompt.take()
+                    {
+                        return Ok(Some(prompt));
+                    }
                     if history_len != self.history.len() {
                         index = self.history.len();
                     }
@@ -3007,10 +3171,13 @@ impl Editor {
                         remember();
                         if single_line {
                             paste.retain(|c| c != '\n' && c != '\r');
-                        } else if paste.starts_with(['/', '~', '.'])
-                            && before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-                        {
-                            paste.insert(0, ' ');
+                        } else {
+                            paste = pastes.prepare_paste(&paste, &before, &after);
+                            if paste.starts_with(['/', '~', '.'])
+                                && before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                            {
+                                paste.insert(0, ' ');
+                            }
                         }
                         if single_line {
                             before.push_str(&paste);
@@ -3345,6 +3512,7 @@ fn wheel_now_millis() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const ICON: &[u8] = include_bytes!("../docs/brand/icon-512.png");
 
     #[test]
     fn inline_turn_notices_share_the_draft_frame() {
@@ -3507,6 +3675,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn freepi_paste_thresholds_change_only_in_freepi_mode() {
+        let four_lines = "first\nsecond\nthird\nfourth";
+        let mut pi = Pastes::default();
+        assert_eq!(pi.insert(four_lines.to_owned()), four_lines);
+        assert_eq!(pi.insert("x".repeat(401)), "x".repeat(401));
+
+        let mut freepi = Pastes::default();
+        freepi.1 = true;
+        assert_eq!(freepi.insert(four_lines.to_owned()), "[paste #1 +4 lines]");
+        assert_eq!(freepi.insert("x".repeat(400)), "x".repeat(400));
+        assert_eq!(freepi.insert("x".repeat(401)), "[paste #2 401 chars]");
+        assert_eq!(
+            freepi.expand("[paste #1 +4 lines][paste #2 401 chars]"),
+            format!("{four_lines}{}", "x".repeat(401))
+        );
+    }
+
+    #[test]
+    fn freepi_paste_threshold_counts_utf16_and_preserves_non_latin_text() {
+        let mut pastes = Pastes::default();
+        pastes.1 = true;
+        let non_latin = "界".repeat(401);
+        assert_eq!(pastes.insert(non_latin.clone()), "[paste #1 401 chars]");
+        let astral = "😀".repeat(201);
+        assert_eq!(pastes.insert(astral.clone()), "[paste #2 402 chars]");
+        assert_eq!(
+            pastes.expand("[paste #1 401 chars][paste #2 402 chars]"),
+            format!("{non_latin}{astral}")
+        );
+    }
+
+    #[test]
+    fn unregistered_image_chips_stay_literal_and_non_atomic() {
+        let pastes = Pastes(Vec::new(), true);
+        let marker = "[Image #999999]";
+        assert_eq!(pastes.expand(marker), marker);
+        assert_eq!(pastes.units(marker).count(), marker.graphemes(true).count());
+    }
+
+    #[test]
+    fn registered_image_chips_are_atomic_and_expand_to_the_owned_file() {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-paste-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        let (path, id) = crate::media_file::write_paste_for_test(&root, ICON).unwrap();
+        let mut pastes = Pastes::default();
+        pastes.1 = true;
+        let chip = pastes.insert(path.to_string_lossy().into_owned());
+        assert_eq!(chip, format!("[Image #{id}]"));
+        let text = format!("left{chip}right");
+        let units = pastes.units(&text).collect::<Vec<_>>();
+        assert_eq!(units[4], (4, chip.as_str()));
+        assert_eq!(
+            pastes.motion(&text[..4 + chip.len()], true, false),
+            chip.len()
+        );
+        assert_eq!(pastes.expand(&chip), format!("{chip} ({})", path.display()));
+        crate::media_file::clear_paste_for_test(id);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn freepi_windows_path_spacing_keeps_path_spaces() {
+        let mut pastes = Pastes::default();
+        pastes.1 = true;
+        let path = r"C:\Users\Ada Lovelace\draft image.png";
+        assert_eq!(pastes.prepare_paste(path, "see", ""), format!(" {path}"));
+        assert_eq!(pastes.prepare_paste(path, "see ", ""), path);
+    }
+
     // Pi's word-navigation tests use a large paste between "hello" and "world".
     #[test]
     fn valid_paste_markers_are_atomic_in_both_directions() {
@@ -3570,7 +3809,7 @@ mod tests {
 
     #[test]
     fn word_navigation_treats_paste_markers_as_atomic_segments() {
-        let pastes = Pastes(vec!["a\nb\nc\nd\ne".into()]);
+        let pastes = Pastes(vec!["a\nb\nc\nd\ne".into()], false);
         let text = "hello [paste #1 +5 lines] world";
         assert_eq!(text.len() - pastes.motion(text, true, true), 26);
         assert_eq!(26 - pastes.motion(&text[..26], true, true), 6);

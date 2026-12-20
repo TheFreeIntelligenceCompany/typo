@@ -7,7 +7,7 @@ use crate::{Error, provider::config_value};
 use json::JsonValue as Value;
 use std::{
     collections::BTreeMap,
-    io::Write,
+    io::{Read, Write},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -41,6 +41,19 @@ pub struct HttpRequest<'a> {
     pub body: Option<&'a str>,
     pub timeout_secs: u64,
     pub follow_redirects: bool,
+}
+
+/// Fits a base64-encoded generated image and metadata. MP4 downloads use
+/// the separate binary streaming path.
+const MAX_JSON_RESPONSE: usize = 16 * 1024 * 1024;
+
+fn bounded_output(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "FreePi response too large"));
+    }
+    Ok(bytes)
 }
 
 /// Execute a blocking HTTP request via `curl --config -`.
@@ -103,22 +116,10 @@ pub fn send_cancellable(
         let _ = stdin.write_all(cfg.as_bytes());
     }
 
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let stdout_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut s) = stdout.take() {
-            let _ = std::io::Read::read_to_end(&mut s, &mut buf);
-        }
-        buf
-    });
-    let stderr_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut s) = stderr.take() {
-            let _ = std::io::Read::read_to_end(&mut s, &mut buf);
-        }
-        buf
-    });
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stdout_thread = std::thread::spawn(move || bounded_output(stdout, MAX_JSON_RESPONSE));
+    let stderr_thread = std::thread::spawn(move || bounded_output(stderr, 64 * 1024));
 
     let deadline = Instant::now() + Duration::from_secs(req.timeout_secs.saturating_add(5));
     let status = loop {
@@ -138,8 +139,8 @@ pub fn send_cancellable(
         std::thread::sleep(Duration::from_millis(25));
     };
 
-    let raw_out = stdout_thread.join().unwrap_or_default();
-    let raw_err = stderr_thread.join().unwrap_or_default();
+    let raw_out = stdout_thread.join().map_err(|_| "FreePi response reader stopped")??;
+    let raw_err = stderr_thread.join().map_err(|_| "FreePi error reader stopped")??;
 
     if !status.success() && raw_out.is_empty() {
         let err_text = String::from_utf8_lossy(&raw_err).trim().to_owned();
@@ -216,6 +217,13 @@ pub fn parse_raw_http(raw: &[u8]) -> Result<HttpResponse, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_limit_never_accepts_a_truncated_body() {
+        let body = include_bytes!("../../docs/brand/icon-512.png");
+        assert_eq!(bounded_output(&body[..], body.len()).unwrap(), body.as_slice());
+        assert!(bounded_output(&body[..], body.len() - 1).is_err());
+    }
 
     #[test]
     fn parse_raw_http_handles_continue_and_headers() {

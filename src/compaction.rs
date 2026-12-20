@@ -80,14 +80,13 @@ impl Settings {
         })
     }
 
-    fn model_tokens(
-        &self,
-        field: &str,
-        model: &str,
-        descriptor: &Value,
-    ) -> Result<u64, Error> {
-        let policy =
-            crate::context_budget::resolve(&self.context_budget, &self.compaction, model, descriptor)?;
+    fn model_tokens(&self, field: &str, model: &str, descriptor: &Value) -> Result<u64, Error> {
+        let policy = crate::context_budget::resolve(
+            &self.context_budget,
+            &self.compaction,
+            model,
+            descriptor,
+        )?;
         Ok(if field == "reserveTokens" {
             policy.reserve_tokens
         } else {
@@ -115,12 +114,8 @@ fn summarize(
             .max(1),
     );
     let context_window = connection.descriptor["contextWindow"].as_u64().unwrap_or(0);
-    let fitted_prompt = crate::context_budget::fit_summarization_prompt(
-        system_text,
-        prompt,
-        limit,
-        context_window,
-    );
+    let fitted_prompt =
+        crate::context_budget::fit_summarization_prompt(system_text, prompt, limit, context_window);
     let messages = json::array![
         object! {role:"system",content:system_text},
         object! {role:"user",content:fitted_prompt.as_str()}
@@ -209,6 +204,332 @@ fn summarize(
         object! {usage:session_message::normalized_usage(&Value::Null,&connection.descriptor)};
     stream.finish_message(&mut msg, &connection.descriptor);
     Ok((text.into(), msg["usage"].clone()))
+}
+
+const FREEPI_RECOVERY_MAX_TOKENS: u64 = 6_553;
+const FREEPI_RECOVERY_MAX_CHUNKS: usize = 3;
+const FREEPI_BRIEF_INSTRUCTIONS: &str = "Write the shortest accurate summary that preserves the active request, decisions, current state, blockers, and file changes. Omit minor details and long quotes.";
+
+#[derive(Clone, Copy)]
+enum SummaryKind {
+    History,
+    TurnPrefix,
+}
+
+fn freepi_recovery_eligible(provider: &str, reason: &str, error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    if !crate::freepi::is_freepi_provider(provider)
+        || !matches!(reason, "threshold" | "overflow")
+        || lower.contains("cancel")
+        || lower.contains("abort")
+    {
+        return false;
+    }
+    if [
+        "unauthorized",
+        "forbidden",
+        "billing",
+        "credit",
+        "quota",
+        "policy",
+        "permission",
+        "user denied",
+        "user declined",
+        "not approved",
+        "secret",
+        "privacy",
+        "credential",
+        "shield",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+    {
+        return false;
+    }
+    overflow_error(error, provider)
+        || lower.contains("token cap")
+        || lower.contains("summarization returned an empty summary")
+        || lower.contains("summarization attempted to call a tool")
+}
+
+fn weighted_chunk_ranges(weights: &[u64], max_chunks: usize) -> Vec<std::ops::Range<usize>> {
+    if weights.is_empty() || max_chunks == 0 {
+        return Vec::new();
+    }
+    let count = max_chunks.min(weights.len());
+    let total = weights
+        .iter()
+        .map(|weight| u128::from((*weight).max(1)))
+        .sum::<u128>();
+    let target = total.div_ceil(count as u128);
+    let mut ranges = Vec::with_capacity(count);
+    let mut start = 0;
+    let mut current = 0u128;
+    for (index, weight) in weights.iter().enumerate() {
+        current += u128::from((*weight).max(1));
+        let remaining_items = weights.len() - index - 1;
+        let remaining_chunks = count - ranges.len() - 1;
+        if remaining_chunks > 0 && current >= target && remaining_items >= remaining_chunks {
+            ranges.push(start..index + 1);
+            start = index + 1;
+            current = 0;
+        }
+    }
+    if start < weights.len() {
+        ranges.push(start..weights.len());
+    }
+    ranges
+}
+
+fn summary_prompt(
+    rows: &[Row<'_>],
+    kind: SummaryKind,
+    previous: Option<&str>,
+    instructions: &str,
+) -> Result<String, Error> {
+    let transcript = conversation(rows)?;
+    let mut prompt = match kind {
+        SummaryKind::History => {
+            let mut prompt = format!("<conversation>\n{transcript}\n</conversation>\n\n");
+            if let Some(previous) = previous {
+                prompt.push_str(&format!("<previous-summary>\n{previous}\n</previous-summary>\n\nThe messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.\n\n"));
+                prompt.push_str(include_str!("../assets/compaction/update.txt").trim_end());
+            } else {
+                prompt.push_str(include_str!("../assets/compaction/summary.txt").trim_end());
+            }
+            prompt
+        }
+        SummaryKind::TurnPrefix => format!(
+            "# Conversation\n{transcript}\n\n# Instructions\n{}",
+            include_str!("../assets/compaction/prefix.txt").trim_end()
+        ),
+    };
+    if !instructions.is_empty() {
+        prompt.push_str("\n\nAdditional focus: ");
+        prompt.push_str(instructions);
+    }
+    Ok(prompt)
+}
+
+fn summary_text(message: &Value) -> String {
+    let content = &message["content"];
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    content
+        .members()
+        .filter(|part| part["type"] == "text")
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn deterministic_checkpoint(rows: &[Row<'_>], previous: Option<&str>) -> String {
+    let mut sections = Vec::new();
+    if let Some(previous) = previous.map(str::trim).filter(|text| !text.is_empty()) {
+        let clipped = previous.chars().take(1_500).collect::<String>();
+        sections.push(format!("## Previous summary\n{clipped}"));
+    }
+    let mut requests = Vec::new();
+    for (_, message) in rows.iter().rev() {
+        if message["role"] != "user" {
+            continue;
+        }
+        let text = summary_text(message)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        let text = text.chars().take(220).collect::<String>();
+        requests.push(text);
+        if requests.len() == 3 {
+            break;
+        }
+    }
+    requests.reverse();
+    if !requests.is_empty() {
+        sections.push(format!(
+            "## Recent requests\n{}",
+            requests
+                .iter()
+                .map(|request| format!("- {request}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
+    }
+    sections.push(format!(
+        "## Checkpoint\nThe model could not produce a usable summary. {} earlier messages were dropped to keep the session active.",
+        rows.len()
+    ));
+    sections.join("\n\n")
+}
+
+fn summarize_segment(
+    connection: &Connection,
+    rows: &[Row<'_>],
+    kind: SummaryKind,
+    previous: Option<&str>,
+    instructions: &str,
+    limit: u64,
+    label: &str,
+    reason: &str,
+    cancel: &provider::Cancellation,
+    route: &impl Fn(&Connection, &Value) -> Result<Connection, Error>,
+    retry: &mut Option<SummaryRetry<'_>>,
+) -> Result<(String, Value), Error> {
+    if cancel.aborted() {
+        return Err("Compaction cancelled".into());
+    }
+    let prompt = summary_prompt(rows, kind, previous, instructions)?;
+    let initial = summarize(
+        connection,
+        prompt.clone(),
+        limit,
+        cancel,
+        route,
+        label,
+        retry.as_mut(),
+    );
+    if cancel.aborted() {
+        return Err("Compaction cancelled".into());
+    }
+    let initial_error = match initial {
+        Ok((text, usage)) if text.trim().is_empty() => {
+            let error = "Summarization returned an empty summary";
+            if !freepi_recovery_eligible(&connection.provider, reason, error) {
+                return Ok((text, usage));
+            }
+            error.into()
+        }
+        Ok(result) => return Ok(result),
+        Err(error) => error,
+    };
+    let initial_message = initial_error.to_string();
+    if cancel.aborted() || !freepi_recovery_eligible(&connection.provider, reason, &initial_message)
+    {
+        return Err(initial_error);
+    }
+
+    let tight_limit = (limit.saturating_mul(3) / 4)
+        .min(FREEPI_RECOVERY_MAX_TOKENS)
+        .max(1);
+    let context_overflow = overflow_error(&initial_message, &connection.provider);
+    if !context_overflow {
+        if cancel.aborted() {
+            return Err("Compaction cancelled".into());
+        }
+        let mut tight_prompt = prompt;
+        tight_prompt.push_str("\n\n");
+        tight_prompt.push_str(FREEPI_BRIEF_INSTRUCTIONS);
+        match summarize(
+            connection,
+            tight_prompt,
+            tight_limit,
+            cancel,
+            route,
+            "Brief summarization",
+            retry.as_mut(),
+        )
+        .and_then(|(text, usage)| {
+            if text.trim().is_empty() {
+                Err("Summarization returned an empty summary".into())
+            } else {
+                Ok((text, usage))
+            }
+        }) {
+            Ok(_) if cancel.aborted() => return Err("Compaction cancelled".into()),
+            Ok(result) => return Ok(result),
+            Err(error) if cancel.aborted() => return Err(error),
+            Err(error)
+                if !freepi_recovery_eligible(&connection.provider, reason, &error.to_string()) =>
+            {
+                return Err(error);
+            }
+            Err(_) => {}
+        }
+    }
+
+    let weights: Vec<_> = rows
+        .iter()
+        .map(|(_, message)| context::message_tokens(message))
+        .collect();
+    let ranges = weighted_chunk_ranges(&weights, FREEPI_RECOVERY_MAX_CHUNKS);
+    if ranges.len() < 2 {
+        if cancel.aborted() {
+            return Err("Compaction cancelled".into());
+        }
+        return Ok((
+            deterministic_checkpoint(rows, previous),
+            session_message::normalized_usage(&Value::Null, &connection.descriptor),
+        ));
+    }
+
+    let mut rolling = previous.map(str::to_owned);
+    let mut usage = session_message::normalized_usage(&Value::Null, &connection.descriptor);
+    for range in ranges {
+        if cancel.aborted() {
+            return Err("Compaction cancelled".into());
+        }
+        let prompt = summary_prompt(
+            &rows[range],
+            SummaryKind::History,
+            rolling.as_deref(),
+            instructions,
+        )?;
+        match summarize(
+            connection,
+            prompt,
+            tight_limit,
+            cancel,
+            route,
+            "Chunked summarization",
+            retry.as_mut(),
+        )
+        .and_then(|(text, part_usage)| {
+            if text.trim().is_empty() {
+                Err("Summarization returned an empty summary".into())
+            } else {
+                Ok((text, part_usage))
+            }
+        }) {
+            Ok((text, part_usage)) => {
+                if cancel.aborted() {
+                    return Err("Compaction cancelled".into());
+                }
+                rolling = Some(text);
+                for field in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
+                    usage[field] = usage[field]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .saturating_add(part_usage[field].as_u64().unwrap_or(0))
+                        .into();
+                }
+                for field in ["input", "output", "cacheRead", "cacheWrite", "total"] {
+                    usage["cost"][field] = (usage["cost"][field].as_f64().unwrap_or(0.0)
+                        + part_usage["cost"][field].as_f64().unwrap_or(0.0))
+                    .into();
+                }
+            }
+            Err(error) if cancel.aborted() => return Err(error),
+            Err(error)
+                if !freepi_recovery_eligible(&connection.provider, reason, &error.to_string()) =>
+            {
+                return Err(error);
+            }
+            Err(_) => {
+                return Ok((deterministic_checkpoint(rows, rolling.as_deref()), usage));
+            }
+        }
+    }
+    if cancel.aborted() {
+        return Err("Compaction cancelled".into());
+    }
+    Ok((
+        rolling.unwrap_or_else(|| deterministic_checkpoint(rows, previous)),
+        usage,
+    ))
 }
 
 fn conversation(rows: &[Row]) -> Result<String, Error> {
@@ -438,9 +759,7 @@ pub fn checkpoint(
     let projection = session_message::project_with_sources(branch.clone());
     let model = connection.map(|c| format!("{}/{}", c.provider, c.model));
     let model = model.as_deref().unwrap_or("unknown/unknown");
-    let descriptor = connection
-        .map(|c| &c.descriptor)
-        .unwrap_or(&Value::Null);
+    let descriptor = connection.map(|c| &c.descriptor).unwrap_or(&Value::Null);
     let keep = settings.model_tokens("keepRecentTokens", model, descriptor)?;
     let reserve = settings.model_tokens("reserveTokens", model, descriptor)?;
     let tokens_before = context::projected_usage(&branch, &projection).tokens;
@@ -575,7 +894,13 @@ pub fn checkpoint(
     }
     // A local summary is capped at 6 KiB. Only replace a materially larger
     // prefix. The normal cut point already honors keepRecentTokens and tools.
-    if idle && rows[..cut].iter().map(|(_, m)| context::message_tokens(m)).sum::<u64>() < 4096 {
+    if idle
+        && rows[..cut]
+            .iter()
+            .map(|(_, m)| context::message_tokens(m))
+            .sum::<u64>()
+            < 4096
+    {
         return Err("Nothing to compact (session too small)".into());
     }
     on_start()?;
@@ -683,7 +1008,8 @@ pub fn checkpoint(
         }
         if let Some(mut result) = before(preparation, &branch)? {
             if idle {
-                let (_, document) = crate::idle_handoff::build(previous_text, &rows[..cut], &rows[cut..]);
+                let (_, document) =
+                    crate::idle_handoff::build(previous_text, &rows[..cut], &rows[cut..]);
                 result["workDocument"] = document.into();
             }
             return Ok(result);
@@ -693,7 +1019,8 @@ pub fn checkpoint(
         }
     }
     if idle {
-        let (summary, document) = crate::idle_handoff::build(previous_text, &rows[..cut], &rows[cut..]);
+        let (summary, document) =
+            crate::idle_handoff::build(previous_text, &rows[..cut], &rows[cut..]);
         read.retain(|p| !modified.contains(p));
         return Ok(object! {
             summary:summary, firstKeptEntryId:first_kept, tokensBefore:tokens_before,
@@ -706,42 +1033,39 @@ pub fn checkpoint(
     let connection = connection.ok_or("No model selected")?;
     let mut summary = previous_text.unwrap_or("No prior history.").to_owned();
     let mut usage = session_message::normalized_usage(&Value::Null, &connection.descriptor);
+    let reason = retry
+        .as_ref()
+        .and_then(|summary_retry| summary_retry.source["reason"].as_str())
+        .unwrap_or("")
+        .to_owned();
     if prefix > 0 {
-        let transcript = conversation(&rows[..prefix])?;
-        let mut prompt = format!("<conversation>\n{transcript}\n</conversation>\n\n");
-        if let Some(prev) = previous_text {
-            prompt.push_str(&format!("<previous-summary>\n{prev}\n</previous-summary>\n\nThe messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.\n\n"));
-            prompt.push_str(include_str!("../assets/compaction/update.txt").trim_end());
-        } else {
-            prompt.push_str(include_str!("../assets/compaction/summary.txt").trim_end());
-        }
-        if !instructions.is_empty() {
-            prompt.push_str(&format!("\n\nAdditional focus: {instructions}"));
-        }
-        (summary, usage) = summarize(
+        (summary, usage) = summarize_segment(
             connection,
-            prompt,
+            &rows[..prefix],
+            SummaryKind::History,
+            previous_text,
+            instructions,
             reserve.saturating_mul(4) / 5,
+            "Summarization",
+            &reason,
             cancel,
             &route,
-            "Summarization",
-            retry.as_mut(),
+            &mut retry,
         )?;
     }
     if prefix < cut {
-        let prompt = format!(
-            "# Conversation\n{}\n\n# Instructions\n{}",
-            conversation(&rows[prefix..cut])?,
-            include_str!("../assets/compaction/prefix.txt").trim_end()
-        );
-        let (text, extra) = summarize(
+        let (text, extra) = summarize_segment(
             connection,
-            prompt,
+            &rows[prefix..cut],
+            SummaryKind::TurnPrefix,
+            None,
+            "",
             reserve / 2,
+            "Turn prefix summarization",
+            &reason,
             cancel,
             &route,
-            "Turn prefix summarization",
-            retry.as_mut(),
+            &mut retry,
         )?;
         summary.push_str(&format!(
             "\n\n---\n\n**Turn Context (split turn):**\n\n{text}"
@@ -853,7 +1177,9 @@ mod tests {
         let mut session = Session::memory(None).unwrap();
         let old = "Inspect the original work. ".repeat(1200);
         session.record(&object! {role:"user",content:old}).unwrap();
-        session.record(&object! {role:"user",content:"Keep this recent question"}).unwrap();
+        session
+            .record(&object! {role:"user",content:"Keep this recent question"})
+            .unwrap();
         let recent = session.leaf_id().clone();
         let result = checkpoint(
             &session,
@@ -868,11 +1194,27 @@ mod tests {
                 before: None::<fn(Value, &[&Value]) -> Result<Option<Value>, Error>>,
                 route: |conn: &Connection, _: &Value| Ok(conn.clone()),
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(result["firstKeptEntryId"], recent);
-        assert!(result["summary"].as_str().unwrap().contains("Inspect the original work"));
-        assert!(!result["summary"].as_str().unwrap().contains("Keep this recent question"));
-        assert!(result["workDocument"].as_str().unwrap().contains("Keep this recent question"));
+        assert!(
+            result["summary"]
+                .as_str()
+                .unwrap()
+                .contains("Inspect the original work")
+        );
+        assert!(
+            !result["summary"]
+                .as_str()
+                .unwrap()
+                .contains("Keep this recent question")
+        );
+        assert!(
+            result["workDocument"]
+                .as_str()
+                .unwrap()
+                .contains("Keep this recent question")
+        );
         assert_eq!(session.leaf_id(), &recent);
     }
 
@@ -1153,16 +1495,32 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(cfg.model_tokens("reserveTokens", "a/b", &Value::Null).unwrap(), 300);
-        assert_eq!(cfg.model_tokens("reserveTokens", "a/c", &Value::Null).unwrap(), 420);
-        assert_eq!(cfg.model_tokens("keepRecentTokens", "a/b", &Value::Null).unwrap(), 20000);
+        assert_eq!(
+            cfg.model_tokens("reserveTokens", "a/b", &Value::Null)
+                .unwrap(),
+            300
+        );
+        assert_eq!(
+            cfg.model_tokens("reserveTokens", "a/c", &Value::Null)
+                .unwrap(),
+            420
+        );
+        assert_eq!(
+            cfg.model_tokens("keepRecentTokens", "a/b", &Value::Null)
+                .unwrap(),
+            20000
+        );
         for cfg in [
             object! {reserveTokens:-1,modelOverrides:{"a/b":{reserveTokens:10}}},
             object! {modelOverrides:{"a/b":null}},
             object! {modelOverrides:{"a/b":{reserveTokens:0.1}}},
             object! {reserveTokens:9007199254740992_u64},
         ] {
-            assert!(Settings::from_compaction(cfg).model_tokens("reserveTokens", "a/b", &Value::Null).is_err());
+            assert!(
+                Settings::from_compaction(cfg)
+                    .model_tokens("reserveTokens", "a/b", &Value::Null)
+                    .is_err()
+            );
         }
     }
 }
@@ -1677,5 +2035,72 @@ mod overflow_tests {
         let unknown_output = object! {stopReason:"length",usage:{}};
         assert!(!is_recoverable_length(&unknown_output, 128000));
         assert!(!is_recoverable_length(&length_stop(1, 0, 0), 0));
+    }
+}
+
+#[cfg(test)]
+mod freepi_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn freepi_recovery_is_limited_to_summary_capacity_failures() {
+        assert!(freepi_recovery_eligible(
+            "free-pi",
+            "threshold",
+            "Summarization failed: generation hit the token cap and the summary is incomplete"
+        ));
+        assert!(freepi_recovery_eligible(
+            "free-pi",
+            "overflow",
+            "Summarization failed: prompt is too long"
+        ));
+        assert!(freepi_recovery_eligible(
+            "free-pi",
+            "threshold",
+            "Summarization returned an empty summary"
+        ));
+        assert!(freepi_recovery_eligible(
+            "free-pi",
+            "threshold",
+            "Summarization attempted to call a tool"
+        ));
+
+        for (provider, reason, error) in [
+            ("openai", "threshold", "generation hit the token cap"),
+            ("free-pi", "manual", "generation hit the token cap"),
+            ("free-pi", "threshold", "Request cancelled"),
+            ("free-pi", "threshold", "provider request aborted"),
+            ("free-pi", "threshold", "401 unauthorized"),
+            ("free-pi", "threshold", "429 insufficient credits"),
+            ("free-pi", "threshold", "user denied the request"),
+            ("free-pi", "threshold", "secret shield privacy failure"),
+            ("free-pi", "threshold", "503 service unavailable"),
+            ("free-pi", "threshold", "connection reset by peer"),
+            (
+                "free-pi",
+                "threshold",
+                "summarization failed: unknown stop reason",
+            ),
+        ] {
+            assert!(
+                !freepi_recovery_eligible(provider, reason, error),
+                "unexpected recovery for {provider}/{reason}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn weighted_chunks_are_bounded_nonempty_and_preserve_order() {
+        let weights = [9, 1, 4, 8, 2, 6, 3];
+        let ranges = weighted_chunk_ranges(&weights, 3);
+        assert_eq!(ranges.len(), 3);
+        assert!(ranges.iter().all(|range| !range.is_empty()));
+        assert_eq!(ranges.first().unwrap().start, 0);
+        assert_eq!(ranges.last().unwrap().end, weights.len());
+        assert!(ranges.windows(2).all(|pair| pair[0].end == pair[1].start));
+
+        assert!(weighted_chunk_ranges(&[], 3).is_empty());
+        assert!(weighted_chunk_ranges(&weights, 0).is_empty());
+        assert_eq!(weighted_chunk_ranges(&weights[..2], 3).len(), 2);
     }
 }

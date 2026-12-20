@@ -47,6 +47,29 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     ];
     let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
     files.extend(topics);
+    install(files)?;
+    Some(Builtin {
+        skill,
+        browser_skill,
+        timp_skill,
+        coordinator_agent,
+        tutorial_agent,
+        dream,
+    })
+}
+
+/// Add only the workflows that apply to this project. Personal providers keep
+/// the same builtin list and the user's own skills always take precedence.
+pub(crate) fn sync_freepi(agent_dir:&Path, cwd:&Path, video:bool) -> Vec<PathBuf> {
+    let root=agent_dir.join("builtin/skills");
+    let files=crate::freepi::skills::files(cwd,video).into_iter()
+        .map(|(rel,body)|(root.join(rel),body)).collect::<Vec<_>>();
+    let entries=files.iter().filter(|(file,_)|file.ends_with("SKILL.md"))
+        .map(|(file,_)|file.clone()).collect::<Vec<_>>();
+    install(files).map(|()|entries).unwrap_or_default()
+}
+
+fn install(files:Vec<(PathBuf,&str)>) -> Option<()> {
     for (path, text) in files {
         if fs::read_to_string(&path).ok().as_deref() != Some(text) {
             fs::create_dir_all(path.parent()?).ok()?;
@@ -72,14 +95,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
             }
         }
     }
-    Some(Builtin {
-        skill,
-        browser_skill,
-        timp_skill,
-        coordinator_agent,
-        tutorial_agent,
-        dream,
-    })
+    Some(())
 }
 
 #[cfg(test)]

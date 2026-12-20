@@ -1,0 +1,76 @@
+# FreePi TIMP bridge
+
+`UPSTREAM.js` contains the published `free-pi-cli@0.6.41` TIMP-E2EE-v1
+implementation from `dist/main-0j3w064b.js`, spans 12576–13038, 13039–13112,
+and 13113–13405. Its MIT license is recorded in
+[`../../builtin_skills/freepi/LICENSE`](../../builtin_skills/freepi/LICENSE).
+The bundled NaCl module binding is replaced with the caller-provided public
+`tweetnacl@1.0.3` CommonJS object named `nacl`. The protocol, quote parsing,
+signature verification, sealing, and decryption functions are copied from the
+published artifact without algorithm changes. The proxy's test-only fetch and
+verifier injection points are removed, and its upstream fetch rejects redirects.
+
+`bridge.cjs` is concatenated after `UPSTREAM.js` and invoked with Node 24. It
+reads one JSON object from stdin and writes no prompts, tokens, or internal
+error text to stderr. Its input contract is:
+
+```json
+{
+  "url": "https://api.freepi.ai/v1",
+  "token": "provided by the Rust caller",
+  "headers": {"x-session-id": "...", "x-client-version": "..."},
+  "target": {
+    "modelId": "private/model-id",
+    "enclaveUrl": "https://enclave.example",
+    "expectedMrtd": ["96 hex characters"],
+    "expectedRtmr3": ["96 hex characters"],
+    "streamSupported": true
+  },
+  "request": {"model": "private/model-id", "messages": [{"role": "user", "content": "task"}], "stream": true},
+  "includeHeaders": false
+}
+```
+
+The caller must constrain `url` to the configured FreePi origin and construct
+`headers` from its own allowlist. The bridge independently accepts only HTTPS
+URLs without credentials, queries, or fragments, rejects local host names and
+IP literals, requires nonempty MRTD and RTMR3 pins, and requires the request
+model to match the target. It supplies `x-ad-context: none` itself and does not
+accept an authorization header from `headers`.
+
+The helper starts the published proxy on an ephemeral loopback port for one
+request, closes the listener, and then exits. It does not support reusable
+sessions or an open-ended server. Non-stream responses are read with a 32 MiB
+bound before output. Encrypted upstream bodies and errors have 64 MiB and 1 MiB
+bounds; SSE lines/envelopes have 2 MiB bounds. Decrypted streams are forwarded
+as they arrive and capped at 32 MiB. The helper requires the final `[DONE]`
+marker before it exits successfully. If a stream fails after output began, the
+caller must discard all stdout when the helper exits nonzero. When
+`includeHeaders` is true, stdout starts with an HTTP status line and minimal
+headers; streamed output uses connection-close framing without Content-Length.
+Stderr receives one `TIMP_PROOF` JSON line containing only `modelId`,
+`enclaveUrl`, `mrtd`, `rtmr3`, and `tlsSpkiSha256`. Failure exits nonzero with a
+generic code; it does not print internal errors or response bodies.
+
+The bridge also requires the SSE `[DONE]` terminator for streaming responses
+and a valid OpenAI `choices` array for non-streaming responses. Closing the
+one-shot proxy clears its ephemeral client secret key from the backing buffer.
+
+## Verification boundary
+
+This adapter reuses the published verifier. It does not add Intel DCAP
+collateral revocation or current TCB-status evaluation. A successful result
+therefore means the published verifier accepted the quote and the required
+measurements, not that current Intel revocation/TCB collateral was checked.
+Do not describe this as a complete current-TPM/TDX health verdict until that
+collateral check is provided by a trusted verifier.
+
+The quote's `report_data` binds the meter address, live TLS SPKI hash and fresh
+nonce. The optional report `model_id` is carried by the TLS response, not by
+that `report_data` digest. The verifier rejects a nonempty mismatched model ID;
+when it is absent, the proof display uses the requested catalog model ID. The
+MRTD and RTMR3 pins remain the measured-code boundary.
+
+The local checks cover Node parsing, rejection of a non-HTTPS gateway, and
+Rust request and proof validation. A live end-to-end check requires a
+currently available pinned model and a signed-in account.

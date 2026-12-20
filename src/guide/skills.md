@@ -16,6 +16,8 @@ The description decides when the skill is used, so say what it does and when. Ru
 
 The agent can create or update skills, agents, prompts, and plugins directly via `load_tools("save_capability")` → `save_capability(kind: "skill" | "agent" | "prompt" | "plugin", ...)`; it writes to the right folder and reloads automatically. Do not run `ls`/`find` over `~/.typo/agent/` (which contains private credentials and is blocked by the safety floor) — use `save_capability` or read specific guide/builtin files directly. You can also load a skill for a single run with `--skill PATH`, or disable discovery with `-ns`.
 
+In a trusted FreePi session, `/dream --dry-run` previews changes to project and global instructions and reusable skills from past sessions. `/dream` reviews proposed files before saving. `/dream --reset` resets the review date for the current folder. A custom dream prompt takes precedence. With personal providers the built-in prompt continues to use the local `typo dream` digest.
+
 ## Agents (`agents/*.md`)
 
 Global agents live in `~/.typo/agent/agents/<name>.md`; trusted project agents live in `<project>/.pi/agents/<name>.md`. Built-in agents (`coordinator` and `tutorial`) are synced automatically under `~/.typo/agent/builtin/agents/`.

@@ -105,7 +105,7 @@ pub(super) fn provider_auth(
         return Ok(crate::cloudflare::Route::load(provider, vars).is_ok());
     }
     Ok(match provider {
-        "free-pi" | "free-pi-defense" => crate::resources::agent_dir()
+        "free-pi" | "free-pi-defense" | "free-pi-private" => crate::resources::agent_dir()
             .ok()
             .and_then(|dir| {
                 crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())

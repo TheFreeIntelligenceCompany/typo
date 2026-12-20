@@ -1,0 +1,1516 @@
+//! Explicit, reversible snapshots of non-ignored project files between turns.
+
+use crate::Error;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const PREFIX: &str = "refs/freepi/checkpoints/v1";
+const MAX_PER_SESSION: usize = 30;
+const MAX_FILES: usize = 10_000;
+const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(2);
+const RESTORE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
+static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug)]
+pub(crate) struct Checkpoint {
+    pub seq: u32,
+    pub commit_sha: String,
+    pub tree_sha: String,
+    pub reference: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RestorePreview {
+    pub checkpoint: Checkpoint,
+    pub current_tree_sha: String,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RestoreResult {
+    pub restored: Checkpoint,
+    pub pre_undo_ref: String,
+    pub removed_files: usize,
+}
+
+pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<Checkpoint>, Error> {
+    if seq == 0 {
+        return Err("Checkpoint sequence numbers start at one.".into());
+    }
+    let root = repo_root(cwd)?;
+    let session = safe_session(session_id);
+    let reference = format!("{PREFIX}/{session}/{seq:04}");
+    if resolve_ref(&root, &reference).is_ok() {
+        return Err("Checkpoint sequence already exists.".into());
+    }
+    let existing = list(&root, &session)?;
+    if existing.len() >= MAX_PER_SESSION {
+        return Err("This session has reached its 30 checkpoint limit.".into());
+    }
+    let snapshot = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
+    if existing
+        .last()
+        .is_some_and(|last| last.tree_sha == snapshot.tree_sha)
+    {
+        return Ok(None);
+    }
+    let commit = make_commit(&root, &snapshot.tree_sha, "FreePi turn checkpoint")?;
+    update_ref(&root, &reference, &commit)?;
+    Ok(Some(Checkpoint {
+        seq,
+        commit_sha: commit,
+        tree_sha: snapshot.tree_sha,
+        reference,
+        created_at: now(),
+    }))
+}
+
+pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Error> {
+    let root = repo_root(cwd)?;
+    let session = safe_session(session_id);
+    let prefix = format!("{PREFIX}/{session}/");
+    let output = run_git(
+        &root,
+        &[
+            "for-each-ref".into(),
+            "--sort=refname".into(),
+            "--format=%(refname) %(objectname)".into(),
+            prefix.clone().into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let mut refs = Vec::new();
+    for line in String::from_utf8_lossy(&output).lines() {
+        let Some((reference, sha)) = line.split_once(' ') else {
+            continue;
+        };
+        let Some(seq) = reference
+            .strip_prefix(&prefix)
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if reference != format!("{prefix}{seq:04}") {
+            continue;
+        }
+        if valid_oid(sha) {
+            refs.push((seq, reference.to_owned(), sha.to_owned()));
+        }
+    }
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec![
+        "log".into(),
+        "--no-walk=unsorted".into(),
+        "--format=%H %T %ct".into(),
+    ];
+    args.extend(refs.iter().map(|(_, _, sha)| sha.clone()));
+    let commits = run_git(&root, &args, &[], None, Duration::from_secs(2))?;
+    let mut metadata = BTreeMap::new();
+    for line in String::from_utf8_lossy(&commits).lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.len() == 3 && valid_oid(fields[0]) && valid_oid(fields[1]) {
+            metadata.insert(
+                fields[0].to_owned(),
+                (fields[1].to_owned(), fields[2].parse::<i64>().unwrap_or(0)),
+            );
+        }
+    }
+    let mut entries = refs
+        .into_iter()
+        .filter_map(|(seq, reference, sha)| {
+            let (tree_sha, created_at) = metadata.get(&sha)?.clone();
+            Some(Checkpoint {
+                seq,
+                commit_sha: sha,
+                tree_sha,
+                reference,
+                created_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|item| item.seq);
+    Ok(entries)
+}
+
+pub(crate) fn preview(
+    cwd: &Path,
+    session_id: &str,
+    seq: u32,
+) -> Result<Option<RestorePreview>, Error> {
+    let root = repo_root(cwd)?;
+    let checkpoint = list(&root, session_id)?
+        .into_iter()
+        .find(|item| item.seq == seq)
+        .ok_or("Checkpoint not found.")?;
+    let current = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
+    if current.tree_sha == checkpoint.tree_sha {
+        return Ok(None);
+    }
+    let diff = run_git(
+        &root,
+        &[
+            "diff".into(),
+            "--no-ext-diff".into(),
+            "--no-textconv".into(),
+            "--shortstat".into(),
+            checkpoint.tree_sha.clone().into(),
+            current.tree_sha.clone().into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let summary = String::from_utf8_lossy(&diff).trim().to_owned();
+    Ok(Some(RestorePreview {
+        checkpoint,
+        current_tree_sha: current.tree_sha,
+        summary: if summary.is_empty() {
+            "Files differ from this checkpoint.".into()
+        } else {
+            summary
+        },
+    }))
+}
+
+pub(crate) fn restore(
+    cwd: &Path,
+    session_id: &str,
+    seq: u32,
+    expected_current_tree: &str,
+) -> Result<RestoreResult, Error> {
+    let root = repo_root(cwd)?;
+    let checkpoint = list(&root, session_id)?
+        .into_iter()
+        .find(|item| item.seq == seq)
+        .ok_or("Checkpoint not found.")?;
+    let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
+    if current.tree_sha != expected_current_tree {
+        return Err(
+            "Files changed after the undo preview. Review the changes again before undoing.".into(),
+        );
+    }
+    let refs = run_git(
+        &root,
+        &[
+            "for-each-ref".into(),
+            "--format=%(refname)".into(),
+            format!("{PREFIX}/{}", safe_session(session_id)),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    if String::from_utf8_lossy(&refs)
+        .lines()
+        .filter(|r| r.contains("/pre-undo-"))
+        .count()
+        >= MAX_PER_SESSION
+    {
+        return Err("This session has reached its 30 recovery checkpoint limit.".into());
+    }
+    let pre_tree = current.tree_sha;
+    let expected_files = read_tree_files_from_tree(&root, &pre_tree)?;
+    let pre_commit = make_commit(&root, &pre_tree, "FreePi recovery checkpoint before undo")?;
+    let pre_ref = format!(
+        "{PREFIX}/{}/pre-undo-{}-{:08x}",
+        safe_session(session_id),
+        now(),
+        TEMP_ID.fetch_add(1, Ordering::Relaxed) as u32
+    );
+    update_ref(&root, &pre_ref, &pre_commit)?;
+    let target_files = read_tree_files(&root, &checkpoint.reference)
+        .map_err(|error| format!("Restore stopped; recovery is available at {pre_ref}: {error}"))?;
+    for (path, entry) in &target_files {
+        if expected_files.get(path).is_some_and(|previous| {
+            previous.oid == entry.oid && previous.executable == entry.executable
+        }) {
+            continue;
+        }
+        let reservation = crate::file_mutation::reserve(&root.join(path))?;
+        reservation.wait();
+        verify_unchanged_since_preview(&root, path, expected_files.get(path)).map_err(|error| {
+            format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+        })?;
+        let bytes = run_git_limited(
+            &root,
+            &["cat-file".into(), "blob".into(), entry.oid.clone().into()],
+            &[],
+            None,
+            Duration::from_secs(15),
+            MAX_FILE_BYTES as usize,
+        )
+        .map_err(|error| {
+            format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+        })?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err("Checkpoint contains a file larger than the restore limit.".into());
+        }
+        write_project_file(&root, Path::new(path), &bytes, entry.executable).map_err(|error| {
+            format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+        })?;
+    }
+    let current_paths = listed_worktree_paths(&root).map_err(|error| {
+        format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+    })?;
+    let mut removed_files = 0;
+    for relative in current_paths {
+        if !target_files.contains_key(&relative) && !protected_path(&relative) {
+            if let Some(expected) = expected_files.get(&relative) {
+                let reservation = crate::file_mutation::reserve(&root.join(&relative))?;
+                reservation.wait();
+                verify_unchanged_since_preview(&root, &relative, Some(expected)).map_err(
+                    |error| {
+                        format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+                    },
+                )?;
+                if remove_regular_file(&root, Path::new(&relative)).map_err(|error| {
+                    format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+                })? {
+                    removed_files += 1;
+                }
+            }
+        }
+    }
+    let verified = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT).map_err(|error| {
+        format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
+    })?;
+    if verified.tree_sha != checkpoint.tree_sha {
+        return Err(format!(
+            "Restore did not match the checkpoint; recovery is available at {pre_ref}."
+        )
+        .into());
+    }
+    Ok(RestoreResult {
+        restored: checkpoint,
+        pre_undo_ref: pre_ref,
+        removed_files,
+    })
+}
+
+struct Snapshot {
+    tree_sha: String,
+}
+#[derive(Clone)]
+struct TreeFile {
+    oid: String,
+    executable: bool,
+}
+
+fn repo_root(cwd: &Path) -> Result<PathBuf, Error> {
+    let output = run_git(
+        cwd,
+        &["rev-parse".into(), "--show-toplevel".into()],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let text = std::str::from_utf8(&output)
+        .map_err(|_| "Git returned an invalid worktree path")?
+        .trim();
+    let root = PathBuf::from(text).canonicalize()?;
+    if !root.is_dir() {
+        return Err("Git worktree is unavailable.".into());
+    }
+    Ok(root)
+}
+
+fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
+    let index = temp_index()?;
+    let deadline = Instant::now() + budget;
+    let env = vec![(
+        "GIT_INDEX_FILE".into(),
+        index.path.to_string_lossy().into_owned(),
+    )];
+    let result = (|| {
+        reject_configured_content_filters(root, deadline)?;
+        let head = match run_git_before(
+            root,
+            &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+            &[],
+            None,
+            deadline,
+        ) {
+            Ok(bytes) => Some(
+                String::from_utf8(bytes)
+                    .map_err(|_| "Git returned an invalid HEAD id")?
+                    .trim()
+                    .to_owned(),
+            ),
+            Err(error) if error.to_string().contains("Needed a single revision") => None,
+            Err(error) => return Err(error),
+        };
+        let read_tree = if let Some(head) = head.as_ref() {
+            vec!["read-tree".into(), head.clone()]
+        } else {
+            vec!["read-tree".into(), "--empty".into()]
+        };
+        run_git_before(root, &read_tree, &env, None, deadline)?;
+        let base_output = run_git_before(
+            root,
+            &["ls-files".into(), "--stage".into(), "-z".into()],
+            &env,
+            None,
+            deadline,
+        )?;
+        let mut index_entries = parse_index_entries(&base_output)?;
+        if index_entries.len() > MAX_FILES {
+            return Err("Working tree exceeds checkpoint file count limit.".into());
+        }
+        let status = run_git_before(
+            root,
+            &[
+                "status".into(),
+                "--porcelain=v1".into(),
+                "-z".into(),
+                "--untracked-files=all".into(),
+                "--no-renames".into(),
+                "--ignore-submodules=all".into(),
+            ],
+            &[],
+            None,
+            deadline,
+        )?;
+        let mut dirty = parse_status_paths(&status)?;
+        let flags = run_git_before(
+            root,
+            &["ls-files".into(), "-v".into(), "-z".into()],
+            &[],
+            None,
+            deadline,
+        )?;
+        dirty.extend(parse_flagged_paths(&flags)?);
+        let mut updates = Vec::new();
+        for (path, entry) in &index_entries {
+            if protected_path(path)
+                || !safe_relative(path)
+                || !matches!(entry.mode.as_str(), "100644" | "100755")
+            {
+                append_index_remove(&mut updates, path, &entry.oid);
+            }
+        }
+        for relative in dirty {
+            if !safe_relative(&relative) {
+                return Err("A changed project path cannot be safely checkpointed.".into());
+            }
+            let previous = index_entries.get(&relative);
+            if protected_path(&relative) {
+                if let Some(entry) = previous {
+                    append_index_remove(&mut updates, &relative, &entry.oid);
+                }
+                continue;
+            }
+            let path = root.join(&relative);
+            let reservation = crate::file_mutation::reserve(&path)?;
+            reservation.wait();
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                    metadata
+                }
+                Ok(_) => {
+                    if let Some(entry) = previous {
+                        append_index_remove(&mut updates, &relative, &entry.oid);
+                    }
+                    continue;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if let Some(entry) = previous {
+                        append_index_remove(&mut updates, &relative, &entry.oid);
+                    }
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if has_symlink_parent(root, Path::new(&relative)) {
+                if let Some(entry) = previous {
+                    append_index_remove(&mut updates, &relative, &entry.oid);
+                }
+                continue;
+            }
+            if metadata.len() > MAX_FILE_BYTES {
+                return Err(format!("File exceeds checkpoint size limit: {relative}").into());
+            }
+            let (_, file) = crate::media_file::open(root, &relative, MAX_FILE_BYTES)?;
+            let open_metadata = file.metadata()?;
+            if open_metadata.len() != metadata.len() {
+                return Err(format!("File changed during checkpoint capture: {relative}").into());
+            }
+            let bytes = crate::media_file::read(file, MAX_FILE_BYTES)?;
+            if bytes.len() as u64 != metadata.len() {
+                return Err(format!("File changed during checkpoint capture: {relative}").into());
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
+                if let Some(entry) = previous {
+                    append_index_remove(&mut updates, &relative, &entry.oid);
+                }
+                continue;
+            }
+            let oid = run_git_before(
+                root,
+                &["hash-object".into(), "-w".into(), "--stdin".into()],
+                &[],
+                Some(bytes),
+                deadline,
+            )?;
+            let oid = String::from_utf8_lossy(&oid).trim().to_owned();
+            if !valid_oid(&oid) {
+                return Err("Git returned an invalid checkpoint object id.".into());
+            }
+            let mode = if is_executable(&metadata) {
+                "100755"
+            } else {
+                "100644"
+            };
+            append_index_update(&mut updates, mode, &oid, &relative);
+        }
+        if !updates.is_empty() {
+            let updates = deduplicate_index_info(&updates)?;
+            run_git_before(
+                root,
+                &[
+                    "update-index".into(),
+                    "--add".into(),
+                    "-z".into(),
+                    "--index-info".into(),
+                ],
+                &env,
+                Some(updates),
+                deadline,
+            )?;
+        }
+        index_entries = parse_index_entries(&run_git_before(
+            root,
+            &["ls-files".into(), "--stage".into(), "-z".into()],
+            &env,
+            None,
+            deadline,
+        )?)?;
+        if index_entries.len() > MAX_FILES {
+            return Err("Working tree exceeds checkpoint file count limit.".into());
+        }
+        let mut object_ids = Vec::with_capacity(index_entries.len());
+        for entry in index_entries.values() {
+            object_ids.extend_from_slice(entry.oid.as_bytes());
+            object_ids.push(b'\n');
+        }
+        let sizes = run_git_before(
+            root,
+            &[
+                "cat-file".into(),
+                "--batch-check=%(objectname) %(objecttype) %(objectsize)".into(),
+            ],
+            &[],
+            Some(object_ids),
+            deadline,
+        )?;
+        let mut total = 0u64;
+        for line in sizes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+            let fields = std::str::from_utf8(line)
+                .map_err(|_| "Git returned invalid object metadata")?
+                .split_whitespace()
+                .collect::<Vec<_>>();
+            if fields.len() != 3 || fields[1] != "blob" {
+                return Err("Checkpoint tree contains an invalid object.".into());
+            }
+            let size = fields[2]
+                .parse::<u64>()
+                .map_err(|_| "Git returned an invalid blob size")?;
+            if size > MAX_FILE_BYTES {
+                return Err("Checkpoint contains a file above the per-file size limit.".into());
+            }
+            total = total.saturating_add(size);
+            if total > MAX_TOTAL_BYTES {
+                return Err("Working tree exceeds the 512 MiB checkpoint size limit.".into());
+            }
+        }
+        let tree = run_git_before(root, &["write-tree".into()], &env, None, deadline)?;
+        let tree_sha = String::from_utf8_lossy(&tree).trim().to_owned();
+        if !valid_oid(&tree_sha) {
+            return Err("Git returned an invalid checkpoint tree.".into());
+        }
+        Ok(Snapshot { tree_sha })
+    })();
+    result
+}
+
+#[derive(Clone)]
+struct IndexFile {
+    mode: String,
+    oid: String,
+}
+fn parse_index_entries(bytes: &[u8]) -> Result<BTreeMap<String, IndexFile>, Error> {
+    let mut entries = BTreeMap::new();
+    for record in bytes.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let tab = record
+            .iter()
+            .position(|b| *b == b'\t')
+            .ok_or("Invalid Git index entry")?;
+        let header = std::str::from_utf8(&record[..tab]).map_err(|_| "Invalid Git index entry")?;
+        let path = std::str::from_utf8(&record[tab + 1..])
+            .map_err(|_| "Project contains a non-UTF8 path")?;
+        let mut fields = header.split_whitespace();
+        let (Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err("Invalid Git index entry".into());
+        };
+        if stage != "0" || !valid_oid(oid) {
+            return Err("Unmerged or invalid index entries cannot be checkpointed.".into());
+        }
+        entries.insert(
+            path.to_owned(),
+            IndexFile {
+                mode: mode.into(),
+                oid: oid.into(),
+            },
+        );
+    }
+    Ok(entries)
+}
+fn parse_status_paths(bytes: &[u8]) -> Result<BTreeSet<String>, Error> {
+    let mut paths = BTreeSet::new();
+    for record in bytes.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        if record.len() < 4 || record[2] != b' ' {
+            return Err("Invalid Git status output.".into());
+        }
+        if record[0] == b'U'
+            || record[1] == b'U'
+            || (record[0] == b'A' && record[1] == b'A')
+            || (record[0] == b'D' && record[1] == b'D')
+        {
+            return Err("Unmerged files cannot be checkpointed safely.".into());
+        }
+        let path = std::str::from_utf8(&record[3..])
+            .map_err(|_| "Project contains a non-UTF8 changed path")?;
+        paths.insert(path.to_owned());
+    }
+    Ok(paths)
+}
+
+fn reject_configured_content_filters(root: &Path, deadline: Instant) -> Result<(), Error> {
+    let keys = run_git_before(
+        root,
+        &[
+            "config".into(),
+            "--null".into(),
+            "--name-only".into(),
+            "--local".into(),
+            "--list".into(),
+        ],
+        &[],
+        None,
+        deadline,
+    )?;
+    for key in keys.split(|byte| *byte == 0).filter(|key| !key.is_empty()) {
+        let key = std::str::from_utf8(key).map_err(|_| "Invalid local Git configuration key")?;
+        let key = key.to_ascii_lowercase();
+        if key.starts_with("filter.") && (key.ends_with(".clean") || key.ends_with(".process")) {
+            return Err("Checkpoint capture is disabled because this project configures a Git content filter.".into());
+        }
+    }
+    Ok(())
+}
+fn parse_flagged_paths(bytes: &[u8]) -> Result<BTreeSet<String>, Error> {
+    let mut paths = BTreeSet::new();
+    for record in bytes.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        if record.len() < 3 || record[1] != b' ' {
+            return Err("Invalid Git index flag output.".into());
+        }
+        let flag = record[0];
+        if flag.is_ascii_lowercase() || matches!(flag, b'S' | b's') {
+            let path = std::str::from_utf8(&record[2..])
+                .map_err(|_| "Project contains a non-UTF8 flagged path")?;
+            paths.insert(path.to_owned());
+        }
+    }
+    Ok(paths)
+}
+fn append_index_remove(output: &mut Vec<u8>, path: &str, previous_oid: &str) {
+    output.extend_from_slice(format!("0 {previous_oid} 0\t{path}\0").as_bytes());
+}
+fn append_index_update(output: &mut Vec<u8>, mode: &str, oid: &str, path: &str) {
+    output.extend_from_slice(format!("{mode} {oid} 0\t{path}\0").as_bytes());
+}
+fn deduplicate_index_info(input: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut latest = BTreeMap::<String, Vec<u8>>::new();
+    for record in input.split(|b| *b == 0).filter(|record| !record.is_empty()) {
+        let tab = record
+            .iter()
+            .position(|b| *b == b'\t')
+            .ok_or("Invalid temporary index update")?;
+        let path =
+            std::str::from_utf8(&record[tab + 1..]).map_err(|_| "Changed path is not UTF-8")?;
+        latest.insert(path.to_owned(), record.to_vec());
+    }
+    let mut output = Vec::new();
+    for record in latest.into_values() {
+        output.extend_from_slice(&record);
+        output.push(0);
+    }
+    Ok(output)
+}
+
+fn make_commit(root: &Path, tree: &str, message: &str) -> Result<String, Error> {
+    let head = run_git(
+        root,
+        &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )
+    .ok()
+    .and_then(|s| String::from_utf8(s).ok())
+    .map(|s| s.trim().to_owned())
+    .filter(|s| valid_oid(s));
+    let mut args = vec![
+        "-c".into(),
+        "commit.gpgsign=false".into(),
+        "commit-tree".into(),
+        tree.into(),
+        "-m".into(),
+        message.into(),
+    ];
+    if let Some(head) = head {
+        args.extend(["-p".into(), head]);
+    }
+    let env = vec![
+        ("GIT_AUTHOR_NAME".into(), "Typo FreePi Checkpoints".into()),
+        ("GIT_AUTHOR_EMAIL".into(), "checkpoints@typo.invalid".into()),
+        (
+            "GIT_COMMITTER_NAME".into(),
+            "Typo FreePi Checkpoints".into(),
+        ),
+        (
+            "GIT_COMMITTER_EMAIL".into(),
+            "checkpoints@typo.invalid".into(),
+        ),
+    ];
+    let output = run_git(root, &args, &env, None, Duration::from_secs(5))?;
+    let sha = String::from_utf8_lossy(&output).trim().to_owned();
+    if !valid_oid(&sha) {
+        return Err("Could not create checkpoint commit.".into());
+    }
+    Ok(sha)
+}
+
+fn update_ref(root: &Path, reference: &str, oid: &str) -> Result<(), Error> {
+    if !reference.starts_with(&format!("{PREFIX}/")) || reference.contains("..") || !valid_oid(oid)
+    {
+        return Err("Invalid checkpoint reference.".into());
+    }
+    run_git(
+        root,
+        &[
+            "update-ref".into(),
+            "--no-deref".into(),
+            reference.into(),
+            oid.into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    Ok(())
+}
+
+fn resolve_ref(root: &Path, reference: &str) -> Result<String, Error> {
+    if !reference.starts_with(&format!("{PREFIX}/")) || reference.contains("..") {
+        return Err("Invalid checkpoint reference.".into());
+    }
+    let output = run_git(
+        root,
+        &["rev-parse".into(), "--verify".into(), reference.into()],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let oid = String::from_utf8_lossy(&output).trim().to_owned();
+    if !valid_oid(&oid) {
+        return Err("Checkpoint ref is invalid.".into());
+    }
+    Ok(oid)
+}
+
+fn read_tree_files(root: &Path, reference: &str) -> Result<BTreeMap<String, TreeFile>, Error> {
+    let oid = resolve_ref(root, reference)?;
+    read_tree_files_from_tree(root, &oid)
+}
+fn read_tree_files_from_tree(root: &Path, oid: &str) -> Result<BTreeMap<String, TreeFile>, Error> {
+    let output = run_git(
+        root,
+        &[
+            "ls-tree".into(),
+            "-r".into(),
+            "-z".into(),
+            "--full-tree".into(),
+            oid.into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(5),
+    )?;
+    let mut result = BTreeMap::new();
+    for entry in output.split(|b| *b == 0).filter(|b| !b.is_empty()) {
+        let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
+            continue;
+        };
+        let header =
+            std::str::from_utf8(&entry[..tab]).map_err(|_| "Invalid checkpoint tree entry")?;
+        let relative = std::str::from_utf8(&entry[tab + 1..])
+            .map_err(|_| "Checkpoint contains a non-UTF8 path")?;
+        let mut fields = header.split_whitespace();
+        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if kind != "blob"
+            || !matches!(mode, "100644" | "100755")
+            || !safe_relative(relative)
+            || protected_path(relative)
+        {
+            continue;
+        }
+        result.insert(
+            relative.to_owned(),
+            TreeFile {
+                oid: oid.to_owned(),
+                executable: mode == "100755",
+            },
+        );
+        if result.len() > MAX_FILES {
+            return Err("Checkpoint contains too many files.".into());
+        }
+    }
+    Ok(result)
+}
+
+fn verify_unchanged_since_preview(
+    root: &Path,
+    relative: &str,
+    expected: Option<&TreeFile>,
+) -> Result<(), Error> {
+    let target = root.join(relative);
+    if has_symlink_parent(root, Path::new(relative)) {
+        return Err(format!("Restore refused a linked or changed path: {relative}").into());
+    }
+    match expected {
+        Some(expected) => {
+            let (_, file) = crate::media_file::open(root, relative, MAX_FILE_BYTES)?;
+            let before = file.metadata()?;
+            let bytes = crate::media_file::read(file, MAX_FILE_BYTES)?;
+            if before.len() != bytes.len() as u64 || is_executable(&before) != expected.executable {
+                return Err(format!("File changed after undo preview: {relative}").into());
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
+                return Err(format!(
+                    "Restore refused a file that looks like it contains a secret: {relative}"
+                )
+                .into());
+            }
+            let oid = run_git(
+                root,
+                &["hash-object".into(), "--stdin".into()],
+                &[],
+                Some(bytes),
+                Duration::from_secs(15),
+            )?;
+            if String::from_utf8_lossy(&oid).trim() != expected.oid.as_str() {
+                return Err(format!("File changed after undo preview: {relative}").into());
+            }
+        }
+        None if fs::symlink_metadata(&target).is_ok() => {
+            return Err(format!("A new file appeared after undo preview: {relative}").into());
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+fn listed_worktree_paths(root: &Path) -> Result<Vec<String>, Error> {
+    let output = run_git(
+        root,
+        &[
+            "ls-files".into(),
+            "-z".into(),
+            "--cached".into(),
+            "--others".into(),
+            "--exclude-standard".into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(5),
+    )?;
+    output
+        .split(|b| *b == 0)
+        .filter(|b| !b.is_empty())
+        .map(|b| {
+            std::str::from_utf8(b)
+                .map(str::to_owned)
+                .map_err(|_| "Project contains a non-UTF8 path; checkpoint skipped.".into())
+        })
+        .collect()
+}
+
+fn safe_session(raw: &str) -> String {
+    let clean = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(48)
+        .collect::<String>();
+    if clean.is_empty() {
+        "session".into()
+    } else {
+        clean
+    }
+}
+fn safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.chars().any(|c| c == '\0' || c == '\\')
+        && Path::new(path)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+fn protected_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let parts = lower.split('/').collect::<Vec<_>>();
+    parts
+        .iter()
+        .any(|part| *part == ".env" || *part == ".envrc" || part.starts_with(".env."))
+        || parts
+            .windows(2)
+            .any(|pair| matches!(pair[0], ".typo" | ".pi" | ".free-pi") && pair[1] == "agent")
+        || parts
+            .iter()
+            .any(|part| matches!(*part, "vault" | ".vault" | ".secrets"))
+        || parts.iter().any(|part| {
+            matches!(
+                *part,
+                "credentials.json" | "auth.json" | "byo-credentials.json" | "secrets.json"
+            )
+        })
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
+}
+fn has_symlink_parent(root: &Path, relative: &Path) -> bool {
+    let mut current = root.to_path_buf();
+    let Some(parent) = relative.parent() else {
+        return true;
+    };
+    for part in parent.components() {
+        let Component::Normal(name) = part else {
+            return true;
+        };
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => return true,
+            Err(_) => return true,
+            _ => {}
+        }
+    }
+    let target = root.join(relative);
+    fs::symlink_metadata(target).is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_file())
+}
+fn ensure_safe_parent(root: &Path, relative: &Path) -> Result<PathBuf, Error> {
+    if !safe_relative(&relative.to_string_lossy()) {
+        return Err("Checkpoint path is unsafe.".into());
+    }
+    let mut parent = root.to_path_buf();
+    let count = relative.components().count();
+    for (index, part) in relative.components().enumerate() {
+        let Component::Normal(name) = part else {
+            return Err("Checkpoint path is unsafe.".into());
+        };
+        parent.push(name);
+        if index + 1 < count {
+            match fs::symlink_metadata(&parent) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    return Err("Restore refused to traverse a linked or blocked directory.".into());
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir(&parent)?
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    if !parent.starts_with(root) {
+        return Err("Checkpoint path escapes the project.".into());
+    }
+    Ok(parent)
+}
+fn write_project_file(
+    root: &Path,
+    relative: &Path,
+    bytes: &[u8],
+    #[cfg(unix)]
+    executable: bool,
+    #[cfg(not(unix))]
+    _executable: bool,
+) -> Result<(), Error> {
+    let target = ensure_safe_parent(root, relative)?;
+    if fs::symlink_metadata(&target)
+        .is_ok_and(|meta| !meta.is_file() || meta.file_type().is_symlink())
+    {
+        return Err("Restore refused to replace a linked or non-file path.".into());
+    }
+    let parent = target.parent().ok_or("Invalid restore destination")?;
+    let temp = parent.join(format!(
+        ".typo-restore-{}-{}.tmp",
+        std::process::id(),
+        TEMP_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(if executable { 0o755 } else { 0o644 });
+    }
+    let mut file = options.open(&temp)?;
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
+        let _ = fs::remove_file(temp);
+        return Err(error.into());
+    }
+    drop(file);
+    #[cfg(not(windows))]
+    fs::rename(&temp, &target)?;
+    #[cfg(windows)]
+    {
+        let backup = parent.join(format!(
+            ".typo-restore-backup-{}-{}.tmp",
+            std::process::id(),
+            TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let had_target = fs::symlink_metadata(&target).is_ok();
+        if had_target {
+            fs::rename(&target, &backup)?;
+        }
+        if let Err(error) = fs::rename(&temp, &target) {
+            if had_target {
+                let _ = fs::rename(&backup, &target);
+            }
+            let _ = fs::remove_file(&temp);
+            return Err(error.into());
+        }
+        if had_target {
+            fs::remove_file(backup)?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            &target,
+            fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }),
+        )?;
+    }
+    Ok(())
+}
+fn remove_regular_file(root: &Path, relative: &Path) -> Result<bool, Error> {
+    if !safe_relative(&relative.to_string_lossy()) || has_symlink_parent(root, relative) {
+        return Ok(false);
+    }
+    let target = root.join(relative);
+    match fs::symlink_metadata(&target) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+            let rel = relative.to_string_lossy();
+            let Ok((_, file)) = crate::media_file::open(root, &rel, MAX_FILE_BYTES) else {
+                return Ok(false);
+            };
+            let Ok(bytes) = crate::media_file::read(file, MAX_FILE_BYTES) else {
+                return Ok(false);
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
+                return Ok(false);
+            }
+            fs::remove_file(target)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+#[cfg(unix)]
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+#[cfg(not(unix))]
+fn is_executable(_: &std::fs::Metadata) -> bool {
+    false
+}
+fn valid_oid(oid: &str) -> bool {
+    (oid.len() == 40 || oid.len() == 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+struct TempIndex {
+    dir: PathBuf,
+    path: PathBuf,
+}
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_file(self.path.with_extension("lock"));
+        let _ = fs::remove_dir(&self.dir);
+    }
+}
+fn temp_index() -> Result<TempIndex, Error> {
+    for _ in 0..8 {
+        let dir = std::env::temp_dir().join(format!(
+            "typo-index-{}-{}",
+            std::process::id(),
+            TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = fs::DirBuilder::new();
+            builder.mode(0o700);
+            match builder.create(&dir) {
+                Ok(()) => {
+                    return Ok(TempIndex {
+                        path: dir.join("index"),
+                        dir,
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        #[cfg(not(unix))]
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                return Ok(TempIndex {
+                    path: dir.join("index"),
+                    dir,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err("Could not allocate a private checkpoint index.".into())
+}
+
+fn run_git(
+    root: &Path,
+    args: &[String],
+    extra_env: &[(String, String)],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Result<Vec<u8>, Error> {
+    run_git_limited(root, args, extra_env, input, timeout, MAX_GIT_OUTPUT)
+}
+
+fn run_git_before(
+    root: &Path,
+    args: &[String],
+    extra_env: &[(String, String)],
+    input: Option<Vec<u8>>,
+    deadline: Instant,
+) -> Result<Vec<u8>, Error> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("Checkpoint operation exceeded its time limit.".into());
+    }
+    run_git_limited(
+        root,
+        args,
+        extra_env,
+        input,
+        remaining.min(Duration::from_secs(2)),
+        MAX_GIT_OUTPUT,
+    )
+}
+
+fn run_git_limited(
+    root: &Path,
+    args: &[String],
+    extra_env: &[(String, String)],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    output_limit: usize,
+) -> Result<Vec<u8>, Error> {
+    let mut command = Command::new("git");
+    command.args([
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "-c",
+        if cfg!(windows) {
+            "core.hooksPath=NUL"
+        } else {
+            "core.hooksPath=/dev/null"
+        },
+    ]);
+    command
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PAGER", "cat");
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_EXEC_PATH",
+        "GIT_TRACE",
+        "GIT_TRACE_SETUP",
+        "GIT_TRACE2",
+        "GIT_TRACE2_EVENT",
+        "GIT_TRACE2_PERF",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_DATE",
+    ] {
+        command.env_remove(name);
+    }
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdout = child.stdout.take().ok_or("Could not read Git output")?;
+    let mut stderr = child.stderr.take().ok_or("Could not read Git errors")?;
+    let out_thread = thread::spawn(move || read_bounded(&mut stdout, output_limit));
+    let err_thread = thread::spawn(move || read_bounded(&mut stderr, 64 * 1024));
+    let input_thread = input.and_then(|bytes| {
+        child.stdin.take().map(|mut stdin| {
+            thread::spawn(move || stdin.write_all(&bytes).map_err(|error| error.to_string()))
+        })
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = match child.try_wait() {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(writer) = input_thread {
+                    let _ = writer.join();
+                }
+                let _ = out_thread.join();
+                let _ = err_thread.join();
+                return Err(error.into());
+            }
+        };
+        if let Some(status) = status {
+            let writer_result =
+                input_thread.map(|writer| writer.join().map_err(|_| "Git input writer failed"));
+            let output_result = out_thread.join().map_err(|_| "Git output reader failed");
+            let error_result = err_thread.join().map_err(|_| "Git error reader failed");
+            let output = output_result??;
+            let error = error_result??;
+            if !status.success() {
+                return Err(format!(
+                    "Git checkpoint command failed: {}",
+                    String::from_utf8_lossy(&error).trim()
+                )
+                .into());
+            }
+            if let Some(writer_result) = writer_result {
+                writer_result?.map_err(|error| -> Error { error.into() })?;
+            }
+            return Ok(output);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(writer) = input_thread {
+                let _ = writer.join();
+            }
+            let _ = out_thread.join();
+            let _ = err_thread.join();
+            return Err("Git checkpoint command timed out.".into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+fn read_bounded(reader: &mut impl Read, max: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = reader.read(&mut buf).map_err(|error| error.to_string())?;
+        if n == 0 {
+            break;
+        }
+        if out.len().saturating_add(n) > max {
+            return Err("Git checkpoint output exceeded its limit.".into());
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        path::PathBuf,
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_repo() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "typo-checkpoints-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&path)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "add",
+                "-A",
+            ])
+            .current_dir(&path)
+            .status()
+            .unwrap();
+        fs::write(path.join(".gitignore"), "ignored.txt\n").unwrap();
+        fs::write(path.join("tracked.txt"), "base\n").unwrap();
+        Command::new("git")
+            .args(["add", ".gitignore", "tracked.txt"])
+            .current_dir(&path)
+            .status()
+            .unwrap();
+        let commit = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "base",
+            ])
+            .current_dir(&path)
+            .status()
+            .unwrap();
+        assert!(commit.success());
+        path
+    }
+
+    fn git_text(root: &Path, args: &[&str]) -> Result<String, Error> {
+        let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        run_git(root, &args, &[], None, Duration::from_secs(2))
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[test]
+    fn captures_and_restores_real_working_files_with_recovery_snapshot() {
+        let root = temp_repo();
+        fs::write(root.join("tracked.txt"), "first turn\n").unwrap();
+        fs::write(root.join("new.txt"), "new in first turn\n").unwrap();
+        let checkpoint = capture(&root, "session-1", 1).unwrap().unwrap();
+        assert!(checkpoint.tree_sha.len() >= 40);
+        fs::write(root.join("tracked.txt"), "later change\n").unwrap();
+        fs::write(root.join("later.txt"), "later addition\n").unwrap();
+        let preview = preview(&root, "session-1", 1).unwrap().unwrap();
+        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.txt")).unwrap(),
+            "first turn\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("new.txt")).unwrap(),
+            "new in first turn\n"
+        );
+        assert!(!root.join("later.txt").exists());
+        let recovery = restored.pre_undo_ref;
+        assert_eq!(
+            git_text(&root, &["show", &format!("{recovery}:tracked.txt")]).unwrap(),
+            "later change\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_changes_after_preview_and_keeps_ignored_files_and_credentials_out() {
+        let root = temp_repo();
+        fs::write(root.join("tracked.txt"), "turn\n").unwrap();
+        fs::write(root.join("ignored.txt"), "ignored secret\n").unwrap();
+        fs::create_dir_all(root.join(".typo/agent")).unwrap();
+        fs::write(root.join(".typo/agent/credentials.json"), "private\n").unwrap();
+        fs::create_dir_all(root.join(".free-pi/agent")).unwrap();
+        fs::write(root.join(".free-pi/agent/auth.json"), "private\n").unwrap();
+        fs::write(root.join(".env"), "PRIVATE_VALUE=not-for-checkpoints\n").unwrap();
+        fs::write(root.join("private.pem"), "private key data\n").unwrap();
+        fs::create_dir_all(root.join("vault")).unwrap();
+        fs::write(root.join("vault/secrets.json"), "private\n").unwrap();
+        let cp = capture(&root, "session-2", 1).unwrap().unwrap();
+        let listing = git_text(&root, &["ls-tree", "-r", "--name-only", &cp.commit_sha]).unwrap();
+        assert!(!listing.contains("ignored.txt"));
+        assert!(!listing.contains("credentials.json"));
+        assert!(!listing.contains("auth.json"));
+        assert!(!listing.contains(".env"));
+        assert!(!listing.contains("private.pem"));
+        assert!(!listing.contains("vault/"));
+        assert!(preview(&root, "session-2", 1).unwrap().is_none());
+        fs::write(root.join("tracked.txt"), "second turn\n").unwrap();
+        let confirmation = preview(&root, "session-2", 1).unwrap().unwrap();
+        fs::write(root.join("tracked.txt"), "changed after confirmation\n").unwrap();
+        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha).is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("ignored.txt")).unwrap(),
+            "ignored secret\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(".typo/agent/credentials.json")).unwrap(),
+            "private\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_capture_when_a_local_clean_filter_is_configured() {
+        let root = temp_repo();
+        fs::write(root.join(".gitattributes"), "*.txt filter=guard\n").unwrap();
+        fs::write(root.join("tracked.txt"), "changed\n").unwrap();
+        let configured = Command::new("git")
+            .args([
+                "config",
+                "--local",
+                "filter.guard.clean",
+                "cat > marker; cat",
+            ])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(configured.success());
+        assert!(capture(&root, "filter-session", 1).is_err());
+        assert!(!root.join("marker").exists());
+        assert!(list(&root, "filter-session").unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_capture_during_a_real_merge_conflict() {
+        let root = temp_repo();
+        let branch = Command::new("git")
+            .args(["switch", "-c", "checkpoint-conflict-side"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(branch.success());
+        fs::write(root.join("tracked.txt"), "side change\n").unwrap();
+        let side_commit = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qam",
+                "side",
+            ])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(side_commit.success());
+        let main_branch = Command::new("git")
+            .args(["switch", "-"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(main_branch.success());
+        fs::write(root.join("tracked.txt"), "main change\n").unwrap();
+        let main_commit = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qam",
+                "main",
+            ])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(main_commit.success());
+        let merge = Command::new("git")
+            .args(["merge", "checkpoint-conflict-side"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(!merge.success());
+        assert!(capture(&root, "conflict-session", 1).is_err());
+        assert!(list(&root, "conflict-session").unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_snapshot_paths_outside_the_repository_through_symlinks() {
+        use std::os::unix::fs::symlink;
+        let root = temp_repo();
+        let outside = root
+            .parent()
+            .unwrap()
+            .join(format!("typo-checkpoint-outside-{}", std::process::id()));
+        fs::write(&outside, "must not be read or copied\n").unwrap();
+        symlink(&outside, root.join("linked.txt")).unwrap();
+        let cp = capture(&root, "session-3", 1).unwrap().unwrap();
+        let listing = git_text(&root, &["ls-tree", "-r", "--name-only", &cp.commit_sha]).unwrap();
+        assert!(!listing.contains("linked.txt"));
+        fs::remove_file(root.join("linked.txt")).unwrap();
+        fs::remove_file(outside).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+}

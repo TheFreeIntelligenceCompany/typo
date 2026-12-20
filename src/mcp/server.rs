@@ -454,14 +454,15 @@ impl McpServerState {
             },
             object! {
                 name: "typo_todo",
-                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `remove`, `clear`), optionally scoped to a live `session_id`.",
+                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`), optionally scoped to a live `session_id`.",
                 inputSchema: {
                     "type": "object",
                     properties: {
-                        action: { "type": "string", "enum": ["list", "set", "add", "update", "remove", "clear"] },
+                        action: { "type": "string", "enum": ["list", "set", "add", "update", "toggle", "remove", "clear"] },
                         session_id: { "type": "string", description: "Optional live Typo session ID." },
                         items: { "type": "array", items: { "type": "object" } },
-                        id: { "type": "string" },
+                        id: { "type": ["string", "integer"] },
+                        text: { "type": "string", description: "Alias for title." },
                         title: { "type": "string" },
                         status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
                         note: { "type": "string" },

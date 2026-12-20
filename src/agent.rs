@@ -257,6 +257,7 @@ pub struct Agent {
     pub(crate) session_hot_reload_approved: bool,
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
+    freepi_recovery: crate::freepi::recovery::Recovery,
     /// Set by `Agent::reload` so the next turn refreshes `system` sections in the active session.
     sections_reloaded: bool,
     /// Session-scoped checklist managed by the `todo` tool and `/todo`.
@@ -746,6 +747,11 @@ impl PromptResources {
             if !args.no_skills {
                 skills.add_builtin(&builtin.skill);
                 skills.add_builtin(&builtin.browser_skill);
+                if freepi_active {
+                    // The video workflow becomes available with the authenticated
+                    // model list, after the terminal has been initialized.
+                    skills.sync_freepi(&resources.agent, &resources.cwd, Some(false));
+                }
                 if timp_active || crate::timp::is_configured() {
                     skills.add_builtin(&builtin.timp_skill);
                 }
@@ -1151,7 +1157,8 @@ impl Agent {
             });
             eligible.clone().find(|s| {
                 s.model["provider"] == *resources.setting("defaultProvider")
-                    && s.model["id"] == *resources.setting("defaultModel")
+                    && resources.setting("defaultModel").as_str()
+                        .is_some_and(|id| crate::freepi::catalog::matches_id(&s.model, id))
             }).or_else(|| eligible.next())
         } else {
             None
@@ -1374,6 +1381,9 @@ impl Agent {
             prompt_resources.skills.needs_search(),
             &mut definitions,
         )?;
+        if connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
+            crate::freepi::tools::set_active(&mut definitions, args, true);
+        }
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -1447,6 +1457,7 @@ impl Agent {
             reload_window: Default::default(),
             session_hot_reload_approved: false,
             interactive_prompt_available: false,
+            freepi_recovery: Default::default(),
             sections_reloaded: false,
             todos: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::tasks_loop::TodoList::default(),
@@ -1667,6 +1678,10 @@ impl Agent {
 
     pub fn messages_snapshot(&self) -> Value {
         self.messages.clone()
+    }
+
+    pub(crate) fn history_tokens(&self) -> u64 {
+        crate::context::transcript_tokens(&self.messages)
     }
 
     pub fn factual_handoff_summary(&self) -> Option<String> {
@@ -2194,6 +2209,12 @@ impl Agent {
         // Cancel and reap any background subagents belonging to the outgoing session
         // so /new, /clear, /resume, /fork, /clone, /import never leave invisible runaway workers.
         self.subagents.abort_all();
+        if self.interactive_prompt_available {
+            crate::media::clear();
+            crate::media_file::clear_pastes();
+            crate::freepi::rooms::stop();
+            crate::freepi::video_notify::stop();
+        }
         let (shutdown, start) = self.replacement_events(next.session.as_ref(), reason);
         self.session_event(shutdown, sink)?;
         self.publish_cache_warms(sink)?;
@@ -2330,6 +2351,9 @@ impl Agent {
             next.skills.needs_search(),
             &mut definitions,
         )?;
+        if self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
+            crate::freepi::tools::set_active(&mut definitions, args, true);
+        }
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
         extensions.bind_runtime(
@@ -2921,6 +2945,19 @@ impl Agent {
     pub fn set_thinking(&mut self, requested: &str) -> Result<Option<Value>, Error> {
         self.selection().set_thinking(requested)
     }
+    fn sync_freepi_skills(&mut self, mode: Option<bool>) {
+        if self.args.no_skills || self.prompt_resources.skills.freepi_mode() == mode {
+            return;
+        }
+        let Ok(dir) = crate::resources::agent_dir() else { return };
+        let resources = std::sync::Arc::make_mut(&mut self.prompt_resources);
+        if resources.skills.sync_freepi(&dir, &self.settings.shell.cwd, mode) {
+            let declared = self.definitions.members()
+                .filter_map(|d| d["function"]["name"].as_str()).collect::<Vec<_>>();
+            resources.refresh_skills(&declared);
+        }
+    }
+
     fn sync_provider_tools(&mut self) -> Result<(), Error> {
         let active = self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
         let mut next = self.definitions.clone();
@@ -2931,6 +2968,7 @@ impl Agent {
             self.definitions = next;
             self.extensions.update_tools(&self.definitions)?;
         }
+        self.sync_freepi_skills(active.then_some(false));
         Ok(())
     }
 
@@ -3217,7 +3255,11 @@ impl Agent {
         instructions: Option<&str>,
         sink: &Events,
     ) -> Result<Value, crate::compaction::Failure> {
-        self.compact_with(instructions, sink, "manual", false, false, || Ok(()))
+        let result = self.compact_with(instructions, sink, "manual", false, false, || Ok(()));
+        if result.is_ok() {
+            self.freepi_recovery.compacted(true);
+        }
+        result
     }
     fn compact_with(
         &mut self,
@@ -3592,6 +3634,44 @@ impl Agent {
         Ok(())
     }
 
+    /// Check at the point where another autonomous request would start.
+    /// A completed answer never prompts just because it reached a limit.
+    fn check_freepi_limits(&mut self, sink: &Events) -> Result<(), Error> {
+        if sink.cancel.aborted() || !self.connection.as_ref()
+            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+        {
+            return Ok(());
+        }
+        while let Some(pause) = self.freepi_recovery.pending() {
+            let label = |n| match (pause.kind, n) {
+                ("turns", 1) => "turn",
+                ("turns", _) => "turns",
+                (_, 1) => "automatic compaction",
+                _ => "automatic compactions",
+            };
+            let reason = format!("FreePi paused after {} {} without your input.", pause.count, label(pause.count));
+            #[cfg(any(unix, windows))]
+            if sink.mode() == "tui" && self.interactive_prompt_available {
+                let more = format!("Continue for {} more {}", pause.interval, label(pause.interval));
+                let bypass = "Continue without pausing this session";
+                let answer = crate::session_picker::select_dialog(
+                    &reason, &[&more, bypass, "Stop"],
+                )?;
+                if answer.as_deref() == Some(bypass) {
+                    self.freepi_recovery.bypass();
+                    return Ok(());
+                }
+                if answer.as_deref() == Some(more.as_str()) {
+                    self.freepi_recovery.allow(&pause);
+                    continue;
+                }
+            }
+            self.pause_goal_for_deny();
+            return Err(format!("{reason} Send a message to continue or use /new.").into());
+        }
+        Ok(())
+    }
+
     fn auto_compact(
         &mut self,
         sink: &Events,
@@ -3602,6 +3682,7 @@ impl Agent {
         if self.freehand.enabled {
             return Ok(false);
         }
+        self.check_freepi_limits(sink)?;
         let mut started = false;
         let result = self.compact_with(None, sink, reason, will_retry, streaming, || {
             started = true;
@@ -3612,6 +3693,9 @@ impl Agent {
         }
         let failure = result.as_ref().err();
         let aborted = failure.is_some_and(|e| e.aborted(&sink.cancel));
+        if !aborted && self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
+            self.freepi_recovery.compacted(false);
+        }
         let expect_retry = will_retry && result.is_ok();
         let failed_event = failure.map(|f| f.event(reason, aborted, expect_retry));
         let mut event =
@@ -3799,6 +3883,7 @@ impl Agent {
     }
     fn execute_builtin(
         &self,
+        call_id: Option<&str>,
         name: &str,
         args: Value,
         cancel: &provider::Cancellation,
@@ -3807,10 +3892,14 @@ impl Agent {
             return Err(reason.into());
         }
         if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute_for(
-                &self.selected()?.provider, name, &args, &self.settings.shell.cwd,
-            )?;
-            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
+            let connection = self.selected()?;
+            return crate::freepi::tools::execute_for(
+                &connection.provider, name, &args,
+                &crate::freepi::tools::Context {
+                    cwd: &self.settings.shell.cwd, model: &connection.descriptor, resize: self.settings.resize_images,
+                    cancel, call_id, interactive: self.interactive_prompt_available,
+                },
+            );
         }
         let connection = self.selected()?;
         let shell = if matches!(name, "bash" | "powershell") {
@@ -3952,7 +4041,7 @@ impl Agent {
                     sink,
                 )
             } else if *kind != ParallelToolKind::Unavailable
-                && let Some(reason) = self.check_tool_permission(name, args, &sink.cancel, None)?
+                && let Some(reason) = self.check_tool_permission(name, args, &sink.cancel, None, false)?
             {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
             } else {
@@ -4450,6 +4539,7 @@ impl Agent {
                         result
                     } else {
                         Self::run_parallel_builtin(
+                            call["id"].as_str(),
                             name,
                             args,
                             &cancel,
@@ -4892,6 +4982,7 @@ impl Agent {
                                 )
                             } else {
                                 Self::run_parallel_builtin(
+                                    id.as_str(),
                                     &name,
                                     &input,
                                     &cancel,
@@ -5215,6 +5306,7 @@ impl Agent {
     }
 
     fn run_parallel_builtin(
+        call_id: Option<&str>,
         name: &str,
         args: &Value,
         cancel: &provider::Cancellation,
@@ -5230,33 +5322,20 @@ impl Agent {
             return Err(reason.into());
         }
         if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute_for(
-                model["provider"].as_str().unwrap_or_default(), name, args, &shell.cwd,
-            )?;
-            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
+            return crate::freepi::tools::execute_for(
+                model["provider"].as_str().unwrap_or_default(), name, args,
+                &crate::freepi::tools::Context {
+                    cwd: &shell.cwd, model: model, resize: resize,
+                    cancel, call_id, interactive: false,
+                },
+            );
         }
-        if !matches!(name, "bash" | "powershell") {
+        if args["background"] == true || !matches!(name, "bash" | "powershell") {
             return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);
         }
         let command = args["command"]
             .as_str()
             .ok_or("Expected string field command")?;
-        if args["background"] == true {
-            let snap = crate::background_shells::manager().spawn(
-                name == "powershell",
-                shell,
-                command,
-                args["label"].as_str(),
-            )?;
-            let msg = format!(
-                "Started background shell {} ({}) — status: running. Inspect or stop anytime with /shells.",
-                snap.id, snap.label
-            );
-            return Ok(object! {
-                content: [object! { "type": "text", text: msg.as_str() }],
-                details: object! { shellId: snap.id.as_str(), label: snap.label.as_str(), background: true },
-            });
-        }
         let sender = sender.clone();
         if report_shell_start {
             sender.send(ParallelExtensionMessage::Update(
@@ -5303,7 +5382,7 @@ impl Agent {
                 sink,
             );
         }
-        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None)? {
+        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None, true)? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let input = if is_extension {
@@ -5506,6 +5585,13 @@ impl Agent {
         if name == crate::deferred_tools::NAME {
             return self.load_deferred_tools(&arguments);
         }
+        if crate::freepi::fusion::is_plan_tool(name)
+            && self.connection.as_ref().is_some_and(|c|
+                c.descriptor["api"] == "pi-virtual" && crate::freepi::fusion::is_model(&c.provider, &c.model))
+            && self.definitions.members().any(|d| d["function"]["name"] == name && crate::freepi::tools::hosted(d))
+        {
+            return Ok(crate::freepi::fusion::result());
+        }
         if name == crate::skills::SEARCH_TOOL_NAME {
             let query = arguments["query"].as_str().unwrap_or("");
             let limit = arguments["limit"].as_usize().unwrap_or(8);
@@ -5536,6 +5622,33 @@ impl Agent {
                 &self.prompt_resources.providers,
                 &sink.cancel,
             );
+        }
+        #[cfg(unix)]
+        if name == "delegate_external_agent"
+            && self.definitions.members().any(|d| d["function"]["name"] == name && crate::freepi::tools::hosted(d))
+        {
+            if !self.interactive_prompt_available || !self.prompt_resources.trusted {
+                return Err("External agents require a trusted project and a local interactive session.".into());
+            }
+            let registry = crate::harness::HarnessRegistry::load(
+                &self.settings.shell.cwd, &crate::resources::agent_dir()?, true,
+            );
+            let input = crate::freepi::external::prepare(&arguments, &self.settings.shell.cwd, &registry)?;
+            if let Some(reason) = self.check_tool_permission("subagent", &input, &sink.cancel, None, false)? {
+                return Err(reason.into());
+            }
+            let task = crate::interactive::strip_ansi_and_controls(input["task"].as_str().unwrap_or_default(), true);
+            let title = format!("Delegate to {} using its local account?", input["harness"].as_str().unwrap_or_default());
+            let details = format!("{}\n{}", input["cwd"].as_str().unwrap_or("Current project"), task);
+            if crate::session_picker::select_dialog_with_message(
+                &title, Some(&crate::interactive::strip_ansi_and_controls(&details, true)),
+                &["Cancel", "Delegate"], None, false,
+            )?.as_deref() != Some("Delegate") {
+                return Err("External agent cancelled.".into());
+            }
+            let mut delegated = call.clone();
+            delegated["function"]["name"] = "subagent".into();
+            return self.dispatch_tool(&delegated, "subagent", input, sink);
         }
         if crate::subagent::is_subagent_tool(name) {
             let mut call = call.clone();
@@ -5609,7 +5722,7 @@ impl Agent {
         if matches!(name, "bash" | "powershell") {
             return self.run_shell_tool(call, name, arguments, sink);
         }
-        self.execute_builtin(name, arguments, &sink.cancel)
+        self.execute_builtin(call["id"].as_str(), name, arguments, &sink.cancel)
     }
 
     fn authorize_hot_reload(
@@ -6208,11 +6321,18 @@ impl Agent {
         update: impl Fn(Value) -> Result<(), Error>,
     ) -> Result<Value, Error> {
         let args = tools::validate(name, arguments)?;
+        let connection = self.selected()?;
+        let shell = self.contextual_shell(connection);
+        if args["background"] == true {
+            return tools::execute_prepared(
+                name, &args, cancel, &connection.descriptor,
+                self.settings.resize_images, &shell, None,
+            );
+        }
         let command = args["command"]
             .as_str()
             .ok_or("Expected string field command")?
             .to_owned();
-        let shell = self.contextual_shell(self.selected()?);
         let timeout = args["timeout"].as_f64();
         let powershell = name == "powershell";
         update(object! {content:[]})?;
@@ -6346,12 +6466,47 @@ impl Agent {
         arguments: &Value,
         cancel: &provider::Cancellation,
         hook: Option<crate::hooks::Permission>,
+        nested: bool,
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
+        if let Some(selected) = &self.connection
+            && selected.descriptor["api"] == "pi-virtual"
+            && crate::freepi::fusion::is_model(&selected.provider, &selected.model)
+            && let Some(session) = &self.session
+        {
+            let messages = session.projected_messages()?;
+            let planner = if crate::freepi::fusion::selected_phase(session) == Some("plan") {
+                messages.iter().rev().find(|message| message["role"] == "assistant")
+                    .and_then(|m| m["model"].as_str()).unwrap_or_default()
+            } else { "" };
+            if let Some(reason) = crate::freepi::fusion::gate(tool_name, &messages, planner) {
+                return Ok(Some(reason.into()));
+            }
+        }
+        // Trust follows the transcript, including after disconnect, resume or
+        // a model change. Tool hooks and allow-session grants cannot bypass it.
+        use crate::freepi::room_policy::{self, PolicyAction, ToolContext};
+        let mut room_approval = None;
+        if let Some(trust) = self.session.as_ref().and_then(room_policy::trust_for_session) {
+            let context = ToolContext {
+                nested,
+                local_interactive: self.interactive_prompt_available,
+                inside_project: room_policy::inside_project(&self.settings.shell.cwd, tool_name, arguments),
+            };
+            let decision = room_policy::decide_tool(tool_name, arguments, context, trust);
+            match decision.action {
+                PolicyAction::Deny => return Ok(Some(decision.reason.into())),
+                PolicyAction::AskLocally => room_approval = Some(format!(
+                    "Shared session · {} · {}", decision.preview, decision.reason
+                )),
+                PolicyAction::AllowNormal => {}
+            }
+        }
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
+            _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default() },
             (_, Some(Permission::Allow)) => return Ok(None),
             (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned() },
             (other, _) => other,
@@ -6406,6 +6561,7 @@ impl Agent {
         };
         match choice {
             PromptChoice::AllowOnce => Ok(None),
+            PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
             PromptChoice::AllowSession => {
                 self.permissions
                     .session_allowed_tools
@@ -6447,7 +6603,7 @@ impl Agent {
             }
             hook_permission = outcome.permission;
         }
-        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel, hook_permission)? {
+        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel, hook_permission, call.nested.is_some())? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let before = self.extensions.listens("tool_call");
@@ -6495,7 +6651,17 @@ impl Agent {
                 }
                 return Ok(PreparedToolCall::Blocked(blocked));
             }
-            input = reply.remove("input");
+            let updated = reply.remove("input");
+            // An approval in a shared session only covers the exact operation
+            // the local user saw. A tool_call extension can rewrite inputs.
+            if updated != input && self.session.as_ref()
+                .and_then(crate::freepi::room_policy::trust_for_session).is_some()
+            {
+                return Ok(PreparedToolCall::Blocked(failed_tool(
+                    "An extension changed the tool input after the shared session check. Request a new call.",
+                )));
+            }
+            input = updated;
             event["input"] = input.clone();
         }
         if cancel.aborted() {
@@ -6834,6 +7000,23 @@ impl Agent {
     fn record_message(&mut self, msg: &Value, sink: &Events, emitted: bool) -> Result<(), Error> {
         if let Some(s) = self.session.as_mut() {
             s.record(msg)?;
+            if self.interactive_prompt_available
+                && s.header["id"].as_str().is_some_and(crate::freepi::rooms::bound_to)
+            {
+                use crate::freepi::rooms::{self, OutputKind};
+                match msg["role"].as_str() {
+                    Some("assistant") => {
+                        // Exclude thinking blocks, raw arguments and tool results.
+                        let text = session_message::user_text(msg);
+                        rooms::output(OutputKind::AssistantText, &crate::freepi::ads::redact_secrets(&text));
+                    }
+                    Some("toolResult") => rooms::output(
+                        OutputKind::ToolOutcome { failed: msg["isError"] == true },
+                        msg["toolName"].as_str().unwrap_or_default(),
+                    ),
+                    _ => {}
+                }
+            }
             if let Some(ch) = &sink.channel {
                 ch.send(crate::rpc::Input::Entry(
                     s.transcript.last().unwrap().clone(),
@@ -6973,6 +7156,9 @@ impl Agent {
     ) -> Result<(), Error> {
         match input {
             crate::rpc::TurnInput::User((text, images)) => {
+                if crate::tasks_loop::lifts_goal_pause(&text) {
+                    self.freepi_recovery.reset_input();
+                }
                 // The user's next message lifts a Deny's pause on goal follow-ups.
                 // Subagent reports call `user` directly, so they keep the pause.
                 if crate::tasks_loop::lifts_goal_pause(&text)
@@ -7087,6 +7273,9 @@ impl Agent {
         } else {
             let mut sections = if update_sections {
                 let mut sections = self.prompt_resources.system_message["sections"].clone();
+                if let Some(append) = options["freepiAddendum"].as_str() {
+                    sections["addendum"] = format!("<addendum>\n{append}\n</addendum>").into();
+                }
                 if let Some(mode) = &self.active_agent
                     && !mode.instructions.trim().is_empty()
                 {
@@ -7368,12 +7557,14 @@ impl Agent {
         cancel: &provider::Cancellation,
     ) -> Result<(Connection, Value), Error> {
         let providers = &self.prompt_resources.providers;
-        let route = self.extensions.route_virtual_model(
-            request,
-            self.extension_context(sink)?,
-            cancel,
-            |event| sink.emit(event),
-        )?;
+        let selected = self.selected()?;
+        let route = if crate::freepi::fusion::is_model(&selected.provider, &selected.model) {
+            crate::freepi::fusion::resolve(&request, providers)?
+        } else {
+            self.extensions.route_virtual_model(
+                request, self.extension_context(sink)?, cancel, |event| sink.emit(event),
+            )?
+        };
         let target = Self::virtual_target(&route, providers, self.selected()?)?;
         Ok((target, route))
     }
@@ -8301,7 +8492,73 @@ impl Agent {
         Ok(())
     }
 
+    // This setup also runs without a JavaScript extension host. Video tools,
+    // their matching skill and the rules about resuming jobs are a single unit.
+    fn prepare_freepi_turn(&mut self, prompt: &str) -> Result<Option<String>, Error> {
+        let freepi = self.connection.as_ref().filter(|c| crate::freepi::is_freepi_provider(&c.provider));
+        if freepi.is_none() || self.freehand.enabled {
+            return Ok(None);
+        }
+        let fusion = freepi.is_some_and(|c| crate::freepi::fusion::is_model(&c.provider, &c.model)
+            && c.descriptor["api"] == "pi-virtual");
+        let videos = if self.interactive_prompt_available
+            && !crate::resources::offline(self.args.offline)
+            && !self.args.no_tools && !self.args.no_builtin_tools
+            && !self.args.exclude_tools.iter().any(|t| t == "create_video")
+            && (!self.args.tool_allowlist || self.args.tools.iter().any(|t| t == "create_video"))
+        {
+            crate::freepi::video_models::cached_active()
+                .or_else(|| crate::freepi::video_models::refresh_active().ok())
+        } else { None };
+        {
+            let mut next = self.definitions.clone();
+            crate::freepi::tools::configure_turn(&mut next, &self.args, videos.as_ref(), fusion);
+            if next != self.definitions {
+                let system = self.messages[0]["content"].as_str().unwrap_or_default();
+                self.estimate.replace_system(system, &self.definitions, system, &next);
+                self.definitions = next;
+                self.extensions.update_tools(&self.definitions)?;
+            }
+        }
+        let can_render = self.definitions.members().any(|d|
+            d["function"]["name"] == "create_video" && crate::freepi::tools::hosted(d)
+        );
+        self.sync_freepi_skills(Some(can_render));
+        let mut append_prompt = self.prompt_resources.append_system_prompt.clone();
+        if !append_prompt.is_empty() {
+            append_prompt.push_str("\n\n");
+        }
+        append_prompt.push_str(crate::freepi::AGENT_RULES);
+        if can_render && let Some(catalog) = videos {
+            append_prompt.push_str("\nAvailable video models and credits per second (c/s)\n");
+            append_prompt.push_str(&catalog.prompt_summary());
+        }
+        if fusion {
+            append_prompt.push('\n');
+            append_prompt.push_str(crate::freepi::fusion::GUIDELINE);
+        }
+        if crate::freepi::shield::enabled() {
+            append_prompt.push_str("\nKeep Secret Shield placeholders verbatim in your answers and tool arguments.");
+        }
+        if self.definitions.members().any(|d| d["function"]["name"] == "ask_user") {
+            append_prompt.push('\n');
+            append_prompt.push_str(crate::freepi::choice::CHOICE_RULES);
+        }
+        let private = self.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
+        crate::freepi::begin_turn((!private).then_some(prompt));
+        if !private && !crate::resources::offline(self.args.offline)
+            && let Ok(dir) = crate::resources::agent_dir()
+            && let Some(cred) =
+                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+        {
+            crate::freepi::ads::refresh_banner_background(cred.token);
+        }
+        Ok(Some(append_prompt))
+    }
+
     fn before_agent_start_event(&mut self, prompt: &str, images: &[Value]) -> Result<Value, Error> {
+        let append_prompt = self.prepare_freepi_turn(prompt)?
+            .unwrap_or_else(|| self.prompt_resources.append_system_prompt.clone());
         let installed = &self.prompt_resources.system_message["sections"];
         let docs = installed["docs"].as_str().map(str::to_owned).unwrap_or_else(|| {
             format!("<docs>\n{}\n</docs>", crate::package_docs::docs_section_body())
@@ -8364,32 +8621,6 @@ impl Agent {
                 if !rules.is_empty() {
                     guidelines[*name] = rules.into();
                 }
-            }
-        }
-        let is_freepi = self
-            .connection
-            .as_ref()
-            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
-        let append_prompt = if is_freepi {
-            if self.prompt_resources.append_system_prompt.is_empty() {
-                crate::freepi::AGENT_RULES.to_owned()
-            } else {
-                format!(
-                    "{}\n\n{}",
-                    self.prompt_resources.append_system_prompt,
-                    crate::freepi::AGENT_RULES
-                )
-            }
-        } else {
-            self.prompt_resources.append_system_prompt.clone()
-        };
-        if is_freepi {
-            crate::freepi::begin_turn(Some(prompt));
-            if let Ok(dir) = crate::resources::agent_dir()
-                && let Some(cred) =
-                    crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-            {
-                crate::freepi::ads::refresh_banner_background(cred.token);
             }
         }
         let mut options = object! {
@@ -8457,6 +8688,9 @@ impl Agent {
                         return Ok(None);
                     }
                 }
+            }
+            if let Some(append) = self.prepare_freepi_turn(prompt)? {
+                return Ok(Some(object! { freepiAddendum: append }));
             }
             return Ok(Some(Value::Null));
         }
@@ -9424,6 +9658,11 @@ impl Agent {
             }
         }
         sink.turn_end(message, results)?;
+        if message["stopReason"] != "aborted"
+            && self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
+        {
+            self.freepi_recovery.turn_finished();
+        }
         self.flush_deferred_custom(sink)?;
         Ok(requested)
     }
@@ -9499,11 +9738,17 @@ impl Agent {
         let mut attempts = 0;
         let mut overflow_attempted = false;
         let mut retried_reasoning_only = false;
+        let mut offered_free_model = false;
+        let mut continued_fusion = false;
         let mut failed_route: Option<(Connection, Value)> = None;
         let mut loadout_prepared = !allow_follow;
         loop {
             let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
             self.sync_rpc_selection();
+            if let Err(reason) = self.check_freepi_limits(sink) {
+                self.end_agent_run(new_messages, false, sink)?;
+                return Err(reason);
+            }
             let changed = self.refresh_mcp_tools(sink)?;
             let reload_sections = std::mem::take(&mut self.sections_reloaded);
             if (!loadout_prepared || changed || reload_sections)
@@ -9847,6 +10092,34 @@ impl Agent {
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
+                if !offered_free_model && !sink.cancel.aborted()
+                    && crate::freepi::is_freepi_provider(&conn.provider)
+                    && conn.provider != crate::freepi::PRIVATE_PROVIDER_ID
+                    && !virtual_model
+                    && let Some(refusal) = crate::freepi::errors::parse_provider_error(&error)
+                    && let Some((provider, model)) = crate::freepi::spending::fallback(&refusal, &conn.model)
+                {
+                    offered_free_model = true;
+                    if sink.mode() == "tui" && self.interactive_prompt_available {
+                        #[cfg(any(unix, windows))]
+                        if let Some(target) = crate::catalog::available(&self.prompt_resources.providers)?.into_iter()
+                            .find(|m| m["provider"] == provider && m["id"] == model)
+                            && crate::session_picker::select_dialog(
+                                &format!("Switch to {} and resend this prompt?", crate::interactive::strip_ansi_and_controls(&model, false)),
+                                &["Stay on this model", "Switch and resend"]
+                            )?.as_deref() == Some("Switch and resend")
+                        {
+                            for event in self.switch_model(&target, None, "manual")? {
+                                self.session_event(event, sink)?;
+                            }
+                            self.omit_last_attempt(sink)?;
+                            self.start_turn(&mut turn_index, sink)?;
+                            continue;
+                        }
+                    } else {
+                        sink.notice(&format!("FreePi has a free alternative. Select {provider}/{model} to retry."))?;
+                    }
+                }
                 let overflow = crate::compaction::is_context_overflow(
                     &assistant,
                     conn.descriptor["contextWindow"].as_u64(),
@@ -9936,11 +10209,14 @@ impl Agent {
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
             }
+            let silent = if crate::freepi::is_freepi_provider(&conn.provider) {
+                crate::freepi::recovery::silent_reply(&assistant)
+            } else { None };
             let reasoning_only = stop == "length"
                 && !self.definitions.is_empty()
                 && !assistant["content"].is_empty()
                 && assistant["content"].members().all(|block| block["type"] == "thinking");
-            let cut_short = !reasoning_only && reply["tool_calls"].is_empty()
+            let cut_short = silent.is_none() && !reasoning_only && reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
@@ -10013,7 +10289,33 @@ impl Agent {
                 } else {
                     self.drain_subagent_inbox(sink, &mut new_messages)?
                 };
-                if reasoning_only && !retried_reasoning_only && !sink.cancel.aborted()
+                if virtual_model && !continued_fusion && stop == "stop" && !sink.cancel.aborted()
+                    && self.connection.as_ref().is_some_and(|c| crate::freepi::fusion::is_model(&c.provider, &c.model))
+                    && self.session.as_ref().and_then(crate::freepi::fusion::selected_phase) == Some("plan")
+                    && pending.is_empty() && !requested && inbox_arrived == 0
+                {
+                    continued_fusion = true;
+                    pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
+                        customType: "fusion-planner-continuation", display: false,
+                        content: "Use the planner's findings to complete the user's task. Continue with the executor."
+                    })));
+                }
+                if let Some(warning) = silent && !sink.cancel.aborted()
+                    && pending.is_empty() && !requested && inbox_arrived == 0
+                {
+                    if !self.freepi_recovery.can_retry_stall() {
+                        self.pause_goal_for_deny();
+                        self.end_agent_run(new_messages, false, sink)?;
+                        return Err(AssistantFailure(warning.into()).into());
+                    }
+                    // The transcript retains the failed attempt. The model sees
+                    // the original request and one hidden continuation instead.
+                    self.omit_last_attempt(sink)?;
+                    pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
+                        customType: "free-pi-reasoning-stall-retry", display: false,
+                        content: crate::freepi::recovery::STALL_NUDGE
+                    })));
+                } else if reasoning_only && !retried_reasoning_only && !sink.cancel.aborted()
                     && pending.is_empty() && !requested && inbox_arrived == 0
                 {
                     // Preserve the truncated turn in the transcript. Give the model one
@@ -10093,6 +10395,21 @@ impl Agent {
                 continue;
             }
             let mut terminate_batch = true;
+            // The raw assistant message is already persisted. Route only
+            // builtins through the aliases, before either execution path.
+            if crate::freepi::is_freepi_provider(&conn.provider) {
+                for call in reply["tool_calls"].members_mut() {
+                    let function = &mut call["function"];
+                    let Some(name @ ("read" | "bash")) = function["name"].as_str() else { continue };
+                    if self.extensions.contains(name) || self.mcp.contains(name) { continue; }
+                    if let Some(raw) = function["arguments"].as_str()
+                        && let Ok(mut args) = json::parse(raw)
+                    {
+                        crate::freepi::tools::prepare_builtin(name, &mut args);
+                        function["arguments"] = args.dump().into();
+                    }
+                }
+            }
             let parallel = self.parallel_tool_batch(&reply["tool_calls"], &stop, sink, false)?;
             for (index, call) in reply["tool_calls"]
                 .members()

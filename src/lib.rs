@@ -8,6 +8,14 @@
 extern crate self as typo;
 
 mod agent;
+mod audio_card;
+mod image_render;
+mod media;
+mod media_file;
+mod mesh;
+mod screenshot_tool;
+mod video_card;
+mod waveform;
 mod agents_mode;
 mod anthropic;
 mod anthropic_oauth;
@@ -450,6 +458,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         return Err("Error: --name requires a non-empty value".into());
     }
+    if args.import_source.is_some() && !args.help
+        && !args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal())
+    {
+        return Err("Use --import in an interactive terminal to choose a session.".into());
+    }
     let migrated_credentials = legacy_auth::migrate();
     session::migrate_agent_root_sessions();
     let interactive = args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal());
@@ -505,6 +518,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                 }
             }
         }
+    }
+    if let Ok(dir) = resources::agent_dir()
+        && let Ok(settings) = resources::config(&dir, "settings.json")
+    {
+        freepi::shield::set_enabled(settings["freepiSecretShield"] == true);
     }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
@@ -693,6 +711,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "mcp") {
         args.next();
         mcp::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "preview") {
+        args.next();
+        media::cli(args.collect()).map(|_| ExitCode::SUCCESS)
     } else if args.peek().is_some_and(|arg| arg == "config") {
         args.next();
         package_config::run(args.collect())
@@ -769,6 +790,8 @@ pub struct Args {
     pub version: bool,
     pub describe: bool,
     pub continue_session: bool,
+    /// Empty string opens the history source chooser.
+    pub import_source: Option<String>,
     pub resume: bool,
     pub no_session: bool,
     pub no_tools: bool,
@@ -957,6 +980,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     let raw_vec: Vec<String> = args.into_iter().collect();
     let mut it = raw_vec.clone().into_iter().peekable();
     let mut out = Args::default();
+    let mut fresh = false;
     out.raw_args = raw_vec;
     while let Some(arg) = it.next() {
         let next = it.peek().map(String::as_str);
@@ -965,6 +989,22 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--version" | "-v" => out.version = true,
             "--describe" => out.describe = true,
             "--continue" | "-c" => out.continue_session = true,
+            "--new" => fresh = true,
+            "--import" => {
+                out.import_source = Some(if next.and_then(freepi::import::Source::parse).is_some() {
+                    it.next().unwrap()
+                } else {
+                    String::new()
+                });
+            }
+            s if s.starts_with("--import=") => {
+                let source = &s["--import=".len()..];
+                if freepi::import::Source::parse(source).is_none() {
+                    out.error("Use --import with claude, codex or opencode.".to_owned());
+                } else {
+                    out.import_source = Some(source.to_owned());
+                }
+            }
             "--resume" | "-r" => out.resume = true,
             "--no-session" => out.no_session = true,
             "--no-tools" | "-nt" => out.no_tools = true,
@@ -1212,6 +1252,16 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             _ => out.positional(arg),
         }
     }
+    let opening = out.continue_session || out.resume || out.session.is_some()
+        || out.session_id.is_some() || out.fork.is_some();
+    if fresh && (opening || out.import_source.is_some()) {
+        out.error("--new cannot be combined with a session selection.".to_owned());
+    }
+    if out.import_source.is_some() && (opening || out.no_session
+        || !out.messages.is_empty() || !out.file_args.is_empty())
+    {
+        out.error("Choose a history with --import before sending messages or selecting another session.".to_owned());
+    }
     out
 }
 
@@ -1267,6 +1317,8 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--src", Some("CHANNEL"), false, "Record a FreePi signup source for attribution"),
         opt(Some("-c"), "--continue", None, false, "Continue latest session for current directory"),
         opt(Some("-r"), "--resume", None, false, "Open interactive session picker"),
+        opt(None, "--new", None, false, "Start a fresh session"),
+        opt(None, "--import", Some("[claude|codex|opencode]"), false, "Choose a project history to import into a new Typo session"),
         opt(None, "--session", Some("PATH|ID"), false, "Open session by path or ID prefix"),
         opt(None, "--session-id", Some("ID"), false, "Create or reopen session with this ID"),
         opt(None, "--session-dir", Some("DIR"), false, "Override session storage directory"),
@@ -1318,6 +1370,7 @@ pub fn describe_cli() -> JsonValue {
         "usage": [
             "typo [options] [@file ...] [message ...]",
             "typo --describe",
+            "typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]",
             "typo --export session.jsonl [output.html]",
             "typo auth --help",
             "typo mcp --help",
@@ -1359,6 +1412,7 @@ pub fn describe_cli() -> JsonValue {
         },
         "subcommands": [
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
+            { "name": "preview", "usage": "typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]", "help": "typo preview --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
             { "name": "timp", "usage": "typo timp setup|fund|status|withdraw [<0xDestination>]", "help": "typo timp --help" },
             { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
@@ -1385,6 +1439,8 @@ pub fn describe_cli() -> JsonValue {
         },
         "subagentTools": subagent_tools,
         "harnessTools": harness_tools,
+        "freepiTools": JsonValue::Array(freepi::tools::definitions().into_iter()
+            .map(|d| d["function"].clone()).collect()),
         "harnesses": {
             "builtins": [
                 { "id": "claude", "displayName": "Claude Code", "protocol": "claude-stream-json", "command": "claude" },
@@ -1445,11 +1501,24 @@ pub fn describe_cli() -> JsonValue {
         },
         "environment": {
             "FREEPI_BASE_URL": "Override FreePi API base URL (default: https://api.freepi.ai)",
-            "FREEPI_API_KEY": "FreePi bearer token override",
+            "FREEPI_API_KEY": "FreePi inference key when no account is signed in. Account tools require /login.",
+            "TYPO_CHROME_PATH": "Absolute browser executable path for local URL screenshots",
+            "FREEPI_NO_TIPS": "Set to 1 to hide FreePi session review tips",
             "FREEPI_DEVICE_LOGIN": "Set to 1 to force GitHub device-code sign-in",
             "FREEPI_NO_GRAVITY_PIXEL": "Set to 1 to disable ad context (sends x-ad-context: none)",
             "FREEPI_REF": "Default FreePi referral code",
             "FREEPI_SRC": "Default FreePi signup source",
+            "FREEPI_BYO": "Set to 1 to enable /connect and /disconnect for personal provider keys",
+            "FREEPI_MAX_AUTONOMOUS_TURNS": "Pause after this many FreePi turns without user input (default 40)",
+            "FREEPI_MAX_AUTONOMOUS_COMPACTIONS": "Pause after this many automatic FreePi compactions (default 3)",
+            "FREEPI_NO_LOOP_GUARD": "Set to 1 to disable the automatic FreePi turn and compaction pauses",
+            "FREEPI_TIMP_ENCLAVE_URL": "HTTPS enclave endpoint for a pinned private model",
+            "FREEPI_TIMP_MODEL": "Private model ID for the configured enclave",
+            "FREEPI_TIMP_EXPECTED_MRTD": "Comma-separated allowed 48-byte MRTD measurements in hex",
+            "FREEPI_TIMP_EXPECTED_RTMR3": "Comma-separated allowed 48-byte RTMR3 measurements in hex",
+            "FREEPI_TIMP_STREAM": "Set to 1 if the configured enclave supports encrypted streaming",
+            "FREEPI_TIMP_UPSTREAM_BASE_URL": "Optional HTTPS private gateway base URL ending in /v1",
+            "FREEPI_TIMP_UPSTREAM_TOKEN": "Separate private gateway credential, required for another origin",
             "OPENROUTER_API_KEY": "OpenRouter API key",
             "TIMP_PROXY_URL": "Local TIMP proxy URL (default: http://127.0.0.1:8787/v1)",
             "TIMP_API_KEY": "Optional TIMP proxy bearer token (default: timp-local)",

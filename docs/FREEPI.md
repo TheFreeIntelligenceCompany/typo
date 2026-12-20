@@ -2,18 +2,71 @@
 
 Typo includes FreePi and personal providers in one harness. The [startup preference](CONFIGURATION.md#free-mode-at-startup) is on by default. Choosing a personal model switches off FreePi behavior for that session, regardless of the preference.
 
-- **Switching modes live:**
-  - FreePi models (`🔥 free-pi/... · Free (ads)`) are pinned to the top of `/model`.
-  - Run `/free` (`[on|off|<model>]`) inside any session to pick a FreePi model or toggle back to your own provider.
-  - Keyboard model cycling stays in the current mode. A bare `/model refresh` on a personal account skips FreePi.
-  - Whenever you switch from a private provider to FreePi, Typo shows an ad/training disclosure and (if the session has existing messages) asks whether to **Continue this session**, **Start a fresh session**, or **Cancel**.
-- **FreePi Mode** (`free-pi` / `free-pi-defense`):
-  - Keeps Typo's standard welcome card at the top (with an optional `Update Available` banner underneath), while visually distinguishing Free Mode with a lavender prompt frame (`#a798e2`), above-editor meter notice & 5-row hoverable clickable ad card, and footer credits meter.
-  - Injects FreePi `AGENT_RULES` into the system prompt and enables all FreePi server-backed tools (`web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`).
-  - Sends `x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`, and redacted `x-ad-context` strictly to the FreePi API origin (`https://api.freepi.ai` or `FREEPI_BASE_URL`).
-- **Normal Mode** (any user-owned provider via `/model` or `--provider` — Anthropic, OpenAI, OpenRouter, etc.):
-  - Immediately reverts to standard Typo theme colors, welcome card, and footer.
-  - Zero ads, zero `/me` or `/ads/next` requests, zero FreePi system prompt rules, zero FreePi tools, and zero FreePi headers or ad-context capture — inference is completely private to your own provider.
+Use `/free` to switch providers in a running session. You can also use `/free on`, `/free off` or `/free MODEL`. The FreePi model picker shows whether a model uses the daily allowance, unlimited ad-supported access or paid credits. The usage multiplier comes from the catalog. If a refresh fails, the picker flags the cached list. When switching would resend at least 2,000 tokens to a more expensive model, Typo explains the cost before you send another message. Keyboard cycling stays in the current mode. When you bring an existing personal conversation to FreePi, Typo explains how FreePi uses data and lets you continue, start fresh or cancel.
+
+The selected model controls the tools, prompt, footer and account requests. In FreePi mode you see an allowance meter and, when available, a banner above the editor. Choosing a personal provider restores the standard Typo controls. A bare `/model refresh` on a personal account skips FreePi. Session history stays in the selected session.
+
+See the [feature inventory and verification record](FREEPI_PARITY.md) for the version and scope of the comparison.
+
+## Creating and inspecting media
+
+You can use [local previews](GETTING_STARTED.md#in-terminal-media-preview) without an account, including in an offline session. A preview reads files inside the project. Quoted paths work. For example, use `/preview "front view.png" "side view.png"` to compare two pictures. Ask for a preview in a FreePi conversation to use the same renderer through a tool.
+
+| What you want to do | What Typo does |
+| --- | --- |
+| Generate a picture | `generate_image` accepts a prompt, an optional filename hint and a ratio of 1:1, 16:9, 9:16, 4:3 or 3:2. It saves one image under `images/` and displays it. |
+| Ask about an image | `look_at_image` accepts a PNG, JPEG or WebP up to 5 MiB. A vision model receives the image. A text-only model uses FreePi's vision service. Pasting an image into the FreePi editor adds a numbered attachment you can remove as a unit. |
+| Capture a screenshot | `capture_screenshot` can inspect an existing project image, use Chrome, Chromium or Edge for a desktop or mobile view of a loopback URL, or use the local desktop capture tool. New captures go to `.freepi/screenshots/`. |
+| Convert an image to vectors | `image_to_svg` waits for the conversion if queued, then saves an SVG under `svgs/`. |
+| Inspect a mesh | `preview_3d_model` draws a shaded OBJ or binary or ASCII STL with its triangle count and bounds. The limits are 25 MiB and 250,000 triangles. Drag inside the model in fullscreen, or use `/preview --left FILE`, `--right`, `--up` or `--down`. |
+| Inspect local media | `preview_media` shows up to four pictures, video details and four sampled frames, or an audio waveform. `/preview --play FILE` controls local playback. `/preview --stop` stops it. Use `/preview --open FILE` to open the original. |
+
+Typo supports Kitty and iTerm2 image placement, truecolor text graphics and a plain summary. Video previews use `ffprobe` and `ffmpeg`. PCM and float WAV waveforms work without those binaries. Windows native playback supports WAV files. Opening files, sound playback and desktop capture are disabled over SSH. See [media configuration](CONFIGURATION.md) for local player requirements. Previewing media inside a terminal does not play a movie inline. The video card shows four frames and opens the full file in a local player.
+
+### Video generation and recovery
+
+In an interactive FreePi session, ask for a short video and describe the subject, shots, camera, lighting, setting, style, sound and duration. Typo discovers the models available to the signed-in account. The `create_video` tool and matching workflow appear when the catalog contains a usable model. Options include cuts between beats, a first and last frame, reference images and clips. For linked clips, install `yt-dlp` and FFmpeg and specify start and end times in seconds. The limit is three reference videos in all, up to 60 seconds per linked clip and 120 seconds of linked footage total. Typo removes the temporary clips after reading the references.
+
+Typo displays a quote in premium credits before submission. Check the price and select **Render video** or **Cancel**. The submitted job has a price ceiling. An unattended prompt, print command or RPC client cannot approve a new video. Keep the job ID. You can wait for the result or continue working while Typo follows the job in the background.
+
+To collect an existing job after an interruption, ask Typo to use `resume_video` with its ID. This reads the existing job without submitting a second render. When it finishes, Typo saves the MP4 under `videos/` and shows the preview. A timeout or cancellation of local polling does not cancel an already submitted job.
+
+## Account and session controls
+
+- Use `/login guest` to start a trial where available. `/login free-pi` signs in or connects a guest account. Choosing Free Mode at startup leaves account consent to the sign-in flow. A returning guest gets a sign-in reminder.
+- `/usage` shows available credits, plan and refill information. `/spend-bonus-credits ask` and `/spend-bonus-credits auto` set the saved-credit preference. Large requests may offer editing, compaction with an available free model or a fresh session. A suggested model change leaves the resend decision with you.
+- `/dashboard`, `/buy-credits`, `/invite`, `/referrals`, `/redeem`, `/close-other-session`, `/tos`, `/privacy-policy`, `/feedback` and `/bug` cover account and support actions. Only an owner account can use `/gift`. `/d` dismisses a yearly recap when one is available.
+- `/secret-shield on` masks recognized secret patterns before sending text to FreePi. The reversible mapping lives in memory for the session. `/secret-shield status`, `clear` and `off` inspect or reset it. `FREEPI_NO_GRAVITY_PIXEL=1` separately opts out of ad context.
+- `/import` opens the session importer for Claude Code, Codex, OpenCode or Pi JSONL. `/copy-code N` selects a recent fenced block, newest first. `/copy-code pick` opens the chooser. `/undo list` shows project file checkpoints, and `/undo N` lets you review a restore.
+- `/tools compact` shortens tool output. Choose `full` for details or `hidden` to suppress routine output. Media cards and tool failures remain visible.
+- `/jobs` lists background shells. `/jobs output ID` reads output, `/jobs stop ID` stops a running command and `/jobs clear` removes finished entries. `/agents` lists supported external agents. Delegating to an external harness requires the Unix subagent runtime and local confirmation.
+- `/hive` hosts a shared session. Manage it with `/hive take`, `/hive kick USER` and `/hive end`. `/remote` links Telegram and `/remote off` ends the link. Shared sessions keep a trust marker across resumes. Decisions about local privileges stay in the terminal.
+
+### Reviewing past sessions
+
+In a trusted FreePi session, use `/dream --dry-run` to preview improvements to project and global instructions and skills. Typo asks before sending review material to the selected model. It uses up to ten previous sessions from this folder, excluding the current conversation, shared sessions and private-model sessions. The review uses the selected model’s credits. The dry run leaves the files and review date unchanged.
+
+On macOS or Linux, use `/dream` to review proposed edits and choose whether to save them. On Windows, use `/dream --dry-run` to see the edits and apply them manually. Typo checks the files again before applying a change and backs up existing files under `dream-backups/` in the agent directory. Use `/dream --reset` to include older sessions again. A user-defined `dream` prompt or extension keeps its existing behavior. The local `typo dream` digest is available independently of FreePi.
+
+### Workflows and connected tools
+
+Use `web_search` for search, `docs_lookup` for library documentation and `freepi_stack` for product tracking and reports. `create_website` publishes a project folder with a root `index.html` or an inline file map. `manage_websites` lists sites, versions and data. Rollback and unpublish require interactive confirmation.
+
+`create_artifact` saves a self-contained HTML file and refreshes `artifacts/index.html`. `draft_tweet` prepares a draft. Use `/drive setup` with the Agent Drive CLI to enable `agent_drive_save`, `agent_drive_get` and `agent_drive_list`. `mobile_device` controls supported local simulators and emulators when the platform tools are installed.
+
+The FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
+
+### Private models and personal keys
+
+When the catalog provides a private target with pinned enclave measurements, Typo routes that model through the [TIMP bridge](../src/freepi/timp/README.md). This requires Node 24. A missing pin, failed verification or unavailable bridge stops the request. Typo does not downgrade it to a public request. `/proof` shows the most recent accepted proof for that model and session. The bundled verifier checks the quote and measurements. It does not evaluate current Intel revocation and TCB collateral. A separate upstream gateway needs its own token.
+
+Set `FREEPI_BYO=1` to enable `/connect` and `/disconnect` for supported personal providers. Keys entered here use the provider's own adapter and origin and are stored in Typo's local credential store. The provider picker and standard `/login` remain available.
+
+### Session recovery
+
+The FreePi loop guard defaults to 40 autonomous turns or three automatic compactions. Typo can retry a silent answer once. A failed automatic summary caused by a capacity limit can use shorter summaries, bounded chunks or a local checkpoint. If a FreePi session file disappears, Typo can restore it from the complete in-memory transcript. Existing or concurrently replaced files are never overwritten by this recovery path.
+
+### Chromatic
 
 In the [Typo Chromatic Mac app](../examples/chromatic/README.md), accept the current terms if you agree, scan the one-time Web Connect QR code and match the code on your phone. Approval renews outdated consent on your account. Sign-out ends the local session and leaves other devices signed in. The standalone cartridge's public QR signs in the phone only.
 
@@ -21,11 +74,11 @@ Chromatic checks for `free_unlimited` access before each turn. FreePi can still 
 
 ## Architecture Overview
 
-All FreePi harness logic lives under `src/freepi/`:
+The provider modules live under `src/freepi/`. The interactive host, editor and renderer are shared with the rest of Typo.
 
 | Module | Responsibility |
 | --- | --- |
-| `src/freepi/mod.rs` | Provider IDs (`free-pi`, `free-pi-defense`), origin normalization, env helpers, shared `RuntimeState` (`session_id`, `turn_id`, credits, active ad token, telemetry buffers) |
+| `src/freepi/mod.rs` | Provider IDs (`free-pi`, `free-pi-defense`, `free-pi-private`), origin normalization, env helpers, shared `RuntimeState` (`session_id`, `turn_id`, credits, active ad token, telemetry buffers) |
 | `src/freepi/http.rs` | Blocking HTTP JSON client via `curl --config -` stdin transport (tokens never appear in `argv`) |
 | `src/freepi/credentials.rs` | Symlink-safe, origin-bound `0600` storage for `credentials.json`, `consent.json`, `attribution.json`, `pending-login.json` (also reads legacy `~/.free-pi/agent/credentials.json`) |
 | `src/freepi/api.rs` | Typed FreePi API client for `/client-version`, `/auth/*`, `/me*`, `/session/reset`, `/bug-reports`, `/tools/*`, and `/sites/*` |
@@ -36,8 +89,9 @@ All FreePi harness logic lives under `src/freepi/`:
 | `src/freepi/ads.rs` | `/ads/next` & `/ads/impression` (sends `x-ad-layout: 2` and `x-ad-placement: freepi-cli-typo`), 5-row framed above-editor ad card (`┌ AD ███ ──┐`) with lavender normal / amber hover highlight, full-banner OSC 8 + SGR click handling, and secret-redacted `x-ad-context` (`x-ad-context: none` when opted out) |
 | `src/freepi/header.rs` | FreePi compact startup header (`›π free-pi v… · 🔥 … · Free Unlimited: limited time`, `cwd (branch)`) and amber-bordered `Update Available` banner when `/client-version` advertises a newer release |
 | `src/freepi/guard.rs` | Tool credential guard (blocks reading/exfiltrating `credentials.json`, `auth.json`, `byo-credentials.json`) and FreePi-scoped completion headers (`x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`) |
-| `src/freepi/tools.rs` | Native implementations of `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video` |
-| `src/freepi/commands.rs` | Interactive slash commands (`/usage`, `/buy-credits`, `/dashboard`, `/tos`, `/privacy-policy`, `/close-other-session`, `/invite`, `/referrals`, `/redeem`, `/feedback`, `/gift`, `/whats-new`, `/update`, `/copy-code`, `/rename`, `/tools`, `/todos`) |
+| `src/freepi/tools.rs` | Provider-scoped tool schemas, interactive capability checks and dispatch. See `typo --describe` for the complete tool list. |
+| `src/media.rs`, `src/media/view.rs`, `src/mesh.rs`, `src/waveform.rs` | Project file previews, transcript replay, rendering and local controls |
+| `src/freepi/commands.rs`, `src/interactive/freepi.rs` | Account, session, sharing and spending commands |
 
 ## CLI Subcommands & Flags
 
@@ -48,14 +102,19 @@ All FreePi harness logic lives under `src/freepi/`:
 
 ## Update Channel (Coexisting with `free-pi-cli`)
 
-- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.28`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
+- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.41`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
 - `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
 - Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release managed update) and prompts `/reload-app` to hot-reload in place.
 
 ## Environment Variables
 
 - `FREEPI_BASE_URL` — Override API base URL (default `https://api.freepi.ai`).
-- `FREEPI_API_KEY` — Direct bearer token override.
+- `FREEPI_API_KEY` — Inference key when no account is signed in. Sign in to use account tools, including video generation.
 - `FREEPI_DEVICE_LOGIN=1` — Force GitHub device-code sign-in.
 - `FREEPI_NO_GRAVITY_PIXEL=1` — Opt out of ad context (sends `x-ad-context: none`).
 - `FREEPI_REF` / `FREEPI_SRC` — Default referral code / signup channel.
+- `TYPO_CHROME_PATH` selects an installed Chromium-based browser by absolute executable path for localhost screenshots.
+- `FREEPI_NO_TIPS=1` hides the reminder to review earlier sessions.
+- `FREEPI_BYO=1` enables the personal key commands.
+- `FREEPI_NO_CHOICE=1` disables interactive choice prompts. `FREEPI_CHOICE=1` requests them when the local setting permits.
+- `FREEPI_MAX_AUTONOMOUS_TURNS` and `FREEPI_MAX_AUTONOMOUS_COMPACTIONS` set loop thresholds. `FREEPI_NO_LOOP_GUARD=1` disables these pauses.

@@ -10,12 +10,36 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod freepi_recovery;
+
 pub fn millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
+
+fn transcript_uses_freepi(transcript: &[Value], leaf: &Value) -> bool {
+    branch_entries_value(transcript, Some(leaf.clone()))
+        .find_map(|entry| {
+            if entry["type"] == "model_change" {
+                return Some(
+                    entry["provider"]
+                        .as_str()
+                        .is_some_and(crate::freepi::is_freepi_provider),
+                );
+            }
+            if entry["type"] == "message"
+                && entry["message"]["role"] == "assistant"
+                && let Some(provider) = entry["message"]["provider"].as_str()
+            {
+                return Some(crate::freepi::is_freepi_provider(provider));
+            }
+            None
+        })
+        .unwrap_or(false)
+}
+
 pub fn timestamp(ms: u64) -> String {
     // Gregorian civil date from Unix days, using 400-year eras.
     let days = ms / 86_400_000 + 719468;
@@ -602,6 +626,7 @@ pub struct Session {
     journal: Option<RunJournal>,
     pub header: Value,
     ephemeral: bool,
+    complete_transcript: bool,
     pub path: PathBuf,
     pub transcript: Vec<Value>,
     pending: String,
@@ -616,6 +641,7 @@ impl Session {
             journal: None,
             header: self.header.clone(),
             ephemeral: self.ephemeral,
+            complete_transcript: false,
             path: self.path.clone(),
             transcript: Vec::new(),
             pending: std::mem::take(&mut self.pending),
@@ -632,8 +658,13 @@ impl Session {
         journal
     }
     fn sync_run_entries(&mut self, start: usize, writer: &Session) {
+        let offset = if writer.complete_transcript {
+            self.transcript.len()
+        } else {
+            self.transcript.len() - start
+        };
         self.transcript
-            .extend_from_slice(&writer.transcript[self.transcript.len() - start..]);
+            .extend_from_slice(&writer.transcript[offset..]);
         self.leaf = writer.leaf.clone();
     }
     pub(crate) fn finish_run_journal(&mut self) {
@@ -663,6 +694,41 @@ impl Session {
             return append(self);
         };
         let mut writer = journal.writer.lock().unwrap();
+        if writer.size > 0
+            && !writer.ephemeral
+            && matches!(fs::symlink_metadata(&writer.path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            let transcript = if writer.complete_transcript {
+                if writer.transcript.len() < self.transcript.len()
+                    || writer.transcript[..self.transcript.len()] != self.transcript[..]
+                {
+                    return Err("Cannot recover an inconsistent run journal".into());
+                }
+                writer.transcript.clone()
+            } else {
+                let synced = self
+                    .transcript
+                    .len()
+                    .checked_sub(journal.start)
+                    .ok_or("Run journal starts beyond the session transcript")?;
+                if synced > writer.transcript.len()
+                    || writer.transcript[..synced] != self.transcript[journal.start..]
+                {
+                    return Err("Cannot recover an incomplete run journal".into());
+                }
+                let mut transcript = self.transcript.clone();
+                transcript.extend_from_slice(&writer.transcript[synced..]);
+                transcript
+            };
+            if transcript_uses_freepi(&transcript, &writer.leaf) {
+                let contents = freepi_recovery::encode_jsonl(&self.header, &transcript);
+                writer.size =
+                    freepi_recovery::restore_missing_file(&writer.path, contents.as_bytes())?;
+                writer.pending.clear();
+                writer.transcript = transcript;
+                writer.complete_transcript = true;
+            }
+        }
         let result = append(&mut writer);
         self.sync_run_entries(journal.start, &writer);
         result
@@ -674,6 +740,7 @@ impl Session {
             journal: None,
             header: self.header.clone(),
             ephemeral: true,
+            complete_transcript: true,
             path: PathBuf::new(),
             ids: branch
                 .iter()
@@ -743,6 +810,7 @@ impl Session {
         Ok(Self {
             journal: None,
             ephemeral: path.is_none(),
+            complete_transcript: true,
             header,
             path: path.unwrap_or_default(),
             pending,
@@ -1358,6 +1426,7 @@ impl Session {
             transcript,
             header: h,
             ephemeral: false,
+            complete_transcript: true,
             pending: if raw.ends_with(b"\n") {
                 String::new()
             } else {
@@ -1498,7 +1567,23 @@ impl Session {
             use std::os::unix::fs::OpenOptionsExt;
             options.append(true).mode(0o600);
         }
-        let mut file = options.open(&self.path)?;
+        let mut file = match options.open(&self.path) {
+            Ok(file) => file,
+            Err(error)
+                if self.size > 0
+                    && self.complete_transcript
+                    && transcript_uses_freepi(&self.transcript, &self.leaf)
+                    && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                let contents = freepi_recovery::encode_jsonl(&self.header, &self.transcript);
+                let recovered_size =
+                    freepi_recovery::restore_missing_file(&self.path, contents.as_bytes())?;
+                self.size = recovered_size;
+                self.pending.clear();
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
         file.lock()?;
         if file.seek(SeekFrom::End(0))? != self.size {
             return Err("Session changed in another process".into());
@@ -1583,6 +1668,205 @@ mod discovery_tests {
             .append_entry(object! { "type":"session_info",name:"  " })
             .unwrap();
         assert_eq!(session.name(), None);
+    }
+
+    #[test]
+    fn recreates_a_disappeared_session_from_header_and_transcript() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"before deletion"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"after recovery"})
+            .unwrap();
+
+        let restored = Session::load(path.clone()).unwrap();
+        assert_eq!(restored.header, session.header);
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(restored.history.len(), 2);
+        assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn run_journal_recovers_the_full_freepi_session_after_file_disappears() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"before journal"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+
+        let path = session.path.clone();
+        let journal = session.begin_run_journal();
+        journal
+            .writer
+            .lock()
+            .unwrap()
+            .record(&object! {role:"assistant",content:"journal tail"})
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"after recovery"})
+            .unwrap();
+        session.finish_run_journal();
+
+        let restored = Session::load(path.clone()).unwrap();
+        assert_eq!(restored.transcript.len(), 4);
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(restored.history.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_personal_provider_session_is_not_recreated() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        let path = session.path.clone();
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            session
+                .record(&object! {role:"assistant",content:"not persisted"})
+                .is_err()
+        );
+        assert!(!path.exists());
+        // Live writes update the transcript. History is projected on load.
+        assert_eq!(session.transcript.len(), 1);
+        assert_eq!(session.transcript[0]["message"]["content"], "saved");
+        assert!(session.pending.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn incomplete_freepi_journal_writer_fails_closed_after_file_disappears() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        let journal = session.begin_run_journal();
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            journal
+                .writer
+                .lock()
+                .unwrap()
+                .record(&object! {role:"assistant",content:"not persisted"})
+                .is_err()
+        );
+        session.finish_run_journal();
+        assert!(!path.exists());
+        assert_eq!(session.transcript.len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn latest_personal_model_selection_disables_freepi_recovery() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"openai",
+                modelId:"gpt-5"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            session
+                .record(&object! {role:"assistant",content:"not recovered"})
+                .is_err()
+        );
+        assert!(!path.exists());
+        assert_eq!(session.transcript.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn full_run_journal_transcript_recovers_again_after_a_second_disappearance() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        session.begin_run_journal();
+
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"first recovery"})
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"second recovery"})
+            .unwrap();
+        session.finish_run_journal();
+
+        let restored = Session::load(path.clone()).unwrap();
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(restored.transcript.len(), 4);
+        assert_eq!(restored.history.len(), 3);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

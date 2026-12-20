@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["coding-agent", "cli", "ai", "agent", "acp"]
 categories = ["command-line-utilities", "development-tools"]
 # Only what the build needs; the crate must stay under the registry size limit.
-include = ["/src/**", "/data/**", "/vendor/pi-ai/**", "/vendor/pi-tui/**", "/vendor/pi-coding-agent/**", "/vendor/quickjs-wasi/**", "/vendor/typebox/**", "/docs/**", "/examples/**", "/assets/**", "/build.rs", "/tests/reference/LICENSE", "/Cargo.lock", "/README.md", "/LICENSE*", "/NOTICE*", "/CHANGELOG.md"]
+include = ["/src/**", "/data/**", "/vendor/pi-ai/**", "/vendor/pi-tui/**", "/vendor/pi-coding-agent/**", "/vendor/quickjs-wasi/**", "/vendor/typebox/**", "/vendor/tweetnacl/**", "/docs/**", "/examples/**", "/assets/**", "/build.rs", "/tests/reference/LICENSE", "/Cargo.lock", "/README.md", "/LICENSE*", "/NOTICE*", "/CHANGELOG.md"]
 
 # Published as `free-typo-code` on crates.io and npm (FreePi edition of Typo).
 # The command and the Rust library stay `typo`.

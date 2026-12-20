@@ -30,6 +30,14 @@ or hyperlink row. It exposes `show-images` and `image-width`; those two are
 applied live. Protocol/true-color/hyperlink changes are picked up from stored
 settings on startup or reload.
 
+## Local media cards
+
+`typo preview` and `/preview` accept project files. Images can be grouped in a grid of up to four. Video previews show up to four sampled frames, audio displays a waveform and progress, and OBJ/STL models use a software rasterizer with a depth buffer. The regular terminal supports keyboard actions. Fullscreen adds click and drag controls. See [the controls](GETTING_STARTED.md#in-terminal-media-preview) and [format limits](CONFIGURATION.md#terminal-media-terminal-images).
+
+The media renderer in [src/media/view.rs](../src/media/view.rs) uses the existing image protocols, with a truecolor half-block fallback for terminals without native images. Text output keeps the filename and available metadata. The transcript can reconstruct a card from a matching local tool result while its file is present. Typo retains up to eight active cards. Previews use up to two thirds of the available rows on ordinary terminals, capped at 24 rows for images and meshes or 18 for video. Narrow previews keep the keyboard hint. The FreePi tool-output preference keeps media controls visible. A click uses the card's checked local paths. Model text cannot register an arbitrary shell command. Audio playback stops when the player exits or its owning session closes.
+
+These controls are specific to local media. Ordinary Pi tool-result images and extension images keep the behavior below.
+
 ## Detection and encoders
 
 [src/terminal_image.rs](../src/terminal_image.rs) contains the native port of

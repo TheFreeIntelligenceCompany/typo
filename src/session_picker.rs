@@ -1435,12 +1435,12 @@ pub fn select_model(
 /// When `has_messages` is `false`, returns:
 /// - `Some(0)` -> Switch to FreePi (I consent)
 /// - `Some(1)` or `None` -> Cancel
-pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, Error> {
+pub fn select_freepi_switch_modal(has_messages: bool, model: &str) -> Result<Option<usize>, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let options: Vec<&str> = if has_messages {
         vec![
-            "Continue this session with FreePi (send conversation history)",
-            "Start a fresh session with FreePi (keep prior chat private)",
+            "Continue and send chat history",
+            "Start fresh and keep history private",
             "Cancel",
         ]
     } else {
@@ -1449,7 +1449,7 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
     let mut cursor: usize = 0;
 
     loop {
-        let box_w = term.width.saturating_sub(4).clamp(54, 82);
+        let box_w = term.width.min(82).max(4);
         let inner_w = box_w.saturating_sub(4);
 
         let pad_to = |plain: &str, width: usize| -> String {
@@ -1496,52 +1496,31 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
             lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
         };
 
-        push_plain(&mut modal_lines, "", false);
-        push_plain(
-            &mut modal_lines,
-            "FreePi models are free and ad-supported; sessions may be used for training.",
-            false,
-        );
-        push_plain(
-            &mut modal_lines,
-            "By switching to FreePi, you consent to FreePi's Terms and Privacy Policy.",
-            true,
-        );
-        push_plain(
-            &mut modal_lines,
-            "You can manage your privacy settings anytime on the FreePi Dashboard.",
-            true,
-        );
-        push_plain(&mut modal_lines, "", false);
-
-        // Clickable links row 1: Terms & Privacy
-        let row1_plain = "Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy";
-        let row1_pad = " ".repeat(inner_w.saturating_sub(crate::width::visible_width(row1_plain)));
-        let row1_styled = format!(
-            "{}   {}{row1_pad}",
-            link("Terms: ", "https://freepi.ai/terms"),
-            link("Privacy: ", "https://freepi.ai/privacy"),
-        );
-        modal_lines.push(format!(
-            "{} {row1_styled} {}",
-            border_ch("│"),
-            border_ch("│")
-        ));
-
-        // Clickable links row 2: Dashboard
-        let row2_plain = "Dashboard: https://freepi.ai/dashboard";
-        let row2_pad = " ".repeat(inner_w.saturating_sub(crate::width::visible_width(row2_plain)));
-        let row2_styled = format!(
-            "{}{row2_pad}",
-            link("Dashboard: ", "https://freepi.ai/dashboard"),
-        );
-        modal_lines.push(format!(
-            "{} {row2_styled} {}",
-            border_ch("│"),
-            border_ch("│")
-        ));
-
-        push_plain(&mut modal_lines, "", false);
+        for (text, dim) in [
+            (model, false),
+            ("Some models use paid credits. Free models may show ads. Sessions may be used for training.", false),
+            ("Switching means you accept the FreePi Terms and Privacy Policy. Manage privacy in the dashboard.", true),
+        ] {
+            for line in wrap_with_hang(text, "", "", inner_w) {
+                push_plain(&mut modal_lines, &line, dim);
+            }
+        }
+        for (label, path) in [("Terms", "terms"), ("Privacy", "privacy"), ("Dashboard", "dashboard")] {
+            let url = format!("https://freepi.ai/{path}");
+            let label = if inner_w >= label.len() + 2 + url.len() {
+                format!("{label}: ")
+            } else {
+                String::new()
+            };
+            let pad = " ".repeat(inner_w.saturating_sub(label.len() + url.len()));
+            if url.len() <= inner_w {
+                modal_lines.push(format!("{} {}{pad} {}", border_ch("│"), link(&label, &url), border_ch("│")));
+            } else {
+                for line in wrap_with_hang(&url, "", "", inner_w) {
+                    push_plain(&mut modal_lines, &line, false);
+                }
+            }
+        }
 
         // Divider above choices
         modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
@@ -1550,13 +1529,15 @@ pub fn select_freepi_switch_modal(has_messages: bool) -> Result<Option<usize>, E
         for (i, opt) in options.iter().enumerate() {
             let is_sel = i == cursor;
             let prefix = if is_sel { "▸ " } else { "  " };
-            let cell = pad_to(&format!("{prefix}{opt}"), inner_w);
-            let styled = if is_sel {
-                crate::canvas::selected_row(&cell)
-            } else {
-                cell
-            };
-            modal_lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
+            for line in wrap_with_hang(opt, prefix, "  ", inner_w) {
+                let cell = pad_to(&line, inner_w);
+                let styled = if is_sel {
+                    crate::canvas::selected_row(&cell)
+                } else {
+                    cell
+                };
+                modal_lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
+            }
         }
 
         // Divider above hint

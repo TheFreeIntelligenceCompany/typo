@@ -215,6 +215,33 @@ fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
     (rank, name.to_lowercase())
 }
 
+fn resolve_provider_reference(entries: &[(String, String)], reference: &str) -> Option<usize> {
+    if let Some(index) = entries
+        .iter()
+        .position(|(id, _)| id.eq_ignore_ascii_case(reference))
+    {
+        return Some(index);
+    }
+    let alias = if reference.eq_ignore_ascii_case("claude") {
+        Some("anthropic")
+    } else if reference.eq_ignore_ascii_case("chatgpt") {
+        Some("openai")
+    } else {
+        None
+    };
+    if let Some(alias) = alias {
+        return entries
+            .iter()
+            .position(|(id, _)| id.eq_ignore_ascii_case(alias));
+    }
+    let mut matches = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, name))| name.eq_ignore_ascii_case(reference));
+    let first = matches.next().map(|(index, _)| index)?;
+    matches.next().is_none().then_some(first)
+}
+
 fn activate_model(
     agent: &mut Agent,
     provider: &str,
@@ -244,26 +271,19 @@ fn activate_model(
     for event in agent.switch_model(model, None, "set")? {
         agent.session_event(event, sink)?;
     }
-    let id = model["id"].as_str().unwrap_or(model_id);
-    let settings = resources::update_global_settings(|s| {
-        s["defaultProvider"] = provider.into();
-        s["defaultModel"] = id.into();
-        Ok(())
-    })?;
-    agent
-        .extension_commands()
-        .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+    let extend_scope = !agent.scope.is_empty()
+        && !agent.scope.iter().any(|item| {
+            crate::model_scope::key(&item.model) == crate::model_scope::key(model)
+        });
+    super::persist_model_default(agent, model, extend_scope)?;
     agent.update_footer_providers()?;
     Ok(true)
 }
 
 fn refresh_current_provider(agent: &mut Agent, provider: &str) -> Result<(), Error> {
-    if agent
-        .connection
-        .as_ref()
-        .is_some_and(|c| c.provider == provider)
-    {
-        let old = agent.connection.as_ref().unwrap();
+    if let Some(old) = agent.connection.take_if(|c| c.provider == provider) {
+        // The credential on disk has already changed. Never fall back to
+        // the old authenticated connection when reloading fails.
         let mut next = Connection::load(
             provider,
             &old.model,
@@ -406,10 +426,8 @@ fn manage(
     } else {
         "Add or replace an API key"
     };
-    let exact = entries.iter().position(|(id, name)| {
-        id.eq_ignore_ascii_case(reference) || name.eq_ignore_ascii_case(reference)
-    });
-    let index = if let Some(index) = exact {
+    let resolved = resolve_provider_reference(&entries, reference);
+    let index = if let Some(index) = resolved {
         index
     } else if let Some(index) = select_provider(title, &labels, reference)? {
         index
@@ -910,5 +928,37 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             },
             _ => return Ok(false),
         }
+    }
+}
+
+#[cfg(test)]
+mod provider_selection_regressions {
+    use super::*;
+
+    #[test]
+    fn canonical_provider_id_precedes_a_custom_display_name() {
+        let entries = vec![
+            ("custom-openai".to_owned(), "OpenAI".to_owned()),
+            ("openai".to_owned(), "OpenAI".to_owned()),
+        ];
+        assert_eq!(resolve_provider_reference(&entries, "openai"), Some(1));
+    }
+
+    #[test]
+    fn known_provider_alias_resolves_to_its_canonical_id() {
+        let entries = vec![
+            ("custom-claude".to_owned(), "Claude".to_owned()),
+            ("anthropic".to_owned(), "Anthropic".to_owned()),
+        ];
+        assert_eq!(resolve_provider_reference(&entries, "Claude"), Some(1));
+    }
+
+    #[test]
+    fn ambiguous_provider_display_name_requires_picker_choice() {
+        let entries = vec![
+            ("east".to_owned(), "Gateway".to_owned()),
+            ("west".to_owned(), "Gateway".to_owned()),
+        ];
+        assert_eq!(resolve_provider_reference(&entries, "Gateway"), None);
     }
 }

@@ -9,13 +9,22 @@ pub(super) struct Saved {
 
 impl Saved {
     pub fn read(dir: &Path, id: &str) -> Result<Self, Error> {
+        let auth = resources::auth_config(dir)?[id].clone();
+        if crate::freepi::is_freepi_provider(id)
+            || crate::freepi::credentials::is_account_mirror(dir, &auth)
+        {
+            return Err("Use /login free-pi to manage this FreePi account.".into());
+        }
         Ok(Self {
             provider: resources::config(dir, "models.json")?["providers"][id].clone(),
-            auth: resources::auth_config(dir)?[id].clone(),
+            auth,
         })
     }
 
     pub fn can_edit(&self) -> Result<(), Error> {
+        if self.auth.has_key("freepiIssuer") {
+            return Err("Use /login free-pi to manage this FreePi account.".into());
+        }
         if self.auth["freepiByo"] == true {
             return Err("This key is managed by /connect. Use /connect to replace it.".into());
         }
@@ -28,6 +37,10 @@ impl Saved {
     /// Only reuse a saved key at its configured endpoint. A fresh key is
     /// required when adding a separate server under another provider ID.
     pub fn key(&self, endpoint: &Endpoint) -> Option<&str> {
+        self.can_edit().ok()?;
+        if crate::freepi::is_freepi_provider(&endpoint.id) {
+            return None;
+        }
         let matches = match self.provider["baseUrl"].as_str() {
             Some(base) => base.trim_end_matches('/') == endpoint.base,
             None => super::endpoint::builtin(&endpoint.id)
@@ -60,7 +73,11 @@ impl Saved {
             if entry["apiKey"] == "local" {
                 entry.remove("apiKey");
             }
-        } else if self.auth.is_null() && !entry["apiKey"].is_string() {
+        } else if self.auth.is_null() && self.provider.is_null()
+            && catalog::env_name(&endpoint.id).is_none()
+        {
+            // Only a new keyless endpoint needs a placeholder. An existing or
+            // built-in provider may depend on environment-based credentials.
             entry["apiKey"] = "local".into();
         }
         // Keep every manual definition, including capabilities and overrides,
@@ -79,12 +96,17 @@ impl Saved {
         if let Some(id) = manual
             && known.insert(id.to_owned())
         {
-            defs.push(
-                builtin
-                    .and_then(|group| group.get(id))
-                    .cloned()
-                    .unwrap_or_else(|| object! {id: id, name: id}),
-            );
+            // A bundled model's transport, headers or vendor URL must never
+            // supersede the endpoint the user just confirmed.
+            let mut manual = object! { id: id, name: id };
+            if let Some(model) = builtin.and_then(|group| group.get(id)) {
+                for field in ["name", "cost", "contextWindow", "maxTokens", "input", "reasoning"] {
+                    if model.has_key(field) {
+                        manual[field] = model[field].clone();
+                    }
+                }
+            }
+            defs.push(manual);
         }
         // Keep the live list separate from bundled definitions so filtering
         // does not erase native capabilities, pricing or hand-edited models.
@@ -302,10 +324,43 @@ mod tests {
     }
 
     #[test]
+    fn manual_native_ids_keep_the_confirmed_proxy_and_environment_auth() {
+        let ep = Endpoint {
+            base: "http://127.0.0.1:40471/v1".into(),
+            ..super::super::endpoint::builtin("openai").unwrap()
+        };
+        let saved = Saved {
+            provider: object! {baseUrl: ep.base.as_str()},
+            auth: Value::Null,
+        };
+        let entry = saved.entry(&ep, None, &[], Some("gpt-4"));
+        let resolved = catalog::resolve("openai", "gpt-4", &entry);
+        assert_eq!(resolved["baseUrl"], ep.base.as_str());
+        assert_eq!(resolved["api"], ep.api);
+        assert!(!entry.has_key("apiKey"));
+    }
+
+    #[test]
+    fn native_key_repairs_keep_model_specific_endpoint_formats() {
+        for provider in ["fireworks", "openrouter"] {
+            let ep = super::super::endpoint::builtin(provider).unwrap();
+            let saved = Saved { provider: Value::Null, auth: Value::Null };
+            let entry = saved.entry(&ep, Some(""), &[], None);
+            let models = catalog::provider(provider).unwrap();
+            for (id, original) in models {
+                let model = catalog::resolve(provider, id, &entry);
+                assert_eq!(model["api"], original["api"], "{provider}/{id}");
+                assert_eq!(model["baseUrl"], original["baseUrl"], "{provider}/{id}");
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_key_setup_preserves_connected_and_account_credentials() {
         for auth in [
             object! {type:"oauth"},
             object! {type:"api_key", freepiByo:true},
+            object! {type:"api_key", freepiIssuer:crate::freepi::DEFAULT_BASE_URL},
         ] {
             assert!(
                 Saved {

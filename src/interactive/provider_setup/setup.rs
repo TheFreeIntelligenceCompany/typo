@@ -323,6 +323,12 @@ pub(super) fn run(
     let dir = resources::agent_dir()?;
     let (mut ep, mut saved) = if let Some(id) = id {
         let saved = Saved::read(&dir, id)?;
+        if agent.prompt_resources.providers.describe_provider(&dir, id)?.1 {
+            if action == Action::Key {
+                return super::save_key(agent, args, sink, id, &saved);
+            }
+            return Err("This provider is managed by an extension. Use /model refresh to reload its models.".into());
+        }
         match configured(id, &saved)? {
             Some(ep) => (ep, saved),
             None if action == Action::Key => return super::save_key(agent, args, sink, id, &saved),
@@ -363,7 +369,9 @@ pub(super) fn run(
                         && saved.provider.is_null()
                         && endpoint::with_api(&known, ep.api).base == ep.base)
             });
-            if occupied && (!same_endpoint || saved.can_edit().is_err()) {
+            if occupied && (!same_endpoint || saved.can_edit().is_err()
+                || agent.prompt_resources.providers.describe_provider(&dir, &ep.id)?.1)
+            {
                 if !edit_id(
                     &mut ep,
                     "That name is in use. Choose another to keep both providers.",

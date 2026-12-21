@@ -56,6 +56,27 @@ mod interactive {
     const COPY: &str = "https://platform.claude.com/oauth/code/callback";
     const SCOPE: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
+    fn callback_values(query: &str) -> Result<(String, Option<String>), Error> {
+        let mut code = None;
+        let mut state = None;
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                "code" => {
+                    if code.replace(value.into_owned()).is_some() {
+                        return Err("The callback contains duplicate OAuth fields".into());
+                    }
+                }
+                "state" => {
+                    if state.replace(value.into_owned()).is_some() {
+                        return Err("The callback contains duplicate OAuth fields".into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((code.unwrap_or_default(), state))
+    }
+
     fn input_code(input: &str, expected: &str, redirect: &Url) -> Result<String, Error> {
         let input = crate::interactive::sign_in::normalize(input)?;
         let url = Url::parse(&input).ok();
@@ -63,14 +84,7 @@ mod interactive {
             if url.origin() != redirect.origin() || url.path() != redirect.path() {
                 return Err("Paste the callback URL from this Anthropic login".into());
             }
-            let fields: std::collections::HashMap<_, _> =
-                url::form_urlencoded::parse(url.query().unwrap_or_default().as_bytes())
-                    .into_owned()
-                    .collect();
-            (
-                fields.get("code").cloned().unwrap_or_default(),
-                fields.get("state").cloned(),
-            )
+            callback_values(url.query().unwrap_or_default())?
         } else if input.contains('#') {
             let mut fields = input.split('#');
             (
@@ -78,14 +92,7 @@ mod interactive {
                 fields.next().map(str::to_owned),
             )
         } else if input.contains("code=") {
-            let fields: std::collections::HashMap<_, _> =
-                url::form_urlencoded::parse(input.trim_start_matches('?').as_bytes())
-                    .into_owned()
-                    .collect();
-            (
-                fields.get("code").cloned().unwrap_or_default(),
-                fields.get("state").cloned(),
-            )
+            callback_values(input.trim_start_matches('?'))?
         } else {
             (input, None)
         };
@@ -176,11 +183,7 @@ mod interactive {
                                     "Callback read failed. Paste the code or URL, or retry.",
                                 )?;
                             } else {
-                                match crate::mcp::browser_request(
-                                    &mut stream,
-                                    &redirect,
-                                    &state,
-                                ) {
+                                match crate::mcp::browser_request(&mut stream, &redirect, &state) {
                                     Ok(Some(callback)) => {
                                         if let Some((_, error)) = callback
                                             .query_pairs()

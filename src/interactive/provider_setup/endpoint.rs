@@ -423,7 +423,7 @@ fn slug(value: &str) -> String {
 }
 
 fn is_reserved_id(id: &str) -> bool {
-    matches!(id, "pi-virtual" | "free-pi" | "freepi" | "radius")
+    crate::freepi::is_freepi_provider(id) || matches!(id, "pi-virtual" | "freepi" | "radius")
 }
 
 fn trim_root_slash(url: &str) -> &str {

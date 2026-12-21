@@ -1035,6 +1035,37 @@ fn toggle_free_mode(
     Ok(())
 }
 
+fn persist_model_default(agent: &mut Agent, model: &Value, extend_scope: bool) -> Result<(), Error> {
+    let mut changed: Vec<&[&str]> = vec![&["defaultProvider"], &["defaultModel"]];
+    let settings = crate::resources::update_global_settings(|settings| {
+        settings["defaultProvider"] = model["provider"].clone();
+        settings["defaultModel"] = model["id"].clone();
+        let reference = format!("{}/{}", model["provider"], model["id"]);
+        if extend_scope
+            && settings["enabledModels"].is_array()
+            && !settings["enabledModels"].is_empty()
+            && !settings["enabledModels"].members().any(|m| {
+                m.as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&reference))
+            })
+        {
+            settings["enabledModels"].push(reference)?;
+            changed.push(&["enabledModels"]);
+        }
+        Ok(())
+    })?;
+    if extend_scope {
+        agent.scope.push(crate::model_scope::ScopedModel {
+            model: model.clone(),
+            level: None,
+        });
+    }
+    agent
+        .extension_commands()
+        .settings_changed(settings, &changed)?;
+    Ok(())
+}
+
 fn select_model(
     agent: &mut Agent,
     args: &Args,
@@ -1245,33 +1276,7 @@ fn select_model(
             crate::freepi::bump_ui_revision();
         }
         if persist {
-            let mut changed: Vec<&[&str]> = vec![&["defaultProvider"], &["defaultModel"]];
-            let settings = crate::resources::update_global_settings(|settings| {
-                settings["defaultProvider"] = model["provider"].clone();
-                settings["defaultModel"] = model["id"].clone();
-                let reference = format!("{}/{}", model["provider"], model["id"]);
-                if extend_scope
-                    && settings["enabledModels"].is_array()
-                    && !settings["enabledModels"].is_empty()
-                    && !settings["enabledModels"].members().any(|m| {
-                        m.as_str()
-                            .is_some_and(|s| s.eq_ignore_ascii_case(&reference))
-                    })
-                {
-                    settings["enabledModels"].push(reference)?;
-                    changed.push(&["enabledModels"]);
-                }
-                Ok(())
-            })?;
-            if extend_scope {
-                agent.scope.push(crate::model_scope::ScopedModel {
-                    model: model.clone(),
-                    level: None,
-                });
-            }
-            agent
-                .extension_commands()
-                .settings_changed(settings, &changed)?;
+            persist_model_default(agent, model, extend_scope)?;
             let label = if target_is_freepi {
                 crate::freepi::credits::switch_label(model)
             } else {

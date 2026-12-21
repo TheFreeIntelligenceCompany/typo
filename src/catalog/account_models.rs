@@ -27,6 +27,13 @@ pub(crate) fn supports(provider: &str) -> bool {
     )
 }
 
+/// Only credentials owned by Typo's native providers may be sent to the
+/// corresponding native model-discovery endpoint. Extension credentials can
+/// reuse a builtin provider ID, so the origin flag is authoritative.
+fn discovery_allowed(provider: &str, extension_owned: bool) -> bool {
+    supports(provider) && !extension_owned
+}
+
 /// Prefer the most recent successful listing. An endpoint setup in models.json
 /// and an authenticated refresh in models-store.json can happen in either order.
 pub(crate) fn allowed_models(
@@ -577,14 +584,18 @@ pub(crate) fn refresh_if_supported(
     provider: &str,
     provider_cfg: &Value,
     credential: &Value,
+    extension_owned: bool,
     cancel: &Cancellation,
 ) -> Result<Option<usize>, Error> {
-    if !supports(provider) || cancel.aborted() {
+    if cancel.aborted() {
         return Ok(None);
     }
     let Some((token, is_oauth)) = token_from_credential(credential) else {
         return Ok(None);
     };
+    if !discovery_allowed(provider, extension_owned) {
+        return Ok(None);
+    }
     let custom_base = discovery_override(provider_cfg, is_oauth);
 
     let (url, headers): (String, Vec<String>) = match provider {
@@ -689,6 +700,13 @@ pub(crate) fn refresh_if_supported(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_discovery_requires_native_safe_credential_origin() {
+        assert!(discovery_allowed("openai", false));
+        assert!(!discovery_allowed("openai", true));
+        assert!(!discovery_allowed("not-a-native-provider", false));
+    }
 
     #[test]
     fn account_tokens_never_follow_a_custom_discovery_override() {

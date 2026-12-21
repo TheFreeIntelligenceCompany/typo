@@ -463,6 +463,19 @@ pub fn startup_default(
         .or_else(|| models.first())?;
     Some((selected["provider"].to_string(), selected["id"].to_string()))
 }
+/// A single model list can serve more than one protocol. A discovery
+/// endpoint ending in /v1 must not duplicate the version in /v1/messages.
+fn set_provider_base(model: &mut Value, config: &Value) {
+    if let Some(url) = config["baseUrl"].as_str() {
+        let base = if config["typoSetup"] == true && model["api"] == "anthropic-messages" {
+            url.trim_end_matches('/').strip_suffix("/v1").unwrap_or(url)
+        } else {
+            url
+        };
+        model["baseUrl"] = base.into();
+    }
+}
+
 pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
     let base = baseline(provider_id, config);
     let registered = |id: &str| base.is_some_and(|models| models.contains_key(id))
@@ -531,9 +544,7 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
         }
         model
     };
-    if let Some(url) = config["baseUrl"].as_str() {
-        m["baseUrl"] = url.into();
-    }
+    set_provider_base(&mut m, config);
     if config["compat"].is_object() {
         overlay(&mut m["compat"], &config["compat"]);
     }
@@ -836,9 +847,7 @@ impl RegistryModels<'_> {
                     model
                 } else {
                     let mut model = additional.unwrap().models()[key].clone();
-                    if let Some(url) = cfg["baseUrl"].as_str() {
-                        model["baseUrl"] = url.into();
-                    }
+                    set_provider_base(&mut model, cfg);
                     if kind == "chat" {
                         apply_model_override(&mut model, &cfg["modelOverrides"][key]);
                     }
@@ -1461,7 +1470,10 @@ pub(crate) fn refresh_providers_with_counts(
     }
     let dir = resources::agent_dir()?;
     let mut cfg = registry.disk_config(&dir);
+    let mut extension_ids = HashSet::new();
+    let registration_revision = registry.revision.load(std::sync::atomic::Ordering::Acquire);
     for (id, registration) in registry.entries.read().unwrap().entries() {
+        extension_ids.insert(id.to_owned());
         overlay(&mut cfg["providers"][id], registration);
     }
     let auth = resources::auth_config(&dir)?;
@@ -1488,6 +1500,7 @@ pub(crate) fn refresh_providers_with_counts(
             {
                 let dir = &dir;
                 let raw = &auth[id];
+                let extension_owned = extension_ids.contains(id);
                 workers.push((
                     id,
                     scope.spawn(move || {
@@ -1503,6 +1516,8 @@ pub(crate) fn refresh_providers_with_counts(
                                         id,
                                         provider_config,
                                         &credential,
+                                        extension_owned || registration_revision != registry.revision
+                                            .load(std::sync::atomic::Ordering::Acquire),
                                         cancel,
                                     ) {
                                         Ok(Some(count)) => return Ok(Some(count)),

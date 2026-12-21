@@ -537,6 +537,32 @@ fn freepi_login(dir: &std::path::Path, device_login: bool) -> Result<String, Err
     })?
 }
 
+fn update_login_record(
+    doc: &mut Value,
+    provider: &str,
+    previous: &Value,
+    stored: &Value,
+    pre_persisted_freepi: bool,
+) -> Result<(), Error> {
+    if !doc.is_object() {
+        return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+    }
+    if pre_persisted_freepi
+        && provider == crate::freepi::PROVIDER_ID
+        && stored["freepiIssuer"].is_string()
+    {
+        if doc[provider] != *stored {
+            return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+        }
+        return Ok(());
+    }
+    if doc[provider] != *previous {
+        return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+    }
+    doc[provider] = stored.clone();
+    Ok(())
+}
+
 fn is_guest_login_request(reference: &str) -> bool {
     reference.trim().eq_ignore_ascii_case("guest")
 }
@@ -836,7 +862,8 @@ fn login_with_method(
         labels.push("+ Add provider by URL or name".to_owned());
     }
     let mut guest_result = None;
-    let (provider, stored) = loop {
+    let (provider, stored, pre_persisted_freepi) = loop {
+        let mut pre_persisted_freepi = false;
         let p = if direct {
             &choices[0]
         } else {
@@ -885,6 +912,7 @@ fn login_with_method(
                     })?
             } else if p.id == "free-pi" {
                 let token = freepi_login(&dir, args.device_login)?;
+                pre_persisted_freepi = true;
                 Some(crate::freepi::credentials::account_record(
                     &token,
                     &crate::freepi::base_url(),
@@ -922,7 +950,7 @@ fn login_with_method(
             credential(p)?
         };
         if let Some(stored) = stored {
-            break (p, stored);
+            break (p, stored, pre_persisted_freepi);
         }
         if direct {
             return Ok(());
@@ -930,13 +958,13 @@ fn login_with_method(
     };
     if guest_result.is_none() {
         resources::update_json(&dir, "auth.json", |doc| {
-            if !doc.is_object() || doc[&provider.id] != auth[&provider.id] {
-                return Err(
-                    "Credentials changed during sign-in. Sign in again to continue.".into(),
-                );
-            }
-            doc[&provider.id] = stored;
-            Ok(())
+            update_login_record(
+                doc,
+                &provider.id,
+                &auth[&provider.id],
+                &stored,
+                pre_persisted_freepi,
+            )
         })?;
     }
     crate::radius_catalog::refresh_background(
@@ -1125,6 +1153,67 @@ mod tests {
         }
         assert_eq!(refresh_target("anthropic", "anthropic"), Some("anthropic"));
         assert_eq!(refresh_target("free-pi-other", "free-pi"), None);
+    }
+
+    #[test]
+    fn freepi_login_accepts_its_exact_persisted_account_record() {
+        let stored = crate::freepi::credentials::account_record(
+            "fixture-returned-token",
+            "https://free-pi.example",
+        );
+        let mut doc = object! {"free-pi": stored.clone()};
+        update_login_record(&mut doc, "free-pi", &Value::Null, &stored, true).unwrap();
+        assert_eq!(doc["free-pi"], stored);
+
+        for persisted in [
+            crate::freepi::credentials::account_record(
+                "different-token",
+                "https://free-pi.example",
+            ),
+            crate::freepi::credentials::account_record(
+                "fixture-returned-token",
+                "https://other-free-pi.example",
+            ),
+        ] {
+            let mut changed = object! {"free-pi": persisted.clone()};
+            assert!(update_login_record(
+                &mut changed,
+                "free-pi",
+                &Value::Null,
+                &stored,
+                true,
+            )
+            .is_err());
+            assert_eq!(changed["free-pi"], persisted);
+        }
+
+        let extension_record = object! {type:"api_key", key:"concurrent"};
+        let mut extension_changed = object! {"free-pi":extension_record.clone()};
+        assert!(update_login_record(
+            &mut extension_changed,
+            "free-pi",
+            &Value::Null,
+            &stored,
+            false,
+        )
+        .is_err());
+        assert_eq!(extension_changed["free-pi"], extension_record);
+    }
+
+    #[test]
+    fn other_login_conflicts_keep_the_original_record_guard() {
+        let original = object! {type:"oauth", access:"previous"};
+        let returned = object! {type:"oauth", access:"returned"};
+        let mut changed = object! {anthropic:{type:"oauth", access:"concurrent"}};
+        assert!(update_login_record(
+            &mut changed,
+            "anthropic",
+            &original,
+            &returned,
+            false,
+        )
+        .is_err());
+        assert_eq!(changed["anthropic"]["access"], "concurrent");
     }
 
     #[test]

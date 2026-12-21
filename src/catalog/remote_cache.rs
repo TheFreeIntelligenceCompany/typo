@@ -46,9 +46,7 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
                 .entry((kind.to_owned(), id.to_owned()))
                 .or_insert(models.len());
             let mut model = model.clone();
-            if cfg["baseUrl"].is_string() {
-                model["baseUrl"] = cfg["baseUrl"].clone();
-            }
+            super::set_provider_base(&mut model, cfg);
             if kind == "chat" && cfg["compat"].is_object() {
                 overlay(&mut model["compat"], &cfg["compat"]);
             }

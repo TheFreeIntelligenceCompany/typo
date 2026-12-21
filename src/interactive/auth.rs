@@ -394,7 +394,7 @@ fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
         } else {
             &entered
         })?;
-        let Some(key) = read_field("API key (optional)", true, true)? else {
+        let Some(key) = super::provider_setup::read_key("API key (optional)", true)? else {
             return Ok(None);
         };
         let client = crate::llama::Client::new(&url, (!key.is_empty()).then(|| key.clone()))?;
@@ -460,7 +460,9 @@ fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
             return Ok(Some(stored));
         }
     }
-    let Some(key) = field(&format!("Enter {}", provider.key_name), true)? else {
+    let Some(key) =
+        super::provider_setup::read_key(&format!("Enter {}", provider.key_name), false)?
+    else {
         return Ok(None);
     };
     let mut stored = object! {"type":"api_key",key:key};
@@ -486,8 +488,9 @@ fn refresh_target<'a>(active: &'a str, changed: &str) -> Option<&'a str> {
     // All three routes share the FreePi sign-in. Keep the selected route,
     // especially a private one, while rebuilding its credentials.
     (active == changed
-        || (crate::freepi::is_freepi_provider(active) && crate::freepi::is_freepi_provider(changed)))
-        .then_some(active)
+        || (crate::freepi::is_freepi_provider(active)
+            && crate::freepi::is_freepi_provider(changed)))
+    .then_some(active)
 }
 
 fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
@@ -532,6 +535,32 @@ fn freepi_login(dir: &std::path::Path, device_login: bool) -> Result<String, Err
             )
         })
     })?
+}
+
+fn update_login_record(
+    doc: &mut Value,
+    provider: &str,
+    previous: &Value,
+    stored: &Value,
+    pre_persisted_freepi: bool,
+) -> Result<(), Error> {
+    if !doc.is_object() {
+        return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+    }
+    if pre_persisted_freepi
+        && provider == crate::freepi::PROVIDER_ID
+        && stored["freepiIssuer"].is_string()
+    {
+        if doc[provider] != *stored {
+            return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+        }
+        return Ok(());
+    }
+    if doc[provider] != *previous {
+        return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+    }
+    doc[provider] = stored.clone();
+    Ok(())
 }
 
 fn is_guest_login_request(reference: &str) -> bool {
@@ -713,6 +742,34 @@ pub(super) fn login(
     reference: &str,
     sink: &Events,
 ) -> Result<(), Error> {
+    login_with_method(agent, args, reference, sink, false)
+}
+
+pub(super) fn login_account(
+    agent: &mut Agent,
+    args: &Args,
+    reference: &str,
+    sink: &Events,
+) -> Result<(), Error> {
+    login_with_method(agent, args, reference, sink, true)
+}
+
+fn account_alias(reference: &str) -> Option<&'static str> {
+    match reference.trim().to_ascii_lowercase().as_str() {
+        "chatgpt" => Some("openai"),
+        "codex" => Some("openai-codex"),
+        "claude" => Some("anthropic"),
+        _ => None,
+    }
+}
+
+fn login_with_method(
+    agent: &mut Agent,
+    args: &Args,
+    reference: &str,
+    sink: &Events,
+    account_only: bool,
+) -> Result<(), Error> {
     let guest_requested = is_guest_login_request(reference);
     if guest_requested
         && (resources::offline(args.offline)
@@ -723,6 +780,9 @@ pub(super) fn login(
     }
     let mut choices = providers(&agent.prompt_resources.providers)?;
     let reference = reference.trim();
+    let alias = account_alias(reference)
+        .filter(|_| !choices.iter().any(|p| p.id.eq_ignore_ascii_case(reference)));
+    let reference = alias.unwrap_or(reference);
     let exact = if guest_requested {
         choices
             .iter()
@@ -741,7 +801,7 @@ pub(super) fn login(
     }
     let oauth = choices.iter().any(|p| p.oauth);
     let api = choices.iter().any(|p| p.api);
-    let use_oauth = if guest_requested {
+    let use_oauth = if guest_requested || (account_only || alias.is_some()) && oauth {
         true
     } else if oauth && api {
         let label = if direct
@@ -788,15 +848,22 @@ pub(super) fn login(
             } else {
                 &p.name
             };
-            format!("{name} ({}){status}", p.id)
+            let label = match (use_oauth, p.id.as_str()) {
+                (true, "openai") => "ChatGPT",
+                (true, "anthropic") => "Claude",
+                (true, "openai-codex") => "Codex",
+                _ => name,
+            };
+            format!("{label} ({}){status}", p.id)
         })
         .collect();
     let allow_custom = !direct && !use_oauth;
     if allow_custom {
-        labels.push("+ Add custom provider (OpenAI / Anthropic compatible)...".to_owned());
+        labels.push("+ Add provider by URL or name".to_owned());
     }
     let mut guest_result = None;
-    let (provider, stored) = loop {
+    let (provider, stored, pre_persisted_freepi) = loop {
+        let mut pre_persisted_freepi = false;
         let p = if direct {
             &choices[0]
         } else {
@@ -805,11 +872,18 @@ pub(super) fn login(
                 return Ok(());
             };
             if allow_custom && index == choices.len() {
-                super::provider_setup::add_custom_provider(agent, sink)?;
+                super::provider_setup::add_custom_provider(agent, args, sink)?;
                 return Ok(());
             }
             &choices[index]
         };
+        if !use_oauth
+            && (matches!(p.id.as_str(), "fireworks" | "boundless")
+                || resources::config(&dir, "models.json")?["providers"][&p.id]["typoSetup"] == true)
+        {
+            super::provider_setup::login_key(agent, args, sink, &p.id)?;
+            return Ok(());
+        }
         let stored = if use_oauth {
             let registry = &agent.prompt_resources.providers;
             if guest_requested {
@@ -821,7 +895,10 @@ pub(super) fn login(
                 let result = freepi_guest_login(&dir, args.offline, first_task_project)?;
                 let token = result.token.clone();
                 guest_result = Some(result);
-                Some(crate::freepi::credentials::account_record(&token, &crate::freepi::base_url()))
+                Some(crate::freepi::credentials::account_record(
+                    &token,
+                    &crate::freepi::base_url(),
+                ))
             } else if registry.has_extension_oauth(&p.id) {
                 registry
                     .host
@@ -835,13 +912,20 @@ pub(super) fn login(
                     })?
             } else if p.id == "free-pi" {
                 let token = freepi_login(&dir, args.device_login)?;
-                Some(crate::freepi::credentials::account_record(&token, &crate::freepi::base_url()))
+                pre_persisted_freepi = true;
+                Some(crate::freepi::credentials::account_record(
+                    &token,
+                    &crate::freepi::base_url(),
+                ))
             } else if p.id == "anthropic" {
                 crate::anthropic_oauth::login()?
             } else if p.id == "openrouter" {
                 crate::openrouter_oauth::login()?
             } else if p.id == "openai" {
-                crate::chatgpt_oauth::login()?
+                let client = (auth["openai"]["type"] == "oauth")
+                    .then(|| auth["openai"]["clientId"].as_str())
+                    .flatten();
+                crate::chatgpt_oauth::login(client)?
             } else if p.id == "github-copilot" {
                 match read_field(
                     "GitHub Enterprise URL/domain (blank for github.com)",
@@ -866,7 +950,7 @@ pub(super) fn login(
             credential(p)?
         };
         if let Some(stored) = stored {
-            break (p, stored);
+            break (p, stored, pre_persisted_freepi);
         }
         if direct {
             return Ok(());
@@ -874,8 +958,13 @@ pub(super) fn login(
     };
     if guest_result.is_none() {
         resources::update_json(&dir, "auth.json", |doc| {
-            doc[&provider.id] = stored;
-            Ok(())
+            update_login_record(
+                doc,
+                &provider.id,
+                &auth[&provider.id],
+                &stored,
+                pre_persisted_freepi,
+            )
         })?;
     }
     crate::radius_catalog::refresh_background(
@@ -1064,6 +1153,67 @@ mod tests {
         }
         assert_eq!(refresh_target("anthropic", "anthropic"), Some("anthropic"));
         assert_eq!(refresh_target("free-pi-other", "free-pi"), None);
+    }
+
+    #[test]
+    fn freepi_login_accepts_its_exact_persisted_account_record() {
+        let stored = crate::freepi::credentials::account_record(
+            "fixture-returned-token",
+            "https://free-pi.example",
+        );
+        let mut doc = object! {"free-pi": stored.clone()};
+        update_login_record(&mut doc, "free-pi", &Value::Null, &stored, true).unwrap();
+        assert_eq!(doc["free-pi"], stored);
+
+        for persisted in [
+            crate::freepi::credentials::account_record(
+                "different-token",
+                "https://free-pi.example",
+            ),
+            crate::freepi::credentials::account_record(
+                "fixture-returned-token",
+                "https://other-free-pi.example",
+            ),
+        ] {
+            let mut changed = object! {"free-pi": persisted.clone()};
+            assert!(update_login_record(
+                &mut changed,
+                "free-pi",
+                &Value::Null,
+                &stored,
+                true,
+            )
+            .is_err());
+            assert_eq!(changed["free-pi"], persisted);
+        }
+
+        let extension_record = object! {type:"api_key", key:"concurrent"};
+        let mut extension_changed = object! {"free-pi":extension_record.clone()};
+        assert!(update_login_record(
+            &mut extension_changed,
+            "free-pi",
+            &Value::Null,
+            &stored,
+            false,
+        )
+        .is_err());
+        assert_eq!(extension_changed["free-pi"], extension_record);
+    }
+
+    #[test]
+    fn other_login_conflicts_keep_the_original_record_guard() {
+        let original = object! {type:"oauth", access:"previous"};
+        let returned = object! {type:"oauth", access:"returned"};
+        let mut changed = object! {anthropic:{type:"oauth", access:"concurrent"}};
+        assert!(update_login_record(
+            &mut changed,
+            "anthropic",
+            &original,
+            &returned,
+            false,
+        )
+        .is_err());
+        assert_eq!(changed["anthropic"]["access"], "concurrent");
     }
 
     #[test]

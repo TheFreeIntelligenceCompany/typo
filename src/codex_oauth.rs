@@ -72,13 +72,13 @@ mod interactive {
     use std::{
         io::Write,
         net::TcpListener,
-        thread,
         time::{Duration, Instant},
     };
     use url::Url;
 
     const REDIRECT: &str = "http://localhost:1455/auth/callback";
     const DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";
+    const DEVICE_URL: &str = "https://auth.openai.com/codex/device";
 
     fn aborted(term: &mut Terminal) -> bool {
         matches!(
@@ -102,16 +102,24 @@ mod interactive {
             || aborted(term),
         )
     }
-    fn manual(input: &str, state: &str) -> Result<String, Error> {
-        let input = input.trim();
-        let parsed = Url::parse(input).ok();
-        let params = parsed
-            .as_ref()
-            .map(|url| url.query().unwrap_or_default())
-            .or_else(|| input.contains("code=").then_some(input));
-        let (code, returned) = if let Some(params) = params {
+    fn manual(input: &str, state: &str, redirect: &Url) -> Result<String, Error> {
+        let input = crate::interactive::sign_in::normalize(input)?;
+        let parsed = Url::parse(&input).ok();
+        let (code, returned) = if let Some(url) = parsed.as_ref() {
+            if url.origin() != redirect.origin() || url.path() != redirect.path() {
+                return Err("Paste the complete callback URL from this Codex login".into());
+            }
             let fields: std::collections::HashMap<_, _> =
-                url::form_urlencoded::parse(params.as_bytes())
+                url::form_urlencoded::parse(url.query().unwrap_or_default().as_bytes())
+                    .into_owned()
+                    .collect();
+            (
+                fields.get("code").cloned().unwrap_or_default(),
+                fields.get("state").cloned(),
+            )
+        } else if input.contains("code=") {
+            let fields: std::collections::HashMap<_, _> =
+                url::form_urlencoded::parse(input.as_bytes())
                     .into_owned()
                     .collect();
             (
@@ -121,8 +129,11 @@ mod interactive {
         } else if let Some((code, state)) = input.split_once('#') {
             (code.to_owned(), Some(state.to_owned()))
         } else {
-            (input.to_owned(), None)
+            (input, None)
         };
+        if parsed.is_some() && returned.is_none() {
+            return Err("The callback URL is missing OAuth state".into());
+        }
         if returned.is_some_and(|s| s != state) {
             return Err("State mismatch".into());
         }
@@ -155,109 +166,167 @@ mod interactive {
             ("originator", "pi"),
         ]);
         let host = std::env::var("PI_OAUTH_CALLBACK_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-        let listener = TcpListener::bind((host.as_str(), 1455)).ok();
-        if let Some(listener) = &listener {
-            listener.set_nonblocking(true)?;
-        }
+        let listener = TcpListener::bind((host.as_str(), 1455))
+            .ok()
+            .filter(|listener| listener.set_nonblocking(true).is_ok());
         let redirect = Url::parse(REDIRECT)?;
-        writeln!(
-            term.output,
-            "\x1b[H\x1b[2J{url}\r\nComplete login in your browser, or paste the authorization code / redirect URL here:\r"
-        )?;
-        term.output.flush()?;
-        crate::mcp::open_browser(&url);
-        let mut input = String::new();
-        let code = loop {
-            if let Some((mut stream, _)) = listener.as_ref().and_then(|l| l.accept().ok()) {
-                stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-                if let Ok(Some(callback)) =
-                    crate::mcp::browser_request(&mut stream, &redirect, &state)
-                {
-                    break manual(callback.as_str(), &state)?;
-                }
-            }
-            match term.poll_key()? {
-                Some(Key::Cancel | Key::Interrupt | Key::Eof) => {
-                    return Err("Login cancelled".into());
-                }
-                Some(Key::Enter) => break manual(&input, &state)?,
-                Some(Key::Text(c)) if !c.is_control() => input.push(c),
-                Some(Key::Paste) => input.push_str(term.paste()?.trim()),
-                Some(Key::Erase) => {
-                    input.pop();
-                }
-                Some(Key::Clear) => input.clear(),
-                _ => thread::sleep(Duration::from_millis(20)),
-            }
+        let guidance = if listener.is_some() {
+            "Waiting for your browser."
+        } else {
+            "Automatic callback unavailable. Finish sign-in in your browser."
         };
-        exchange(&code, &verifier, REDIRECT, term)
+        term.on_main_screen(|term| {
+            let mut prompt = crate::interactive::sign_in::Prompt::new(
+                term,
+                "OpenAI Codex",
+                url.as_str(),
+                guidance,
+                "Paste the code or full callback URL, then press Enter.",
+            )?;
+            crate::mcp::open_browser(&url);
+            let code = loop {
+                if let Some(listener) = &listener {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            if stream
+                                .set_read_timeout(Some(Duration::from_millis(500)))
+                                .is_err()
+                            {
+                                prompt.notice(term, "Callback read failed. Paste code or URL.")?;
+                            } else {
+                                match crate::mcp::browser_request(&mut stream, &redirect, &state) {
+                                    Ok(Some(callback)) => {
+                                        match manual(callback.as_str(), &state, &redirect) {
+                                            Ok(code) => break code,
+                                            Err(_) => prompt.notice(
+                                                term,
+                                                "Callback rejected. Paste current URL.",
+                                            )?,
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(_) => prompt
+                                        .notice(term, "Callback read failed. Paste code or URL.")?,
+                                }
+                            }
+                        }
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(_) => prompt.notice(term, "Listener failed. Paste code or URL.")?,
+                    }
+                }
+                if let Some(key) = term.wait_key(Duration::from_millis(20))? {
+                    match prompt.key(term, key, |input| manual(input, &state, &redirect))? {
+                        crate::interactive::sign_in::Decision::Continue => {}
+                        crate::interactive::sign_in::Decision::Accepted(code) => break code,
+                        crate::interactive::sign_in::Decision::Cancelled => {
+                            return Err("Login cancelled".into());
+                        }
+                    }
+                }
+            };
+            prompt.finish(term, "Exchanging authorization code for tokens...")?;
+            exchange(&code, &verifier, redirect.as_str(), term)
+        })?
     }
     fn device(term: &mut Terminal) -> Result<Value, Error> {
-        let (status, device) = post(
-            "https://auth.openai.com/api/accounts/deviceauth/usercode",
-            "application/json",
-            &object! {client_id:CLIENT_ID}.dump(),
-            || aborted(term),
-        )?;
-        if !(200..300).contains(&status) {
-            return Err(format!("OpenAI Codex device code request failed ({status})").into());
-        }
-        let id = required(&device, "device_auth_id")?;
-        let code = required(&device, "user_code")?;
-        let seconds = device["interval"]
-            .as_f64()
-            .or_else(|| device["interval"].as_str()?.trim().parse().ok())
-            .filter(|v| v.is_finite() && *v >= 0.)
-            .ok_or("Invalid OpenAI Codex device polling interval")?;
-        let mut interval = Duration::from_secs_f64(seconds.clamp(1., 900.));
-        let expires = Instant::now() + Duration::from_secs(900);
-        writeln!(
-            term.output,
-            "\x1b[H\x1b[2JOpen https://auth.openai.com/codex/device and enter code {}\r\nEsc to cancel\r",
-            code.chars().filter(|c| !c.is_control()).collect::<String>()
-        )?;
-        term.output.flush()?;
-        let body = object! {device_auth_id:id,user_code:code}.dump();
-        let mut next = Instant::now();
-        loop {
-            while Instant::now() < next {
-                if aborted(term) {
-                    return Err("Login cancelled".into());
-                }
-                thread::sleep(
-                    next.saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(40)),
-                );
-            }
-            if Instant::now() >= expires {
-                return Err("OpenAI Codex device code expired".into());
-            }
-            let (status, reply) = post(
-                "https://auth.openai.com/api/accounts/deviceauth/token",
+        term.on_main_screen(|term| {
+            let (status, device) = post(
+                "https://auth.openai.com/api/accounts/deviceauth/usercode",
                 "application/json",
-                &body,
+                &object! {client_id:CLIENT_ID}.dump(),
                 || aborted(term),
             )?;
-            if (200..300).contains(&status) {
-                return exchange(
-                    required(&reply, "authorization_code")?,
-                    required(&reply, "code_verifier")?,
-                    DEVICE_REDIRECT,
-                    term,
-                );
+            if !(200..300).contains(&status) {
+                return Err(format!("OpenAI Codex device code request failed ({status})").into());
             }
-            if !matches!(status, 403 | 404) {
-                match reply["error"]
-                    .as_str()
-                    .or_else(|| reply["error"]["code"].as_str())
-                {
-                    Some("deviceauth_authorization_pending") => {}
-                    Some("slow_down") => interval += Duration::from_secs(5),
-                    _ => return Err(format!("OpenAI Codex device auth failed ({status})").into()),
+            let id = required(&device, "device_auth_id")?;
+            let code = required(&device, "user_code")?;
+            let seconds = device["interval"]
+                .as_f64()
+                .or_else(|| device["interval"].as_str()?.trim().parse().ok())
+                .filter(|v| v.is_finite() && *v >= 0.)
+                .ok_or("Invalid OpenAI Codex device polling interval")?;
+            let mut interval = Duration::from_secs_f64(seconds.clamp(1., 900.));
+            let expires = Instant::now() + Duration::from_secs(900);
+            let visible_code: String = code
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(128)
+                .collect();
+            if visible_code.is_empty() {
+                return Err("OpenAI Codex returned an invalid device code".into());
+            }
+            writeln!(
+                term.output,
+                "\r\n{DEVICE_URL}\r\nDevice code: {visible_code}\r\nEnter this code in your browser.\r\nTab copies the URL · Esc cancels\r\nStatus: ready\r"
+            )?;
+            term.output.flush()?;
+            crate::mcp::open_browser(&Url::parse(DEVICE_URL)?);
+            let body = object! {device_auth_id:id,user_code:code}.dump();
+            // Honor the server's interval before the first poll, too. Keep
+            // clipboard and cancellation available immediately.
+            let mut next = (Instant::now() + interval).min(expires);
+            loop {
+                while Instant::now() < next {
+                    match term.wait_key(Duration::from_millis(40))? {
+                        Some(Key::Cancel | Key::Interrupt | Key::Eof) => {
+                            return Err("Login cancelled".into());
+                        }
+                        Some(Key::Scope) => {
+                            let copied = crate::clipboard::copy(DEVICE_URL).is_ok();
+                            let message = if copied {
+                                "Copy requested. Paste URL in browser."
+                            } else {
+                                "Select URL above to copy it."
+                            };
+                            let available = term.width.saturating_sub(9).max(1);
+                            let message: String = message.chars().take(available).collect();
+                            write!(term.output, "\r\x1b[2KStatus: {message}\r")?;
+                            term.output.flush()?;
+                        }
+                        _ => {}
+                    }
                 }
+                if Instant::now() >= expires {
+                    return Err("OpenAI Codex device code expired".into());
+                }
+                let (status, reply) = post(
+                    "https://auth.openai.com/api/accounts/deviceauth/token",
+                    "application/json",
+                    &body,
+                    || aborted(term),
+                )?;
+                if (200..300).contains(&status) {
+                    writeln!(term.output, "\r\nDevice approved. Exchanging tokens...\r")?;
+                    term.output.flush()?;
+                    return exchange(
+                        required(&reply, "authorization_code")?,
+                        required(&reply, "code_verifier")?,
+                        DEVICE_REDIRECT,
+                        term,
+                    );
+                }
+                if !matches!(status, 403 | 404) {
+                    match reply["error"]
+                        .as_str()
+                        .or_else(|| reply["error"]["code"].as_str())
+                    {
+                        Some("deviceauth_authorization_pending") => {}
+                        Some("slow_down") => interval += Duration::from_secs(5),
+                        _ => {
+                            return Err(
+                                format!("OpenAI Codex device auth failed ({status})").into(),
+                            );
+                        }
+                    }
+                }
+                next = (Instant::now() + interval).min(expires);
             }
-            next = (Instant::now() + interval).min(expires);
-        }
+        })?
     }
     pub(crate) fn login() -> Result<Option<Value>, Error> {
         let labels = ["Browser login (default)", "Device code login (headless)"].map(str::to_owned);

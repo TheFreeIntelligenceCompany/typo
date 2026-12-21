@@ -1,11 +1,15 @@
 //! Guided interactive setup for adding providers, API keys, and custom models.
+mod endpoint;
+mod save;
+mod setup;
+
 use super::{Agent, Args, Error, Events};
 use crate::{
     catalog,
     connection::Connection,
     provider_names::PROVIDERS,
     resources,
-    session_picker::{clipped, select_provider},
+    session_picker::select_provider,
     terminal::{Key, Mode, Terminal},
 };
 use json::{JsonValue as Value, object};
@@ -21,6 +25,7 @@ const POPULAR_PROVIDERS: &[&str] = &[
     "groq",
     "deepseek",
     "fireworks",
+    "boundless",
     "together",
     "openai-codex",
     "github-copilot",
@@ -33,7 +38,14 @@ fn prompt_field(
     secret: bool,
     allow_blank: bool,
 ) -> Result<Option<String>, Error> {
-    prompt_field_validated(title, subtitle, placeholder, secret, allow_blank, |_| Ok(()))
+    prompt_field_validated(
+        title,
+        subtitle,
+        placeholder,
+        secret,
+        allow_blank,
+        |_| Ok(()),
+    )
 }
 
 fn prompt_field_validated(
@@ -44,83 +56,153 @@ fn prompt_field_validated(
     allow_blank: bool,
     validate: impl Fn(&str) -> Result<(), String>,
 ) -> Result<Option<String>, Error> {
-    let mut term = Terminal::open(Mode::DialogInput)?;
     let mut value = String::new();
-    let mut error_note: Option<String> = None;
-    loop {
-        let mut screen = crate::canvas::clear_screen_seq();
-        let push_row = |buf: &mut String, row: &str| {
-            buf.push_str(&crate::canvas::paint_line(row));
-            buf.push_str("\r\n");
-        };
-        let clip = |text: &str| crate::session_picker::clipped_ellipsis(text, term.width.saturating_sub(1).max(1));
-        push_row(&mut screen, &crate::canvas::bold_accent(&clip(title)));
-        if !subtitle.is_empty() {
-            push_row(&mut screen, &crate::canvas::muted(&clip(subtitle)));
-        }
-        push_row(&mut screen, "");
-        // A block cursor marks where typing goes, so an empty field with a dim
-        // placeholder no longer looks already filled in.
-        let cursor = "\x1b[7m \x1b[27m";
-        let input_display = if value.is_empty() && !placeholder.is_empty() {
-            format!("{cursor}{}", crate::canvas::dim(&clipped(&format!("e.g. {placeholder}"), term.width.saturating_sub(5))))
-        } else if secret {
-            format!("{}{cursor}", "•".repeat(value.chars().count().min(term.width.saturating_sub(5))))
-        } else {
-            format!("{}{cursor}", clipped(&value, term.width.saturating_sub(5)))
-        };
-        push_row(
-            &mut screen,
-            &format!("{} {input_display}", crate::canvas::accent("›")),
-        );
-        if let Some(note) = &error_note {
-            push_row(&mut screen, "");
-            push_row(&mut screen, &crate::canvas::error(&clipped(note, term.width)));
-        }
-        push_row(&mut screen, "");
-        // Wizard steps before the last move on; only the last one saves.
-        let last_step = title.contains("Step 5/5") || !title.contains("Step ");
-        let verb = if last_step { "save" } else { "next" };
-        let hint = if allow_blank {
-            format!("Enter {verb} (or leave blank)   Esc cancel")
-        } else {
-            format!("Enter {verb}   Esc cancel")
-        };
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clip(&hint))));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
-            Key::Enter => {
-                let trimmed = value.trim();
-                if allow_blank || !trimmed.is_empty() {
-                    match validate(trimmed) {
-                        Ok(()) => return Ok(Some(trimmed.to_owned())),
-                        Err(msg) => {
-                            error_note = Some(msg);
-                        }
-                    }
-                } else {
-                    error_note = Some("Please enter a value, or press Esc to cancel.".into());
+    let prompt = Field {
+        title,
+        subtitle,
+        placeholder,
+        secret,
+        allow_blank,
+        action: "save",
+        options: false,
+    };
+    Ok(matches!(prompt.read(&mut value, validate)?, Answer::Submit).then_some(value))
+}
+
+pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>, Error> {
+    let subtitle = if allow_blank {
+        "Leave blank if no key is needed."
+    } else {
+        "Paste a key, Bearer header or KEY=value."
+    };
+    prompt_field_validated(title, subtitle, "API key", true, allow_blank, |s| {
+        endpoint::api_key(s).map(|_| ())
+    })?
+    .map(|s| endpoint::api_key(&s).map_err(Into::into))
+    .transpose()
+}
+
+enum Answer {
+    Submit,
+    Options,
+    Cancel,
+}
+
+struct Field<'a> {
+    title: &'a str,
+    subtitle: &'a str,
+    placeholder: &'a str,
+    secret: bool,
+    allow_blank: bool,
+    action: &'a str,
+    options: bool,
+}
+
+impl Field<'_> {
+    fn read(
+        &self,
+        value: &mut String,
+        validate: impl Fn(&str) -> Result<(), String>,
+    ) -> Result<Answer, Error> {
+        self.read_with_note(value, validate, "")
+    }
+
+    fn read_with_note(
+        &self,
+        value: &mut String,
+        validate: impl Fn(&str) -> Result<(), String>,
+        note: &str,
+    ) -> Result<Answer, Error> {
+        use crate::canvas::{accent, bold_accent, error, muted, paint_line};
+        use crate::session_picker::{clipped_ellipsis, clipped_middle, wrap_with_hang};
+        let mut term = Terminal::open(Mode::DialogInput)?;
+        let mut problem = (!note.is_empty()).then(|| note.to_owned());
+        loop {
+            let width = term.width.saturating_sub(1).max(1);
+            let mut screen = crate::canvas::clear_screen_seq();
+            let mut row = |s: String| {
+                screen.push_str(&paint_line(&s));
+                screen.push_str("\r\n");
+            };
+            row(bold_accent(&clipped_ellipsis(self.title, width)));
+            for line in self.subtitle.lines() {
+                for part in wrap_with_hang(line, "", "", width) {
+                    row(muted(&part));
                 }
             }
-            Key::Text(ch) if !ch.is_control() => {
-                value.push(ch);
-                error_note = None;
+            row(String::new());
+            let space = width.saturating_sub(4);
+            let cursor = "\x1b[7m \x1b[27m";
+            let shown = if value.is_empty() {
+                format!(
+                    "{cursor}{}",
+                    muted(&clipped_ellipsis(self.placeholder, space))
+                )
+            } else if self.secret {
+                format!("{}{cursor}", "•".repeat(value.chars().count().min(space)))
+            } else {
+                format!("{}{cursor}", clipped_middle(value, space))
+            };
+            row(format!("{} {shown}", accent("›")));
+            if let Some(note) = &problem {
+                for line in wrap_with_hang(note, "", "", width) {
+                    row(error(&line));
+                }
             }
-            Key::Paste => {
-                value.extend(term.paste()?.chars().filter(|c| !c.is_control()));
-                error_note = None;
+            row(String::new());
+            let options = if self.options { " · Tab options" } else { "" };
+            let action = match self.action {
+                "list models" if width < 44 => "list",
+                "check and save" if width < 35 => "save",
+                action => action,
+            };
+            let hint = format!("Enter {action}{options} · Esc cancel");
+            for part in wrap_with_hang(&hint, "", "", width) {
+                row(muted(&part));
             }
-            Key::Erase => {
-                value.pop();
-                error_note = None;
+            term.output.write_all(screen.as_bytes())?;
+            term.output.flush()?;
+            match term.key()? {
+                Key::Cancel | Key::Interrupt | Key::Eof => return Ok(Answer::Cancel),
+                Key::Scope if self.options => return Ok(Answer::Options),
+                Key::Enter => {
+                    let text = value.trim();
+                    if text.is_empty() && !self.allow_blank {
+                        problem = Some(if self.secret {
+                            "Paste an API key or press Esc to cancel.".into()
+                        } else {
+                            "Enter a value or press Esc to cancel.".into()
+                        });
+                    } else if let Err(msg) = validate(text) {
+                        problem = Some(msg);
+                    } else {
+                        *value = text.to_owned();
+                        return Ok(Answer::Submit);
+                    }
+                    continue;
+                }
+                Key::Text(ch) if !ch.is_control() => value.push(ch),
+                Key::Paste => {
+                    let pasted = term.paste()?;
+                    if pasted.trim().chars().any(char::is_control) {
+                        problem = Some("Paste one line at a time.".into());
+                        continue;
+                    }
+                    if problem.is_some() && !pasted.trim().is_empty() {
+                        value.clear();
+                    }
+                    value.push_str(pasted.trim());
+                }
+                Key::Erase | Key::Delete => {
+                    value.pop();
+                }
+                Key::Clear => value.clear(),
+                Key::WordErase => {
+                    value.truncate(value.trim_end().rfind(char::is_whitespace).unwrap_or(0));
+                }
+                _ => continue,
             }
-            Key::Clear => {
-                value.clear();
-                error_note = None;
-            }
-            _ => {}
+            problem = None;
         }
     }
 }
@@ -131,6 +213,33 @@ fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
         .position(|&popular| popular == id)
         .unwrap_or(POPULAR_PROVIDERS.len());
     (rank, name.to_lowercase())
+}
+
+fn resolve_provider_reference(entries: &[(String, String)], reference: &str) -> Option<usize> {
+    if let Some(index) = entries
+        .iter()
+        .position(|(id, _)| id.eq_ignore_ascii_case(reference))
+    {
+        return Some(index);
+    }
+    let alias = if reference.eq_ignore_ascii_case("claude") {
+        Some("anthropic")
+    } else if reference.eq_ignore_ascii_case("chatgpt") {
+        Some("openai")
+    } else {
+        None
+    };
+    if let Some(alias) = alias {
+        return entries
+            .iter()
+            .position(|(id, _)| id.eq_ignore_ascii_case(alias));
+    }
+    let mut matches = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, name))| name.eq_ignore_ascii_case(reference));
+    let first = matches.next().map(|(index, _)| index)?;
+    matches.next().is_none().then_some(first)
 }
 
 fn activate_model(
@@ -144,39 +253,37 @@ fn activate_model(
         .iter()
         .find(|m| m["provider"] == provider && m["id"] == model_id)
         .or_else(|| {
-            catalog::default_model(provider).and_then(|def| {
-                available
-                    .iter()
-                    .find(|m| m["provider"] == provider && m["id"] == def)
-            })
-        })
-        .or_else(|| available.iter().find(|m| m["provider"] == provider));
+            if model_id.is_empty() {
+                catalog::default_model(provider)
+                    .and_then(|def| {
+                        available
+                            .iter()
+                            .find(|m| m["provider"] == provider && m["id"] == def)
+                    })
+                    .or_else(|| available.iter().find(|m| m["provider"] == provider))
+            } else {
+                None
+            }
+        });
     let Some(model) = chosen else {
         return Ok(false);
     };
     for event in agent.switch_model(model, None, "set")? {
         agent.session_event(event, sink)?;
     }
-    let id = model["id"].as_str().unwrap_or(model_id);
-    let settings = resources::update_global_settings(|s| {
-        s["defaultProvider"] = provider.into();
-        s["defaultModel"] = id.into();
-        Ok(())
-    })?;
-    agent
-        .extension_commands()
-        .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+    let extend_scope = !agent.scope.is_empty()
+        && !agent.scope.iter().any(|item| {
+            crate::model_scope::key(&item.model) == crate::model_scope::key(model)
+        });
+    super::persist_model_default(agent, model, extend_scope)?;
     agent.update_footer_providers()?;
     Ok(true)
 }
 
 fn refresh_current_provider(agent: &mut Agent, provider: &str) -> Result<(), Error> {
-    if agent
-        .connection
-        .as_ref()
-        .is_some_and(|c| c.provider == provider)
-    {
-        let old = agent.connection.take().unwrap();
+    if let Some(old) = agent.connection.take_if(|c| c.provider == provider) {
+        // The credential on disk has already changed. Never fall back to
+        // the old authenticated connection when reloading fails.
         let mut next = Connection::load(
             provider,
             &old.model,
@@ -254,240 +361,136 @@ pub(super) fn remove_byo_api_key(agent: &mut Agent, provider: &str) -> Result<bo
     }
 }
 
-/// Direct API-key setup for any built-in or configured provider.
-pub(super) fn add_api_key(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
+/// One picker serves key repair and refreshing saved model lists. Saved
+/// providers and the active provider come first.
+fn manage(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+    reference: &str,
+    action: setup::Action,
+) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
+    let disk = resources::config(&dir, "models.json")?;
     let (config, _) = agent.prompt_resources.providers.config(&dir)?;
-    let mut entries: Vec<(String, String, String)> = PROVIDERS
+    let active = agent.connection.as_ref().map(|c| c.provider.as_str());
+    let mut entries: Vec<_> = PROVIDERS
         .iter()
-        .map(|&(id, name, key)| (id.to_owned(), name.to_owned(), key.to_owned()))
+        .map(|&(id, name, _)| (id.to_owned(), name.to_owned()))
         .collect();
     for (id, provider) in config["providers"].entries() {
-        if !entries.iter().any(|(existing, _, _)| existing == id) {
-            let name = provider["name"].as_str().unwrap_or(id).to_owned();
-            entries.push((id.to_owned(), name, "API key".to_owned()));
+        if !entries.iter().any(|(existing, _)| existing == id) {
+            let name = provider["name"].as_str().unwrap_or(id);
+            entries.push((id.to_owned(), super::printable(name)));
         }
     }
-    entries.sort_by_key(|(id, name, _)| provider_sort_key(id, name));
-    let labels: Vec<String> = entries
+    if action == setup::Action::Models {
+        entries.retain(|(id, _)| {
+            disk["providers"][id.as_str()]["baseUrl"].is_string()
+                || (auth[id.as_str()]["type"] == "api_key" && endpoint::builtin(id).is_some())
+        });
+    }
+    if entries.is_empty() {
+        return add_custom_provider(agent, args, sink);
+    }
+    entries.sort_by_key(|(id, name)| {
+        (
+            Some(id.as_str()) != active,
+            !auth[id.as_str()].is_object() && !disk["providers"][id.as_str()].is_object(),
+            provider_sort_key(id, name),
+        )
+    });
+    let labels: Vec<_> = entries
         .iter()
-        .map(|(id, name, _)| {
-            let status = if auth[id.as_str()].is_object() {
-                " · ✓ saved key"
+        .map(|(id, name)| {
+            let record = &auth[id.as_str()];
+            let status = if record["type"] == "oauth" {
+                " · account"
+            } else if record["type"] == "api_key" {
+                " · saved key"
+            } else if disk["providers"][id.as_str()].is_object() {
+                " · saved"
             } else {
                 ""
             };
-            format!("{name} ({id}){status}")
+            if name == id {
+                format!("{id}{status}")
+            } else {
+                format!("{name} ({id}){status}")
+            }
         })
         .collect();
-    let Some(index) = select_provider("Add API key — select provider:", &labels, "")? else {
+    let title = if action == setup::Action::Models {
+        "Load provider models"
+    } else {
+        "Add or replace an API key"
+    };
+    let resolved = resolve_provider_reference(&entries, reference);
+    let index = if let Some(index) = resolved {
+        index
+    } else if let Some(index) = select_provider(title, &labels, reference)? {
+        index
+    } else {
         return Ok(false);
     };
-    let (id, name, key_name) = &entries[index];
-    let Some(key) = prompt_field(
-        &format!("{name} — Enter {key_name}"),
-        &format!("Saved securely to {}", dir.join("auth.json").display()),
-        "sk-...",
-        true,
-        false,
-    )?
-    else {
+    setup::run(agent, args, sink, Some(&entries[index].0), action)
+}
+
+/// Providers with bespoke transports keep their setup and refresh paths.
+fn save_key(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+    id: &str,
+    saved: &save::Saved,
+) -> Result<bool, Error> {
+    saved.can_edit()?;
+    let name = crate::provider_names::display_name(id);
+    let verb = if saved.auth["key"].is_string() {
+        "Replace"
+    } else {
+        "Add"
+    };
+    let Some(key) = read_key(&format!("{verb} API key · {name}"), false)? else {
         return Ok(false);
     };
-    resources::update_json(&dir, "auth.json", |doc| {
-        doc[id.as_str()] = object! {"type": "api_key", key: key.as_str()};
-        Ok(())
-    })?;
+    saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;
     crate::radius_catalog::refresh_background(
         &agent.prompt_resources.providers,
         Some(id),
         args.offline,
     );
     refresh_current_provider(agent, id)?;
-    let default_id = catalog::default_model(id).unwrap_or("");
-    let switched = activate_model(agent, id, default_id, sink)?;
-    if switched && let Some(conn) = &agent.connection {
-        super::emit_notice(
-            agent.settings.fullscreen,
-            crate::canvas::success(&format!(
-                "✓ Saved API key for {name} and selected {}/{}.",
-                conn.provider, conn.model
-            )),
-        );
+    let mut note = format!("Saved API key for {name}.");
+    if saved.auth.is_null()
+        && activate_model(agent, id, "", sink)?
+        && let Some(conn) = &agent.connection
+    {
+        note.push_str(&format!(" Selected {}.", conn.model));
     } else {
-        super::emit_notice(
-            agent.settings.fullscreen,
-            crate::canvas::success(&format!(
-                "✓ Saved API key for {name}. Run /model or /provider model to select a model."
-            )),
-        );
+        agent.update_footer_providers()?;
+        note.push_str(" Use /model to switch.");
     }
+    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&note));
     Ok(true)
 }
 
-/// Guided wizard to add a custom OpenAI/Anthropic-compatible provider + model.
-pub(super) fn add_custom_provider(agent: &mut Agent, sink: &Events) -> Result<bool, Error> {
-    let dir = resources::agent_dir()?;
-    let sanitize_id = |raw: &str| {
-        raw.trim()
-            .to_lowercase()
-            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-")
-            .trim_matches('-')
-            .to_owned()
-    };
-    let Some(raw_id) = prompt_field_validated(
-        "Custom provider — Step 1/5: Provider ID",
-        "Short identifier used in --provider and /model (e.g. ollama, lmstudio, deepseek, my-proxy)",
-        "ollama",
-        false,
-        false,
-        |input| {
-            let id = sanitize_id(input);
-            if id.chars().any(|c| c.is_ascii_alphanumeric()) {
-                Ok(())
-            } else {
-                Err("Provider ID must contain at least one letter or digit.".into())
-            }
-        },
-    )?
-    else {
-        return Ok(false);
-    };
-    let provider_id = sanitize_id(&raw_id);
-    let default_url = if provider_id.contains("ollama") {
-        "http://localhost:11434/v1"
-    } else if provider_id.contains("lmstudio") {
-        "http://localhost:1234/v1"
-    } else {
-        "https://api.example.com/v1"
-    };
-    let Some(entered_url) = prompt_field_validated(
-        &format!("Custom provider ({provider_id}) — Step 2/5: Base URL"),
-        if default_url.contains("example.com") {
-            "API base URL of your server"
-        } else {
-            "API base URL (leave blank for the local default)"
-        },
-        default_url,
-        false,
-        // A blank answer only makes sense when the default is a real local server.
-        !default_url.contains("example.com"),
-        |input| {
-            if input.is_empty()
-                || input.starts_with("http://")
-                || input.starts_with("https://")
-            {
-                Ok(())
-            } else {
-                Err("Base URL must start with http:// or https://".into())
-            }
-        },
-    )?
-    else {
-        return Ok(false);
-    };
-    let base_url = if entered_url.is_empty() {
-        default_url.to_owned()
-    } else {
-        entered_url
-    };
-    let api_choices = [
-        "openai-completions  — OpenAI Chat Completions (Ollama, vLLM, LM Studio, DeepSeek, Groq)".to_owned(),
-        "openai-responses    — OpenAI Responses API".to_owned(),
-        "anthropic-messages  — Anthropic Messages API".to_owned(),
-    ];
-    let Some(api_index) = select_provider(
-        &format!("Custom provider ({provider_id}) — Step 3/5: API Protocol"),
-        &api_choices,
-        "",
-    )?
-    else {
-        return Ok(false);
-    };
-    let api = match api_index {
-        1 => "openai-responses",
-        2 => "anthropic-messages",
-        _ => "openai-completions",
-    };
-    let Some(api_key) = prompt_field(
-        &format!("Custom provider ({provider_id}) — Step 4/5: API key (optional)"),
-        "Paste an API key, or press Enter to leave blank for local servers (Ollama/vLLM)",
-        "(optional — press Enter for local server)",
-        true,
-        true,
-    )?
-    else {
-        return Ok(false);
-    };
-    let Some(model_id) = prompt_field(
-        &format!("Custom provider ({provider_id}) — Step 5/5: Model ID"),
-        "Exact model identifier expected by the endpoint (e.g. qwen3:32b, llama-3.3-70b, gpt-4o)",
-        "qwen3:32b",
-        false,
-        false,
-    )?
-    else {
-        return Ok(false);
-    };
+pub(super) fn add_custom_provider(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+) -> Result<bool, Error> {
+    setup::run(agent, args, sink, None, setup::Action::Add)
+}
 
-    if !api_key.is_empty() {
-        resources::update_json(&dir, "auth.json", |doc| {
-            doc[provider_id.as_str()] = object! {"type": "api_key", key: api_key.as_str()};
-            Ok(())
-        })?;
-    }
-    resources::update_json(&dir, "models.json", |doc| {
-        if !doc["providers"].is_object() {
-            doc["providers"] = Value::new_object();
-        }
-        let mut entry = if doc["providers"][provider_id.as_str()].is_object() {
-            doc["providers"][provider_id.as_str()].clone()
-        } else {
-            Value::new_object()
-        };
-        entry["baseUrl"] = base_url.as_str().into();
-        entry["api"] = api.into();
-        if api_key.is_empty() && !entry["apiKey"].is_string() {
-            entry["apiKey"] = "local".into();
-        }
-        if !entry["models"].is_array() {
-            entry["models"] = Value::new_array();
-        }
-        let exists = entry["models"]
-            .members()
-            .any(|m| m["id"].as_str() == Some(model_id.as_str()));
-        if !exists {
-            entry["models"].push(object! {
-                id: model_id.as_str(),
-                name: model_id.as_str(),
-                contextWindow: 128000,
-                maxTokens: 16384
-            })?;
-        }
-        doc["providers"][provider_id.as_str()] = entry;
-        Ok(())
-    })?;
-    // Validate the written models.json immediately so any schema issue surfaces now.
-    let _ = crate::model_config::load(&dir.join("models.json"))?;
-    let switched = activate_model(agent, &provider_id, &model_id, sink)?;
-    if switched {
-        super::emit_notice(
-            agent.settings.fullscreen,
-            crate::canvas::success(&format!(
-                "✓ Added custom provider \"{provider_id}\" ({base_url}) and switched to {provider_id}/{model_id}."
-            )),
-        );
-    } else {
-        super::emit_notice(
-            agent.settings.fullscreen,
-            crate::canvas::success(&format!(
-                "✓ Saved custom provider \"{provider_id}\" in {}.",
-                dir.join("models.json").display()
-            )),
-        );
-    }
-    Ok(true)
+pub(super) fn login_key(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+    id: &str,
+) -> Result<bool, Error> {
+    setup::run(agent, args, sink, Some(id), setup::Action::Key)
 }
 
 /// Add a new model ID to an existing built-in or custom provider in models.json.
@@ -573,7 +576,10 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
     let context_window: u64 = if ctx_str.is_empty() {
         200_000
     } else {
-        ctx_str.replace([',', '_'], "").parse::<u64>().unwrap_or(200_000)
+        ctx_str
+            .replace([',', '_'], "")
+            .parse::<u64>()
+            .unwrap_or(200_000)
     };
 
     resources::update_json(&dir, "models.json", |doc| {
@@ -826,7 +832,12 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
     else {
         return Ok(());
     };
-    let proto_choices = ["acp", "claude-stream-json", "codex-exec-json", "opencode-jsonl"];
+    let proto_choices = [
+        "acp",
+        "claude-stream-json",
+        "codex-exec-json",
+        "opencode-jsonl",
+    ];
     let Some(protocol) = crate::session_picker::select_dialog(
         &format!("Add Custom Harness ({id}) — Protocol"),
         &proto_choices,
@@ -861,53 +872,93 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
 }
 
 /// Interactive `/provider` and `/setup` hub.
-pub(super) fn run(
-    agent: &mut Agent,
-    args: &Args,
-    arg: &str,
-    sink: &Events,
-) -> Result<bool, Error> {
+pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> Result<bool, Error> {
     let sub = arg.trim().to_ascii_lowercase();
-    match sub.as_str() {
-        "key" | "api" | "apikey" | "api-key" => return add_api_key(agent, args, sink),
-        "custom" | "add" | "new" => return add_custom_provider(agent, sink),
+    let (command, rest) = sub.split_once(char::is_whitespace).unwrap_or((&sub, ""));
+    match command {
+        "key" | "api" | "apikey" | "api-key" => {
+            return manage(agent, args, sink, rest.trim(), setup::Action::Key);
+        }
+        "models" | "refresh" => {
+            return manage(agent, args, sink, rest.trim(), setup::Action::Models);
+        }
+        "custom" | "add" | "new" => return add_custom_provider(agent, args, sink),
         "model" | "add-model" => return add_model(agent, sink),
         "harnesses" | "harness" | "subscriptions" | "subscription" => {
             return manage_harnesses(agent);
         }
         "oauth" | "login" | "account" => {
-            super::auth::login(agent, args, "", sink)?;
+            super::auth::login_account(agent, args, rest.trim(), sink)?;
             agent.update_footer_providers()?;
             return Ok(true);
         }
         "" => {}
-        other => {
+        _ => {
             // Allow `/provider anthropic` as a direct shortcut to `/login anthropic`.
-            super::auth::login(agent, args, other, sink)?;
+            super::auth::login(agent, args, arg.trim(), sink)?;
             agent.update_footer_providers()?;
             return Ok(true);
         }
     }
     let options = [
-        "Add API key (Anthropic, OpenAI, OpenRouter, Gemini, xAI, Mistral, ...)".to_owned(),
-        "Sign in with account / OAuth (ChatGPT, Claude, OpenRouter, Copilot, ...)".to_owned(),
-        "Add custom provider (Ollama, LM Studio, vLLM, OpenAI/Anthropic compatible)".to_owned(),
-        "Add a model to an existing provider".to_owned(),
-        "External CLI harnesses (Claude Code, Codex, OpenCode, Gemini ACP, custom)".to_owned(),
+        "Add provider by URL or name".to_owned(),
+        "Sign in with an account".to_owned(),
+        "Add or replace an API key".to_owned(),
+        "Models and external CLI tools".to_owned(),
     ];
-    let Some(choice) = select_provider("Provider & Model Setup", &options, "")? else {
-        return Ok(false);
-    };
-    match choice {
-        0 => add_api_key(agent, args, sink),
-        1 => {
-            super::auth::login(agent, args, "", sink)?;
-            agent.update_footer_providers()?;
-            Ok(true)
+    let more = [
+        "Load models from a provider".to_owned(),
+        "Add a model ID manually".to_owned(),
+        "Manage external CLI tools".to_owned(),
+    ];
+    loop {
+        match select_provider("Provider setup", &options, "")? {
+            Some(0) => return add_custom_provider(agent, args, sink),
+            Some(1) => {
+                super::auth::login_account(agent, args, "", sink)?;
+                agent.update_footer_providers()?;
+                return Ok(true);
+            }
+            Some(2) => return manage(agent, args, sink, "", setup::Action::Key),
+            Some(3) => match select_provider("Models and external CLI tools", &more, "")? {
+                Some(0) => return manage(agent, args, sink, "", setup::Action::Models),
+                Some(1) => return add_model(agent, sink),
+                Some(2) => return manage_harnesses(agent),
+                _ => continue,
+            },
+            _ => return Ok(false),
         }
-        2 => add_custom_provider(agent, sink),
-        3 => add_model(agent, sink),
-        4 => manage_harnesses(agent),
-        _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod provider_selection_regressions {
+    use super::*;
+
+    #[test]
+    fn canonical_provider_id_precedes_a_custom_display_name() {
+        let entries = vec![
+            ("custom-openai".to_owned(), "OpenAI".to_owned()),
+            ("openai".to_owned(), "OpenAI".to_owned()),
+        ];
+        assert_eq!(resolve_provider_reference(&entries, "openai"), Some(1));
+    }
+
+    #[test]
+    fn known_provider_alias_resolves_to_its_canonical_id() {
+        let entries = vec![
+            ("custom-claude".to_owned(), "Claude".to_owned()),
+            ("anthropic".to_owned(), "Anthropic".to_owned()),
+        ];
+        assert_eq!(resolve_provider_reference(&entries, "Claude"), Some(1));
+    }
+
+    #[test]
+    fn ambiguous_provider_display_name_requires_picker_choice() {
+        let entries = vec![
+            ("east".to_owned(), "Gateway".to_owned()),
+            ("west".to_owned(), "Gateway".to_owned()),
+        ];
+        assert_eq!(resolve_provider_reference(&entries, "Gateway"), None);
     }
 }

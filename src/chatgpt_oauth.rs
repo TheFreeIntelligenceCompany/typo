@@ -66,38 +66,148 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
 }
 
 #[cfg(any(unix, windows))]
-fn callback(input: &str, state: &str) -> Result<(String, String), Error> {
-    let url =
-        Url::parse(input.trim()).map_err(|_| "Paste the full callback URL from the browser")?;
-    let redirect = Url::parse(REDIRECT)?;
-    if url.origin() != redirect.origin() || url.path() != redirect.path() {
-        return Err(format!("The pasted callback URL must start with {REDIRECT}").into());
+fn callback(
+    input: &str,
+    state: &str,
+    redirect: &Url,
+    issued_client_id: Option<&str>,
+) -> Result<(String, String), Error> {
+    let input = crate::interactive::sign_in::normalize(input)?;
+    let url = Url::parse(&input).map_err(|_| "Paste the full callback URL from the browser")?;
+    if url.origin() != redirect.origin()
+        || url.path() != redirect.path()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(format!("The pasted callback URL must start with {redirect}").into());
     }
-    let field = |name: &str| {
-        url.query_pairs()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.into_owned())
-            .filter(|s| !s.is_empty())
+    let field = |name: &str| -> Result<Option<String>, Error> {
+        let values: Vec<_> = url
+            .query_pairs()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        if values.len() > 1 {
+            return Err(format!("The callback contains duplicate {name} fields").into());
+        }
+        Ok(values.into_iter().next())
     };
-    if let Some(error) = field("error") {
+    if let Some(error) = field("error")? {
         return Err(format!("ChatGPT authorization failed: {error}").into());
     }
-    let code = field("code").ok_or("Missing authorization code")?;
-    if field("state").ok_or("Missing OAuth state")? != state {
+    let code = field("code")?
+        .filter(|value| !value.is_empty())
+        .ok_or("Missing authorization code")?;
+    if field("state")?.ok_or("Missing OAuth state")? != state {
         return Err("OAuth state mismatch".into());
     }
-    let client = field("client_id")
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("OpenAI OAuth registration callback did not contain an issued client ID")?;
-    Ok((code, client.trim().into()))
+    let client = match (field("client_id")?, issued_client_id) {
+        (Some(returned), Some(issued)) if returned.trim() == issued => issued.to_owned(),
+        (Some(_), Some(_)) => {
+            return Err("The callback client ID did not match the issued registration".into());
+        }
+        (Some(returned), None) if !returned.trim().is_empty() => returned.trim().to_owned(),
+        (None, Some(issued)) if !issued.trim().is_empty() => issued.to_owned(),
+        _ => {
+            return Err(
+                "OpenAI OAuth registration callback did not contain an issued client ID".into(),
+            );
+        }
+    };
+    Ok((code, client))
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) fn login() -> Result<Option<Value>, Error> {
-    use crate::terminal::{Key, Mode, Terminal};
+struct CallbackSetup {
+    listener: Option<std::net::TcpListener>,
+    redirect: Url,
+    guidance: &'static str,
+}
+
+#[cfg(any(unix, windows))]
+fn callback_setup(host: &str, preferred_port: u16) -> Result<CallbackSetup, Error> {
+    use std::{io, net::TcpListener};
+
+    let redirect_for = |port| {
+        let mut redirect = Url::parse(REDIRECT)?;
+        redirect
+            .set_port(Some(port))
+            .map_err(|_| Error::from("Could not set the ChatGPT callback port"))?;
+        Ok::<_, Error>(redirect)
+    };
+    let listener = TcpListener::bind((host, preferred_port))
+        .or_else(|err| {
+            if err.kind() == io::ErrorKind::AddrInUse {
+                TcpListener::bind((host, 0))
+            } else {
+                Err(err)
+            }
+        })
+        .ok()
+        .filter(|socket| socket.set_nonblocking(true).is_ok());
+    let (port, guidance) = if let Some(socket) = &listener {
+        let port = socket.local_addr()?.port();
+        let guidance = if preferred_port != 0 && port != preferred_port {
+            "Port busy. Waiting for your browser on another port."
+        } else {
+            "Waiting for your browser."
+        };
+        (port, guidance)
+    } else {
+        (
+            preferred_port,
+            "Automatic callback unavailable. Finish sign-in in your browser.",
+        )
+    };
+    Ok(CallbackSetup {
+        listener,
+        redirect: redirect_for(port)?,
+        guidance,
+    })
+}
+
+#[cfg(any(unix, windows))]
+fn authorization_url(
+    host_id: &str,
+    redirect: &Url,
+    client_id: &str,
+    fresh_registration: bool,
+    state: &str,
+    challenge: &str,
+    nonce: &str,
+) -> Result<Url, Error> {
+    let mut auth = Url::parse("https://auth.openai.com/api/accounts/authorize")?;
+    let mut query = auth.query_pairs_mut();
+    query
+        .append_pair("client_id", client_id)
+        .append_pair("ext_agent_host_id", host_id)
+        .append_pair("response_type", "code")
+        .append_pair("redirect_uri", redirect.as_str())
+        .append_pair("resource", RESOURCE)
+        .append_pair(
+            "scope",
+            "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+        )
+        .append_pair("state", state)
+        .append_pair("code_challenge", challenge)
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("nonce", nonce);
+    if fresh_registration {
+        query.append_pair("agent_name_hint", "Typo");
+    }
+    drop(query);
+    Ok(auth)
+}
+
+#[cfg(any(unix, windows))]
+pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, Error> {
+    use crate::{
+        interactive::sign_in,
+        terminal::{Key, Mode, Terminal},
+    };
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
-    use std::{io::Write, net::TcpListener, time::Duration};
+    use std::time::Duration;
     let settings = crate::resources::update_global_settings(|s| {
         if s["deviceId"].is_null() || s["deviceId"].as_str().is_some_and(str::is_empty) {
             s["deviceId"] = crate::session::uuid_v4()?.into();
@@ -127,105 +237,139 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random()?;
     let nonce = random()?;
-    let mut auth = Url::parse("https://auth.openai.com/api/accounts/authorize")?;
-    auth.query_pairs_mut().extend_pairs([
-        ("client_id", "dynamic_agent_client"),
-        ("agent_name_hint", "Pi"),
-        ("ext_agent_host_id", &host_id),
-        ("response_type", "code"),
-        ("redirect_uri", REDIRECT),
-        ("resource", RESOURCE),
-        (
-            "scope",
-            "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
-        ),
-        ("state", &state),
-        ("code_challenge", &challenge),
-        ("code_challenge_method", "S256"),
-        ("nonce", &nonce),
-    ]);
-    let mut term = Terminal::open(Mode::DialogInput)?;
+    let existing_client_id =
+        existing_client_id.filter(|value| !value.trim().is_empty() && value.len() <= 512);
+    let client_id = existing_client_id.unwrap_or("dynamic_agent_client");
     let host = std::env::var("PI_OAUTH_CALLBACK_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-    let listener = TcpListener::bind((host.as_str(), 1455)).ok();
-    if let Some(l) = &listener {
-        l.set_nonblocking(true)?;
-    } else {
-        writeln!(
-            term.output,
-            "Could not listen on {REDIRECT}; paste the final redirect URL to continue.\r"
-        )?;
-    }
-    writeln!(
-        term.output,
-        "{auth}\r\nComplete login in your browser, or paste the final redirect URL here:\r"
+    let setup = callback_setup(&host, 1455)?;
+    let auth = authorization_url(
+        &host_id,
+        &setup.redirect,
+        client_id,
+        existing_client_id.is_none(),
+        &state,
+        &challenge,
+        &nonce,
     )?;
-    term.output.flush()?;
-    crate::mcp::open_browser(&auth);
-    let redirect = Url::parse(REDIRECT)?;
-    let mut input = String::new();
-    let (code, client) = loop {
-        if let Some((mut stream, _)) = listener.as_ref().and_then(|l| l.accept().ok()) {
-            stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-            if let Ok(Some(url)) =
-                crate::mcp::browser_request_validated(&mut stream, &redirect, &state, |url| {
-                    callback(url.as_str(), &state).is_ok()
-                })
-            {
-                match callback(url.as_str(), &state) {
-                    Ok(result) => break result,
-                    Err(err) if url.query_pairs().any(|(k, _)| k == "error") => return Err(err),
-                    Err(_) => {}
+    let mut term = Terminal::open(Mode::DialogInput)?;
+    term.on_main_screen(|term| {
+        let mut prompt = sign_in::Prompt::new(
+            term,
+            "ChatGPT",
+            auth.as_str(),
+            setup.guidance,
+            "Paste the full callback URL, then press Enter.",
+        )?;
+        crate::mcp::open_browser(&auth);
+        let (code, client) = loop {
+            if let Some(listener) = &setup.listener {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        if stream
+                            .set_read_timeout(Some(Duration::from_millis(500)))
+                            .is_err()
+                        {
+                            prompt.notice(
+                                term,
+                                "Could not read callback. Paste the final URL or retry.",
+                            )?;
+                        } else {
+                            match crate::mcp::browser_request_validated(
+                                &mut stream,
+                                &setup.redirect,
+                                &state,
+                                |url| {
+                                    callback(
+                                        url.as_str(),
+                                        &state,
+                                        &setup.redirect,
+                                        existing_client_id,
+                                    )
+                                    .is_ok()
+                                },
+                            ) {
+                                Ok(Some(url)) => match callback(
+                                    url.as_str(),
+                                    &state,
+                                    &setup.redirect,
+                                    existing_client_id,
+                                ) {
+                                    Ok(result) => break result,
+                                    Err(_) => prompt.notice(
+                                        term,
+                                        "Callback rejected. Use the current browser URL or retry.",
+                                    )?,
+                                },
+                                Ok(None) => {}
+                                Err(_) => prompt.notice(
+                                    term,
+                                    "Callback read failed. Paste the final URL or retry.",
+                                )?,
+                            }
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => {
+                        prompt.notice(
+                            term,
+                            "Callback listener failed. Paste the final URL from the browser.",
+                        )?;
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
                 }
             }
-        }
-        match term.wait_key(Duration::from_millis(30))? {
-            Some(Key::Cancel | Key::Interrupt | Key::Eof) => return Ok(None),
-            Some(Key::Enter) => break callback(&input, &state)?,
-            Some(Key::Text(c)) if !c.is_control() => input.push(c),
-            Some(Key::Paste) => input.push_str(term.paste()?.trim()),
-            Some(Key::Erase) => {
-                input.pop();
+            if let Some(key) = term.wait_key(Duration::from_millis(30))? {
+                match prompt.key(term, key, |input| {
+                    callback(input, &state, &setup.redirect, existing_client_id)
+                })? {
+                    sign_in::Decision::Continue => {}
+                    sign_in::Decision::Accepted(result) => break result,
+                    sign_in::Decision::Cancelled => return Ok(None),
+                }
             }
-            Some(Key::Clear) => input.clear(),
-            _ => {}
+        };
+        prompt.finish(term, "Exchanging authorization code for tokens...")?;
+        let mut cancelled = false;
+        let result = grant(
+            &client,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("code_verifier", &verifier),
+                ("redirect_uri", setup.redirect.as_str()),
+            ],
+            true,
+            || {
+                cancelled = matches!(
+                    term.poll_key(),
+                    Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
+                );
+                cancelled
+            },
+        );
+        if cancelled {
+            Ok(None)
+        } else {
+            result.map(Some)
         }
-    };
-    writeln!(term.output, "Exchanging authorization code for tokens...\r")?;
-    term.output.flush()?;
-    let mut cancelled = false;
-    let result = grant(
-        &client,
-        &[
-            ("grant_type", "authorization_code"),
-            ("code", &code),
-            ("code_verifier", &verifier),
-            ("redirect_uri", REDIRECT),
-        ],
-        true,
-        || {
-            cancelled = matches!(
-                term.poll_key(),
-                Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
-            );
-            cancelled
-        },
-    );
-    if cancelled {
-        Ok(None)
-    } else {
-        result.map(Some)
-    }
+    })?
 }
 
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     #[test]
     fn manual_redirect_requires_origin_path_state_and_issued_client_id() {
+        let redirect = Url::parse(REDIRECT).unwrap();
         let good = format!("{REDIRECT}?code=abc&state=nonce&client_id=%20client123%20");
         assert_eq!(
-            callback(&good, "nonce").unwrap(),
+            callback(&good, "nonce", &redirect, None).unwrap(),
             ("abc".into(), "client123".into())
         );
         for (input, reason) in [
@@ -235,6 +379,14 @@ mod tests {
                 "must start with",
             ),
             ("http://127.0.0.1:1455/other?code=abc", "must start with"),
+            (
+                "http://user@127.0.0.1:1455/auth/callback?code=abc",
+                "must start with",
+            ),
+            (
+                "http://127.0.0.1:1455/auth/callback?code=abc&state=nonce&state=other",
+                "duplicate state",
+            ),
             (
                 "http://127.0.0.1:1455/auth/callback?code=abc",
                 "Missing OAuth state",
@@ -253,11 +405,89 @@ mod tests {
             ),
         ] {
             assert!(
-                callback(input, "nonce")
+                callback(input, "nonce", &redirect, None)
                     .unwrap_err()
                     .to_string()
                     .contains(reason)
             );
         }
+    }
+
+    #[test]
+    fn copied_bracketed_redirect_is_accepted_without_weakening_callback_checks() {
+        let redirect = Url::parse(REDIRECT).unwrap();
+        let good = format!("{REDIRECT}?code=abc&state=nonce&client_id=issued");
+        let copied = format!(" \t<{good}>\r\n");
+        assert_eq!(
+            callback(&copied, "nonce", &redirect, None).unwrap(),
+            ("abc".into(), "issued".into())
+        );
+
+        for invalid in [
+            "<http://example.com:1455/auth/callback?code=abc&state=nonce&client_id=issued>"
+                .to_owned(),
+            format!("<{REDIRECT}?code=abc&state=wrong&client_id=issued>"),
+        ] {
+            assert!(callback(&invalid, "nonce", &redirect, None).is_err());
+        }
+    }
+
+    #[test]
+    fn occupied_preferred_port_uses_an_ephemeral_callback_redirect() {
+        let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let preferred_port = occupied.local_addr().unwrap().port();
+        let setup = callback_setup("127.0.0.1", preferred_port).unwrap();
+        let listener = setup.listener.expect("fallback listener should be active");
+        let actual_port = listener.local_addr().unwrap().port();
+        assert_ne!(actual_port, preferred_port);
+        assert_eq!(setup.redirect.port(), Some(actual_port));
+        assert_eq!(setup.redirect.path(), "/auth/callback");
+        assert!(setup.guidance.contains("busy"));
+    }
+
+    #[test]
+    fn existing_registration_uses_its_client_id_and_can_omit_callback_id() {
+        let redirect = Url::parse(REDIRECT).unwrap();
+        let auth = authorization_url(
+            "urn:uuid:device",
+            &redirect,
+            "issued-client",
+            false,
+            "state",
+            "challenge",
+            "nonce",
+        )
+        .unwrap();
+        let fields: std::collections::HashMap<_, _> = auth.query_pairs().into_owned().collect();
+        assert_eq!(fields["client_id"], "issued-client");
+        assert_eq!(fields["redirect_uri"], REDIRECT);
+        assert!(!fields.contains_key("agent_name_hint"));
+
+        let callback_url = format!("{REDIRECT}?code=abc&state=nonce");
+        assert_eq!(
+            callback(&callback_url, "nonce", &redirect, Some("issued-client")).unwrap(),
+            ("abc".into(), "issued-client".into())
+        );
+        let mismatch = format!("{REDIRECT}?code=abc&state=nonce&client_id=other");
+        assert!(callback(&mismatch, "nonce", &redirect, Some("issued-client")).is_err());
+    }
+
+    #[test]
+    fn fresh_registration_uses_typo_hint_and_requires_the_issued_callback_id() {
+        let redirect = Url::parse(REDIRECT).unwrap();
+        let auth = authorization_url(
+            "urn:uuid:device",
+            &redirect,
+            "dynamic_agent_client",
+            true,
+            "state",
+            "challenge",
+            "nonce",
+        )
+        .unwrap();
+        let fields: std::collections::HashMap<_, _> = auth.query_pairs().into_owned().collect();
+        assert_eq!(fields["agent_name_hint"], "Typo");
+        let missing = format!("{REDIRECT}?code=abc&state=nonce");
+        assert!(callback(&missing, "nonce", &redirect, None).is_err());
     }
 }

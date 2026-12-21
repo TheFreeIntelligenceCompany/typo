@@ -16,7 +16,7 @@ def spawn_kitty_session(agent_dir, work_dir, extra_args=()):
     m, s = pty.openpty()
     fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120, 0, 0))
     env = dict(os.environ, HOME=str(work_dir.parent), TYPO_AGENT_DIR=str(agent_dir),
-               COLORTERM="truecolor", TERM="xterm-256color")
+               TYPO_OFFLINE="1", COLORTERM="truecolor", TERM="xterm-256color")
     env.pop("PI_CODING_AGENT_DIR", None)
     p = subprocess.Popen([exe, "--no-extensions", *extra_args], cwd=str(work_dir), env=env,
                          stdin=s, stdout=s, stderr=s)
@@ -111,25 +111,21 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/theme obsidian\r")
         wait_for(b"\x1b[48;2;0;0;0m")
 
-        # /provider -> Kitty arrows -> Add custom provider (ollama / qwen3:32b)
+        # /provider -> Add provider -> offline model setup (ollama / qwen3:32b)
         buf.clear()
         os.write(m, b"/provider\r")
-        wait_for(b"Provider & Model Setup")
+        wait_for(b"Provider setup")
         buf.clear()
-        os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[1;1:1B\x1b[1;1:3B")
-        wait_for("→ Add custom provider".encode())
-        os.write(m, b"\r")
-        wait_for(b"Step 1/5: Provider ID")
+        os.write(m, b"\x1b[13;1:1u")
+        wait_for(b"Add provider")
         os.write(m, b"ollama\r")
-        wait_for(b"Step 2/5: Base URL")
+        wait_for(b"API key")
         os.write(m, b"\r")
-        wait_for(b"Step 3/5: API Protocol")
-        os.write(m, b"\r")
-        wait_for(b"Step 4/5: API key")
-        os.write(m, b"\r")
-        wait_for(b"Step 5/5: Model ID")
+        wait_for("Offline · Model lookup skipped".encode())
+        os.write(m, b"\x1b[13;1:1u")
+        wait_for(b"Model ID")
         os.write(m, b"qwen3:32b\r")
-        wait_for(b"ollama/qwen3:32b")
+        wait_for(b"Saved ollama.")
 
         # /settings open + Kitty Down + Esc
         buf.clear()
@@ -174,7 +170,7 @@ with tempfile.TemporaryDirectory() as tmp:
         raise
 
     models = json.loads((agent / "models.json").read_text())
-    assert models["providers"]["ollama"]["models"][0]["id"] == "qwen3:32b"
+    assert any(model["id"] == "qwen3:32b" for model in models["providers"]["ollama"]["models"])
 "#;
 
     let status = Command::new("python3")
@@ -201,7 +197,7 @@ def spawn(agent_dir, work_dir, extra_args=()):
     m, s = pty.openpty()
     fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 120, 0, 0))
     env = dict(os.environ, HOME=str(work_dir.parent), TYPO_AGENT_DIR=str(agent_dir),
-               COLORTERM="truecolor", TERM="xterm-256color")
+               TYPO_OFFLINE="1", COLORTERM="truecolor", TERM="xterm-256color")
     for k in list(env):
         if k.endswith("_API_KEY") or k.startswith("PI_"):
             env.pop(k, None)
@@ -287,25 +283,21 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/hotkeys\r")
         wait_for(b"Paste image from clipboard")
 
-        # /provider custom: trailing hyphen trimmed + inline URL validation retry + surviving confirmation
+        # /provider custom: invalid endpoint retry, then offline manual model save
         buf.clear()
         os.write(m, b"/provider custom\r")
-        wait_for(b"Step 1/5: Provider ID")
-        os.write(m, b"My Proxy!\r")
-        wait_for(b"Custom provider (my-proxy)")
-        buf.clear()
-        os.write(m, b"localhost:11434/v1\r")  # invalid scheme -> inline error, does NOT abort wizard
-        wait_for(b"Base URL must start with http:// or https://")
+        wait_for(b"Add provider")
+        os.write(m, b"ftp://my-proxy:9999/v1\r")
+        wait_for(b"Enter a valid HTTP or HTTPS provider endpoint.")
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
-        os.write(m, b"http://127.0.0.1:9999/v1\r")
-        wait_for(b"Step 3/5: API Protocol")
-        os.write(m, b"\x1b[13;1:1u")
-        wait_for(b"Step 4/5: API key")
-        os.write(m, b"\x1b[13;1:1u")
-        wait_for(b"Step 5/5: Model ID")
-        buf.clear()
+        os.write(m, b"http://my-proxy:9999/v1\r")
+        wait_for(b"API key")
+        os.write(m, b"\r")  # blank key is valid for offline setup
+        wait_for("Offline · Model lookup skipped".encode())
+        os.write(m, b"\x1b[13;1:1u")  # enter a model ID manually
+        wait_for(b"Model ID")
         os.write(m, b"proxy-m1\r")
-        wait_for(b'Added custom provider "my-proxy"')
+        wait_for(b"Saved my-proxy.")
 
         # /model add is NOT hijacked by fuzzy model autocomplete + inline context window validation
         buf.clear()
@@ -331,7 +323,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Select model")
         wait_for(b"select")
         os.write(m, b"zzzzzz")
-        wait_for(b"No matching models")
+        wait_for(b"No matches")
         buf.clear()
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clears search
         wait_for(b"proxy-m2")  # the [ my-proxy ] tab drops the provider prefix

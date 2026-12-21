@@ -13,6 +13,7 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
         "Azure OpenAI API key",
     ),
     ("baseten", "Baseten", "Baseten API key"),
+    ("boundless", "Boundless", "Boundless API key"),
     ("cerebras", "Cerebras", "Cerebras API key"),
     (
         "cloudflare-ai-gateway",

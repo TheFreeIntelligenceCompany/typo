@@ -974,8 +974,14 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
 pub struct ModelPickerItem {
     pub provider_key: String,
     pub provider_label: String,
-    pub label: String,
-    pub search_text: String,
+    /// Lowercase, undecorated ID used for matching.
+    pub model_id: String,
+    /// Lowercase model name cached for matching.
+    pub search_name: String,
+    /// ID shown in the active tab, including any display-only marker.
+    pub display_id: String,
+    /// Name and display-only badges shown beside the ID.
+    pub display_name: String,
     pub scoped: bool,
 }
 
@@ -985,6 +991,151 @@ pub enum ModelPick {
     AddProvider,
 }
 
+// Match each token in one real field. Joining a repeated ID, display name
+// and badges lets fuzzy matches cross column boundaries (e.g. "ultrult").
+fn model_picker_score(query: &Query, item: &ModelPickerItem) -> Option<i64> {
+    let fields = [item.model_id.as_str(), item.search_name.as_str()];
+    match query {
+        Query::Regex(_) => fields.iter().filter_map(|field| query.score(field)).min(),
+        Query::Words(words) => words.iter().try_fold(0i64, |total, (phrase, word)| {
+            let best = fields
+                .iter()
+                .filter_map(|field| {
+                    if *phrase {
+                        field.find(word).map(|at| at as i64)
+                    } else {
+                        crate::fuzzy::score_word(field, word)
+                    }
+                })
+                .min()?;
+            Some(total.saturating_add(best))
+        }),
+    }
+}
+
+fn model_picker_rows(
+    items: &[ModelPickerItem],
+    active_key: &str,
+    only_scoped: bool,
+    query: &Query,
+) -> Vec<(usize, i64)> {
+    let mut rows: Vec<_> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.provider_key == active_key && (!only_scoped || item.scoped))
+        .filter_map(|(index, item)| Some((index, model_picker_score(query, item)?)))
+        .collect();
+    rows.sort_by_key(|row| row.1);
+    rows
+}
+
+fn parse_model_query(query: &str) -> Query {
+    if query.trim_start().starts_with("re:") || !query.contains('"') {
+        return Query::parse_filter(query);
+    }
+    if !query.matches('"').count().is_multiple_of(2) {
+        return Query::parse_filter(query);
+    }
+    let normalized = query
+        .split('"')
+        .enumerate()
+        .map(|(index, part)| {
+            if index.is_multiple_of(2) {
+                part.replace('/', " ")
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\"");
+    Query::parse(&normalized)
+}
+
+/// Explicit provider arguments to /model select a tab once. Typing inside
+/// the picker never calls this function, including when a tab has no results.
+fn model_query_for_provider<'a>(query: &'a str, prefix: &str) -> &'a str {
+    if prefix.is_empty() || query.starts_with("re:") {
+        return query;
+    }
+    if let Some((head, rest)) = query.split_at_checked(prefix.len())
+        && head.eq_ignore_ascii_case(prefix)
+        && (rest.is_empty() || rest.starts_with('/') || rest.starts_with(char::is_whitespace))
+    {
+        return rest.strip_prefix('/').unwrap_or(rest).trim();
+    }
+    query
+}
+
+fn initial_model_tab(
+    items: &[ModelPickerItem],
+    tabs: &[(String, String)],
+    only_scoped: bool,
+    query: &str,
+) -> Option<(usize, String)> {
+    let input = query.trim();
+    if input.is_empty() {
+        return None;
+    }
+    for (index, (key, label)) in tabs.iter().enumerate() {
+        for prefix in [key, label] {
+            let remaining = model_query_for_provider(input, prefix);
+            if remaining != input {
+                return Some((index, remaining.to_owned()));
+            }
+        }
+    }
+    let parsed = parse_model_query(input);
+    let best = items
+        .iter()
+        .filter(|item| !only_scoped || item.scoped)
+        .filter_map(|item| Some((item, model_picker_score(&parsed, item)?)))
+        .min_by_key(|(_, score)| *score)?
+        .0;
+    let index = tabs.iter().position(|(key, _)| *key == best.provider_key)?;
+    Some((index, input.to_owned()))
+}
+
+fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
+    if inner_width >= 68 {
+        format!("←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · {cancel_key} cancel")
+    } else if inner_width >= 54 {
+        format!("←→ tab · ↑↓ · Enter · Ctrl+S set default · {cancel_key} cancel")
+    } else if inner_width >= 32 {
+        format!("←→ tab · Enter · {cancel_key} cancel")
+    } else {
+        format!("Enter · {cancel_key}")
+    }
+}
+
+fn active_provider_chip(label: &str, inner_width: usize) -> String {
+    let label_width = inner_width.saturating_sub(8);
+    let clipped_label = clipped_ellipsis(label, label_width);
+    format!("[ {clipped_label} ]")
+}
+
+fn provider_tab_start(tabs: &[(String, String)], active_tab: usize, inner_width: usize) -> usize {
+    for candidate in 0..=active_tab {
+        let mut width = usize::from(candidate > 0) * 2;
+        for (index, (_, label)) in tabs.iter().enumerate().skip(candidate) {
+            let chip = if index == active_tab {
+                active_provider_chip(label, inner_width)
+            } else {
+                format!(" {label} ")
+            };
+            let chip_width = crate::width::visible_width(&chip);
+            let reserve = if index + 1 < tabs.len() { 2 } else { 0 };
+            if width + chip_width + reserve > inner_width {
+                break;
+            }
+            width += chip_width + usize::from(width + chip_width < inner_width);
+            if index == active_tab {
+                return candidate;
+            }
+        }
+    }
+    active_tab
+}
+
 pub fn select_model(
     items: &[ModelPickerItem],
     initial: &str,
@@ -992,7 +1143,6 @@ pub fn select_model(
 ) -> Result<Option<ModelPick>, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::ModelSelector)?;
     let mut query = initial.to_owned();
-    let search: Vec<_> = items.iter().map(|it| it.search_text.to_lowercase()).collect();
     let has_scope = items.iter().any(|it| it.scoped);
     let mut only_scoped = has_scope;
 
@@ -1010,39 +1160,17 @@ pub fn select_model(
         .and_then(|cur| items.get(cur))
         .and_then(|it| tabs.iter().position(|(k, _)| k == &it.provider_key))
         .unwrap_or(0);
-    let mut auto_tab = !initial.is_empty();
+    if let Some((best_tab, model_query)) = initial_model_tab(items, &tabs, only_scoped, &query) {
+        active_tab = best_tab;
+        query = model_query;
+    }
+    let mut filter = parse_model_query(&query);
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
     // Rows the last frame drew, so a resize can clear what the new frame does not cover.
     let mut last_rows: Option<std::ops::Range<usize>> = None;
     loop {
-        let filter = Query::parse_filter(&query);
-        // When a search query is active, jump to the provider tab containing
-        // the highest-ranked match across all tabs (unless the user manually
-        // switched tabs with ←/→).
-        if auto_tab && !query.is_empty() {
-            if let Some((best_tab, _)) = tabs
-                .iter()
-                .enumerate()
-                .filter(|(_, (k, _))| k != ADD_TAB_KEY)
-                .filter_map(|(tab_idx, (k, _))| {
-                    let best_score = search
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| {
-                            items[*i].provider_key == *k && (!only_scoped || items[*i].scoped)
-                        })
-                        .filter_map(|(_, s)| filter.score(s))
-                        .min()?;
-                    Some((tab_idx, best_score))
-                })
-                .min_by_key(|&(_, score)| score)
-            {
-                active_tab = best_tab;
-            }
-            auto_tab = false;
-        }
         let is_add_tab = tabs
             .get(active_tab)
             .is_some_and(|(k, _)| k == ADD_TAB_KEY);
@@ -1051,19 +1179,11 @@ pub fn select_model(
             .map(|(k, _)| k.as_str())
             .unwrap_or("");
 
-        let mut rows: Vec<(usize, i64)> = if is_add_tab {
+        let rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
         } else {
-            search
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| {
-                    items[*i].provider_key == active_key && (!only_scoped || items[*i].scoped)
-                })
-                .filter_map(|(i, s)| Some((i, filter.score(s)?)))
-                .collect()
+            model_picker_rows(items, active_key, only_scoped, &filter)
         };
-        rows.sort_by_key(|r| r.1);
 
         if highlight_current {
             cursor = if query.is_empty() {
@@ -1120,25 +1240,7 @@ pub fn select_model(
         let mut tab_bar = String::new();
         let mut tab_vis = 0usize;
         // Start from a tab index that ensures active_tab fits inside inner_w.
-        let mut tab_start = 0usize;
-        for candidate in 0..=active_tab {
-            let mut w = 0usize;
-            for (idx, (_, lbl)) in tabs.iter().enumerate().skip(candidate) {
-                let chip = if idx == active_tab {
-                    format!("[ {lbl} ]")
-                } else {
-                    format!(" {lbl} ")
-                };
-                w += crate::width::visible_width(&chip) + 1;
-                if idx == active_tab {
-                    break;
-                }
-            }
-            if w <= inner_w {
-                tab_start = candidate;
-                break;
-            }
-        }
+        let tab_start = provider_tab_start(&tabs, active_tab, inner_w);
         if tab_start > 0 {
             tab_bar.push_str(&crate::canvas::dim("‹ "));
             tab_vis += 2;
@@ -1146,7 +1248,7 @@ pub fn select_model(
         let mut truncated_right = false;
         for (idx, (_, lbl)) in tabs.iter().enumerate().skip(tab_start) {
             let chip = if idx == active_tab {
-                format!("[ {lbl} ]")
+                active_provider_chip(lbl, inner_w)
             } else {
                 format!(" {lbl} ")
             };
@@ -1234,7 +1336,7 @@ pub fn select_model(
         } else if rows.is_empty() {
             for row_idx in 0..list_h {
                 let text = if row_idx == 0 {
-                    "  No matching models in this provider tab (←→ switch tabs)"
+                    "  No matches · ←→ switch provider"
                 } else {
                     ""
                 };
@@ -1246,24 +1348,12 @@ pub fn select_model(
                 ));
             }
         } else {
-            // Labels are `id  description`: align descriptions in one column across the
-            // visible page (ids capped at 60% of the row) and end overflow with `…`.
-            // The tab already names the provider, so ids drop its `provider/` prefix
-            // (display only; the selected value is unchanged).
-            let tab_prefix = format!("{active_key}/");
-            let split = |label: &str| -> (String, String) {
-                let (id, desc) = match label.split_once("  ") {
-                    Some((id, desc)) => (id, desc.trim_start()),
-                    None => (label, ""),
-                };
-                let id = id.strip_prefix(tab_prefix.as_str()).filter(|s| !s.is_empty()).unwrap_or(id);
-                (id.to_owned(), desc.to_owned())
-            };
+            // Align display IDs and names without parsing decorated labels.
             let natural_id_w = rows
                 .iter()
                 .skip(start)
                 .take(list_h)
-                .map(|&(i, _)| crate::width::visible_width(&split(&items[i].label).0))
+                .map(|&(i, _)| crate::width::visible_width(&items[i].display_id))
                 .max()
                 .unwrap_or(0);
             // The id is what tells rows apart: when ids and a readable description can't
@@ -1274,11 +1364,13 @@ pub fn select_model(
                 let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
                     let is_sel = (start + row_idx) == cursor;
                     let prefix = if is_sel { "→ " } else { "  " };
-                    let (id, desc) = split(&items[i].label);
+                    let item = &items[i];
+                    let id = &item.display_id;
+                    let desc = &item.display_name;
                     let line = if desc.is_empty() || !show_desc {
                         format!("{prefix}{id}")
                     } else {
-                        let id = clipped_ellipsis(&id, id_w);
+                        let id = clipped_ellipsis(id, id_w);
                         let gap = id_w.saturating_sub(crate::width::visible_width(&id)) + 2;
                         format!("{prefix}{id}{}{desc}", " ".repeat(gap))
                     };
@@ -1312,17 +1404,11 @@ pub fn select_model(
 
         // Hint footer
         let cancel_key = term.key_label(Key::Cancel, "Esc");
-        let hint = if inner_w >= 68 {
-            format!("←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · {cancel_key} cancel")
-        } else if inner_w >= 54 {
-            format!("←→ tab · ↑↓ · Enter · Ctrl+S set default · {cancel_key} cancel")
-        } else {
-            format!("←→ tab · Enter · {cancel_key} cancel")
-        };
+        let hint = model_picker_hint(&cancel_key, inner_w);
         modal_lines.push(format!(
             "{} {} {}",
             crate::canvas::border_accent("│"),
-            crate::canvas::dim(&pad_to(&hint, inner_w)),
+            crate::canvas::muted(&pad_to(&hint, inner_w)),
             crate::canvas::border_accent("│"),
         ));
 
@@ -1363,12 +1449,10 @@ pub fn select_model(
             }
             Key::Left => {
                 active_tab = (active_tab + tabs.len() - 1) % tabs.len();
-                auto_tab = false;
                 cursor = 0;
             }
             Key::Right => {
                 active_tab = (active_tab + 1) % tabs.len();
-                auto_tab = false;
                 cursor = 0;
             }
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
@@ -1394,29 +1478,29 @@ pub fn select_model(
             Key::WordErase => {
                 if !query.is_empty() {
                     erase_word(&mut query);
-                    auto_tab = !query.is_empty();
+                    filter = parse_model_query(&query);
                     cursor = 0;
                 }
             }
             Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
-                auto_tab = true;
+                filter = parse_model_query(&query);
                 cursor = 0;
             }
             Key::Erase => {
                 query.pop();
-                auto_tab = !query.is_empty();
+                filter = parse_model_query(&query);
                 cursor = 0;
             }
             Key::Clear => {
                 query.clear();
-                auto_tab = false;
+                filter = parse_model_query(&query);
                 cursor = 0;
             }
             Key::Paste => {
-                query.push_str(&term.paste()?);
-                auto_tab = !query.is_empty();
+                query.push_str(&clean(&term.paste()?));
+                filter = parse_model_query(&query);
                 cursor = 0;
             }
             _ => {}
@@ -1907,15 +1991,16 @@ fn select_preference(
             };
             push_row(&mut screen, &crate::canvas::muted(empty));
         }
-        let hint_text = if thinking {
-            term.selection_hint("select", true)
-        } else {
-            format!("Type to search   {}", term.selection_hint("select", true))
-        };
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped_ellipsis(
-            &hint_text,
-            term.width.saturating_sub(1),
-        ))));
+        let width = term.width.saturating_sub(1);
+        let mut hint = term.selection_hint("select", true);
+        if hint.width() > width {
+            hint = term.selection_hint("select", false);
+        } else if !thinking && hint.width() + "Type to search   ".len() <= width {
+            hint.insert_str(0, "Type to search   ");
+        }
+        screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
+            &clipped_ellipsis(&hint, width),
+        )));
         term.output.write_all(screen.as_bytes())?;
         term.output.flush()?;
         match term.key()? {
@@ -2616,6 +2701,165 @@ mod tests {
                 .score(label)
                 .is_none()
         );
+    }
+
+    fn model(provider: &str, provider_label: &str, id: &str, name: &str) -> ModelPickerItem {
+        ModelPickerItem {
+            provider_key: provider.into(),
+            provider_label: provider_label.into(),
+            model_id: id.to_lowercase(),
+            search_name: name.to_lowercase(),
+            display_id: id.into(),
+            display_name: name.into(),
+            scoped: true,
+        }
+    }
+
+    #[test]
+    fn model_picker_search_does_not_match_the_active_provider_prefix() {
+        let items = [
+            model("fireworks", "Fireworks", "accounts/fw/models/alpha", "Alpha"),
+            model("anthropic", "Anthropic", "claude-sonnet", "Sonnet"),
+        ];
+        let tabs = vec![
+            ("fireworks".into(), "Fireworks".into()),
+            ("anthropic".into(), "Anthropic".into()),
+        ];
+        let (best, query) = initial_model_tab(&items, &tabs, true, "Fireworks").unwrap();
+        assert_eq!(tabs[best].0, "fireworks");
+        assert!(query.is_empty());
+        let rows = model_picker_rows(&items, "fireworks", true, &parse_model_query(&query));
+        assert_eq!(rows.len(), 1);
+        let other = model_picker_rows(
+            &items,
+            "fireworks",
+            true,
+            &Query::parse_filter("anthropic"),
+        );
+        assert!(other.is_empty());
+    }
+
+    #[test]
+    fn model_picker_search_uses_visible_fields_without_joining_duplicate_ids() {
+        let items = [model(
+            "fireworks",
+            "Fireworks",
+            "accounts/fireworks/models/ultra",
+            "Ultra",
+        )];
+        let ultra = Query::parse_filter("ultra");
+        assert_eq!(model_picker_rows(&items, "fireworks", true, &ultra).len(), 1);
+        let typo = Query::parse_filter("ultrult");
+        assert!(model_picker_rows(&items, "fireworks", true, &typo).is_empty());
+    }
+
+    #[test]
+    fn model_picker_badges_and_default_markers_are_not_searchable() {
+        let mut item = model("fireworks", "Fireworks", "ultra", "Fast Chat");
+        item.display_name = "Fast Chat 🔥 $2 · default".into();
+        let items = [item];
+        for query in ["default", "$2", "🔥"] {
+            assert!(
+                model_picker_rows(&items, "fireworks", true, &Query::parse_filter(query)).is_empty(),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_picker_scopes_multiword_search_to_the_active_provider() {
+        let items = [
+            model(
+                "fireworks",
+                "Fireworks",
+                "accounts/fireworks/models/ultra-chat",
+                "Fast Chat",
+            ),
+            model("anthropic", "Anthropic", "ultra-chat", "Fast Chat"),
+            model("fireworks", "Fireworks", "ultra-code", "Fast Code"),
+        ];
+        let query = Query::parse_filter("ultra fast chat");
+        assert_eq!(
+            model_picker_rows(&items, "fireworks", true, &query)
+                .iter()
+                .map(|(index, _)| *index)
+                .collect::<Vec<_>>(),
+            [0]
+        );
+        assert_eq!(
+            model_picker_rows(&items, "anthropic", true, &query)
+                .iter()
+                .map(|(index, _)| *index)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        let slash_id = parse_model_query("accounts/fireworks/models/ultra-chat");
+        assert_eq!(model_picker_rows(&items, "fireworks", true, &slash_id).len(), 1);
+    }
+
+    #[test]
+    fn initial_model_query_keeps_provider_tab_lookup_and_filters_provider_prefix() {
+        let items = [
+            model("fireworks", "Fireworks", "ultra-chat", "Ultra Chat"),
+            model("anthropic", "Anthropic", "claude-sonnet", "Sonnet"),
+        ];
+        let tabs = vec![
+            ("fireworks".into(), "Fireworks".into()),
+            ("anthropic".into(), "Anthropic".into()),
+        ];
+        // Without an explicit argument /model must keep the current provider.
+        assert_eq!(initial_model_tab(&items, &tabs, true, ""), None);
+        let (best, query) =
+            initial_model_tab(&items, &tabs, true, "Anthropic claude-sonnet").unwrap();
+        assert_eq!(tabs[best].0, "anthropic");
+        let row_query = parse_model_query(&query);
+        assert_eq!(model_picker_rows(&items, "anthropic", true, &row_query).len(), 1);
+        let (slash_best, slash_query) =
+            initial_model_tab(&items, &tabs, true, "anthropic/claude-sonnet").unwrap();
+        assert_eq!(tabs[slash_best].0, "anthropic");
+        assert_eq!(slash_query, "claude-sonnet");
+        assert_eq!(
+            model_query_for_provider("re:Anthropic", "anthropic"),
+            "re:Anthropic"
+        );
+        assert_eq!(
+            model_query_for_provider("\"anthropic sonnet\"", "anthropic"),
+            "\"anthropic sonnet\""
+        );
+        assert_eq!(
+            model_picker_rows(
+                &items,
+                "fireworks",
+                true,
+                &parse_model_query("\"Ultra Chat\""),
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn narrow_model_picker_tabs_keep_the_active_provider_visible() {
+        let tabs = vec![
+            ("freepi".into(), "FreePi".into()),
+            ("fireworks".into(), "Fireworks with a long label".into()),
+            ("__add_provider__".into(), "+ Add provider".into()),
+        ];
+        let width = 16;
+        let start = provider_tab_start(&tabs, 1, width);
+        assert!(start <= 1);
+        let chip = active_provider_chip(&tabs[1].1, width);
+        assert!(crate::width::visible_width(&chip) <= width);
+        assert!(chip.contains('…'));
+    }
+
+    #[test]
+    fn model_picker_empty_state_and_narrow_footer_fit_and_show_cancel() {
+        let empty = "No matches · ←→ switch provider";
+        assert!(crate::width::visible_width(empty) <= 39);
+        let hint = model_picker_hint("Esc", 16);
+        assert!(crate::width::visible_width(&hint) <= 16);
+        assert!(hint.contains("Esc"));
     }
 
     #[test]

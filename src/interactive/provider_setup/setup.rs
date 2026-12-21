@@ -1,0 +1,494 @@
+//! Endpoint-first setup and key repair share the same model list and recovery steps.
+use super::{
+    Agent, Answer, Args, Error, Events, Field, Key, Mode, Terminal, catalog,
+    endpoint::{self, Endpoint},
+    resources,
+    save::Saved,
+    select_provider,
+};
+use crate::{
+    canvas,
+    catalog::{DiscoveredModel, DiscoveryError},
+    provider::Cancellation,
+};
+use std::{io::Write, time::Duration};
+
+const FORMATS: &[(&str, &str)] = &[
+    ("openai-completions", "OpenAI Chat Completions"),
+    ("openai-responses", "OpenAI Responses"),
+    ("anthropic-messages", "Anthropic Messages"),
+    ("google-generative-ai", "Google Gemini"),
+];
+
+fn format_name(api: &str) -> &'static str {
+    FORMATS
+        .iter()
+        .find(|(key, _)| *key == api)
+        .map_or("Custom", |(_, name)| name)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Action {
+    Add,
+    Key,
+    Models,
+}
+
+fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
+    let field = Field {
+        title: "Add provider",
+        subtitle: "Paste an API URL or type a provider name.\nFireworks, Boundless, Ollama, LM Studio",
+        placeholder: "localhost:11434 or https://…/v1",
+        action: "next",
+        allow_blank: false,
+        secret: false,
+        options: false,
+    };
+    if let Answer::Submit = field.read(value, |s| endpoint::parse(s).map(|_| ()))? {
+        return Ok(Some(endpoint::parse(value)?));
+    }
+    Ok(None)
+}
+
+fn edit_id(ep: &mut Endpoint, reason: &str) -> Result<bool, Error> {
+    let mut value = String::new();
+    let field = Field {
+        title: "Provider name",
+        subtitle: reason,
+        placeholder: &ep.id,
+        action: "use name",
+        allow_blank: false,
+        secret: false,
+        options: false,
+    };
+    if !matches!(
+        field.read(&mut value, |s| endpoint::provider_id(s).map(|_| ()))?,
+        Answer::Submit
+    ) {
+        return Ok(false);
+    }
+    ep.id = endpoint::provider_id(&value)?;
+    Ok(true)
+}
+
+fn options(ep: &mut Endpoint) -> Result<(), Error> {
+    let choices = [
+        format!("API format · {}", format_name(ep.api)),
+        format!("Provider name · {}", ep.id),
+        "Edit endpoint".into(),
+    ];
+    match select_provider("Provider options", &choices, "")? {
+        Some(0) => {
+            let items: Vec<_> = FORMATS.iter().map(|(_, n)| n.to_string()).collect();
+            if let Some(index) = select_provider("API format", &items, "")? {
+                *ep = endpoint::with_api(ep, FORMATS[index].0);
+            }
+        }
+        Some(1) => {
+            edit_id(ep, "Used by /model and --provider")?;
+        }
+        Some(2) => {
+            if let Some(next) = endpoint_field(&mut ep.base.clone())? {
+                *ep = next;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn edit_options(
+    dir: &std::path::Path,
+    ep: &mut Endpoint,
+    saved: &mut Saved,
+    raw: &mut String,
+) -> Result<(), Error> {
+    let previous = ep.clone();
+    options(ep)?;
+    if ep.base != previous.base {
+        raw.clear();
+    }
+    if ep.id != previous.id {
+        *saved = Saved::read(dir, &ep.id)?;
+    }
+    Ok(())
+}
+
+fn fetch(
+    ep: &Endpoint,
+    key: &str,
+) -> Result<Option<Result<Vec<DiscoveredModel>, DiscoveryError>>, Error> {
+    let mut term = Terminal::open(Mode::DialogInput)?;
+    let line = format!("Loading models from {}…", ep.id);
+    write!(
+        term.output,
+        "{}{}\r\n{}",
+        canvas::clear_screen_seq(),
+        canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
+            &line,
+            term.width.saturating_sub(1)
+        )),
+        canvas::muted("Esc cancel")
+    )?;
+    term.output.flush()?;
+    let cancel = Cancellation::with_timeout(Duration::from_secs(10));
+    std::thread::scope(|scope| {
+        let job =
+            scope.spawn(|| catalog::discover_endpoint(&ep.id, &ep.base, ep.api, key, &cancel));
+        while !job.is_finished() {
+            match term.wait_key(Duration::from_millis(35))? {
+                Some(Key::Cancel | Key::Interrupt | Key::Eof) => {
+                    cancel.abort();
+                    return Ok(None);
+                }
+                Some(Key::Paste) => {
+                    term.paste()?;
+                }
+                _ => {}
+            }
+        }
+        Ok(Some(
+            job.join().map_err(|_| "Could not load the model list.")?,
+        ))
+    })
+}
+
+fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
+    let Some(base) = saved.provider["baseUrl"].as_str() else {
+        return Ok(endpoint::builtin(id).filter(|ep| ep.id == id));
+    };
+    let api = saved.provider["api"]
+        .as_str()
+        .unwrap_or("openai-completions");
+    let Some(&(api, _)) = FORMATS.iter().find(|&&(key, _)| key == api) else {
+        return Ok(None);
+    };
+    // Never reinterpret a hand-edited destination while using its credential.
+    let url = url::Url::parse(base)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || base.chars().any(char::is_control)
+    {
+        return Err("Check this provider's base URL in models.json before using its key.".into());
+    }
+    Ok(Some(Endpoint {
+        id: id.into(),
+        base: base.trim_end_matches('/').into(),
+        api,
+    }))
+}
+
+fn key_prompt(
+    ep: &Endpoint,
+    saved: &Saved,
+    action: Action,
+    issue: &str,
+    raw: &mut String,
+) -> Result<Answer, Error> {
+    let can_reuse = saved.key(ep).is_some();
+    let replacing = saved.auth["key"].is_string() || can_reuse;
+    let allow_blank =
+        issue.is_empty() && action != Action::Key && (can_reuse || saved.auth.is_null());
+    let instruction = if allow_blank && can_reuse {
+        "Leave blank to use the configured key."
+    } else if allow_blank {
+        "Leave blank if no key is needed."
+    } else {
+        "Paste a key, Bearer header or KEY=value."
+    };
+    let name = crate::provider_names::display_name(&ep.id);
+    let title = if replacing && !allow_blank {
+        format!("Replace API key · {name}")
+    } else {
+        format!("API key · {name}")
+    };
+    let subtitle = format!("{}\n{}\n{instruction}", ep.base, format_name(ep.api));
+    let field = Field {
+        title: &title,
+        subtitle: &subtitle,
+        placeholder: if replacing && !allow_blank {
+            "New API key"
+        } else {
+            "API key"
+        },
+        action: if action == Action::Key && replacing {
+            "check and save"
+        } else {
+            "list models"
+        },
+        allow_blank,
+        secret: true,
+        options: action == Action::Add,
+    };
+    field.read_with_note(raw, |s| endpoint::api_key(s).map(|_| ()), issue)
+}
+
+enum Choice {
+    Model(usize),
+    Manual(String),
+    Save,
+    Retry,
+    Key,
+    Edit,
+    Cancel,
+}
+
+fn choose(
+    ep: &Endpoint,
+    listing: &Result<Vec<DiscoveredModel>, DiscoveryError>,
+    action: Action,
+    offline: bool,
+) -> Result<Choice, Error> {
+    use Choice::*;
+    let mut options = Vec::new();
+    let mut actions = Vec::new();
+    let title = match listing {
+        Ok(models) => {
+            for (i, m) in models.iter().enumerate() {
+                let title = m
+                    .name
+                    .as_deref()
+                    .filter(|name| *name != m.id)
+                    .map_or_else(|| m.id.clone(), |name| format!("{name}  {}", m.id));
+                options.push(title);
+                actions.push(Model(i));
+            }
+            format!(
+                "{} · Pick a model to save",
+                crate::provider_names::display_name(&ep.id)
+            )
+        }
+        Err(_) if offline => "Offline · Model lookup skipped".to_owned(),
+        Err(DiscoveryError::Http(status)) => format!("Model list unavailable (HTTP {status})"),
+        Err(DiscoveryError::Unreachable) => "Could not reach the endpoint".into(),
+        Err(DiscoveryError::Empty) => "The endpoint returned no models".into(),
+        Err(DiscoveryError::Invalid) => "Could not read the model list".into(),
+    };
+    let mut add = |name: &str, value| {
+        options.push(name.to_owned());
+        actions.push(value);
+    };
+    if listing.is_err() && !offline {
+        add("Retry model lookup", Retry);
+        add("Edit API key", Key);
+        if action == Action::Add {
+            add("Edit endpoint or format", Edit);
+        }
+    }
+    add("Enter a model ID manually", Manual(String::new()));
+    if listing.is_ok() {
+        add("Save without switching models", Save);
+    } else if action != Action::Models {
+        add("Save without checking models", Save);
+    }
+    loop {
+        let Some(index) = select_provider(&title, &options, "")? else {
+            return Ok(Cancel);
+        };
+        if matches!(actions[index], Manual(_)) {
+            if let Some(id) = super::prompt_field_validated(
+                "Model ID",
+                "Use the ID the provider expects.",
+                "qwen3:32b",
+                false,
+                false,
+                |id| {
+                    if id.len() > 512 || id.chars().any(char::is_whitespace) {
+                        Err("Enter one model ID without spaces.".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )? {
+                return Ok(Manual(id));
+            }
+        } else {
+            return Ok(actions.swap_remove(index));
+        }
+    }
+}
+
+/// The normal case is a URL, a masked key, and a selection. Editing a key
+/// checks it against the same server without changing the active model.
+pub(super) fn run(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+    id: Option<&str>,
+    action: Action,
+) -> Result<bool, Error> {
+    let dir = resources::agent_dir()?;
+    let (mut ep, mut saved) = if let Some(id) = id {
+        let saved = Saved::read(&dir, id)?;
+        if agent
+            .prompt_resources
+            .providers
+            .describe_provider(&dir, id)?
+            .1
+        {
+            if action == Action::Key {
+                return super::save_key(agent, args, sink, id, &saved);
+            }
+            return Err("This provider is managed by an extension. Use /model refresh to reload its models.".into());
+        }
+        match configured(id, &saved)? {
+            Some(ep) => (ep, saved),
+            None if action == Action::Key => return super::save_key(agent, args, sink, id, &saved),
+            None => {
+                return Err(
+                    "Use /model refresh for this provider, or /provider model to add an ID.".into(),
+                );
+            }
+        }
+    } else {
+        let Some(ep) = endpoint_field(&mut String::new())? else {
+            return Ok(false);
+        };
+        let saved = Saved::read(&dir, &ep.id)?;
+        (ep, saved)
+    };
+    let mut raw = String::new();
+    let mut issue = "";
+    let mut ask = action != Action::Models;
+    loop {
+        if action == Action::Add {
+            let expected = configured(&ep.id, &saved)?;
+            let occupied = saved.provider.is_object()
+                || !saved.auth.is_null()
+                || catalog::provider(&ep.id).is_some()
+                || crate::provider_names::PROVIDERS
+                    .iter()
+                    .any(|(id, _, _)| *id == ep.id)
+                || crate::freepi::is_freepi_provider(&ep.id)
+                || agent
+                    .prompt_resources
+                    .providers
+                    .custom_names()
+                    .contains(&ep.id);
+            let same_endpoint = expected.is_some_and(|known| {
+                known.base == ep.base
+                    || (saved.auth.is_null()
+                        && saved.provider.is_null()
+                        && endpoint::with_api(&known, ep.api).base == ep.base)
+            });
+            if occupied
+                && (!same_endpoint
+                    || saved.can_edit().is_err()
+                    || agent
+                        .prompt_resources
+                        .providers
+                        .describe_provider(&dir, &ep.id)?
+                        .1)
+            {
+                if !edit_id(
+                    &mut ep,
+                    "That name is in use. Choose another to keep both providers.",
+                )? {
+                    return Ok(false);
+                }
+                saved = Saved::read(&dir, &ep.id)?;
+                continue;
+            }
+        }
+        saved.can_edit()?;
+        if ask {
+            match key_prompt(&ep, &saved, action, issue, &mut raw)? {
+                Answer::Cancel => return Ok(false),
+                Answer::Options => {
+                    edit_options(&dir, &mut ep, &mut saved, &mut raw)?;
+                    issue = "";
+                    continue;
+                }
+                Answer::Submit => {}
+            }
+        }
+        let normalized = endpoint::api_key(&raw)?;
+        let new_key = (!normalized.is_empty()).then_some(normalized.as_str());
+        let existing = new_key.is_none().then(|| saved.key(&ep)).flatten();
+        let key = new_key.or(existing.as_deref()).unwrap_or("");
+        let offline = resources::offline(args.offline);
+        let listing = if offline {
+            Err(DiscoveryError::Unreachable)
+        } else {
+            let Some(result) = fetch(&ep, key)? else {
+                return Ok(false);
+            };
+            result
+        };
+        if let Err(DiscoveryError::Http(status @ (401 | 403))) = listing {
+            issue = if status == 401 {
+                "Key missing or rejected (401). Paste a new key to retry."
+            } else {
+                "Access denied (403). Check the key and its model permissions."
+            };
+            raw.clear();
+            ask = true;
+            continue;
+        }
+        let repair =
+            action == Action::Key && (saved.auth.is_object() || saved.provider.is_object());
+        let choice = if repair && (listing.is_ok() || offline) {
+            Choice::Save
+        } else {
+            choose(&ep, &listing, action, offline)?
+        };
+        issue = "";
+        let models = listing.as_deref().unwrap_or_default();
+        let mut manual = None;
+        let selected = match choice {
+            Choice::Model(index) => Some(models[index].id.as_str()),
+            Choice::Manual(ref value) => {
+                manual = Some(value.as_str());
+                manual
+            }
+            Choice::Save => None,
+            Choice::Cancel => return Ok(false),
+            Choice::Key => {
+                raw.clear();
+                ask = true;
+                continue;
+            }
+            Choice::Retry => {
+                ask = false;
+                continue;
+            }
+            Choice::Edit => {
+                edit_options(&dir, &mut ep, &mut saved, &mut raw)?;
+                ask = true;
+                continue;
+            }
+        };
+        let entry = saved.entry(&ep, new_key, models, manual);
+        saved.publish(&dir, &ep.id, new_key, Some(entry))?;
+        super::refresh_current_provider(agent, &ep.id)?;
+        let mut message = if new_key.is_some() {
+            format!("Saved API key for {}.", ep.id)
+        } else {
+            format!("Saved {}.", ep.id)
+        };
+        if !models.is_empty() {
+            message.push_str(&format!(
+                " Loaded {} model{}.",
+                models.len(),
+                if models.len() == 1 { "" } else { "s" }
+            ));
+        }
+        if let Some(model) = selected
+            && super::activate_model(agent, &ep.id, model, sink)?
+        {
+            message.push_str(&format!(" Selected {model}."));
+        } else {
+            agent.update_footer_providers()?;
+            if models.is_empty() && selected.is_none() {
+                message.push_str(&format!(" List models with /provider models {}.", ep.id));
+            } else {
+                message.push_str(" Use /model to switch.");
+            }
+        }
+        super::super::emit_notice(agent.settings.fullscreen, canvas::success(&message));
+        return Ok(true);
+    }
+}

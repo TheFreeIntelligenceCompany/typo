@@ -27,10 +27,31 @@ pub(crate) fn supports(provider: &str) -> bool {
     )
 }
 
-/// Extract the authenticated account-model allowlist from `models-store.json`
-/// for `provider`, if a live account refresh has populated it.
-pub(crate) fn allowed_models(provider: &str, cache: &Value, cfg: &Value) -> Option<HashSet<String>> {
-    let list = &cache[provider]["accountModels"];
+/// Only credentials owned by Typo's native providers may be sent to the
+/// corresponding native model-discovery endpoint. Extension credentials can
+/// reuse a builtin provider ID, so the origin flag is authoritative.
+fn discovery_allowed(provider: &str, extension_owned: bool) -> bool {
+    supports(provider) && !extension_owned
+}
+
+/// Prefer the most recent successful listing. An endpoint setup in models.json
+/// and an authenticated refresh in models-store.json can happen in either order.
+pub(crate) fn allowed_models(
+    provider: &str,
+    cache: &Value,
+    cfg: &Value,
+) -> Option<HashSet<String>> {
+    let account = &cache[provider];
+    let endpoint = cfg["typoModelIds"].is_array()
+        && (!account["accountModels"].is_array()
+            || account["accountModels"].is_empty()
+            || cfg["typoModelsAt"].as_u64().unwrap_or(0)
+                >= account["checkedAt"].as_u64().unwrap_or(0));
+    let list = if endpoint {
+        &cfg["typoModelIds"]
+    } else {
+        &account["accountModels"]
+    };
     if !list.is_array() || list.is_empty() {
         return None;
     }
@@ -43,7 +64,9 @@ pub(crate) fn allowed_models(provider: &str, cache: &Value, cfg: &Value) -> Opti
     }
     // Always preserve models explicitly configured by the user in models.json.
     for m in cfg["models"].members() {
-        if let Some(id) = m["id"].as_str() {
+        if m["typoDiscovered"] != true
+            && let Some(id) = m["id"].as_str()
+        {
             allowed.insert(id.to_owned());
         }
     }
@@ -111,7 +134,7 @@ pub(crate) struct DiscoveredModel {
 
 fn sanitize_model_id(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+    if trimmed.is_empty() || trimmed.len() > 512 || raw.chars().any(char::is_control) {
         return None;
     }
     Some(trimmed)
@@ -122,8 +145,8 @@ pub(crate) fn parse_provider_models(
     body: &str,
     known_chat: &HashSet<&str>,
 ) -> Result<Vec<DiscoveredModel>, Error> {
-    let parsed = json::parse(body)
-        .map_err(|e| format!("Invalid models JSON from {provider}: {e}"))?;
+    let parsed =
+        json::parse(body).map_err(|e| format!("Invalid models JSON from {provider}: {e}"))?;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     match provider {
@@ -189,7 +212,8 @@ pub(crate) fn parse_provider_models(
                 let Some(raw_name) = item["name"].as_str() else {
                     continue;
                 };
-                let Some(id) = sanitize_model_id(raw_name.strip_prefix("models/").unwrap_or(raw_name))
+                let Some(id) =
+                    sanitize_model_id(raw_name.strip_prefix("models/").unwrap_or(raw_name))
                 else {
                     continue;
                 };
@@ -208,7 +232,43 @@ pub(crate) fn parse_provider_models(
                 }
             }
         }
-        _ => {}
+        _ => {
+            // Compatible servers use more than OpenAI's own model ID prefixes.
+            let rows = [&parsed["data"], &parsed["models"], &parsed]
+                .into_iter()
+                .find(|v| v.is_array())
+                .ok_or("Missing model list")?;
+            for item in rows.members() {
+                let Some(id) = item["id"]
+                    .as_str()
+                    .or_else(|| item["model"].as_str())
+                    .or_else(|| item["name"].as_str())
+                    .or_else(|| item.as_str())
+                    .and_then(sanitize_model_id)
+                else {
+                    continue;
+                };
+                if !seen.insert(id.to_owned()) {
+                    continue;
+                }
+                out.push(DiscoveredModel {
+                    id: id.to_owned(),
+                    name: item["display_name"]
+                        .as_str()
+                        .or_else(|| item["displayName"].as_str())
+                        .or_else(|| item["name"].as_str())
+                        .and_then(sanitize_model_id)
+                        .map(str::to_owned),
+                    context_window: item["context_window"]
+                        .as_u64()
+                        .or_else(|| item["context_length"].as_u64())
+                        .or_else(|| item["max_model_len"].as_u64()),
+                    max_tokens: item["max_output_tokens"]
+                        .as_u64()
+                        .or_else(|| item["max_tokens"].as_u64()),
+                });
+            }
+        }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
@@ -225,7 +285,12 @@ fn infer_reasoning(provider: &str, id: &str) -> bool {
                 || lower.starts_with("gpt-6")
                 || lower.contains("codex")
         }
-        "anthropic" => lower.contains("claude-3-7") || lower.contains("claude-4") || lower.contains("claude-sonnet-4") || lower.contains("claude-opus-4"),
+        "anthropic" => {
+            lower.contains("claude-3-7")
+                || lower.contains("claude-4")
+                || lower.contains("claude-sonnet-4")
+                || lower.contains("claude-opus-4")
+        }
         "google" => lower.contains("2.5") || lower.contains("3-") || lower.contains("thinking"),
         _ => false,
     }
@@ -346,7 +411,21 @@ fn fetch_endpoint(
         return Err("Request was aborted".into());
     }
     let mut child = std::process::Command::new("curl")
-        .args(["-sS", "--connect-timeout", "8", "--max-time", "15", "--config", "-"])
+        .args([
+            "-q",
+            "-sS",
+            "--globoff",
+            "--proto",
+            "=http,https",
+            "--max-filesize",
+            "8388608",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "15",
+            "--config",
+            "-",
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -359,7 +438,12 @@ fn fetch_endpoint(
         for header in headers {
             config.push_str(&format!("header = {}\n", json::stringify(header.as_str())));
         }
-        stdin.write_all(config.as_bytes())?;
+        if let Err(error) = stdin.write_all(config.as_bytes()) {
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
     }
     let out = refresh_output(child, Some(cancel))?;
     if !out.status.success() {
@@ -374,6 +458,121 @@ fn fetch_endpoint(
     Ok((status, body.to_owned()))
 }
 
+/// A proxy might echo Authorization. Never expose raw network errors or bodies in the UI.
+#[cfg(any(unix, windows))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DiscoveryError {
+    Http(u16),
+    Unreachable,
+    Invalid,
+    Empty,
+}
+
+/// Query exactly the endpoint the user confirmed, before replacing any credential.
+#[cfg(any(unix, windows))]
+pub(crate) fn discover_endpoint(
+    provider: &str,
+    base: &str,
+    api: &str,
+    key: &str,
+    cancel: &Cancellation,
+) -> Result<Vec<DiscoveredModel>, DiscoveryError> {
+    use DiscoveryError::*;
+    let base = base.trim_end_matches('/');
+    let mut headers = vec![String::from("Accept: application/json")];
+    let (path, header, parser) = match api {
+        "anthropic-messages" => {
+            headers.push("anthropic-version: 2023-06-01".into());
+            ("/v1/models?limit=100", "x-api-key: ", "anthropic")
+        }
+        "google-generative-ai" => ("/models?pageSize=200", "x-goog-api-key: ", "google"),
+        "openai-completions" | "openai-responses" => {
+            let parser = match (provider, base) {
+                ("openai", "https://api.openai.com/v1") => "openai",
+                ("openrouter", "https://openrouter.ai/api/v1") => "openrouter",
+                _ => "compatible",
+            };
+            ("/models", "Authorization: Bearer ", parser)
+        }
+        _ => return Err(Invalid),
+    };
+    if !key.is_empty() {
+        if key.chars().any(char::is_control) {
+            return Err(Invalid);
+        }
+        headers.push(format!("{header}{key}"));
+    }
+    let first = url::Url::parse(&format!("{base}{path}")).map_err(|_| Invalid)?;
+    if !matches!(first.scheme(), "http" | "https")
+        || first.host().is_none()
+        || first.password().is_some()
+        || !first.username().is_empty()
+        || base.contains(['?', '#', '\\'])
+    {
+        return Err(Invalid);
+    }
+    let known = chat_group(parser)
+        .map(|g| g.summaries.iter().map(|s| s.0).collect())
+        .unwrap_or_default();
+    let mut url = first.clone();
+    let mut models = BTreeMap::new();
+    let mut cursors = HashSet::new();
+    loop {
+        let (status, body) =
+            fetch_endpoint(url.as_str(), &headers, cancel).map_err(|_| Unreachable)?;
+        if !(200..300).contains(&status) {
+            return Err(Http(status));
+        }
+        let page = parse_provider_models(parser, &body, &known).map_err(|_| Invalid)?;
+        for mut model in page {
+            if !key.is_empty() && model.id.contains(key) {
+                continue;
+            }
+            model.name = model.name.filter(|name| {
+                sanitize_model_id(name).is_some() && (key.is_empty() || !name.contains(key))
+            });
+            models.entry(model.id.clone()).or_insert(model);
+        }
+        if models.len() > 10_000 {
+            return Err(Invalid);
+        }
+        if !matches!(parser, "anthropic" | "google") {
+            break;
+        }
+        let data = json::parse(&body).map_err(|_| Invalid)?;
+        let (param, value) = match parser {
+            "anthropic" if data["has_more"] == true => ("after_id", data["last_id"].as_str()),
+            "google" => ("pageToken", data["nextPageToken"].as_str()),
+            _ => break,
+        };
+        let Some(value) = value.filter(|s| !s.is_empty()) else {
+            break;
+        };
+        // Never follow a server-provided URL with the user's key.
+        if value.len() > 2048 || cursors.len() >= 50 || !cursors.insert(value.to_owned()) {
+            return Err(Invalid);
+        }
+        url = first.clone();
+        url.query_pairs_mut().append_pair(param, value);
+    }
+    if models.is_empty() {
+        return Err(Empty);
+    }
+    Ok(models.into_values().collect())
+}
+
+fn discovery_override(cfg: &Value, is_oauth: bool) -> Option<&str> {
+    // An OAuth grant is for the issuer's service. A user's proxy URL can
+    // only be used with the API key configured for that provider.
+    if is_oauth {
+        return None;
+    }
+    cfg["baseUrl"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim_end_matches('/'))
+}
+
 /// Query the provider's official authenticated models endpoint and persist the
 /// entitled model list into `models-store.json`.
 ///
@@ -385,18 +584,19 @@ pub(crate) fn refresh_if_supported(
     provider: &str,
     provider_cfg: &Value,
     credential: &Value,
+    extension_owned: bool,
     cancel: &Cancellation,
 ) -> Result<Option<usize>, Error> {
-    if !supports(provider) || cancel.aborted() {
+    if cancel.aborted() {
         return Ok(None);
     }
     let Some((token, is_oauth)) = token_from_credential(credential) else {
         return Ok(None);
     };
-    let custom_base = provider_cfg["baseUrl"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.trim_end_matches('/'));
+    if !discovery_allowed(provider, extension_owned) {
+        return Ok(None);
+    }
+    let custom_base = discovery_override(provider_cfg, is_oauth);
 
     let (url, headers): (String, Vec<String>) = match provider {
         "chatgpt" | "openai" | "openai-codex" => {
@@ -502,6 +702,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn account_discovery_requires_native_safe_credential_origin() {
+        assert!(discovery_allowed("openai", false));
+        assert!(!discovery_allowed("openai", true));
+        assert!(!discovery_allowed("not-a-native-provider", false));
+    }
+
+    #[test]
+    fn account_tokens_never_follow_a_custom_discovery_override() {
+        let cfg = object! {baseUrl:"http://127.0.0.1:40471/v1/"};
+        assert_eq!(
+            discovery_override(&cfg, false),
+            Some("http://127.0.0.1:40471/v1")
+        );
+        assert_eq!(discovery_override(&cfg, true), None);
+    }
+
+    #[test]
+    fn endpoint_selection_limits_bundled_models_until_a_newer_account_refresh() {
+        let bundled = crate::catalog::provider("fireworks").unwrap();
+        let mut ids = bundled.keys();
+        let first = ids.next().unwrap().as_str();
+        let second = ids.next().unwrap().as_str();
+        let cfg = object! {
+            typoModelIds: [first],
+            typoModelsAt: 20,
+            models: [{id:"manual"}]
+        };
+        let mut cache = object! {fireworks: {accountModels:[second], checkedAt: 10}};
+        let allowed = allowed_models("fireworks", &cache, &cfg).unwrap();
+        assert!(allowed.contains(first));
+        assert!(!allowed.contains(second));
+        assert!(allowed.contains("manual"));
+        cache["fireworks"]["checkedAt"] = 30.into();
+        let newer = allowed_models("fireworks", &cache, &cfg).unwrap();
+        assert!(newer.contains(second));
+        assert!(!newer.contains(first));
+        assert!(newer.contains("manual"));
+    }
+
+    #[test]
+    fn compatible_catalog_keeps_fireworks_paths_without_repeating_ids() {
+        let models = crate::catalog::provider("fireworks").unwrap();
+        let id = models
+            .keys()
+            .find(|id| id.starts_with("accounts/fireworks/"))
+            .unwrap();
+        let listing = object! {data: [{id: id.as_str()}, {id: id.as_str()}]};
+        let result = parse_provider_models("fireworks", &listing.dump(), &HashSet::new()).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].id, *id);
+    }
+
+    #[test]
     fn openai_chatgpt_parser_filters_non_chat_and_synthesizes_new_models() {
         let body = r#"{
             "object": "list",
@@ -550,7 +803,8 @@ mod tests {
 
     #[test]
     fn anthropic_and_google_parsers_handle_native_shapes() {
-        let anthropic_body = r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6"}]}"#;
+        let anthropic_body =
+            r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6"}]}"#;
         let a = parse_provider_models("anthropic", anthropic_body, &HashSet::new()).unwrap();
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].id, "claude-sonnet-4-6");
@@ -569,8 +823,22 @@ mod tests {
     #[test]
     fn fuzz_account_model_parsers_reject_control_chars_and_corrupt_payloads() {
         let known = HashSet::new();
-        for provider in ["openai", "openai-codex", "chatgpt", "anthropic", "openrouter", "google"] {
-            for bad in ["", "{", "[]", "null", r#"{"data":"oops"}"#, r#"{"models":123}"#] {
+        for provider in [
+            "openai",
+            "openai-codex",
+            "chatgpt",
+            "anthropic",
+            "openrouter",
+            "google",
+        ] {
+            for bad in [
+                "",
+                "{",
+                "[]",
+                "null",
+                r#"{"data":"oops"}"#,
+                r#"{"models":123}"#,
+            ] {
                 assert!(parse_provider_models(provider, bad, &known).is_err());
             }
         }
@@ -588,6 +856,12 @@ mod tests {
 
         let merged = merge_discovered_models("openai-codex", &parsed, &Value::Null, &Value::Null);
         assert_eq!(merged[0]["provider"], "openai-codex");
-        assert!(merged[0]["api"].as_str().unwrap_or("").contains("codex") || merged[0]["api"].as_str().unwrap_or("").contains("responses"));
+        assert!(
+            merged[0]["api"].as_str().unwrap_or("").contains("codex")
+                || merged[0]["api"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("responses")
+        );
     }
 }

@@ -1433,6 +1433,13 @@ pub fn describe_cli() -> JsonValue {
             { "name": "config", "usage": "typo config [-l] [--approve|--no-approve]", "help": "typo config --help" }
         ],
         "options": options,
+        "providerSetup": {
+            "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider model"],
+            "accountShortcuts": ["/login claude", "/login codex", "/login chatgpt"],
+            "apiFormats": ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"],
+            "modelSearch": "active provider tab",
+            "keyStorage": "auth.json"
+        },
         "builtinTools": {
             "default": ["read", "bash", "edit", "write"],
             "all": ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"]

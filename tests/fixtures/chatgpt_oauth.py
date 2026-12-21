@@ -3,7 +3,7 @@ from pty_helpers import drain_wait
 
 import base64, hashlib, json, os, pty, re, select, subprocess, sys, tempfile, time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 if sys.argv[1] == "curl":
     args = sys.argv[2:]
@@ -15,7 +15,8 @@ if sys.argv[1] == "curl":
         form = parse_qs(data)
         assert form["resource"] == ["https://api.openai.com/v1"] and form["client_id"] == ["issued-test"]
         if form["grant_type"] == ["authorization_code"]:
-            assert form["code"] == ["browser-grant"] and form["redirect_uri"] == ["http://127.0.0.1:1455/auth/callback"]
+            assert form["code"] == ["browser-grant"]
+            assert form["redirect_uri"] == [Path("redirect-uri").read_text()]
             challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"][0].encode()).digest()).decode().rstrip("=")
             assert challenge == Path("challenge").read_text()
             token = "first"
@@ -47,7 +48,9 @@ with tempfile.TemporaryDirectory() as d:
     def expect(needle):
         end=time.monotonic()+45
         while needle not in buf:
-            assert select.select([master],[],[],max(0,end-time.monotonic()))[0],(needle,buf[-500:])
+            assert select.select([master],[],[],max(0,end-time.monotonic()))[0],(
+                "terminal did not reach the expected sign-in state"
+            )
             buf.extend(os.read(master,32768))
         n=buf.index(needle)+len(needle)
         found=bytes(buf[:n]);del buf[:n]
@@ -59,27 +62,47 @@ with tempfile.TemporaryDirectory() as d:
         # that the editor redrew. Wait for what the turn itself produces.
         end=time.monotonic()+45
         while not done():
-            assert time.monotonic()<end,(buf[-500:],)
+            assert time.monotonic()<end,"the authenticated turn did not finish"
             if select.select([master],[],[],0.05)[0]:
                 buf.extend(os.read(master,32768))
-    def login():
-        expect(b"\x1b[7m \x1b[0m")
+    def login(expect_ready=True):
+        if expect_ready:
+            expect(b"\x1b[7m \x1b[0m")
         send("/login openai\t")
         expect(b"Select authentication method")
         send("")
-        screen=expect(b"paste the final redirect URL here:")
+        screen=expect(b"Tab copies the full URL")
         uri=re.search(rb"https://auth.openai.com/api/accounts/authorize[^\r\n]+",screen).group().decode()
-        return parse_qs(urlsplit(uri).query)
+        parsed = urlsplit(uri)
+        query = parse_qs(parsed.query)
+        redirect_uri = query.get("redirect_uri", [""])[0]
+        redirect = urlsplit(redirect_uri)
+        assert parsed.scheme == "https" and parsed.netloc == "auth.openai.com"
+        assert parsed.path == "/api/accounts/authorize"
+        assert redirect.scheme == "http" and redirect.hostname == "127.0.0.1"
+        assert redirect.port is not None and 1 <= redirect.port <= 65535
+        assert redirect.path == "/auth/callback"
+        assert redirect.username is None and redirect.password is None
+        assert not redirect.query and not redirect.fragment
+        (root/"redirect-uri").write_text(redirect_uri)
+        return query, redirect
+
+    def callback_url(redirect, code, state):
+        return redirect._replace(
+            query=urlencode({"code": code, "client_id": "issued-test", "state": state})
+        ).geturl()
     try:
-        q=login()
-        send("http://127.0.0.1:1455/auth/callback?code=bad&state=wrong&client_id=issued-test")
-        expect(b"OAuth state mismatch")
+        q, redirect = login()
+        send(callback_url(redirect, "bad", "wrong"))
+        expect(b"Wrong login")
+        os.write(master,b"\x1b")
+        expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
-        again=login()
+        again, redirect = login(False)
         assert q["ext_agent_host_id"] == again["ext_agent_host_id"] == ["urn:uuid:"+json.loads((root/"settings.json").read_text())["deviceId"]]
         assert again["state"]!=q["state"] and again["nonce"]!=again["state"] and again["client_id"]==["dynamic_agent_client"]
         (root/"challenge").write_text(again["code_challenge"][0])
-        send("http://127.0.0.1:1455/auth/callback?code=browser-grant&client_id=issued-test&state="+again["state"][0])
+        send(callback_url(redirect, "browser-grant", again["state"][0]))
         expect(b"Logged in to OpenAI")
         expect(b"\x1b[7m \x1b[0m")
         auth=root/"auth.json"

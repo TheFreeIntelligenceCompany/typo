@@ -72,17 +72,33 @@ fn field(url: &Url, key: &str) -> Option<String> {
         .find(|(k, _)| k == key)
         .map(|(_, v)| v.into_owned())
 }
+fn unique_field(url: &Url, key: &str) -> Result<Option<String>, Error> {
+    let mut values = url
+        .query_pairs()
+        .filter(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned());
+    let first = values.next();
+    if values.next().is_some() {
+        return Err("The redirect URL contains duplicate OAuth fields".into());
+    }
+    Ok(first)
+}
+fn callback_fields_unique(url: &Url) -> bool {
+    ["state", "code", "error", "error_description", "iss"]
+        .iter()
+        .all(|key| unique_field(url, key).is_ok())
+}
 fn authorization_response(url: &Url, state: &str) -> Result<(String, Option<String>), Error> {
-    if field(url, "state").as_deref() != Some(state) {
+    if unique_field(url, "state")?.as_deref() != Some(state) {
         return Err("The redirect URL belongs to a different sign-in".into());
     }
-    if let Some(error) = field(url, "error") {
-        return Err(field(url, "error_description").unwrap_or(error).into());
+    if let Some(error) = unique_field(url, "error")? {
+        return Err(unique_field(url, "error_description")?.unwrap_or(error).into());
     }
-    let code = field(url, "code")
+    let code = unique_field(url, "code")?
         .filter(|s| !s.is_empty())
         .ok_or("The redirect URL does not contain an authorization code")?;
-    Ok((code, field(url, "iss")))
+    Ok((code, unique_field(url, "iss")?))
 }
 
 pub(crate) fn browser_request(
@@ -115,7 +131,8 @@ pub(crate) fn browser_request_validated(
             && u.path() == redirect.path()
             && field(u, "state").as_deref() == Some(state)
     });
-    let success = valid
+    let accepted = valid && url.as_ref().is_some_and(callback_fields_unique);
+    let success = accepted
         && url
             .as_ref()
             .is_some_and(|u| authorization_response(u, state).is_ok() && validate(u));
@@ -129,7 +146,7 @@ pub(crate) fn browser_request_validated(
         "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
         text.len()
     )?;
-    Ok(url.filter(|_| valid))
+    Ok(url.filter(|_| accepted))
 }
 
 fn wait(
@@ -572,6 +589,16 @@ mod tests {
                 "400 Bad Request",
             ),
             ("/finish?state=wrong&code=ok", false, "400 Bad Request"),
+            (
+                "/finish?state=right&code=first&code=second",
+                false,
+                "400 Bad Request",
+            ),
+            (
+                "/finish?state=right&state=other&code=ok",
+                false,
+                "400 Bad Request",
+            ),
             ("/other?state=right&code=ok", false, "400 Bad Request"),
         ] {
             let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8000\r\n\r\n");

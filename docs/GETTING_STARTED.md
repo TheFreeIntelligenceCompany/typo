@@ -58,14 +58,19 @@ On your first interactive fullscreen launch, Typo displays a live-preview **Colo
 
 Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme system`).
 
-### Adding a Provider, API Key, or Custom Model (`/provider` or `/setup`)
+### Adding or repairing a provider
 
-Run **`/provider`** (or **`/setup`**) inside the TUI for a guided setup menu:
+Open `/provider` or `/setup` and choose **Add provider by URL or name**.
 
-1. **Add API key** — Pick a built-in provider (Anthropic, OpenAI, OpenRouter, Gemini, xAI, Mistral, Groq, DeepSeek, etc.), paste your key, and Typo auto-selects its default model.
-2. **Sign in with account / OAuth** — Browser/device OAuth login (same as `/login`).
-3. **Add custom provider** — 5-step wizard for Ollama, LM Studio, vLLM, or any OpenAI/Anthropic-compatible endpoint (writes `~/.typo/agent/models.json` and activates the model immediately).
-4. **Add a model to an existing provider** — Register any new model ID on an existing provider (also directly via `/model add`).
+1. Paste the server URL or type a name such as Fireworks, Boundless, Ollama or LM Studio. Check the destination shown on the next screen. **Tab** opens the endpoint, provider name and API format options.
+2. Paste your API key. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Leave the field empty if the server needs no key.
+3. Pick a model from the endpoint to use it now and save it as your default. You can also enter a model ID manually or save without switching.
+
+A rejected key brings you back to the same field. Run `/provider key fireworks` to replace a saved Fireworks key or `/provider models fireworks` to reload its model list. Substitute your provider ID for `fireworks`. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
+
+For account sign-in, use `/login claude`, `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
+
+See [Provider setup and credential storage](CONFIGURATION.md#provider-setup-and-credential-storage) for API formats, offline setup and key storage.
 
 ## 3. Configure a Model Provider via CLI / Environment
 

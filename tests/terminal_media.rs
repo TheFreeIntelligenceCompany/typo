@@ -118,6 +118,7 @@ fn offline_help_lists_preview_and_opt_in_freepi_controls() {
         "/hive",
         "/remote",
         "/dream [status|apply|discard]",
+        "/skill:<id>",
         "/secret-shield",
         "/spend-bonus-credits",
         "/undo",
@@ -134,6 +135,22 @@ fn cli_describes_the_real_media_tools() {
         .unwrap();
     assert!(output.status.success());
     let schema = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert!(schema["environment"]["FREEPI_NO_INTRO"].is_string());
+    let find_skill = schema["freepiTools"]
+        .members()
+        .find(|tool| tool["name"] == "find_skill")
+        .expect("find_skill needs to appear in the hosted FreePi tool schema");
+    let selectors = &find_skill["parameters"]["properties"];
+    for (name, max_length) in [("query", 300), ("id", 64), ("resource", 420)] {
+        assert_eq!(selectors[name]["type"], "string", "invalid {name} selector");
+        assert_eq!(selectors[name]["minLength"], 1, "invalid {name} selector");
+        assert_eq!(
+            selectors[name]["maxLength"],
+            max_length,
+            "invalid {name} selector"
+        );
+    }
+    assert_eq!(find_skill["parameters"]["additionalProperties"], false);
     let image_description = schema["freepiTools"]
         .members()
         .find(|tool| tool["name"] == "generate_image")

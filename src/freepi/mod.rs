@@ -44,6 +44,8 @@ pub(crate) mod shield;
 #[cfg(any(unix, windows))]
 pub(crate) mod shield_prompt;
 pub(crate) mod sites;
+pub(crate) mod second_task_hint;
+pub(crate) mod skill_lookup;
 pub(crate) mod skills;
 pub(crate) mod spending;
 pub(crate) mod tool_view;
@@ -115,7 +117,7 @@ pub const AGENT_RULES: &str = "\
 pub const CLIENT_NAME: &str = "typo";
 
 /// FreePi CLI protocol compatibility version sent in `x-client-version`.
-pub const PROTOCOL_VERSION: &str = "0.6.41";
+pub const PROTOCOL_VERSION: &str = "0.6.42";
 
 /// Running Typo binary version (`Cargo.toml`), sent in `x-typo-version`.
 pub fn typo_version() -> &'static str {

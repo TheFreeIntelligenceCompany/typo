@@ -4947,6 +4947,7 @@ pub fn run(
                             continue;
                         }
                         let known_command = is_builtin_name
+                            || agent.accepts_guide_command(trimmed)
                             || agent
                                 .commands()
                                 .iter()

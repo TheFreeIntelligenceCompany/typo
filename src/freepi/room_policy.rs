@@ -105,6 +105,13 @@ pub fn decide_tool(
             "unknown tools are disabled in shared rooms",
         );
     }
+    if name == "find_skill" {
+        return if context.local_interactive {
+            decide(PolicyAction::AskLocally, "hosted guide lookup requires local approval")
+        } else {
+            decide(PolicyAction::Deny, "hosted guide lookup requires interactive local approval")
+        };
+    }
     if name == "bash" || name == "powershell" {
         if privileged_shell(args["command"].as_str().unwrap_or_default()) {
             return decide(
@@ -516,6 +523,28 @@ fn local_preview(tool: &str, args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_skill_lookup_requires_local_approval_in_shared_rooms() {
+        let interactive = ToolContext {
+            local_interactive: true,
+            inside_project: true,
+            nested: false,
+        };
+        let remote = ToolContext { local_interactive: false, ..interactive };
+        assert_eq!(
+            decide_tool("find_skill", &object! {"query":"rust"}, interactive, RoomTrust::Hive).action,
+            PolicyAction::AskLocally
+        );
+        assert_eq!(
+            decide_tool("find_skill", &object! {"query":"rust"}, remote, RoomTrust::Hive).action,
+            PolicyAction::Deny
+        );
+        assert_eq!(
+            decide_tool("find_skill", &object! {"query":"rust"}, ToolContext { nested: true, ..interactive }, RoomTrust::Hive).action,
+            PolicyAction::Deny
+        );
+    }
     use std::{
         fs,
         path::PathBuf,

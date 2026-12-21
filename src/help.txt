@@ -42,6 +42,7 @@ Terminal media and FreePi commands
                               Drag a model or rotate with --left, --right, --up,
                               --down. Use --open for the original file.
   /preview --play FILE        Play or stop audio locally. /preview --stop stops it.
+  /skill:<id> [task]         Use a local skill or load a FreePi guide by ID
   /copy-code [N|pick]         Copy a recent code block or choose one from the list
   /import [SOURCE]            Import Claude Code, Codex, OpenCode or Pi JSONL
   /jobs [list|output ID|stop ID|clear]  Inspect, stop or clear finished jobs
@@ -129,7 +130,7 @@ Tools & instructions
   -e, --extension PATH        Load a local extension (repeatable)
  -ne, --no-extensions         Disable automatic extension discovery
       --skill PATH            Load a skill file or directory (repeatable)
- -ns, --no-skills             Disable automatic skill discovery
+ -ns, --no-skills             Disable skill discovery and hosted guide lookup
       --prompt-template PATH  Load prompt templates from a path (repeatable)
  -np, --no-prompt-templates   Disable automatic template discovery
       --theme PATH            Load a theme file or directory (repeatable)

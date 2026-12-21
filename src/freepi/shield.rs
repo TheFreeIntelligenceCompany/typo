@@ -108,6 +108,34 @@ pub(crate) fn for_provider(
     }
 }
 
+/// Check lookup text against Secret Shield's detections and this session's
+/// remembered values without changing the session or returning secret data.
+pub(crate) fn lookup_contains_secret(
+    session: Option<&str>,
+    text: &str,
+) -> Result<bool, crate::Error> {
+    if text.len() > MAX_SCAN_BYTES {
+        return Err("Secret Shield cannot check text larger than 2 MiB. Shorten or split the text, then retry.".into());
+    }
+    if text.contains(PLACEHOLDER_PREFIX) || !spans(text)?.is_empty() {
+        return Ok(true);
+    }
+    if let Some(session) = session {
+        let shield = {
+            let map = sessions().lock().unwrap_or_else(|error| error.into_inner());
+            map.get(session).cloned()
+        };
+        if let Some(shield) = shield {
+            let shield = shield.lock().unwrap_or_else(|error| error.into_inner());
+            if shield.secrets.iter().any(|(token, secret)| text.contains(token) || text.contains(secret)) {
+                return Ok(true);
+            }
+        }
+    }
+    // Lookup screening applies regardless of the ordinary masking toggle.
+    Ok(false)
+}
+
 #[derive(Clone, Debug)]
 struct Span {
     start: usize,
@@ -726,6 +754,33 @@ mod tests {
     #[test]
     fn all_builtin_secret_patterns_compile() {
         assert_eq!(patterns().len(), 19);
+    }
+
+    #[test]
+    fn lookup_secret_check_rejects_patterns_and_literal_placeholders() {
+        assert!(!lookup_contains_secret(None, "ordinary search text").unwrap());
+        assert!(lookup_contains_secret(None, "[[TYPOSHIELD:literal-user-text]]").unwrap());
+        assert!(lookup_contains_secret(None, &format!("sk-ant-{}", "A".repeat(32))).unwrap());
+    }
+
+    #[test]
+    fn lookup_secret_check_matches_session_values_without_mutating_them() {
+        let session = format!("lookup-test-{}", std::process::id());
+        // This value is recognized only in context. The lookup must also
+        // detect it later when it appears on its own in a different query.
+        let secret = "c".repeat(64);
+        let mut shield = SecretShield::new(true).unwrap();
+        let original = format!("private key {secret}");
+        let masked = shield.scrub(&original);
+        assert_ne!(masked, original);
+        assert!(!lookup_contains_secret(None, &secret).unwrap());
+        let shield = Arc::new(Mutex::new(shield));
+        sessions().lock().unwrap().insert(session.clone(), Arc::clone(&shield));
+        let found = lookup_contains_secret(Some(&session), &secret);
+        let restored = shield.lock().unwrap().restore(&masked);
+        clear_session(&session);
+        assert!(found.unwrap());
+        assert_eq!(restored, original);
     }
     #[test]
     fn masks_and_restores_multiline_pem_shaped_text() {

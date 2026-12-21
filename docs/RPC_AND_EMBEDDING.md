@@ -183,6 +183,8 @@ A `bash` request with `background: true` returns `details.shellId`, `details.job
 
 `typo --describe` lists the local `preview` subcommand and the full set of FreePi function schemas in `freepiTools`. A running agent exposes only the tools available for its provider, account, model, permissions and terminal. The enabled video model list comes from the current account's catalog.
 
+The FreePi `find_skill` tool accepts exactly one of `query`, `id` or `resource`. A client can disable it with `--exclude-tools find_skill`. The agent handles it only while a FreePi model and the hosted tool are active. Guide releases are recorded as `freepi_skill_pins` custom entries in the current session branch. See [skill guides](FREEPI.md#skill-guides) for private model behavior.
+
 The agent returns media through existing tool-result events. RPC and JSON clients receive data without terminal escape sequences or a new RPC method. `preview_media` accepts a single `path` or an array of up to four image `paths`. `preview_3d_model` accepts one OBJ or STL `path`. Both return text content and `details.ok` plus the path or paths. Mesh results also include `format`, `triangleCount`, and three-coordinate arrays in `bounds.min` and `bounds.max`. Model vision and screenshot tools can include an image block if the model accepts images.
 
 The interactive transcript reconstructs preview cards from project files. Mouse actions and playback stay local to that terminal. The standalone `typo preview` subcommand prints text when stdout is redirected. It does not create a session.

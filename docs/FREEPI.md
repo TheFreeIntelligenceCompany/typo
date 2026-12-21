@@ -6,6 +6,18 @@ Use `/free` to switch providers in a running session. You can also use `/free on
 
 The selected model controls the tools, prompt, footer and account requests. In FreePi mode you see an allowance meter and, when available, a banner above the editor. Choosing a personal provider restores the standard Typo controls. A bare `/model refresh` on a personal account skips FreePi. Session history stays in the selected session.
 
+## Skill guides
+
+Use `/skill:<id>` to load a specialized guide by its exact ID, followed by optional task text. A matching local skill takes precedence. Typo appends your task text after the guide and checks large-turn handling before sending it. If the hosted guide cannot be loaded, Typo tells the model to continue with your task without that guide. Local skills remain available offline.
+
+During a hosted FreePi turn, the model can call `find_skill` with one short task query, an exact guide ID, or a resource handle from a guide already loaded in the session. A query can return up to three guide choices. The model can then load an exact guide or one of its listed resources. Specialized workflows can load guidance for video creation or FreePi Sites when those features are available.
+
+Guide lookup sends the selector and limited client context to the configured FreePi API. It may include the active public FreePi model, a profile token returned by FreePi for later lookups, and top-level project-stack labels only when the project is trusted. Private or unknown-origin models use guide-name lookup instead of sending a task query. Lookup text is checked for recognized credentials, Secret Shield values and crypto seed phrases. Typo does not add chat history or file contents to the lookup request. Shared-room lookups require local approval.
+
+Typo pins loaded hosted guides to their release in the session and restores the latest pin after compaction. Resource handles must belong to a guide loaded in that session. The geometry audit, layout audit, coverage validator, findings validator and report schema come from Typo’s bundled files. Typo writes the files a guide needs under the agent directory. Looking up a guide never runs the helper scripts.
+
+After an eligible first completed FreePi turn, Typo can show a one-time suggestion to try a multi-step follow-up. The marker is stored under the agent directory. Set `FREEPI_NO_INTRO=1` or `FREEPI_NO_INTRO=true` to suppress the suggestion.
+
 See the [feature inventory and verification record](FREEPI_PARITY.md) for the version and scope of the comparison.
 
 ## Creating and inspecting media
@@ -60,7 +72,7 @@ Use `web_search` for search, `docs_lookup` for library documentation and `freepi
 
 `create_artifact` saves a self-contained HTML file and refreshes `artifacts/index.html`. `draft_tweet` prepares a draft. For queued SVG or post jobs, Typo uses the configured FreePi endpoint even if the reply omits a polling URL. Use `/drive setup` with the Agent Drive CLI to enable `agent_drive_save`, `agent_drive_get` and `agent_drive_list`. Drive checks the resolved upload path, including symlinks, and installs a download only after it finishes within the size limit. `mobile_device` controls supported local simulators and emulators when the platform tools are installed.
 
-The FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). Typo supplies its own browser skill and a defensive `freepi-security-audit` workflow for configuration, user data, dependencies and verification of fixes. User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
+When offline, using only an inference key or running with hosted guide lookup disabled, the FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). Typo supplies its own browser skill and a defensive `freepi-security-audit` workflow for configuration, user data, dependencies and verification of fixes. User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
 
 ### Private models and personal keys
 

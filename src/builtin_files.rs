@@ -58,11 +58,15 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     })
 }
 
-/// Add only the workflows that apply to this project. Personal providers keep
-/// the same builtin list and the user's own skills always take precedence.
-pub(crate) fn sync_freepi(agent_dir:&Path, cwd:&Path, video:bool) -> Vec<PathBuf> {
+/// Sync the FreePi workflows selected for this session mode. Hosted mode keeps
+/// only the Typo-owned security workflow; bundled mode preserves project gates.
+pub(crate) fn sync_freepi(
+    agent_dir: &Path,
+    cwd: &Path,
+    mode: crate::freepi::skills::Mode,
+) -> Vec<PathBuf> {
     let root=agent_dir.join("builtin/skills");
-    let files=crate::freepi::skills::files(cwd,video).into_iter()
+    let files=crate::freepi::skills::files(cwd,mode).into_iter()
         .map(|(rel,body)|(root.join(rel),body)).collect::<Vec<_>>();
     let entries=files.iter().filter(|(file,_)|file.ends_with("SKILL.md"))
         .map(|(file,_)|file.clone()).collect::<Vec<_>>();

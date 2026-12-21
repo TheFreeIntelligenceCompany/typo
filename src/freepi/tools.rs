@@ -10,6 +10,7 @@ use std::path::Path;
 
 /// Includes the local tools that ship with FreePi.
 pub const TOOL_NAMES: &[&str] = &[
+    "find_skill",
     "web_search",
     "docs_lookup",
     "generate_image",
@@ -117,6 +118,13 @@ pub(crate) fn configure_turn(
     }
 }
 
+pub(crate) fn hosted_skills_enabled(args: &crate::Args) -> bool {
+    !args.no_tools && !args.no_builtin_tools && !args.no_skills
+        && !resources::offline(args.offline)
+        && !args.exclude_tools.iter().any(|name| name == "find_skill")
+        && (!args.tool_allowlist || args.tools.iter().any(|name| name == "find_skill"))
+}
+
 pub(crate) fn set_active(active: &mut Value, args: &crate::Args, enabled: bool) {
     let Value::Array(tools) = active else { return };
     if !enabled || args.no_tools || args.no_builtin_tools {
@@ -128,7 +136,8 @@ pub(crate) fn set_active(active: &mut Value, args: &crate::Args, enabled: bool) 
         || (args.tool_allowlist && args.tools.iter().any(|n| n == "submit_plan"));
     let can_delegate = cfg!(unix) && tools.iter().any(|d| d["function"]["name"] == "subagent");
     let available = |name: &Value| {
-        (name != "ask_user" || choice)
+        (name != "find_skill" || hosted_skills_enabled(args))
+            && (name != "ask_user" || choice)
             && (name != "submit_plan" || planner)
             && (name != "delegate_external_agent" || can_delegate)
             && name != freepi::fusion::PLAN_TOOL
@@ -167,6 +176,19 @@ pub(crate) fn prepare_builtin(name: &str, args: &mut Value) {
 /// OpenAI function-calling tool definitions for all FreePi tools.
 pub fn definitions() -> Vec<Value> {
     let mut defs = vec![
+        tool_def(
+            "find_skill",
+            "Find specialized FreePi guidance before starting a workflow. Provide exactly one short task and technology query, exact id, or resource handle from a loaded guide. Omit chat, paths, files, and credentials. Look up distinct workflows separately. Skip simple tasks.",
+            object! {
+                type: "object",
+                properties: {
+                    query: {type: "string", minLength: 1, maxLength: 300},
+                    id: {type: "string", minLength: 1, maxLength: 64},
+                    resource: {type: "string", minLength: 1, maxLength: 420}
+                },
+                additionalProperties: false
+            },
+        ),
         tool_def(
             "free_pi_usage",
             "Check the current FreePi account credits, daily allowance, and lifetime usage.",
@@ -426,6 +448,7 @@ Freepi on Typo — Quick Reference
 - Referrals: `/invite`, `/referrals`
 - Sessions & Support: `/close-other-session`, `/feedback <text>`, `/bug <text>`, `/whats-new`
 - Privacy & Terms: `/tos` (https://freepi.ai/terms), `/privacy-policy` (https://freepi.ai/privacy)
+- Guides: find_skill for specialized tasks or /skill:<id> to load a guide directly. Local skills take precedence.
 - Media: generate_image, look_at_image, capture_screenshot, image_to_svg, preview_media, preview_3d_model, /preview
 - Video: create_video asks for a price confirmation. Use resume_video with the job ID after submission. Never resubmit to check progress.
 - Web: web_search, docs_lookup, freepi_stack, create_website, manage_websites
@@ -435,6 +458,37 @@ Freepi on Typo — Quick Reference
 #[cfg(test)]
 mod mode_tests {
     use super::*;
+
+    #[test]
+    fn find_skill_is_available_only_when_hosted_skills_are_enabled() {
+        let mut active = crate::tools::definitions(&["read"]);
+        let mut args = crate::Args::default();
+        let enabled = |tools: &Value| {
+            tools.members().any(|d| d["function"]["name"] == "find_skill" && hosted(d))
+        };
+        set_active(&mut active, &args, true);
+        assert!(enabled(&active));
+        set_active(&mut active, &args, false);
+        assert!(!enabled(&active));
+        args.offline = true;
+        set_active(&mut active, &args, true);
+        assert!(!enabled(&active));
+        args.offline = false;
+        args.no_skills = true;
+        set_active(&mut active, &args, true);
+        assert!(!enabled(&active));
+        args.no_skills = false;
+        args.tool_allowlist = true;
+        args.tools.push("read".into());
+        set_active(&mut active, &args, true);
+        assert!(!enabled(&active));
+        args.tools.push("find_skill".into());
+        set_active(&mut active, &args, true);
+        assert!(enabled(&active));
+        args.exclude_tools.push("find_skill".into());
+        set_active(&mut active, &args, true);
+        assert!(!enabled(&active));
+    }
 
     #[test]
     fn hosted_queries_mask_session_secrets_without_changing_local_input() {

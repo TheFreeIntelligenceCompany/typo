@@ -1,3 +1,4 @@
+mod hosted_skills;
 mod selection;
 use crate::{
     Error, connection::Connection, events::Events, provider, resources, session, session_message,
@@ -258,6 +259,8 @@ pub struct Agent {
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
     freepi_recovery: crate::freepi::recovery::Recovery,
+    guides: hosted_skills::State,
+    second_task_hint: crate::freepi::second_task_hint::SecondTaskHint,
     /// Set by `Agent::reload` so the next turn refreshes `system` sections in the active session.
     sections_reloaded: bool,
     /// Session-scoped checklist managed by the `todo` tool and `/todo`.
@@ -748,9 +751,13 @@ impl PromptResources {
                 skills.add_builtin(&builtin.skill);
                 skills.add_builtin(&builtin.browser_skill);
                 if freepi_active {
-                    // The video workflow becomes available with the authenticated
-                    // model list, after the terminal has been initialized.
-                    skills.sync_freepi(&resources.agent, &resources.cwd, Some(false));
+                    // Video eligibility is determined later from the account's model list.
+                    let mode = hosted_skills::mode(
+                        &resources.agent,
+                        crate::freepi::tools::hosted_skills_enabled(args),
+                        false,
+                    );
+                    skills.sync_freepi(&resources.agent, &resources.cwd, Some(mode));
                 }
                 if timp_active || crate::timp::is_configured() {
                     skills.add_builtin(&builtin.timp_skill);
@@ -1459,6 +1466,12 @@ impl Agent {
             session_hot_reload_approved: false,
             interactive_prompt_available: false,
             freepi_recovery: Default::default(),
+            guides: Default::default(),
+            second_task_hint: crate::freepi::second_task_hint::SecondTaskHint::new(
+                resources.agent.clone(),
+                !args.print && !args.resume && !args.continue_session && args.session.is_none()
+                    && args.messages.is_empty() && args.file_args.is_empty(),
+            ),
             sections_reloaded: false,
             todos: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::tasks_loop::TodoList::default(),
@@ -1491,6 +1504,7 @@ impl Agent {
             agent.set_active_agent(Some(agent_name))?;
         }
         if let Some(session) = &agent.session {
+            agent.guides.restore = crate::freepi::skill_lookup::needs_restore(session);
             // `branch_entries()` walks leaf -> root (newest first); reverse to chronological order.
             let branch: Vec<&Value> = session.branch_entries().collect();
             agent
@@ -2946,11 +2960,15 @@ impl Agent {
     pub fn set_thinking(&mut self, requested: &str) -> Result<Option<Value>, Error> {
         self.selection().set_thinking(requested)
     }
-    fn sync_freepi_skills(&mut self, mode: Option<bool>) {
-        if self.args.no_skills || self.prompt_resources.skills.freepi_mode() == mode {
+    fn sync_freepi_skills(&mut self, video: Option<bool>) {
+        if self.args.no_skills {
             return;
         }
         let Ok(dir) = crate::resources::agent_dir() else { return };
+        let mode = video.map(|video| hosted_skills::mode(&dir, self.has_guide_tool(), video));
+        if self.prompt_resources.skills.freepi_mode() == mode {
+            return;
+        }
         let resources = std::sync::Arc::make_mut(&mut self.prompt_resources);
         if resources.skills.sync_freepi(&dir, &self.settings.shell.cwd, mode) {
             let declared = self.definitions.members()
@@ -2969,6 +2987,7 @@ impl Agent {
             self.definitions = next;
             self.extensions.update_tools(&self.definitions)?;
         }
+        self.guides.clear_model();
         self.sync_freepi_skills(active.then_some(false));
         Ok(())
     }
@@ -3410,6 +3429,7 @@ impl Agent {
             self.cache_warmer.cancel("conversation context changed");
             self.messages = messages;
             self.estimate = estimate;
+            self.guides.restore = true;
             result["estimatedTokensAfter"] = after.into();
             let stored = self
                 .extensions
@@ -5602,6 +5622,9 @@ impl Agent {
             && self.definitions.members().any(|d| d["function"]["name"] == name && crate::freepi::tools::hosted(d))
         {
             return Ok(crate::freepi::fusion::result());
+        }
+        if name == crate::freepi::skill_lookup::NAME && self.has_guide_tool() {
+            return self.find_guide(call, &arguments, sink);
         }
         if name == crate::skills::SEARCH_TOOL_NAME {
             let query = arguments["query"].as_str().unwrap_or("");
@@ -7874,10 +7897,18 @@ impl Agent {
         }
         let will_retry = may_retry && !sink.cancel.aborted() && self.settings.retry.enabled.get();
         event["willRetry"] = will_retry.into();
+        let active = self.connection.as_ref()
+            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        let hint = self.second_task_hint.after_agent_end(
+            &event["messages"], active, !will_retry && sink.mode() == "tui",
+        );
         self.nested.clear();
         sink.emit(event)?;
         if !will_retry {
             sink.print_run.finish();
+            if let Some(text) = hint {
+                let _ = sink.notice(text);
+            }
         }
         Ok(will_retry)
     }
@@ -8110,6 +8141,10 @@ impl Agent {
         }
         let mut context = std::mem::take(&mut self.hook_context);
         context.extend(outcome.context);
+        self.guides.begin_input();
+        if expand && source != "extension" {
+            text = self.expand_guide(text, sink)?;
+        }
         if !context.is_empty() {
             text = format!("{text}\n\n{}", context.join("\n\n"));
         }
@@ -8186,8 +8221,10 @@ impl Agent {
             return Err(crate::catalog::missing_api_key("unknown").into());
         };
         connection.preflight()?;
+        let virtual_model = connection.descriptor["api"] == "pi-virtual";
+        self.commit_prepared_guide(&prompt)?;
         let queued_before_compaction = self.triggered_messages.len();
-        if connection.descriptor["api"] != "pi-virtual" && !self.check_pre_prompt_recovery(sink)? {
+        if !virtual_model && !self.check_pre_prompt_recovery(sink)? {
             self.check_threshold(sink, false)?;
         }
         self.apply_pending_loadout()?;
@@ -8630,6 +8667,9 @@ impl Agent {
             append_prompt.push_str("\n\n");
         }
         append_prompt.push_str(crate::freepi::AGENT_RULES);
+        if self.prompt_resources.skills.freepi_mode() == Some(crate::freepi::skills::Mode::Hosted) {
+            append_prompt.push_str("\n- Before specialized work, use find_skill with a short task and technology. Look up distinct workflows separately. Reuse loaded guides, skip trivial tasks and continue on a miss. Use id create-video for video creation and freepi-sites for website work.");
+        }
         if can_render && let Some(catalog) = videos {
             append_prompt.push_str("\nAvailable video models and credits per second (c/s)\n");
             append_prompt.push_str(&catalog.prompt_summary());
@@ -9677,11 +9717,10 @@ impl Agent {
     }
 
     pub(crate) fn restore_tree_loadout(&mut self) -> Result<(), Error> {
-        let history = self
-            .session
-            .as_ref()
-            .ok_or("Missing session")?
-            .projected_messages()?;
+        let session = self.session.as_ref().ok_or("Missing session")?;
+        self.guides = Default::default();
+        self.guides.restore = crate::freepi::skill_lookup::needs_restore(session);
+        let history = session.projected_messages()?;
         let Some(first) = history.iter().find(|message| message["role"] == "system") else {
             return Ok(());
         };
@@ -9851,6 +9890,9 @@ impl Agent {
                 return Err(reason);
             }
             let changed = self.refresh_mcp_tools(sink)?;
+            if std::mem::take(&mut self.guides.restore) {
+                self.restore_latest_guide(sink)?;
+            }
             let reload_sections = std::mem::take(&mut self.sections_reloaded);
             if (!loadout_prepared || changed || reload_sections)
                 && let Some(update) =
@@ -10098,6 +10140,12 @@ impl Agent {
                 return Err(PROMPT_IN_PROGRESS.into());
             }
             let needs_start = !start.emitted();
+            if let Some(selected) = &self.connection {
+                self.guides.record_response(
+                    selected, &conn, stream.freepi_skill_profile.take(),
+                    response.as_ref().map_or(&Value::Null, |(reply, _)| &reply["tool_calls"]),
+                );
+            }
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;
             let transport_failed = response.is_err();

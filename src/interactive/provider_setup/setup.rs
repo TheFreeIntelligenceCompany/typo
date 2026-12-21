@@ -188,12 +188,12 @@ fn key_prompt(
     issue: &str,
     raw: &mut String,
 ) -> Result<Answer, Error> {
-    let replacing = saved.auth["key"].is_string();
-    let allow_blank = issue.is_empty()
-        && action != Action::Key
-        && (saved.key(ep).is_some() || saved.auth.is_null());
-    let instruction = if allow_blank && saved.key(ep).is_some() {
-        "Leave blank to use the saved key."
+    let can_reuse = saved.key(ep).is_some();
+    let replacing = saved.auth["key"].is_string() || can_reuse;
+    let allow_blank =
+        issue.is_empty() && action != Action::Key && (can_reuse || saved.auth.is_null());
+    let instruction = if allow_blank && can_reuse {
+        "Leave blank to use the configured key."
     } else if allow_blank {
         "Leave blank if no key is needed."
     } else {
@@ -323,7 +323,12 @@ pub(super) fn run(
     let dir = resources::agent_dir()?;
     let (mut ep, mut saved) = if let Some(id) = id {
         let saved = Saved::read(&dir, id)?;
-        if agent.prompt_resources.providers.describe_provider(&dir, id)?.1 {
+        if agent
+            .prompt_resources
+            .providers
+            .describe_provider(&dir, id)?
+            .1
+        {
             if action == Action::Key {
                 return super::save_key(agent, args, sink, id, &saved);
             }
@@ -369,8 +374,14 @@ pub(super) fn run(
                         && saved.provider.is_null()
                         && endpoint::with_api(&known, ep.api).base == ep.base)
             });
-            if occupied && (!same_endpoint || saved.can_edit().is_err()
-                || agent.prompt_resources.providers.describe_provider(&dir, &ep.id)?.1)
+            if occupied
+                && (!same_endpoint
+                    || saved.can_edit().is_err()
+                    || agent
+                        .prompt_resources
+                        .providers
+                        .describe_provider(&dir, &ep.id)?
+                        .1)
             {
                 if !edit_id(
                     &mut ep,
@@ -396,7 +407,8 @@ pub(super) fn run(
         }
         let normalized = endpoint::api_key(&raw)?;
         let new_key = (!normalized.is_empty()).then_some(normalized.as_str());
-        let key = new_key.or_else(|| saved.key(&ep)).unwrap_or("");
+        let existing = new_key.is_none().then(|| saved.key(&ep)).flatten();
+        let key = new_key.or(existing.as_deref()).unwrap_or("");
         let offline = resources::offline(args.offline);
         let listing = if offline {
             Err(DiscoveryError::Unreachable)

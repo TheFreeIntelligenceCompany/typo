@@ -36,22 +36,39 @@ impl Saved {
 
     /// Only reuse a saved key at its configured endpoint. A fresh key is
     /// required when adding a separate server under another provider ID.
-    pub fn key(&self, endpoint: &Endpoint) -> Option<&str> {
+    pub fn key(&self, endpoint: &Endpoint) -> Option<String> {
         self.can_edit().ok()?;
         if crate::freepi::is_freepi_provider(&endpoint.id) {
             return None;
         }
         let matches = match self.provider["baseUrl"].as_str() {
             Some(base) => base.trim_end_matches('/') == endpoint.base,
-            None => super::endpoint::builtin(&endpoint.id)
-                .is_some_and(|known| known.id == endpoint.id && known.base == endpoint.base),
+            None => super::endpoint::builtin(&endpoint.id).is_some_and(|known| {
+                known.id == endpoint.id
+                    && (known.base == endpoint.base
+                        || super::endpoint::with_api(&known, endpoint.api).base == endpoint.base)
+            }),
         };
         if !matches {
             return None;
         }
-        self.auth["key"]
-            .as_str()
-            .filter(|s| !s.is_empty() && !s.starts_with('!') && !s.contains('$'))
+        // Follow the same ownership order as connection::stored_token. A
+        // discovery request must never start a credential command or copy
+        // the resolved value back into either configuration file.
+        let spec = if self.auth.is_null() {
+            if self.provider["typoSetup"] == true && self.provider["apiKey"] == "local" {
+                return None;
+            }
+            self.provider["apiKey"].as_str()
+        } else {
+            self.auth["key"].as_str()
+        };
+        let key = match spec {
+            Some(value) if value.starts_with('!') => return None,
+            Some(value) => crate::connection::resolve_value(value, &self.auth["env"], true).ok()?,
+            None => std::env::var(catalog::env_name(&endpoint.id)?).ok()?,
+        };
+        (!key.is_empty() && !key.contains(['\r', '\n', '\0'])).then_some(key)
     }
 
     pub fn entry(
@@ -73,7 +90,8 @@ impl Saved {
             if entry["apiKey"] == "local" {
                 entry.remove("apiKey");
             }
-        } else if self.auth.is_null() && self.provider.is_null()
+        } else if self.auth.is_null()
+            && self.provider.is_null()
             && catalog::env_name(&endpoint.id).is_none()
         {
             // Only a new keyless endpoint needs a placeholder. An existing or
@@ -100,7 +118,14 @@ impl Saved {
             // supersede the endpoint the user just confirmed.
             let mut manual = object! { id: id, name: id };
             if let Some(model) = builtin.and_then(|group| group.get(id)) {
-                for field in ["name", "cost", "contextWindow", "maxTokens", "input", "reasoning"] {
+                for field in [
+                    "name",
+                    "cost",
+                    "contextWindow",
+                    "maxTokens",
+                    "input",
+                    "reasoning",
+                ] {
                     if model.has_key(field) {
                         manual[field] = model[field].clone();
                     }
@@ -283,7 +308,42 @@ mod tests {
     }
 
     #[test]
-    fn refresh_only_reuses_literal_keys_and_keeps_the_endpoint_credential_private() {
+    fn refresh_uses_endpoint_configuration_without_storing_another_key() {
+        let endpoint = super::super::endpoint::parse("127.0.0.1:40471/v1").unwrap();
+        let mut saved = Saved {
+            provider: object! {baseUrl:endpoint.base.as_str(), apiKey:"configured"},
+            auth: Value::Null,
+        };
+        assert_eq!(saved.key(&endpoint).as_deref(), Some("configured"));
+        saved.auth = object! {type:"api_key", key:"$LOCAL_INPUT", env:{LOCAL_INPUT:"stored"}};
+        assert_eq!(saved.key(&endpoint).as_deref(), Some("stored"));
+        let other = super::super::endpoint::parse("127.0.0.1:40472/v1").unwrap();
+        assert!(saved.key(&other).is_none());
+    }
+
+    #[test]
+    fn messages_url_keeps_the_version_for_fireworks_chat_models() {
+        let endpoint =
+            super::super::endpoint::parse("https://api.fireworks.ai/inference/v1/messages")
+                .unwrap();
+        assert_eq!(endpoint.id, "fireworks");
+        let saved = Saved {
+            provider: Value::Null,
+            auth: Value::Null,
+        };
+        let entry = saved.entry(&endpoint, None, &[], None);
+        let mut protocols = HashSet::new();
+        for (id, original) in catalog::provider("fireworks").unwrap() {
+            let resolved = catalog::resolve("fireworks", id, &entry);
+            assert_eq!(resolved["baseUrl"], original["baseUrl"], "{id}");
+            protocols.insert(original["api"].as_str().unwrap());
+        }
+        assert!(protocols.contains("anthropic-messages"));
+        assert!(protocols.contains("openai-completions"));
+    }
+
+    #[test]
+    fn refresh_skips_unresolved_keys_commands_and_other_endpoints() {
         let ep = super::super::endpoint::builtin("fireworks").unwrap();
         let mut saved = Saved {
             provider: object! {baseUrl:ep.base.as_str()},
@@ -291,6 +351,8 @@ mod tests {
         };
         assert!(saved.key(&ep).is_none());
         saved.auth["key"] = "!do-not-execute".into();
+        assert!(saved.key(&ep).is_none());
+        saved.auth["key"] = "invalid\nvalue".into();
         assert!(saved.key(&ep).is_none());
         saved.auth["key"] = "literal".into();
         assert!(saved.key(&ep).is_some());
@@ -344,7 +406,10 @@ mod tests {
     fn native_key_repairs_keep_model_specific_endpoint_formats() {
         for provider in ["fireworks", "openrouter"] {
             let ep = super::super::endpoint::builtin(provider).unwrap();
-            let saved = Saved { provider: Value::Null, auth: Value::Null };
+            let saved = Saved {
+                provider: Value::Null,
+                auth: Value::Null,
+            };
             let entry = saved.entry(&ep, Some(""), &[], None);
             let models = catalog::provider(provider).unwrap();
             for (id, original) in models {

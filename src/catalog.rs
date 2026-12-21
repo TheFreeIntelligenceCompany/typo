@@ -467,6 +467,16 @@ pub fn startup_default(
 /// endpoint ending in /v1 must not duplicate the version in /v1/messages.
 fn set_provider_base(model: &mut Value, config: &Value) {
     if let Some(url) = config["baseUrl"].as_str() {
+        // A native Messages URL omits /v1. Keep a bundled chat route's
+        // version only when its origin and entire path otherwise agree.
+        if config["typoSetup"] == true
+            && config["api"] == "anthropic-messages"
+            && model["api"] == "openai-completions"
+            && model["baseUrl"].as_str().and_then(|s| s.strip_suffix("/v1"))
+                == Some(url.trim_end_matches('/'))
+        {
+            return;
+        }
         let base = if config["typoSetup"] == true && model["api"] == "anthropic-messages" {
             url.trim_end_matches('/').strip_suffix("/v1").unwrap_or(url)
         } else {

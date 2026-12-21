@@ -108,6 +108,56 @@ pub(crate) fn for_provider(
     }
 }
 
+fn lookup_patterns() -> &'static Vec<regex::Regex> {
+    static P: OnceLock<Vec<regex::Regex>> = OnceLock::new();
+    P.get_or_init(|| {
+        [
+            r"(?i)\b[a-z][a-z0-9+.-]{0,30}://[^\s/:@]{0,100}:[^\s/@]{3,200}@",
+            r#"(?i)(?:^|[^A-Za-z0-9_.-])["']?[A-Za-z0-9_.-]{0,64}(?:api[_-]?key|secret|token|passwd|password|private[_-]?key|authorization)[A-Za-z0-9_.-]{0,64}["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']{8,})"#,
+            r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+",
+            r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,512}",
+        ]
+        .into_iter()
+        .map(|pattern| {
+            regex::Regex::new(pattern).unwrap_or_else(|error| {
+                panic!("invalid built-in Secret Shield lookup pattern {pattern:?}: {error}")
+            })
+        })
+        .collect()
+    })
+}
+
+/// Check lookup text against Secret Shield's detections and this session's
+/// remembered values without changing the session or returning secret data.
+pub(crate) fn lookup_contains_secret(
+    session: Option<&str>,
+    text: &str,
+) -> Result<bool, crate::Error> {
+    if text.len() > MAX_SCAN_BYTES {
+        return Err("Secret Shield cannot check text larger than 2 MiB. Shorten or split the text, then retry.".into());
+    }
+    if text.contains(PLACEHOLDER_PREFIX)
+        || !spans(text)?.is_empty()
+        || lookup_patterns().iter().any(|pattern| pattern.is_match(text))
+    {
+        return Ok(true);
+    }
+    if let Some(session) = session {
+        let shield = {
+            let map = sessions().lock().unwrap_or_else(|error| error.into_inner());
+            map.get(session).cloned()
+        };
+        if let Some(shield) = shield {
+            let shield = shield.lock().unwrap_or_else(|error| error.into_inner());
+            if shield.secrets.iter().any(|(token, secret)| text.contains(token) || text.contains(secret)) {
+                return Ok(true);
+            }
+        }
+    }
+    // Lookup screening applies regardless of the ordinary masking toggle.
+    Ok(false)
+}
+
 #[derive(Clone, Debug)]
 struct Span {
     start: usize,
@@ -726,6 +776,63 @@ mod tests {
     #[test]
     fn all_builtin_secret_patterns_compile() {
         assert_eq!(patterns().len(), 19);
+    }
+
+    #[test]
+    fn lookup_secret_check_rejects_patterns_and_literal_placeholders() {
+        assert!(!lookup_contains_secret(None, "ordinary search text").unwrap());
+        assert!(lookup_contains_secret(None, "[[TYPOSHIELD:literal-user-text]]").unwrap());
+        assert!(lookup_contains_secret(None, &format!("sk-ant-{}", "A".repeat(32))).unwrap());
+    }
+
+    #[test]
+    fn lookup_secret_check_rejects_url_json_and_case_insensitive_bearer_credentials() {
+        for text in [
+            "https://guide-user:notARealUrlPassword123@example.invalid/settings",
+            "HTTPS://Guide-User:notARealUpperUrlPassword123@example.invalid/settings",
+            r#"{"password":"notARealJsonPassword123"}"#,
+            r#"{"PASSWORD":"notARealUpperJsonPassword123"}"#,
+            r#"{"PaSsWoRd":"notARealMixedJsonPassword123"}"#,
+            r#"{"password":"EXAMPLE"}"#,
+            r#"{"password":"x"}"#,
+            r#"{"db_passwd":"x"}"#,
+            r#"{"passwordAlias":"x"}"#,
+            r#"{"requestAuthorization":"x"}"#,
+            "bearer notARealBearerCredential123456",
+            "BEARER notARealUpperBearerCredential123456",
+            "bEaReR notARealMixedBearerCredential123456",
+            "https://discordapp.com/api/webhooks/123456789/notARealWebhookToken_123",
+        ] {
+            assert!(lookup_contains_secret(None, text).unwrap());
+        }
+        for text in [
+            "Find examples of password fields and bearer authorization.",
+            "https://example.invalid/guide?topic=security",
+            r#"{"topic":"EXAMPLE"}"#,
+            "https://discord.com/developers/docs/webhooks",
+        ] {
+            assert!(!lookup_contains_secret(None, text).unwrap());
+        }
+    }
+
+    #[test]
+    fn lookup_secret_check_matches_session_values_without_mutating_them() {
+        let session = format!("lookup-test-{}", std::process::id());
+        // This value is recognized only in context. The lookup must also
+        // detect it later when it appears on its own in a different query.
+        let secret = "c".repeat(64);
+        let mut shield = SecretShield::new(true).unwrap();
+        let original = format!("private key {secret}");
+        let masked = shield.scrub(&original);
+        assert_ne!(masked, original);
+        assert!(!lookup_contains_secret(None, &secret).unwrap());
+        let shield = Arc::new(Mutex::new(shield));
+        sessions().lock().unwrap().insert(session.clone(), Arc::clone(&shield));
+        let found = lookup_contains_secret(Some(&session), &secret);
+        let restored = shield.lock().unwrap().restore(&masked);
+        clear_session(&session);
+        assert!(found.unwrap());
+        assert_eq!(restored, original);
     }
     #[test]
     fn masks_and_restores_multiline_pem_shaped_text() {

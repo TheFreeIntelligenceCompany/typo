@@ -237,7 +237,7 @@ pub(crate) fn deprecated_extension_directories() -> Vec<String> {
     warnings
 }
 
-fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     return rustix::fs::renameat_with(
         rustix::fs::CWD,

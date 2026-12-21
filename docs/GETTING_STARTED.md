@@ -114,6 +114,8 @@ typo
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.
 - **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
 
+In a FreePi session, ask for help with a specialized task or enter a [guide ID](FREEPI.md#skill-guides) directly. For example, `/skill:3d-cad check the dimensions of bracket.stl` loads the guide and passes along your request. A local skill with the same name takes priority. Both `/help` and `typo --help` show the command. In a terminal under 80 columns wide, the command-line help puts FreePi command descriptions on separate indented lines.
+
 In a trusted FreePi session, use [`/dream`](FREEPI.md#reviewing-past-sessions) to review past work in the background. Check progress with `/dream status` and choose whether to apply or discard a proposal.
 
 ### Print Mode (`-p`)

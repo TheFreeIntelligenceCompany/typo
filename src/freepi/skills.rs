@@ -16,6 +16,12 @@
 //! `timp` builtins when synced under `<agent>/builtin/skills/`.
 use std::{fs, path::Path, sync::LazyLock};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Mode {
+    Hosted,
+    Bundled { video: bool },
+}
+
 /// Mirrors `MAX_SNIFF_BYTES` in `stack-skills.ts`: marker files are sniffed only
 /// when they are a non-empty regular file of at most 32 KiB.
 const MAX_SNIFF_BYTES: u64 = 32 * 1024;
@@ -321,15 +327,30 @@ fn detect(cwd: &Path, windows: bool) -> Vec<&'static [(&'static str, &'static st
     found
 }
 
-/// The bundled files this project gets: the license and every `skills/` file,
-/// `create-video` only when `video_enabled`, and each stack-gated skill only
-/// when its marker sits at the top level of `cwd` (`windows-desktop-erp` is
-/// additionally limited to Windows hosts, as upstream gates on `win32`).
-pub(crate) fn files(cwd: &Path, video_enabled: bool) -> Vec<(&'static str, &'static str)> {
+/// Return upstream stack marker names detected at the project root.
+pub(crate) fn stack_names(cwd: &Path) -> Vec<&'static str> {
+    detect(cwd, cfg!(windows))
+        .iter()
+        .filter_map(|table| table.first().and_then(|(path, _)| path.split('/').next()))
+        .collect()
+}
+
+/// Return only Typo's security workflow for hosted guides. Bundled mode emits
+/// the existing local manifest, with video and project-stack gates unchanged.
+pub(crate) fn files(cwd: &Path, mode: Mode) -> Vec<(&'static str, &'static str)> {
     let mut files = Vec::with_capacity(ALWAYS.len() + CREATE_VIDEO.len() + 5);
     files.push(LICENSE);
+    if mode == Mode::Hosted {
+        files.extend(
+            ALWAYS
+                .iter()
+                .copied()
+                .filter(|(rel, _)| *rel == "freepi-security-audit/SKILL.md"),
+        );
+        return files;
+    }
     files.extend_from_slice(ALWAYS);
-    if video_enabled {
+    if matches!(mode, Mode::Bundled { video: true }) {
         files.extend_from_slice(CREATE_VIDEO);
     }
     for table in detect(cwd, cfg!(windows)) {
@@ -351,6 +372,20 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn stack_names_match_upstream_labels_and_root_markers() {
+        let root = dir("stack-labels");
+        fs::write(root.join("pubspec.yaml"), "dependencies:\n  flutter:\n").unwrap();
+        fs::write(root.join("project.godot"), "").unwrap();
+        fs::write(root.join("manifest.json"), r#"{"manifest_version":3}"#).unwrap();
+        let names = stack_names(&root);
+        assert_eq!(
+            &names[..3],
+            &["flutter-mobile", "godot-game-ui", "browser-extension"]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
     fn paths(files: Vec<(&'static str, &'static str)>) -> BTreeSet<&'static str> {
         files.into_iter().map(|(rel, _)| rel).collect()
     }
@@ -368,7 +403,7 @@ mod tests {
     #[test]
     fn always_on_names_match_supported_workflows() {
         let root = dir("names");
-        let names = skill_names(&files(&root, false));
+        let names = skill_names(&files(&root, Mode::Bundled { video: false }));
         let _ = fs::remove_dir_all(&root);
         assert_eq!(
             names,
@@ -408,8 +443,8 @@ mod tests {
     #[test]
     fn create_video_follows_the_video_flag() {
         let root = dir("video");
-        let off = paths(files(&root, false));
-        let on = paths(files(&root, true));
+        let off = paths(files(&root, Mode::Bundled { video: false }));
+        let on = paths(files(&root, Mode::Bundled { video: true }));
         let _ = fs::remove_dir_all(&root);
         assert!(!off.iter().any(|rel| rel.starts_with("create-video/")));
         assert!(on.contains("create-video/SKILL.md"));
@@ -493,7 +528,7 @@ mod tests {
                     .map(|(rel, _)| *rel),
             )
             .collect();
-        assert_eq!(paths(files(&root, true)), expected);
+        assert_eq!(paths(files(&root, Mode::Bundled { video: true })), expected);
         let _ = fs::remove_dir_all(&root);
     }
 

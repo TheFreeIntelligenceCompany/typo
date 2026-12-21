@@ -49,6 +49,7 @@ mod catalog;
 mod chat_reasoning;
 mod chatgpt_oauth;
 mod classifier;
+mod cli_help;
 mod clipboard;
 mod clipboard_command;
 mod clipboard_image;
@@ -476,7 +477,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             .map_err(Error::from)
             .and_then(|cwd| resources::Resources::for_session(&cwd, &args))
             .and_then(|resources| extensions::Extensions::help(&resources, &args));
-        print!("{}", include_str!("help.txt"));
+        let help = include_str!("help.txt");
+        if io::stdout().is_terminal() {
+            print!("{}", cli_help::render(help, interactive::terminal_width()));
+        } else {
+            print!("{help}");
+        }
         match flags {
             Ok(text) => print!("{text}"),
             Err(error) => eprintln!("Unable to list extension flags: {error}"),
@@ -1344,7 +1350,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-e"), "--extension", Some("PATH"), true, "Load a local JS/TS extension"),
         opt(Some("-ne"), "--no-extensions", None, false, "Disable automatic extension discovery"),
         opt(None, "--skill", Some("PATH"), true, "Load a skill file or directory"),
-        opt(Some("-ns"), "--no-skills", None, false, "Disable automatic skill discovery"),
+        opt(Some("-ns"), "--no-skills", None, false, "Disable skill discovery and hosted guide lookup"),
         opt(None, "--prompt-template", Some("PATH"), true, "Load prompt templates from a path"),
         opt(Some("-np"), "--no-prompt-templates", None, false, "Disable automatic prompt template discovery"),
         opt(None, "--theme", Some("PATH"), true, "Load a theme file or directory"),
@@ -1511,6 +1517,7 @@ pub fn describe_cli() -> JsonValue {
             "FREEPI_API_KEY": "FreePi inference key when no account is signed in. Account tools require /login.",
             "TYPO_CHROME_PATH": "Absolute browser executable path for local URL screenshots",
             "FREEPI_NO_TIPS": "Set to 1 to hide FreePi session review tips",
+            "FREEPI_NO_INTRO": "Set to 1 or true to hide the first FreePi follow-up suggestion",
             "FREEPI_DEVICE_LOGIN": "Set to 1 to force GitHub device-code sign-in",
             "FREEPI_NO_GRAVITY_PIXEL": "Set to 1 to disable ad context (sends x-ad-context: none)",
             "FREEPI_REF": "Default FreePi referral code",

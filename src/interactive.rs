@@ -3386,6 +3386,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
     row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
     row(&mut out, "/preview <file> [images]", "View images, video, audio or 3D. /preview --help lists controls");
+    row(&mut out, "/skill:<id> [task]", "Use a local skill or FreePi guide for your task");
     row(&mut out, "/undo, /copy-code", "Restore project files or copy a code block by number or picker");
     row(&mut out, "/agents", "List configured external agents");
     row(&mut out, "/hive, /remote, /d", "Share a session, link Telegram or dismiss the yearly recap");
@@ -4947,6 +4948,7 @@ pub fn run(
                             continue;
                         }
                         let known_command = is_builtin_name
+                            || agent.accepts_guide_command(trimmed)
                             || agent
                                 .commands()
                                 .iter()
@@ -5027,7 +5029,7 @@ pub fn run(
                             return Ok(None);
                         }
                     }
-                    let text = prepared.as_ref().map_or(line.as_str(), |(text, _)| text.as_str());
+                    let text = prepared.as_mut().map(|(text, _)| text);
                     freepi::before_send(&mut agent, args, text, &sink, fullscreen, &mut decisions).map(Some)
                 })();
                 if let Some(h) = &herdr { h.unblocked(); }
@@ -5036,6 +5038,7 @@ pub fn run(
                     continue;
                 }
                 if !matches!(decision, Ok(Some(true))) {
+                    agent.discard_prepared_guide();
                     crate::freepi::rooms::busy(true);
                     sink.edit_draft(crate::events::EditorChange::Set(line));
                     if let Err(error) = decision {
@@ -5293,6 +5296,7 @@ mod help_layout_tests {
     #[test]
     fn help_descriptions_share_one_column() {
         let text = strip_ansi_and_controls(&slash_help_text(), true);
+        assert!(text.contains("/skill:<id> [task]"), "guide command missing from /help");
         let starts: std::collections::BTreeSet<usize> = text
             .lines()
             .filter(|line| line.starts_with("  ") && line.trim_start().starts_with(['/', '@']))

@@ -51,7 +51,7 @@ pub struct Skills {
     /// FreePi entry points currently offered in memory. Installed files are
     /// shared across sessions and are never removed by this state.
     freepi_paths: HashSet<PathBuf>,
-    freepi_mode: Option<bool>,
+    freepi_mode: Option<crate::freepi::skills::Mode>,
     by_name: HashMap<String, usize>,
     files: HashSet<PathBuf>,
     pub commands: Vec<json::JsonValue>,
@@ -145,14 +145,23 @@ impl Skills {
         });
     }
 
-    pub(crate) fn freepi_mode(&self) -> Option<bool> {
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
+    }
+
+    pub(crate) fn freepi_mode(&self) -> Option<crate::freepi::skills::Mode> {
         self.freepi_mode
     }
 
-    /// Sync FreePi's project and always-on workflows alongside the existing
-    /// builtins. Only entry points returned by FreePi's manifest are tracked
-    /// and removed from the in-memory list when the mode changes.
-    pub(crate) fn sync_freepi(&mut self, agent_dir: &Path, cwd: &Path, mode: Option<bool>) -> bool {
+    /// Sync the appropriate FreePi workflow set alongside existing builtins.
+    /// Hosted guides retain only Typo's security workflow; bundled mode keeps
+    /// the local offline set. Only returned entry points are tracked in memory.
+    pub(crate) fn sync_freepi(
+        &mut self,
+        agent_dir: &Path,
+        cwd: &Path,
+        mode: Option<crate::freepi::skills::Mode>,
+    ) -> bool {
         if self.freepi_mode == mode {
             return false;
         }
@@ -160,8 +169,8 @@ impl Skills {
         self.builtin
             .retain(|skill| !self.freepi_paths.contains(&skill.path));
         self.freepi_paths.clear();
-        if let Some(video) = mode {
-            for path in crate::builtin_files::sync_freepi(agent_dir, cwd, video) {
+        if let Some(mode) = mode {
+            for path in crate::builtin_files::sync_freepi(agent_dir, cwd, mode) {
                 let existing = self.builtin.len();
                 self.add_builtin(&path);
                 if self.builtin.len() > existing
@@ -765,8 +774,21 @@ mod tests {
 
         assert_eq!(skills.freepi_mode(), None);
         assert!(!skills.sync_freepi(&agent_dir, &cwd, None));
-        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(false)));
-        assert_eq!(skills.freepi_mode(), Some(false));
+        let hosted = crate::freepi::skills::Mode::Hosted;
+        let bundled_off = crate::freepi::skills::Mode::Bundled { video: false };
+        let bundled_on = crate::freepi::skills::Mode::Bundled { video: true };
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(hosted)));
+        assert_eq!(skills.freepi_mode(), Some(hosted));
+        assert!(skills
+            .builtin
+            .iter()
+            .any(|skill| skill.name == "freepi-security-audit"));
+        assert!(!skills.builtin.iter().any(|skill| skill.name == "mobile-dev"));
+        assert!(!skills.builtin.iter().any(|skill| skill.name == "godot-game-ui"));
+        assert!(!skills.builtin.iter().any(|skill| skill.name == "create-video"));
+
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(bundled_off)));
+        assert_eq!(skills.freepi_mode(), Some(bundled_off));
         assert!(
             agent_dir
                 .join("builtin/skills/mobile-dev/SKILL.md")
@@ -790,16 +812,16 @@ mod tests {
         );
         assert!(!skills.needs_search());
 
-        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(true)));
-        assert_eq!(skills.freepi_mode(), Some(true));
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(bundled_on)));
+        assert_eq!(skills.freepi_mode(), Some(bundled_on));
         let video = agent_dir.join("builtin/skills/create-video/SKILL.md");
         let video_reference =
             agent_dir.join("builtin/skills/create-video/references/camera-references.md");
         assert!(video.is_file() && video_reference.is_file());
-        assert!(!skills.sync_freepi(&agent_dir, &cwd, Some(true)));
+        assert!(!skills.sync_freepi(&agent_dir, &cwd, Some(bundled_on)));
 
-        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(false)));
-        assert_eq!(skills.freepi_mode(), Some(false));
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(bundled_off)));
+        assert_eq!(skills.freepi_mode(), Some(bundled_off));
         assert!(
             skills
                 .builtin
@@ -819,7 +841,7 @@ mod tests {
         assert!(skills.builtin.iter().all(|skill| {
             !matches!(
                 skill.name.as_str(),
-                "mobile-dev" | "godot-game-ui" | "create-video"
+                "freepi-security-audit" | "mobile-dev" | "godot-game-ui" | "create-video"
             )
         }));
         assert!(
@@ -844,8 +866,8 @@ mod tests {
             );
         }
 
-        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(true)));
-        assert_eq!(skills.freepi_mode(), Some(true));
+        assert!(skills.sync_freepi(&agent_dir, &cwd, Some(bundled_on)));
+        assert_eq!(skills.freepi_mode(), Some(bundled_on));
         assert!(video.is_file());
         assert!(
             skills

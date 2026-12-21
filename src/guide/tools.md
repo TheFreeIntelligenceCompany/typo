@@ -14,6 +14,7 @@ Other tools appear when their feature is on:
 - Self-extension (via `load_tools`): `save_capability` saves a skill, plugin, agent or prompt template; `reload_harness` reloads resources
 - Planning and scheduling: `todo`, and via `load_tools` `scheduled_job`, `cron_create`, `cron_list`, `cron_update`, `cron_delete`
 - FreePi tools available with a FreePi account include `web_search`, `docs_lookup`, `generate_image`, `look_at_image`, `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`, `create_video`, `resume_video`
+- `find_skill` loads specialized FreePi guidance by one short task query, exact guide ID, or a resource handle from a loaded guide. Local skills take precedence.
 - `/tools compact|full|hidden` changes the FreePi transcript. Errors and media cards stay visible. For `bash` with `background: true`, pass `structuredContent.job_id` to `bg_output` or `bg_stop`.
 - Use `preview_media` for images, grids, audio and videos. `preview_3d_model` displays OBJ and STL meshes. Drag to rotate in fullscreen, or use `/preview --left FILE`. `capture_screenshot` supports project files, the screen and loopback pages. `mobile_device` works with iOS simulators and Android emulators.
 - `generate_image` saves under `images/`. `look_at_image` attaches images directly to a vision model. `image_to_svg` exports a vector. `create_video` asks before spending credits. Use `resume_video` with the existing job ID to retrieve a render.

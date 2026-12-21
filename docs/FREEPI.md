@@ -6,6 +6,18 @@ Use `/free` to switch providers in a running session. You can also use `/free on
 
 The selected model controls the tools, prompt, footer and account requests. In FreePi mode you see an allowance meter and, when available, a banner above the editor. Choosing a personal provider restores the standard Typo controls. A bare `/model refresh` on a personal account skips FreePi. Session history stays in the selected session.
 
+## Skill guides
+
+Use `/skill:<id>` to load a specialized guide by its exact ID, followed by optional task text. A matching local skill takes precedence. In the terminal, Typo asks about saved credits before fetching the guide. It then estimates the cost with the guide and your task included. If you cancel or choose to shorten the conversation first, the original command stays in the editor. If the hosted guide cannot be loaded, Typo tells the model to continue with your task without that guide. Local skills remain available offline.
+
+During a hosted FreePi turn, the model can call `find_skill` with one short task query, an exact guide ID, or a resource handle from a guide already loaded in the session. A query can return up to three guide choices. The model can then load an exact guide or one of its listed resources. Specialized workflows can load guidance for video creation or FreePi Sites when those features are available.
+
+Guide lookup sends the selector and limited client context to the configured FreePi API. It may include the active public FreePi model, a profile token returned by FreePi for later lookups, and top-level project-stack labels only when the project is trusted. Private or unknown-origin models use guide-name lookup instead of sending a task query. Lookup text is checked for recognized credentials, Secret Shield values and crypto seed phrases. Typo does not add chat history or file contents to the lookup request. In shared rooms, the host must approve each lookup, even before anyone else has sent a message. If an extension changes the request after approval, Typo blocks the change and requires a new request. Automatic restoration skips any lookup that would need your permission.
+
+Typo pins loaded hosted guides to their release in the session and restores the latest pin after compaction. Resource handles must belong to a guide loaded in that session. The geometry audit, layout audit, coverage validator, findings validator and report schema come from Typo’s bundled files. Typo writes the files a guide needs under the agent directory. Looking up a guide never runs the helper scripts.
+
+Typo can suggest a follow-up once after a successful FreePi reply in a new or resumed interactive session. Starting with a prompt or attachment skips the suggestion. Empty replies and failed turns leave it available for later. The marker is stored under the agent directory. Set `FREEPI_NO_INTRO=1` or `FREEPI_NO_INTRO=true` to suppress the suggestion.
+
 See the [feature inventory and verification record](FREEPI_PARITY.md) for the version and scope of the comparison.
 
 ## Creating and inspecting media
@@ -60,7 +72,7 @@ Use `web_search` for search, `docs_lookup` for library documentation and `freepi
 
 `create_artifact` saves a self-contained HTML file and refreshes `artifacts/index.html`. `draft_tweet` prepares a draft. For queued SVG or post jobs, Typo uses the configured FreePi endpoint even if the reply omits a polling URL. Use `/drive setup` with the Agent Drive CLI to enable `agent_drive_save`, `agent_drive_get` and `agent_drive_list`. Drive checks the resolved upload path, including symlinks, and installs a download only after it finishes within the size limit. `mobile_device` controls supported local simulators and emulators when the platform tools are installed.
 
-The FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). Typo supplies its own browser skill and a defensive `freepi-security-audit` workflow for configuration, user data, dependencies and verification of fixes. User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
+When offline, using only an inference key or running with hosted guide lookup disabled, the FreePi prompt includes the applicable [bundled workflows](../src/builtin_skills/freepi/) from [free-pi-cli 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41) under its [MIT license](../src/builtin_skills/freepi/LICENSE). Typo supplies its own browser skill and a defensive `freepi-security-audit` workflow for configuration, user data, dependencies and verification of fixes. User-defined skills take precedence. Project markers enable the relevant stack-specific workflows. In Fusion, the agent gathers context, uses `fusion_plan` to prepare a checklist, then hands the plan to the executor. `ask_user` appears when choice prompts are enabled. A planner can submit a structured plan with `submit_plan`.
 
 ### Private models and personal keys
 
@@ -108,7 +120,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 
 ## Update Channel (Coexisting with `free-pi-cli`)
 
-- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.41`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
+- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.42`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
 - `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
 - Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release managed update) and prompts `/reload-app` to hot-reload in place.
 

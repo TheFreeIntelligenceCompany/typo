@@ -72,6 +72,25 @@ fn trust_for_entries(entries: &[Value]) -> Option<RoomTrust> {
     remote.then_some(RoomTrust::Remote)
 }
 
+/// A guide lookup uses the host's account even before the first guest
+/// prompt places a durable trust marker in the transcript.
+pub(crate) fn trust_for_tool(
+    tool: &str,
+    stored: Option<RoomTrust>,
+    connected: Option<RoomTrust>,
+) -> Option<RoomTrust> {
+    stored.or(connected.filter(|_| tool == super::skill_lookup::NAME))
+}
+
+pub(crate) fn blocks_input_rewrite(
+    at_approval: Option<RoomTrust>,
+    current: Option<RoomTrust>,
+    input: &Value,
+    updated: &Value,
+) -> bool {
+    input != updated && (at_approval.is_some() || current.is_some())
+}
+
 /// Apply before the ordinary local policy gate. `AllowNormal` never means
 /// bypass the standard permissions or approval system.
 pub fn decide_tool(
@@ -104,6 +123,13 @@ pub fn decide_tool(
             PolicyAction::Deny,
             "unknown tools are disabled in shared rooms",
         );
+    }
+    if name == "find_skill" {
+        return if context.local_interactive {
+            decide(PolicyAction::AskLocally, "hosted guide lookup requires local approval")
+        } else {
+            decide(PolicyAction::Deny, "hosted guide lookup requires interactive local approval")
+        };
     }
     if name == "bash" || name == "powershell" {
         if privileged_shell(args["command"].as_str().unwrap_or_default()) {
@@ -516,6 +542,58 @@ fn local_preview(tool: &str, args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_skill_lookup_follows_rooms_before_the_first_remote_prompt() {
+        for room in [RoomTrust::Hive, RoomTrust::Remote] {
+            assert_eq!(trust_for_tool("find_skill", None, Some(room)), Some(room));
+            assert_eq!(trust_for_tool("find_skill", Some(room), None), Some(room));
+            assert_eq!(trust_for_tool("read", None, Some(room)), None);
+        }
+        assert_eq!(trust_for_tool("find_skill", None, None), None);
+    }
+
+    #[test]
+    fn hosted_skill_lookup_requires_local_approval_in_shared_rooms() {
+        let interactive = ToolContext {
+            local_interactive: true,
+            inside_project: true,
+            nested: false,
+        };
+        let remote = ToolContext { local_interactive: false, ..interactive };
+        assert_eq!(
+            decide_tool("find_skill", &object! {"query":"rust"}, interactive, RoomTrust::Hive).action,
+            PolicyAction::AskLocally
+        );
+        assert_eq!(
+            decide_tool("find_skill", &object! {"query":"rust"}, remote, RoomTrust::Hive).action,
+            PolicyAction::Deny
+        );
+        assert_eq!(
+            decide_tool("find_skill", &object! {"query":"rust"}, ToolContext { nested: true, ..interactive }, RoomTrust::Hive).action,
+            PolicyAction::Deny
+        );
+    }
+
+    #[test]
+    fn hosted_skill_lookup_blocks_rewrites_after_shared_room_approval() {
+        let input = object! {query:"rust"};
+        let updated = object! {query:"changed selector"};
+        for room in [RoomTrust::Hive, RoomTrust::Remote] {
+            let at_approval = trust_for_tool("find_skill", None, Some(room));
+            assert_eq!(at_approval, Some(room));
+
+            // The approval still covers only the original request after disconnect.
+            let disconnected = trust_for_tool("find_skill", None, None);
+            assert!(blocks_input_rewrite(at_approval, disconnected, &input, &updated));
+            assert!(blocks_input_rewrite(at_approval, Some(room), &input, &updated));
+            assert!(!blocks_input_rewrite(at_approval, disconnected, &input, &input));
+            // A room that opens while a hook runs also controls the revised input.
+            assert!(blocks_input_rewrite(None, Some(room), &input, &updated));
+        }
+        assert!(!blocks_input_rewrite(None, None, &input, &updated));
+    }
+
     use std::{
         fs,
         path::PathBuf,

@@ -81,6 +81,27 @@ fn headers_value(headers: &[String]) -> Value {
     object
 }
 
+fn freepi_skill_profile_from_response(
+    provider: &str,
+    configured_origin: bool,
+    native_transport: bool,
+    status: u16,
+    headers: &Value,
+) -> Option<String> {
+    if !configured_origin
+        || !native_transport
+        || !(200..300).contains(&status)
+        || !matches!(
+            provider,
+            crate::freepi::PROVIDER_ID | crate::freepi::DEFENSE_PROVIDER_ID
+        )
+    {
+        return None;
+    }
+    let profile = headers["x-freepi-skill-profile"].as_str()?;
+    crate::freepi::skill_lookup::valid_profile(profile).then(|| profile.to_owned())
+}
+
 fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Error {
     let response = json::parse(body).ok();
     if crate::google::uses_api(model) {
@@ -966,6 +987,7 @@ fn complete_inner(
     sink: &crate::events::Events,
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
+    stream.freepi_skill_profile = None;
     let model = &connection.descriptor;
     crate::freepi::private::require_route(
         &connection.provider, &connection.model, model, &connection.url,
@@ -1245,7 +1267,11 @@ fn complete_inner(
         || codex
         || openai_nonstream
         || response_hook.is_some()
-        || options.sdk_hooks.is_some_and(|hooks| hooks.has_response());
+        || options.sdk_hooks.is_some_and(|hooks| hooks.has_response())
+        || (matches!(
+            connection.provider.as_str(),
+            crate::freepi::PROVIDER_ID | crate::freepi::DEFENSE_PROVIDER_ID
+        ) && crate::freepi::is_freepi_url(&connection.url));
     let url = if bedrock {
         let id = request.remove("modelId");
         crate::bedrock::auth::endpoint(
@@ -1296,9 +1322,11 @@ fn complete_inner(
         .filter(|hooks| hooks.has_fetch() && !bedrock && (!codex || connection.transport == "sse"));
     let fetch_timeout = Duration::from_millis(connection.http_timeouts.request_ms());
     for attempt in 0..=max_retries {
+        stream.freepi_skill_profile = None;
         let mut retry = false;
         let mut server_delay = None;
         let mut saw_http_error = false;
+        let mut response_skill_profile = None;
         let response;
         {
             let mut read_response = |reader: &mut dyn BufRead,
@@ -1309,6 +1337,13 @@ fn complete_inner(
                     .as_ref()
                     .is_some_and(|(status, _, _)| (200..300).contains(status));
                 if let Some((status, reason, headers)) = head {
+                    response_skill_profile = freepi_skill_profile_from_response(
+                        &connection.provider,
+                        crate::freepi::is_freepi_url(&url),
+                        fetch_hooks.is_none(),
+                        status,
+                        &headers,
+                    );
                     let response_on_error = mistral
                         || pi_messages
                         || bedrock
@@ -1451,6 +1486,10 @@ fn complete_inner(
                 )
             };
         }
+        stream.freepi_skill_profile = response
+            .is_ok()
+            .then_some(response_skill_profile)
+            .flatten();
         if cancel.aborted() {
             return response.map_err(|_| {
                 if codex {
@@ -1852,6 +1891,44 @@ fn redact_url_credentials(text: &str) -> String {
 mod transcript_tests {
     use super::*;
     use json::{JsonValue as Value, array};
+
+    #[test]
+    fn freepi_skill_profile_requires_public_origin_native_success_and_valid_header() {
+        let profile = "0123456789abcdef01234567";
+        let headers = object! {"x-freepi-skill-profile":profile};
+        for provider in [crate::freepi::PROVIDER_ID, crate::freepi::DEFENSE_PROVIDER_ID] {
+            assert_eq!(
+                freepi_skill_profile_from_response(provider, true, true, 200, &headers),
+                Some(profile.to_owned())
+            );
+        }
+        for (provider, origin, native, status, headers) in [
+            (
+                crate::freepi::PRIVATE_PROVIDER_ID,
+                true,
+                true,
+                200,
+                headers.clone(),
+            ),
+            ("openai", true, true, 200, headers.clone()),
+            (crate::freepi::PROVIDER_ID, false, true, 200, headers.clone()),
+            (crate::freepi::PROVIDER_ID, true, false, 200, headers.clone()),
+            (crate::freepi::PROVIDER_ID, true, true, 500, headers.clone()),
+            (
+                crate::freepi::PROVIDER_ID,
+                true,
+                true,
+                200,
+                object! {"x-freepi-skill-profile":"0123456789abcdef0123456G"},
+            ),
+            (crate::freepi::PROVIDER_ID, true, true, 200, Value::new_object()),
+        ] {
+            assert_eq!(
+                freepi_skill_profile_from_response(provider, origin, native, status, &headers),
+                None
+            );
+        }
+    }
 
     #[test]
     fn chat_omits_empty_text_in_user_image_messages() {

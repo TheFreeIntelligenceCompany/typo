@@ -53,6 +53,9 @@ impl Tool {
 }
 #[derive(Clone, Default)]
 pub struct Stream {
+    /// Validated FreePi skill profile from the latest successful native response.
+    /// This is intentionally transient and is not serialized with the stream.
+    pub(crate) freepi_skill_profile: Option<String>,
     pub(super) pi_messages: crate::pi_messages::Response,
     pub scripted: Option<Value>,
     pub(super) responses: crate::responses::Response,

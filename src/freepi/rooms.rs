@@ -219,6 +219,15 @@ pub fn command(
 pub fn active() -> bool {
     state().session.is_some()
 }
+
+pub(crate) fn connected_trust() -> Option<super::room_policy::RoomTrust> {
+    use super::room_policy::RoomTrust;
+    state().session.as_ref().map(|session| match session.mode {
+        RelayMode::Hive => RoomTrust::Hive,
+        RelayMode::Remote => RoomTrust::Remote,
+    })
+}
+
 /// True only for an accepted Remote turn in the specified live session.
 /// Cleared by `busy(true)` or session/disconnect cleanup.
 pub fn remote_turn(session_id: &str) -> bool {

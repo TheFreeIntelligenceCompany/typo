@@ -492,7 +492,7 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
 pub(super) fn before_send(
     agent: &mut Agent,
     args: &Args,
-    line: &str,
+    line: Option<&mut String>,
     sink: &Events,
     fullscreen: bool,
     decisions: &mut super::TrustDecisions,
@@ -503,7 +503,7 @@ pub(super) fn before_send(
     let action = if crate::resources::offline(args.offline) {
         spending::Action::Send
     } else {
-        spending::check(agent, line)?
+        spending::check(agent, line.ok_or("The prepared FreePi prompt is missing.")?, sink)?
     };
     match action {
         spending::Action::Send => {}

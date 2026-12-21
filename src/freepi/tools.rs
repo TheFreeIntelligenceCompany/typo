@@ -158,6 +158,22 @@ pub(crate) fn set_active(active: &mut Value, args: &crate::Args, enabled: bool) 
     }
 }
 
+pub(crate) fn set_active_for_skills(
+    active: &mut Value,
+    args: &crate::Args,
+    enabled: bool,
+    mode: Option<freepi::skills::Mode>,
+) {
+    set_active(active, args, enabled);
+    if let Value::Array(tools) = active {
+        tools.retain(|def| {
+            !hosted(def)
+                || def["function"]["name"] != "find_skill"
+                || mode == Some(freepi::skills::Mode::Hosted)
+        });
+    }
+}
+
 /// Correct common argument aliases before hooks, permission checks and schema
 /// validation. An explicitly provided canonical key always wins, even if invalid.
 pub(crate) fn prepare_builtin(name: &str, args: &mut Value) {
@@ -458,6 +474,54 @@ Freepi on Typo — Quick Reference
 #[cfg(test)]
 mod mode_tests {
     use super::*;
+
+    #[test]
+    fn find_skill_is_hidden_without_account() {
+        let mut active = crate::tools::definitions(&["read"]);
+        let args = crate::Args::default();
+        set_active_for_skills(
+            &mut active,
+            &args,
+            true,
+            Some(freepi::skills::Mode::Bundled { video: false }),
+        );
+        assert!(active
+            .members()
+            .all(|d| d["function"]["name"] != "find_skill" || !hosted(d)));
+        set_active_for_skills(
+            &mut active,
+            &args,
+            true,
+            Some(freepi::skills::Mode::Hosted),
+        );
+        assert!(active
+            .members()
+            .any(|d| d["function"]["name"] == "find_skill" && hosted(d)));
+    }
+
+    #[test]
+    fn find_skill_extension_collision_is_preserved() {
+        let extension = object! {
+            type: "function",
+            function: { name: "find_skill", description: "personal extension", parameters: {type:"object",properties:{}} }
+        };
+        let mut active = crate::tools::definitions(&["read"]);
+        active.push(extension.clone()).unwrap();
+        let args = crate::Args::default();
+        for mode in [
+            Some(freepi::skills::Mode::Bundled { video: false }),
+            Some(freepi::skills::Mode::Hosted),
+        ] {
+            set_active_for_skills(&mut active, &args, true, mode);
+            let matches = active
+                .members()
+                .filter(|d| d["function"]["name"] == "find_skill")
+                .collect::<Vec<_>>();
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0], &extension);
+            assert!(!hosted(matches[0]));
+        }
+    }
 
     #[test]
     fn find_skill_is_available_only_when_hosted_skills_are_enabled() {

@@ -441,15 +441,20 @@ fn format_credits(n: i64) -> String {
 
 /// Check one real interactive submission before it can spend saved or premium credits.
 /// The caller applies `Compact`/`Fresh` and restores the prompt on `Edit`.
-pub fn check(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
-    check_submission(agent, prompt, false)
+pub fn check(agent: &mut Agent, prompt: &mut String, sink: &crate::events::Events) -> Result<Action, Error> {
+    check_submission(agent, prompt, Some(sink))
 }
 
-pub(crate) fn check_queued(agent: &mut Agent, prompt: &str) -> Result<Action, Error> {
-    check_submission(agent, prompt, true)
+pub(crate) fn check_queued(agent: &mut Agent, prompt: &mut String) -> Result<Action, Error> {
+    check_submission(agent, prompt, None)
 }
 
-fn check_submission(agent: &mut Agent, prompt: &str, queued: bool) -> Result<Action, Error> {
+fn check_submission(
+    agent: &mut Agent,
+    prompt: &mut String,
+    sink: Option<&crate::events::Events>,
+) -> Result<Action, Error> {
+    let queued = sink.is_none();
     // The caller has already dispatched local slash commands. A template,
     // literal slash prefix or image-only input can still make a paid request.
     if !agent.interactive_prompt_available {
@@ -485,6 +490,9 @@ fn check_submission(agent: &mut Agent, prompt: &str, queued: bool) -> Result<Act
             descriptor["freepiOutputCreditsPerMtok"].as_f64(),
         )
     };
+    let name = name.to_owned();
+    let owned_access = access.map(str::to_owned);
+    let access = owned_access.as_deref();
     let premium = tier == Some("premium");
     let access = if fusion || (premium && access.is_none()) {
         Some("premium_only")
@@ -535,6 +543,21 @@ fn check_submission(agent: &mut Agent, prompt: &str, queued: bool) -> Result<Act
     if saved == SavedDecision::Unknown
         || (premium && balances.and_then(|b| b.premium_credits).is_none())
     {
+        // This path authorizes only one send. Ask before the lookup and
+        // show the final estimate with the guide included before sending.
+        if let Some(sink) = sink && agent.guide_pending() {
+            let answer = crate::session_picker::select_dialog_with_message(
+                "This message may use saved credits. Load the guide before deciding?",
+                None,
+                &["Edit message", "Load guide"],
+                Some(0),
+                false,
+            )?;
+            if answer.as_deref() != Some("Load guide") {
+                return Ok(Action::Edit);
+            }
+            agent.expand_after_consent(prompt, sink)?;
+        }
         let estimate = rates.map(|r| {
             format!(
                 "Estimated cost for this message is {} credits.",
@@ -602,6 +625,11 @@ fn check_submission(agent: &mut Agent, prompt: &str, queued: bool) -> Result<Act
         }
     }
 
+    // A declined saved-credit prompt must not contact the guide service
+    // or materialize its files. The large-turn check needs the full text.
+    if let Some(sink) = sink {
+        agent.expand_after_consent(prompt, sink)?;
+    }
     let context_tokens = input_tokens(agent, prompt);
     let mut state = STATE
         .get_or_init(Default::default)
@@ -830,14 +858,14 @@ mod tests {
                 .unwrap(),
         );
         let mut sink = crate::events::Events::terminal(false, false, false);
-        let (expanded, _) = agent
+        let (mut expanded, _) = agent
             .prepare_interactive_prompt(("/review file".into(), Vec::new()), &mut sink)
             .unwrap()
             .unwrap();
         assert!(expanded.starts_with("/Review file"));
         assert!(input_tokens(&agent, &expanded) > input_tokens(&agent, "/review file") + 10_000);
         assert!(
-            check(&mut agent, &expanded)
+            check(&mut agent, &mut expanded, &sink)
                 .unwrap_err()
                 .to_string()
                 .contains("credit rates")

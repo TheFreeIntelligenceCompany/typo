@@ -49,6 +49,7 @@ mod catalog;
 mod chat_reasoning;
 mod chatgpt_oauth;
 mod classifier;
+mod cli_help;
 mod clipboard;
 mod clipboard_command;
 mod clipboard_image;
@@ -476,7 +477,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             .map_err(Error::from)
             .and_then(|cwd| resources::Resources::for_session(&cwd, &args))
             .and_then(|resources| extensions::Extensions::help(&resources, &args));
-        print!("{}", include_str!("help.txt"));
+        let help = include_str!("help.txt");
+        if io::stdout().is_terminal() {
+            print!("{}", cli_help::render(help, interactive::terminal_width()));
+        } else {
+            print!("{help}");
+        }
         match flags {
             Ok(text) => print!("{text}"),
             Err(error) => eprintln!("Unable to list extension flags: {error}"),

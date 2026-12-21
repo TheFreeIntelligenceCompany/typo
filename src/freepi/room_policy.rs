@@ -72,6 +72,16 @@ fn trust_for_entries(entries: &[Value]) -> Option<RoomTrust> {
     remote.then_some(RoomTrust::Remote)
 }
 
+/// A guide lookup uses the host's account even before the first guest
+/// prompt places a durable trust marker in the transcript.
+pub(crate) fn trust_for_tool(
+    tool: &str,
+    stored: Option<RoomTrust>,
+    connected: Option<RoomTrust>,
+) -> Option<RoomTrust> {
+    stored.or(connected.filter(|_| tool == super::skill_lookup::NAME))
+}
+
 /// Apply before the ordinary local policy gate. `AllowNormal` never means
 /// bypass the standard permissions or approval system.
 pub fn decide_tool(
@@ -523,6 +533,16 @@ fn local_preview(tool: &str, args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_skill_lookup_follows_rooms_before_the_first_remote_prompt() {
+        for room in [RoomTrust::Hive, RoomTrust::Remote] {
+            assert_eq!(trust_for_tool("find_skill", None, Some(room)), Some(room));
+            assert_eq!(trust_for_tool("find_skill", Some(room), None), Some(room));
+            assert_eq!(trust_for_tool("read", None, Some(room)), None);
+        }
+        assert_eq!(trust_for_tool("find_skill", None, None), None);
+    }
 
     #[test]
     fn hosted_skill_lookup_requires_local_approval_in_shared_rooms() {

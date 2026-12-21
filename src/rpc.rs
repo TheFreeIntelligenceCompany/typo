@@ -1043,15 +1043,17 @@ impl Server {
 
     fn route_extension_user(&mut self, mut prompt: Prompt, options: &Value) -> Result<(), Error> {
         let expand = options["expandPromptTemplates"] == true;
+        // Extension-authored input may expand local skills and templates,
+        // but it must not be treated as a direct user request to fetch a guide.
+        if expand {
+            prompt.0 = self.prompt_resources.expand(prompt.0, write)?;
+        }
         if self.state["isStreaming"] == true {
-            if expand {
-                prompt.0 = self.prompt_resources.expand(prompt.0, write)?;
-            }
             let mut queue = self.queue.lock().unwrap();
             queue.push_user(prompt, &options["deliverAs"])?;
             write(queue.event())
         } else {
-            self.start_extension_input(StartedInput::User(prompt, expand))
+            self.start_extension_input(StartedInput::User(prompt, false))
         }
     }
     fn start_extension_input(&mut self, input: StartedInput) -> Result<(), Error> {

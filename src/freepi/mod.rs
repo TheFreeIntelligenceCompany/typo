@@ -410,7 +410,7 @@ pub fn refresh_session_async(offline: bool) {
 /// Isolate the real account store, settings and prompt directories from both
 /// the developer's home and other tests. Never mutate process-wide env vars.
 #[cfg(test)]
-fn isolated_test_home(test: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn isolated_test_home(test: &str) -> Option<std::path::PathBuf> {
     use std::{env, fs, process::Command};
     const CHILD: &str = "TYPO_FREEPI_TEST_HOME";
     if let Some(home) = env::var_os(CHILD) {

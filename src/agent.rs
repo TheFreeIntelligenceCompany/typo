@@ -769,7 +769,7 @@ impl PromptResources {
         }
         let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
-        crate::freepi::tools::set_active(&mut definitions, args, freepi_active);
+        crate::freepi::tools::set_active_for_skills(&mut definitions, args, freepi_active, skills.freepi_mode());
         let initialization = crate::extensions::Extensions::initialize(
             resources,
             args,
@@ -1390,7 +1390,9 @@ impl Agent {
             &mut definitions,
         )?;
         if connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
-            crate::freepi::tools::set_active(&mut definitions, args, true);
+            crate::freepi::tools::set_active_for_skills(
+                &mut definitions, args, true, prompt_resources.skills.freepi_mode(),
+            );
         }
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
@@ -1469,8 +1471,7 @@ impl Agent {
             guides: Default::default(),
             second_task_hint: crate::freepi::second_task_hint::SecondTaskHint::new(
                 resources.agent.clone(),
-                !args.print && !args.resume && !args.continue_session && args.session.is_none()
-                    && args.messages.is_empty() && args.file_args.is_empty(),
+                hosted_skills::allows_follow_up_hint(args),
             ),
             sections_reloaded: false,
             todos: std::sync::Arc::new(std::sync::Mutex::new(
@@ -2367,7 +2368,9 @@ impl Agent {
             &mut definitions,
         )?;
         if self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
-            crate::freepi::tools::set_active(&mut definitions, args, true);
+            crate::freepi::tools::set_active_for_skills(
+                &mut definitions, args, true, next.skills.freepi_mode(),
+            );
         }
         extensions.update_mcp_catalog(&mcp)?;
         mcp.set_catalog_publisher(extensions.mcp_catalog_publisher());
@@ -2977,10 +2980,15 @@ impl Agent {
         }
     }
 
-    fn sync_provider_tools(&mut self) -> Result<(), Error> {
+    pub(crate) fn sync_provider_tools(&mut self) -> Result<(), Error> {
         let active = self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        let mode = if active && crate::freepi::tools::hosted_skills_enabled(&self.args) {
+            crate::resources::agent_dir().ok().map(|dir| hosted_skills::mode(&dir, true, false))
+        } else {
+            None
+        };
         let mut next = self.definitions.clone();
-        crate::freepi::tools::set_active(&mut next, &self.args, active);
+        crate::freepi::tools::set_active_for_skills(&mut next, &self.args, active, mode);
         if next != self.definitions {
             let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
             self.estimate.replace_system(prompt, &self.definitions, prompt, &next);
@@ -6522,7 +6530,10 @@ impl Agent {
         // a model change. Tool hooks and allow-session grants cannot bypass it.
         use crate::freepi::room_policy::{self, PolicyAction, ToolContext};
         let mut room_approval = None;
-        if let Some(trust) = self.session.as_ref().and_then(room_policy::trust_for_session) {
+        let stored = self.session.as_ref().and_then(room_policy::trust_for_session);
+        let connected = (tool_name == crate::freepi::skill_lookup::NAME)
+            .then(crate::freepi::rooms::connected_trust).flatten();
+        if let Some(trust) = room_policy::trust_for_tool(tool_name, stored, connected) {
             let context = ToolContext {
                 nested,
                 local_interactive: self.interactive_prompt_available,
@@ -7214,7 +7225,7 @@ impl Agent {
                     messages.push(text.as_str());
                 }
             }
-            spending::check_queued(self, &messages.join("\n\n"))
+            spending::check_queued(self, &mut messages.join("\n\n"))
         })();
         match check {
             Ok(spending::Action::Send) => {}
@@ -8010,7 +8021,7 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<Option<crate::rpc::Prompt>, Error> {
         self.run_triggered_messages(sink)?;
-        self.prepare_user_input(prompt, "interactive", true, sink)
+        self.prepare_user_input(prompt, "interactive", true, true, sink)
     }
 
     pub(crate) fn send_prepared_prompt(
@@ -8053,6 +8064,12 @@ impl Agent {
         }
         match input {
             crate::rpc::StartedInput::User((prompt, images), expand) => {
+                // RPC user prompts reach this point after input hooks. Extension
+                // messages are already locally expanded and cannot start a lookup.
+                let prompt = if expand {
+                    self.guides.begin_input();
+                    self.expand_guide(prompt, sink)?
+                } else { prompt };
                 self.prompt_ready_with_expansion(prompt, images, expand, sink)
             }
             crate::rpc::StartedInput::ExtensionUser(prompt, expand) => {
@@ -8111,7 +8128,7 @@ impl Agent {
         if expand && self.handle_prompt_command(&prompt.0, sink)? {
             return Ok(String::new());
         }
-        let Some((text, images)) = self.prepare_user_input(prompt, source, expand, sink)? else {
+        let Some((text, images)) = self.prepare_user_input(prompt, source, expand, false, sink)? else {
             return Ok(String::new());
         };
         self.prompt_ready_with_expansion(text, images, false, sink)
@@ -8122,6 +8139,7 @@ impl Agent {
         prompt: crate::rpc::Prompt,
         source: &str,
         expand: bool,
+        defer_guide: bool,
         sink: &mut Events,
     ) -> Result<Option<crate::rpc::Prompt>, Error> {
         let Some((mut text, images)) =
@@ -8141,14 +8159,17 @@ impl Agent {
         }
         let mut context = std::mem::take(&mut self.hook_context);
         context.extend(outcome.context);
-        self.guides.begin_input();
-        if expand && source != "extension" {
+        if source != "extension" {
+            self.guides.begin_input();
+        }
+        let deferred = expand && defer_guide && self.defer_guide(&text);
+        if expand && !deferred && source != "extension" {
             text = self.expand_guide(text, sink)?;
         }
         if !context.is_empty() {
             text = format!("{text}\n\n{}", context.join("\n\n"));
         }
-        if expand {
+        if expand && !deferred {
             text = self.expand_prompt(text, sink)?;
         }
         Ok(Some((text, images)))
@@ -8630,16 +8651,14 @@ impl Agent {
         Ok(())
     }
 
-    // This setup also runs without a JavaScript extension host. Video tools,
-    // their matching skill and the rules about resuming jobs are a single unit.
-    fn prepare_freepi_turn(&mut self, prompt: &str) -> Result<Option<String>, Error> {
-        let freepi = self.connection.as_ref().filter(|c| crate::freepi::is_freepi_provider(&c.provider));
-        if freepi.is_none() || self.freehand.enabled {
-            return Ok(None);
-        }
-        let fusion = freepi.is_some_and(|c| crate::freepi::fusion::is_model(&c.provider, &c.model)
+    fn configure_freepi_turn_tools(
+        &mut self,
+    ) -> Result<(Option<crate::freepi::video_models::VideoCatalog>, bool), Error> {
+        let fusion = self.connection.as_ref().is_some_and(|c| crate::freepi::fusion::is_model(&c.provider, &c.model)
             && c.descriptor["api"] == "pi-virtual");
         let videos = if self.interactive_prompt_available
+            && self.active_agent.as_ref().and_then(|m| m.tools.as_deref())
+                .is_none_or(|tools| tools.iter().any(|name| name == "create_video"))
             && !crate::resources::offline(self.args.offline)
             && !self.args.no_tools && !self.args.no_builtin_tools
             && !self.args.exclude_tools.iter().any(|t| t == "create_video")
@@ -8662,6 +8681,17 @@ impl Agent {
             d["function"]["name"] == "create_video" && crate::freepi::tools::hosted(d)
         );
         self.sync_freepi_skills(Some(can_render));
+        Ok((videos.filter(|_| can_render), fusion))
+    }
+
+    // This setup also runs without a JavaScript extension host. Video tools,
+    // their matching skill and the rules about resuming jobs are a single unit.
+    fn prepare_freepi_turn(&mut self, prompt: &str) -> Result<Option<String>, Error> {
+        let freepi = self.connection.as_ref().filter(|c| crate::freepi::is_freepi_provider(&c.provider));
+        if freepi.is_none() || self.freehand.enabled {
+            return Ok(None);
+        }
+        let (videos, fusion) = self.configure_freepi_turn_tools()?;
         let mut append_prompt = self.prompt_resources.append_system_prompt.clone();
         if !append_prompt.is_empty() {
             append_prompt.push_str("\n\n");
@@ -8670,7 +8700,7 @@ impl Agent {
         if self.prompt_resources.skills.freepi_mode() == Some(crate::freepi::skills::Mode::Hosted) {
             append_prompt.push_str("\n- Before specialized work, use find_skill with a short task and technology. Look up distinct workflows separately. Reuse loaded guides, skip trivial tasks and continue on a miss. Use id create-video for video creation and freepi-sites for website work.");
         }
-        if can_render && let Some(catalog) = videos {
+        if let Some(catalog) = videos {
             append_prompt.push_str("\nAvailable video models and credits per second (c/s)\n");
             append_prompt.push_str(&catalog.prompt_summary());
         }
@@ -10049,23 +10079,10 @@ impl Agent {
                     None
                 };
                 let messages = agent_override_messages.as_ref().unwrap_or(messages);
-                let agent_filtered_defs = if !self.freehand.enabled
-                    && let Some(mode) = &self.active_agent
-                    && let Some(allowed) = &mode.tools
-                {
-                    let mut filtered = Value::new_array();
-                    for def in definitions.members() {
-                        if let Some(tname) = def["function"]["name"].as_str()
-                            && allowed.iter().any(|a| a == tname)
-                        {
-                            let _ = filtered.push(def.clone());
-                        }
-                    }
-                    Some(filtered)
-                } else {
-                    None
-                };
-                let definitions = agent_filtered_defs.as_ref().unwrap_or(definitions);
+                let allowed = self.active_agent.as_ref()
+                    .filter(|_| !self.freehand.enabled).and_then(|m| m.tools.as_deref());
+                let agent_filtered_defs = hosted_skills::scoped_tools(definitions, allowed);
+                let definitions = agent_filtered_defs.as_ref();
                 let policy = self.settings.compaction.resolve_policy(&conn)?;
                 let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
                     messages,

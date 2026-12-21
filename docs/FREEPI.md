@@ -8,15 +8,15 @@ The selected model controls the tools, prompt, footer and account requests. In F
 
 ## Skill guides
 
-Use `/skill:<id>` to load a specialized guide by its exact ID, followed by optional task text. A matching local skill takes precedence. Typo appends your task text after the guide and checks large-turn handling before sending it. If the hosted guide cannot be loaded, Typo tells the model to continue with your task without that guide. Local skills remain available offline.
+Use `/skill:<id>` to load a specialized guide by its exact ID, followed by optional task text. A matching local skill takes precedence. In the terminal, Typo asks about saved credits before fetching the guide. It then estimates the cost with the guide and your task included. If you cancel or choose to shorten the conversation first, the original command stays in the editor. If the hosted guide cannot be loaded, Typo tells the model to continue with your task without that guide. Local skills remain available offline.
 
 During a hosted FreePi turn, the model can call `find_skill` with one short task query, an exact guide ID, or a resource handle from a guide already loaded in the session. A query can return up to three guide choices. The model can then load an exact guide or one of its listed resources. Specialized workflows can load guidance for video creation or FreePi Sites when those features are available.
 
-Guide lookup sends the selector and limited client context to the configured FreePi API. It may include the active public FreePi model, a profile token returned by FreePi for later lookups, and top-level project-stack labels only when the project is trusted. Private or unknown-origin models use guide-name lookup instead of sending a task query. Lookup text is checked for recognized credentials, Secret Shield values and crypto seed phrases. Typo does not add chat history or file contents to the lookup request. Shared-room lookups require local approval.
+Guide lookup sends the selector and limited client context to the configured FreePi API. It may include the active public FreePi model, a profile token returned by FreePi for later lookups, and top-level project-stack labels only when the project is trusted. Private or unknown-origin models use guide-name lookup instead of sending a task query. Lookup text is checked for recognized credentials, Secret Shield values and crypto seed phrases. Typo does not add chat history or file contents to the lookup request. In shared rooms, the host must approve each lookup, even before anyone else has sent a message. Automatic restoration skips any lookup that would need your permission.
 
 Typo pins loaded hosted guides to their release in the session and restores the latest pin after compaction. Resource handles must belong to a guide loaded in that session. The geometry audit, layout audit, coverage validator, findings validator and report schema come from Typo’s bundled files. Typo writes the files a guide needs under the agent directory. Looking up a guide never runs the helper scripts.
 
-After an eligible first completed FreePi turn, Typo can show a one-time suggestion to try a multi-step follow-up. The marker is stored under the agent directory. Set `FREEPI_NO_INTRO=1` or `FREEPI_NO_INTRO=true` to suppress the suggestion.
+Typo can suggest a follow-up once after a successful FreePi reply in a new or resumed interactive session. Starting with a prompt or attachment skips the suggestion. Empty replies and failed turns leave it available for later. The marker is stored under the agent directory. Set `FREEPI_NO_INTRO=1` or `FREEPI_NO_INTRO=true` to suppress the suggestion.
 
 See the [feature inventory and verification record](FREEPI_PARITY.md) for the version and scope of the comparison.
 

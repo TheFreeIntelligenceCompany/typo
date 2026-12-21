@@ -42,7 +42,7 @@ Terminal media and FreePi commands
                               Drag a model or rotate with --left, --right, --up,
                               --down. Use --open for the original file.
   /preview --play FILE        Play or stop audio locally. /preview --stop stops it.
-  /skill:<id> [task]         Use a local skill or load a FreePi guide by ID
+  /skill:<id> [task]          Use a local skill or FreePi guide for your task
   /copy-code [N|pick]         Copy a recent code block or choose one from the list
   /import [SOURCE]            Import Claude Code, Codex, OpenCode or Pi JSONL
   /jobs [list|output ID|stop ID|clear]  Inspect, stop or clear finished jobs
@@ -57,7 +57,7 @@ Terminal media and FreePi commands
   /remote [off]               Link or disconnect Telegram
   /dream [status|apply|discard]  Review past sessions in the background on FreePi
   /dream --dry-run            Preview changes. Use --reset to include older sessions.
-  /tools [compact|full|hidden] Set FreePi tool output detail
+  /tools [compact|full|hidden]  Set FreePi tool output detail
   /d                          Dismiss the FreePi year recap
 
 Interactive idle compaction saves a local work log and shortens large contexts

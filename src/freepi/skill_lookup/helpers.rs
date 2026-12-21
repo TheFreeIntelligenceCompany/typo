@@ -5,8 +5,9 @@
 use crate::Error;
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const SCHEMA: (&str, &[u8]) = (
@@ -32,6 +33,7 @@ const HELPERS: &[(&str, &[u8])] = &[
     ),
     SCHEMA,
 ];
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn expand(content: &str) -> Result<String, Error> {
     if !content.contains("{{helper") {
@@ -79,13 +81,26 @@ fn materialize(agent_dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Er
         Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
         Ok(_) => return Err("Unsafe skill-helper directory.".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            let create = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    fs::DirBuilder::new().mode(0o700).create(&dir)
+                }
+                #[cfg(not(unix))]
+                {
+                    fs::create_dir(&dir)
+                }
+            };
+            if let Err(error) = create {
+                if error.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(error.into());
+                }
+                let meta = fs::symlink_metadata(&dir)?;
+                if !meta.is_dir() || meta.file_type().is_symlink() {
+                    return Err("Unsafe skill-helper directory.".into());
+                }
             }
-            #[cfg(not(unix))]
-            fs::create_dir(&dir)?;
         }
         Err(e) => return Err(e.into()),
     }
@@ -97,38 +112,110 @@ fn materialize(agent_dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Er
         }
     }
     let path = dir.join(name);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
-            #[cfg(unix)]
-            if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
-                return Err("Skill helper must be a private file.".into());
+    for _ in 0..32 {
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+                if meta.len() != bytes.len() as u64 || fs::read(&path)? != bytes {
+                    return Err(
+                        "Existing skill helper differs from the trusted bundled file.".into(),
+                    );
+                }
+                if link_count(&path, &meta)? != 1 {
+                    return Err("Skill helper must be a private file.".into());
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if meta.permissions().mode() & 0o777 != 0o600 {
+                        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+                    }
+                }
+                return Ok(path);
             }
-            if meta.len() != bytes.len() as u64 || fs::read(&path)? != bytes {
-                return Err("Existing skill helper differs from the trusted bundled file.".into());
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if meta.permissions().mode() & 0o777 != 0o600 {
-                    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            Ok(_) => return Err("Unsafe existing skill-helper path.".into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match write_new(&path, bytes, |file, _temp_path, bytes| {
+                    file.write_all(bytes)?;
+                    Ok(())
+                }) {
+                    Ok(()) => return Ok(path),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => return Err(error.into()),
                 }
             }
-            return Ok(path);
+            Err(error) => return Err(error.into()),
         }
-        Ok(_) => return Err("Unsafe existing skill-helper path.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
     }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    Err("Could not safely publish skill helper.".into())
+}
+
+fn write_new(
+    path: &Path,
+    bytes: &[u8],
+    write: impl FnOnce(&mut fs::File, &Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    for _ in 0..32 {
+        let temp_path = temp_path(path);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = match options.open(&temp_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        let written = write(&mut file, &temp_path, bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let result = written.and_then(|()| publish_without_replacing(&temp_path, path));
+        if result.is_err() {
+            fs::remove_file(&temp_path)?;
+        }
+        return result;
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Could not reserve a private helper temporary file",
+    ))
+}
+
+fn temp_path(path: &Path) -> PathBuf {
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), sequence))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn publish_without_replacing(source: &Path, destination: &Path) -> io::Result<()> {
+    crate::resources::rename_without_replacing(source, destination)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn publish_without_replacing(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::hard_link(source, destination)?;
+    fs::remove_file(source)
+}
+
+fn link_count(path: &Path, meta: &fs::Metadata) -> io::Result<u64> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        let _ = path;
+        Ok(std::os::unix::fs::MetadataExt::nlink(meta))
     }
-    let mut file = options.open(&path)?;
-    file.write_all(bytes)?;
-    Ok(path)
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        let file = OpenOptions::new().read(true).open(path)?;
+        Ok(u64::from(winapi_util::file::information(&file)?.number_of_links()))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, meta);
+        Err(io::Error::other("Hard-link count is unavailable"))
+    }
 }
 
 fn shell_quote(path: &Path) -> String {
@@ -147,6 +234,14 @@ fn shell_quote(path: &Path) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    struct Cleanup(std::path::PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn temp_dir() -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -232,5 +327,29 @@ mod tests {
         assert!(expand_in("{{helper:report-schema.json}}", &dir).is_err());
         assert_eq!(fs::read(target).unwrap(), b"keep");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_helper_write_does_not_block_a_later_install() {
+        let dir = temp_dir();
+        let _cleanup = Cleanup(dir.clone());
+        let helper_dir = dir.join("freepi-skill-helpers");
+        fs::create_dir(&helper_dir).unwrap();
+        let path = helper_dir.join("report-schema.json");
+        let bytes = SCHEMA.1;
+        let interrupted = write_new(&path, bytes, |file, temp_path, bytes| {
+            let split = bytes.len() / 2;
+            file.write_all(&bytes[..split])?;
+            file.sync_all()?;
+            let mut read_only = OpenOptions::new().read(true).open(temp_path)?;
+            read_only.write_all(&bytes[split..])?;
+            Ok(())
+        });
+        assert!(interrupted.is_err());
+        assert_eq!(fs::read_dir(&helper_dir).unwrap().count(), 0);
+
+        let expanded = expand_in("{{helper:report-schema.json}}", &dir);
+        assert!(expanded.is_ok(), "a later install must recover cleanly");
+        assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }

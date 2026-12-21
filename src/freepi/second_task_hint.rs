@@ -70,7 +70,27 @@ fn eligible(
             .members()
             .rev()
             .find(|message| message["role"] == "assistant")
-            .is_some_and(|message| message["stopReason"] == "stop")
+            .is_some_and(|message| {
+                message["stopReason"] == "stop"
+                    && crate::freepi::recovery::silent_reply(message).is_none()
+                    && has_visible_content(&message["content"])
+            })
+}
+
+fn has_visible_content(content: &JsonValue) -> bool {
+    let visible = |value: &JsonValue| value.as_str().is_some_and(|text| !text.trim().is_empty());
+    if visible(content) {
+        return true;
+    }
+    match content {
+        JsonValue::Array(parts) => parts
+            .iter()
+            .any(|part| part["type"] == "text" && visible(&part["text"])),
+        JsonValue::Object(_) => {
+            (content["type"] == "text" || content["type"].is_null()) && visible(&content["text"])
+        }
+        _ => false,
+    }
 }
 
 fn intro_suppressed(value: Option<&str>) -> bool {
@@ -126,7 +146,7 @@ mod tests {
     }
 
     fn stopped_turn() -> json::JsonValue {
-        json::array![object! {role:"assistant", stopReason:"stop"}]
+        json::array![object! {role:"assistant", stopReason:"stop", content:"Visible answer"}]
     }
 
     #[test]
@@ -184,6 +204,78 @@ mod tests {
         assert!(!intro_suppressed(Some("TRUE")));
         assert!(!intro_suppressed(Some("0")));
         assert!(!intro_suppressed(None));
+    }
+
+    #[test]
+    fn eligibility_requires_nonempty_user_visible_content() {
+        let cases = [
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:""},
+                false,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:" \t\n "},
+                false,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:[]},
+                false,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:[{type:"text",text:"  "}]},
+                false,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:[{type:"thinking",thinking:"internal reasoning"}]},
+                false,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:"Visible answer"},
+                true,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:{type:"text",text:"Visible answer"}},
+                true,
+            ),
+            (
+                json::object! {role:"assistant",stopReason:"stop",content:[{type:"thinking",thinking:"reasoning"},{type:"text",text:"Visible answer"}]},
+                true,
+            ),
+        ];
+
+        for (message, expected) in cases {
+            assert_eq!(
+                eligible(&json::array![message.clone()], true, true, true, false),
+                expected,
+                "unexpected hint eligibility for assistant content shape: {}",
+                message["content"]
+            );
+        }
+    }
+
+    #[test]
+    fn empty_turn_does_not_consume_the_hint_before_a_visible_answer() {
+        let dir = TempDir::new();
+        let mut hint = SecondTaskHint::with_intro_skipped(dir.0.clone(), true, false);
+
+        assert_eq!(
+            hint.after_agent_end(
+                &json::array![json::object! {role:"assistant",stopReason:"stop",content:[{type:"text",text:" \n "}]}],
+                true,
+                true
+            ),
+            None
+        );
+        assert!(!marker_path(&dir.0).exists());
+        assert_eq!(
+            hint.after_agent_end(
+                &json::array![json::object! {role:"assistant",stopReason:"stop",content:[{type:"text",text:"Visible answer"}]}],
+                true,
+                true
+            ),
+            Some(SECOND_TASK_HINT_TEXT)
+        );
+        assert!(marker_path(&dir.0).is_file());
     }
 
     #[test]

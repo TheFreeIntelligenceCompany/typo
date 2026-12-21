@@ -510,6 +510,9 @@ fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
         )?;
         next.thinking = old.thinking;
         agent.connection = Some(next);
+        if crate::freepi::is_freepi_provider(provider) {
+            agent.sync_provider_tools()?;
+        }
     }
     Ok(())
 }

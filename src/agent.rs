@@ -6502,6 +6502,13 @@ impl Agent {
         }
     }
 
+    fn tool_room_trust(&self, name: &str) -> Option<crate::freepi::room_policy::RoomTrust> {
+        use crate::freepi::{room_policy, rooms, skill_lookup};
+        let stored = self.session.as_ref().and_then(room_policy::trust_for_session);
+        let connected = (name == skill_lookup::NAME).then(rooms::connected_trust).flatten();
+        room_policy::trust_for_tool(name, stored, connected)
+    }
+
     fn check_tool_permission(
         &mut self,
         tool_name: &str,
@@ -6509,6 +6516,20 @@ impl Agent {
         cancel: &provider::Cancellation,
         hook: Option<crate::hooks::Permission>,
         nested: bool,
+    ) -> Result<Option<String>, Error> {
+        self.check_tool_permission_in_room(
+            tool_name, arguments, cancel, hook, nested, self.tool_room_trust(tool_name),
+        )
+    }
+
+    fn check_tool_permission_in_room(
+        &mut self,
+        tool_name: &str,
+        arguments: &Value,
+        cancel: &provider::Cancellation,
+        hook: Option<crate::hooks::Permission>,
+        nested: bool,
+        room: Option<crate::freepi::room_policy::RoomTrust>,
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
@@ -6530,10 +6551,7 @@ impl Agent {
         // a model change. Tool hooks and allow-session grants cannot bypass it.
         use crate::freepi::room_policy::{self, PolicyAction, ToolContext};
         let mut room_approval = None;
-        let stored = self.session.as_ref().and_then(room_policy::trust_for_session);
-        let connected = (tool_name == crate::freepi::skill_lookup::NAME)
-            .then(crate::freepi::rooms::connected_trust).flatten();
-        if let Some(trust) = room_policy::trust_for_tool(tool_name, stored, connected) {
+        if let Some(trust) = room {
             let context = ToolContext {
                 nested,
                 local_interactive: self.interactive_prompt_available,
@@ -6648,7 +6666,11 @@ impl Agent {
             }
             hook_permission = outcome.permission;
         }
-        if let Some(reason) = self.check_tool_permission(call.name, &arguments, cancel, hook_permission, call.nested.is_some())? {
+        // Preserve the room state used for approval even if a hook disconnects it.
+        let at_approval = self.tool_room_trust(call.name);
+        if let Some(reason) = self.check_tool_permission_in_room(
+            call.name, &arguments, cancel, hook_permission, call.nested.is_some(), at_approval,
+        )? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let before = self.extensions.listens("tool_call");
@@ -6699,9 +6721,9 @@ impl Agent {
             let updated = reply.remove("input");
             // An approval in a shared session only covers the exact operation
             // the local user saw. A tool_call extension can rewrite inputs.
-            if updated != input && self.session.as_ref()
-                .and_then(crate::freepi::room_policy::trust_for_session).is_some()
-            {
+            if crate::freepi::room_policy::blocks_input_rewrite(
+                at_approval, self.tool_room_trust(call.name), &input, &updated,
+            ) {
                 return Ok(PreparedToolCall::Blocked(failed_tool(
                     "An extension changed the tool input after the shared session check. Request a new call.",
                 )));

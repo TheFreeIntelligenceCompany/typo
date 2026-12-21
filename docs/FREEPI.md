@@ -12,7 +12,7 @@ Use `/skill:<id>` to load a specialized guide by its exact ID, followed by optio
 
 During a hosted FreePi turn, the model can call `find_skill` with one short task query, an exact guide ID, or a resource handle from a guide already loaded in the session. A query can return up to three guide choices. The model can then load an exact guide or one of its listed resources. Specialized workflows can load guidance for video creation or FreePi Sites when those features are available.
 
-Guide lookup sends the selector and limited client context to the configured FreePi API. It may include the active public FreePi model, a profile token returned by FreePi for later lookups, and top-level project-stack labels only when the project is trusted. Private or unknown-origin models use guide-name lookup instead of sending a task query. Lookup text is checked for recognized credentials, Secret Shield values and crypto seed phrases. Typo does not add chat history or file contents to the lookup request. In shared rooms, the host must approve each lookup, even before anyone else has sent a message. Automatic restoration skips any lookup that would need your permission.
+Guide lookup sends the selector and limited client context to the configured FreePi API. It may include the active public FreePi model, a profile token returned by FreePi for later lookups, and top-level project-stack labels only when the project is trusted. Private or unknown-origin models use guide-name lookup instead of sending a task query. Lookup text is checked for recognized credentials, Secret Shield values and crypto seed phrases. Typo does not add chat history or file contents to the lookup request. In shared rooms, the host must approve each lookup, even before anyone else has sent a message. If an extension changes the request after approval, Typo blocks the change and requires a new request. Automatic restoration skips any lookup that would need your permission.
 
 Typo pins loaded hosted guides to their release in the session and restores the latest pin after compaction. Resource handles must belong to a guide loaded in that session. The geometry audit, layout audit, coverage validator, findings validator and report schema come from Typo’s bundled files. Typo writes the files a guide needs under the agent directory. Looking up a guide never runs the helper scripts.
 
@@ -120,7 +120,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 
 ## Update Channel (Coexisting with `free-pi-cli`)
 
-- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.41`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
+- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.42`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
 - `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
 - Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release managed update) and prompts `/reload-app` to hot-reload in place.
 

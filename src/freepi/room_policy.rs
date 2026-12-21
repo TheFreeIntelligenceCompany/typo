@@ -82,6 +82,15 @@ pub(crate) fn trust_for_tool(
     stored.or(connected.filter(|_| tool == super::skill_lookup::NAME))
 }
 
+pub(crate) fn blocks_input_rewrite(
+    at_approval: Option<RoomTrust>,
+    current: Option<RoomTrust>,
+    input: &Value,
+    updated: &Value,
+) -> bool {
+    input != updated && (at_approval.is_some() || current.is_some())
+}
+
 /// Apply before the ordinary local policy gate. `AllowNormal` never means
 /// bypass the standard permissions or approval system.
 pub fn decide_tool(
@@ -565,6 +574,26 @@ mod tests {
             PolicyAction::Deny
         );
     }
+
+    #[test]
+    fn hosted_skill_lookup_blocks_rewrites_after_shared_room_approval() {
+        let input = object! {query:"rust"};
+        let updated = object! {query:"changed selector"};
+        for room in [RoomTrust::Hive, RoomTrust::Remote] {
+            let at_approval = trust_for_tool("find_skill", None, Some(room));
+            assert_eq!(at_approval, Some(room));
+
+            // The approval still covers only the original request after disconnect.
+            let disconnected = trust_for_tool("find_skill", None, None);
+            assert!(blocks_input_rewrite(at_approval, disconnected, &input, &updated));
+            assert!(blocks_input_rewrite(at_approval, Some(room), &input, &updated));
+            assert!(!blocks_input_rewrite(at_approval, disconnected, &input, &input));
+            // A room that opens while a hook runs also controls the revised input.
+            assert!(blocks_input_rewrite(None, Some(room), &input, &updated));
+        }
+        assert!(!blocks_input_rewrite(None, None, &input, &updated));
+    }
+
     use std::{
         fs,
         path::PathBuf,

@@ -1,6 +1,6 @@
 # FreePi CLI feature inventory and Typo parity checks
 
-The published reference is [FreePi CLI 0.6.41](https://www.npmjs.com/package/free-pi-cli/v/0.6.41), whose verified npm `gitHead` is `c3c9bcd6f911e81bdd1f96bccbe7dd5fd8f9b877`. The comparison also inspects later FreePi CLI source at `73259a06b9eaa05860ff34d0a646d72c9e2cbaf5`, which declares version 0.6.42, and matching source at `95f3d4395ee8b68c60f121b41c8dc5377a74ba46`. This does not establish that 0.6.42 was published. The original baseline is Typo 0.1.19 at `c6dfab0b6fd110c5778cae10585b44bd0b5c8b32`. Terminal media landed at `04b77a4b9463c91fccefda2f79042ae6d26c5219` and provider setup at `9e175e82e4a0ae33c3f77b0c74d02fb24d9480d1`. The comparison covers the command-line product and its interactive terminal. FreePi source paths below are relative to `packages/cli/src`.
+The published reference is [FreePi CLI 0.6.42](https://www.npmjs.com/package/free-pi-cli/v/0.6.42), whose verified npm `gitHead` is `95f3d4395ee8b68c60f121b41c8dc5377a74ba46`. Its package tree matches the source inspected at `73259a06b9eaa05860ff34d0a646d72c9e2cbaf5`. The earlier 0.6.41 reference had npm `gitHead` `c3c9bcd6f911e81bdd1f96bccbe7dd5fd8f9b877`. Bundled workflow files retain their 0.6.41 attribution. The original Typo 0.1.19 baseline is `c6dfab0b6fd110c5778cae10585b44bd0b5c8b32`. Terminal media landed at `04b77a4b9463c91fccefda2f79042ae6d26c5219` and provider setup at `9e175e82e4a0ae33c3f77b0c74d02fb24d9480d1`. The comparison covers the command-line product and its interactive terminal. FreePi source paths below are relative to `packages/cli/src`.
 
 ## Feature list
 
@@ -29,7 +29,7 @@ These are the behaviors to compare. A tool name alone does not establish a match
 | Reliability and privacy | Trust, command and credential guards, Secret Shield, context warnings, loop and stall recovery, compaction, limits and retry policy | `project-trust.ts`, `secret-shield-ext.ts`, `loop-guard.ts`, `reasoning-stall.ts`, `compact-fallback.ts`, `error-notice.ts` |
 | Distribution and defaults | Onboarding, ads, credits footer, help, updates, What's New, session resilience, on-demand skill guides, and a one-time follow-up hint | `header.ts`, `onboarding.ts`, `self-update.ts`, `whats-new.ts`, `skill-tool.ts`, `skill-helper-files.ts`, `../skills`, `../skills-gated` |
 
-## Later source inventory
+## FreePi CLI 0.6.42 comparison
 
 The following behaviors are present in the inspected 0.6.42 source and current Typo worktree. These are source findings, not claims that the hosted service or account flow was exercised.
 
@@ -82,6 +82,7 @@ The source lookup contract is `POST {baseUrl}/tools/skills` with a bearer token,
 | 3D | Observed a shaded 960-triangle OBJ, drag rotation in fullscreen and directional rotation in the scrolling terminal. Tested OBJ indices, ASCII and binary STL, bounds, oversized files, broken geometry, keyboard rotation of the newest preview and replacement of a model at the same path. | Dragging uses fullscreen mouse reporting. Directional commands work in both modes. |
 | Terminal | Observed the regular and fullscreen interfaces at 1440 and 390 pixels wide with a real pseudo-terminal, xterm.js and Chromium. In regular mode, xterm.js decoded the iTerm2 inline images for the PNG, grid, video frames and mesh. Tested clipping, size limits, text fallback, replay and image placement. | Fullscreen uses Kitty or falls back to truecolor blocks when available. Physical Kitty and iTerm2 displays were not inspected. |
 | Startup | Tested argument handling, help layout, session flags and `--describe` schemas in `tests/arguments.rs` and `tests/terminal_media.rs`. | Typo retains its startup screen and command names. |
+| Local skills and help | Observed Typo RPC connecting to a real local llama.cpp server, expanding `/skill:cad-print-mesh` and handling a separate second prompt. Inspected the help view at 390 px and 1440 px in Chromium. | No hosted skill lookup or account-backed guide request was exercised. |
 | Accounts | Tested guest entry, issuer-bound account storage, sign-in selection, account changes across all three FreePi routes and command validation. Implemented guest transfer, owner-only gifts, account links and feedback. | A trial starts explicitly with `/login guest`. No live account changes or feedback submissions. |
 | Plans and credits | Tested plan labels, unknown prices and balances, template expansion, steering and queued follow-ups, large-turn decisions, saved credits and fallback rules in `freepi::credits` and `freepi::spending`. | No purchases, redemptions or paid model requests. |
 | Models | Tested cached pricing, scoped private-model startup, aliases, model limits, personal provider origin checks, Fusion handoff and rejection of unpinned private models. | No live private model was available. See the [bridge verification limits](../src/freepi/timp/README.md#verification-boundary). |

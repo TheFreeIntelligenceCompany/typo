@@ -107,8 +107,15 @@ pub(super) fn observe_plan(plan: &Option<PlanCapture>, event: &Value) {
 
 pub(super) fn single_arguments(args: &Value) -> Result<Value, Error> {
     let mut next = args.clone();
-    // A loaded custom mode is resolved by the parent before reaching here.
-    if let Some(role @ ("planner" | "scout" | "reviewer" | "worker")) = args["agent"].as_str() {
+    // A loaded custom mode is resolved by the parent before reaching here,
+    // which removes its name. Any remaining name must be a built-in role.
+    if let Some(agent) = args["agent"].as_str() {
+        let requested = agent.trim();
+        let role = ["planner", "scout", "reviewer", "worker"]
+            .into_iter()
+            .find(|role| requested.eq_ignore_ascii_case(role))
+            .ok_or_else(|| Error::from("Unknown subagent role."))?;
+        next["agent"] = role.into();
         if args["role"].is_null() {
             next["role"] = role.into();
         }
@@ -120,6 +127,45 @@ pub(super) fn single_arguments(args: &Value) -> Result<Value, Error> {
         }
     }
     Ok(next)
+}
+
+/// Validate a captured planner submission before the native child is finalized.
+/// Ordinary members have no capture and keep their result unchanged.
+pub(super) fn validate_planner_result(
+    capture: &Option<PlanCapture>,
+    outcome: Result<String, Error>,
+) -> Result<String, Error> {
+    let output = outcome?;
+    let Some(capture) = capture else {
+        return Ok(output);
+    };
+    let captured = capture.lock().unwrap();
+    let Some(submission) = captured.as_ref() else {
+        return Err("The planner did not call submit_plan.".into());
+    };
+    let tasks = submission
+        .as_ref()
+        .map_err(|message| std::io::Error::other(message.clone()))?;
+    if tasks.is_empty()
+        || tasks.len() > choice::MAX_PLAN_TASKS
+        || tasks.iter().any(|task| {
+            task.title.trim().is_empty()
+                || task.task.trim().is_empty()
+                || task.title.len() + task.task.len() > TEXT_LIMIT
+        })
+    {
+        return Err("The planner submitted an invalid plan.".into());
+    }
+    Ok(output)
+}
+
+fn render_plan(tasks: &[PlanTask]) -> String {
+    tasks
+        .iter()
+        .enumerate()
+        .map(|(i, task)| format!("{}. {}: {}", i + 1, task.title, task.task))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 type Update = Arc<dyn Fn(Value) + Send + Sync>;
@@ -145,6 +191,7 @@ impl Drop for Permit<'_> {
 
 struct Group<'a> {
     manager: &'a Arc<SubagentManager>,
+    generation: u64,
     parent_tools: &'a [String],
     provider: &'a InheritedProvider,
     cancel: &'a Cancellation,
@@ -161,8 +208,10 @@ pub(super) fn execute(
     update: Update,
 ) -> Result<Value, Error> {
     let start = Instant::now();
+    let generation = manager.abort_generation.load(Ordering::Acquire);
     let group = |mode| Group {
         manager,
+        generation,
         parent_tools,
         provider,
         cancel,
@@ -185,7 +234,10 @@ pub(super) fn execute(
             (group.mode, Some(goal), runs)
         }
     };
-    if cancel.aborted() {
+    if cancel.aborted()
+        || manager.shutdown_flag.load(Ordering::Acquire)
+        || manager.abort_generation.load(Ordering::Acquire) != generation
+    {
         return Err("Operation aborted".into());
     }
     Ok(finish(
@@ -235,9 +287,9 @@ impl Group<'_> {
             self.provider,
             self.cancel,
             if self.mode == "workflow" {
-                super::LaunchKind::Workflow(plan)
+                super::LaunchKind::Workflow(self.generation, plan)
             } else {
-                super::LaunchKind::Member
+                super::LaunchKind::Member(self.generation)
             },
             move |mut details| {
                 details["groupMode"] = mode.into();
@@ -248,7 +300,10 @@ impl Group<'_> {
     }
 
     fn check_cancel(&self) -> Result<(), Error> {
-        if self.cancel.aborted() || self.manager.shutdown_flag.load(Ordering::Relaxed) {
+        if self.cancel.aborted()
+            || self.manager.shutdown_flag.load(Ordering::Acquire)
+            || self.manager.abort_generation.load(Ordering::Acquire) != self.generation
+        {
             return Err("Operation aborted".into());
         }
         Ok(())
@@ -280,6 +335,7 @@ impl Group<'_> {
                 }
                 Ok(())
             })?;
+            self.check_cancel()?;
         }
         Ok(rows)
     }
@@ -330,15 +386,8 @@ impl Group<'_> {
                 return Ok(vec![planner]);
             }
         };
-        let plan = bounded(
-            &tasks
-                .iter()
-                .enumerate()
-                .map(|(i, t)| format!("{}. {}: {}", i + 1, t.title, t.task))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-        planner["preview"] = plan.as_str().into();
+        let full_plan = render_plan(&tasks);
+        planner["preview"] = bounded(&full_plan).into();
         let work: Vec<_> = tasks
             .iter()
             .map(|item| Task {
@@ -364,7 +413,7 @@ impl Group<'_> {
             .collect::<Vec<_>>()
             .join("\n\n");
         let review = self.run("reviewer", &format!(
-            "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
+            "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
         ), None);
         let mut runs = vec![planner];
         runs.extend(workers);
@@ -410,8 +459,86 @@ mod tests {
         let assigned = single_arguments(&worker).unwrap();
         assert_eq!(assigned["read_only"], true);
         assert_eq!(assigned["role"], "worker");
-        let custom = object! {agent:"personal", task:"review", read_only:true};
+        let custom = object! {role:"personal", task:"review", read_only:true};
         assert_eq!(single_arguments(&custom).unwrap(), custom);
+        assert!(single_arguments(&object! {agent:"personal", task:"review"}).is_err());
+    }
+
+    #[test]
+    fn single_roles_normalize_builtins_and_reject_unknown_names() {
+        let scout = single_arguments(&object! {agent: " Scout ", task: "inspect"})
+            .expect("built-in role should resolve");
+        assert_eq!(scout["agent"], "scout");
+        assert_eq!(scout["role"], "scout");
+        assert_eq!(scout["read_only"], true);
+
+        let worker = single_arguments(&object! {agent: " WORKER ", task: "change"})
+            .expect("built-in role should resolve");
+        assert_eq!(worker["agent"], "worker");
+        assert_eq!(worker["role"], "worker");
+        assert!(single_arguments(&object! {agent: "reviewr", task: "inspect"}).is_err());
+
+        // Parent custom-mode lookup has already resolved valid custom modes and
+        // removed their name before this normalization step.
+        let custom = object! {task: "review", read_only: true};
+        assert_eq!(single_arguments(&custom).unwrap(), custom);
+    }
+
+    #[test]
+    fn planner_result_validation_only_applies_to_captured_planners() {
+        let ordinary: Option<PlanCapture> = None;
+        assert_eq!(
+            validate_planner_result(&ordinary, Ok("worker result".into())).unwrap(),
+            "worker result"
+        );
+        let original = "worker failed";
+        assert_eq!(
+            validate_planner_result(&ordinary, Err(original.into()))
+                .unwrap_err()
+                .to_string(),
+            original
+        );
+
+        let missing = Some(PlanCapture::default());
+        assert!(validate_planner_result(&missing, Ok("finished".into())).is_err());
+
+        let parsed = choice::parse_plan(&object! {
+            tasks: [{title: "Inspect", task: "Read the source files."}]
+        })
+        .expect("valid plan should parse");
+        let valid = Some(Arc::new(Mutex::new(Some(Ok(parsed)))));
+        assert_eq!(
+            validate_planner_result(&valid, Ok("plan submitted".into())).unwrap(),
+            "plan submitted"
+        );
+
+        let invalid = Some(Arc::new(Mutex::new(Some(Err("duplicate plan".into())))));
+        assert_eq!(
+            validate_planner_result(&invalid, Ok("finished".into()))
+                .unwrap_err()
+                .to_string(),
+            "duplicate plan"
+        );
+    }
+
+    #[test]
+    fn reviewer_receives_the_complete_plan_when_it_exceeds_display_limit() {
+        let first = format!("{}first-end", "a".repeat(9 * 1024));
+        let second = format!("{}second-end", "b".repeat(9 * 1024));
+        let tasks = choice::parse_plan(&object! {
+            tasks: [
+                {title: "First", task: first.as_str()},
+                {title: "Second", task: second.as_str()},
+            ]
+        })
+        .expect("both planned task instructions are individually valid");
+        let complete = render_plan(&tasks);
+        assert!(complete.len() > TEXT_LIMIT);
+        assert!(complete.contains("first-end"));
+        assert!(complete.contains("second-end"));
+        let visible = bounded(&complete);
+        assert!(visible.len() <= TEXT_LIMIT);
+        assert!(visible.ends_with("\n… [truncated]"));
     }
 
     #[test]

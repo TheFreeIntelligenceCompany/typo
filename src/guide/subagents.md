@@ -12,7 +12,7 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running a
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`. The built-in scout, planner and reviewer roles are read-only. A worker inherits the parent's tool scope.
+Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`. The built-in scout, planner and reviewer roles are read-only. A worker inherits the parent's permission mode and tool scope. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
 
 For example, this chain passes the scout's reply into the reviewer's instructions.
 
@@ -20,7 +20,7 @@ For example, this chain passes the scout's reply into the reviewer's instruction
 {"chain":[{"agent":"scout","task":"Find the parser."},{"agent":"reviewer","task":"Check this finding. {previous}"}]}
 ```
 
-For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, up to four workers run at once and a reviewer checks the results. Each member handles only its assigned work. Cancel the parent turn to stop the group. The summary shows any failed steps.
+For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, up to four workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
 
 ## Coordinator Mode & Persistent Worker Sessions
 

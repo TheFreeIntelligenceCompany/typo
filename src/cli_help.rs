@@ -1,18 +1,31 @@
 const WIDE_COLUMNS: usize = 80;
-const SECTION_TITLE: &str = "Terminal media and FreePi commands";
+const SECTION_TITLES: [&str; 2] = [
+    "Terminal media and FreePi commands",
+    "Subagents & peer messaging",
+];
 
 pub(crate) fn render(text: &str, columns: usize) -> String {
     if columns >= WIDE_COLUMNS {
         return text.to_owned();
     }
-    let Some(start) = text.find(SECTION_TITLE) else {
-        return text.to_owned();
-    };
-    let end = text[start..]
-        .find("\n\n")
-        .map_or(text.len(), |offset| start + offset);
-    let section = render_section(&text[start..end], columns);
-    format!("{}{}{}", &text[..start], section, &text[end..])
+    let mut sections = SECTION_TITLES
+        .into_iter()
+        .filter_map(|title| {
+            let marker = format!("{title}\n");
+            let start = text.find(&marker)?;
+            let end = text[start..]
+                .find("\n\n")
+                .map_or(text.len(), |offset| start + offset);
+            Some((start, end, render_section(&text[start..end], columns)))
+        })
+        .collect::<Vec<_>>();
+    sections.sort_by_key(|(start, _, _)| *start);
+
+    let mut rendered = text.to_owned();
+    for (start, end, section) in sections.into_iter().rev() {
+        rendered.replace_range(start..end, &section);
+    }
+    rendered
 }
 
 fn render_section(section: &str, columns: usize) -> String {
@@ -49,7 +62,8 @@ fn render_section(section: &str, columns: usize) -> String {
 
 fn split_command(line: &str) -> Option<(&str, &str)> {
     let command_line = line.strip_prefix("  ")?;
-    if !command_line.starts_with('/') {
+    let command_line = command_line.trim_start_matches(' ');
+    if !command_line.starts_with('/') && !command_line.starts_with("--") {
         return None;
     }
     let split = command_line.find("  ")?;
@@ -66,6 +80,13 @@ mod tests {
     fn media_commands() -> &'static str {
         let help = include_str!("help.txt");
         let start = help.find("Terminal media and FreePi commands\n").unwrap();
+        let end = help[start..].find("\n\n").unwrap() + start;
+        &help[start..end]
+    }
+
+    fn subagent_commands() -> &'static str {
+        let help = include_str!("help.txt");
+        let start = help.find("Subagents & peer messaging\n").unwrap();
         let end = help[start..].find("\n\n").unwrap() + start;
         &help[start..end]
     }
@@ -115,5 +136,55 @@ mod tests {
     fn wide_help_keeps_the_existing_alignment() {
         let source = media_commands();
         assert_eq!(render(source, 120), source);
+        let source = subagent_commands();
+        assert_eq!(render(source, 80), source);
+        assert_eq!(render(source, 120), source);
+    }
+
+    #[test]
+    fn narrow_subagent_help_stacks_flags_and_wraps_without_losing_text() {
+        let source = subagent_commands();
+        let rendered = render(source, 44);
+        for expected in [
+            "  --subagents\n    Let Typo delegate work to other agents.",
+            "  --no-subagents\n    Disable task delegation",
+            "  --max-subagent-depth N\n    Max recursion depth",
+            "  --agent NAME\n    Start with an active agent mode",
+            "  --tutorial\n    Start the interactive Typo Tutorial\n    Coach",
+        ] {
+            assert!(
+                rendered.contains(expected),
+                "narrow subagent help did not stack the expected row {expected:?}: {rendered}"
+            );
+        }
+
+        let normalized = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            normalized,
+            source.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        assert!(
+            rendered
+                .lines()
+                .all(|line| crate::width::visible_width(line) <= 44),
+            "a rendered subagent help line exceeded 44 terminal columns: {rendered}"
+        );
+    }
+
+    #[test]
+    fn text_without_a_target_section_is_left_byte_identical() {
+        let source = "Usage\n      --subagents             Enable subagents\n\nOther options\n";
+        assert_eq!(render(source, 44), source);
+    }
+
+    #[test]
+    fn narrow_renderer_handles_a_missing_peer_section_and_preserves_neighbors() {
+        let source = "Before section\n\nSubagents & peer messaging\n      --tutorial             Start the tutorial\n                              Continuation text stays here.\n\nAfter section\n";
+        let rendered = render(source, 44);
+        assert!(rendered.starts_with("Before section\n\n"));
+        assert!(rendered.ends_with("\n\nAfter section\n"));
+        assert!(
+            rendered.contains("  --tutorial\n    Start the tutorial Continuation text\n    stays here.")
+        );
     }
 }

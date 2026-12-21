@@ -203,7 +203,7 @@ typo --no-tools -p "Explain Rust lifetimes in 3 bullets"
 
 ### Delegate work within Typo
 
-Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/tasks` to follow each agent. Cancel the parent turn to stop the group.
+Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/tasks` to follow each agent. Press **Esc** during the parent turn to stop the group, including queued tasks.
 
 ## 6. Use External Official Harnesses & Multi-Model Reviews
 

@@ -326,6 +326,33 @@ pub(crate) fn test_settings(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn internal_env_test_settings() -> Settings {
+    Settings {
+        cwd: std::env::current_dir()
+            .expect("current directory must be available for shell tests"),
+        shell: Some("/bin/bash".into()),
+        session_env: vec![
+            ("TYPO_BUS_SOCKET", Some("synthetic-socket".into())),
+            ("TYPO_BUS_TOKEN", Some("synthetic-bus-token".into())),
+            ("TYPO_SUBAGENT_API_KEY", Some("synthetic-provider-key".into())),
+            ("TYPO_SUBAGENT_DETACHED", Some("1".into())),
+            (
+                "TYPO_SUBAGENT_RESULT_FILE",
+                Some("synthetic-result-path".into()),
+            ),
+            ("TYPO_TEST_ORDINARY", Some("visible".into())),
+        ],
+        ..Settings::default()
+    }
+}
+
+#[cfg(test)]
+pub(crate) const INTERNAL_ENV_PROBE_SCRIPT: &str = r#"
+    test -z "${TYPO_BUS_SOCKET+x}${TYPO_BUS_TOKEN+x}${TYPO_SUBAGENT_API_KEY+x}${TYPO_SUBAGENT_DETACHED+x}${TYPO_SUBAGENT_RESULT_FILE+x}" &&
+        printf 'ordinary=%s\n' "$TYPO_TEST_ORDINARY"
+"#;
+
 impl Settings {
     pub fn shell_path(&self) -> Option<&str> {
         self.shell.as_deref()
@@ -538,6 +565,15 @@ fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
     1
 }
 
+/// Remove Typo credentials and detached state from ordinary shell children.
+pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
+    cmd.env_remove(crate::bus::ENV_BUS_SOCKET)
+        .env_remove(crate::bus::ENV_BUS_TOKEN)
+        .env_remove(crate::subagent::ENV_SUBAGENT_API_KEY)
+        .env_remove("TYPO_SUBAGENT_DETACHED")
+        .env_remove("TYPO_SUBAGENT_RESULT_FILE");
+}
+
 fn prepend_agent_bin(bin_dir: &Path, inherited: &OsStr) -> Option<OsString> {
     let separator = if cfg!(windows) { ";" } else { ":" };
     if inherited
@@ -640,6 +676,7 @@ fn run_command(
             }
         }
     }
+    scrub_internal_shell_env(&mut cmd);
     if !settings.cwd.as_os_str().is_empty() {
         if !settings.cwd.exists() {
             let shell = if powershell { "PowerShell" } else { "bash" };
@@ -1129,6 +1166,23 @@ mod tests {
         assert_eq!(
             run(&settings, command, None, &cancel, |_| {}).unwrap()["output"],
             "done"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn shell_tool_hides_internal_env_from_real_shell_processes() {
+        let result = run_local(
+            &internal_env_test_settings(),
+            INTERNAL_ENV_PROBE_SCRIPT,
+            None,
+            &crate::provider::Cancellation::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert!(
+            result["output"] == "ordinary=visible\n",
+            "shell did not hide internal variables or preserve the ordinary session variable"
         );
     }
 

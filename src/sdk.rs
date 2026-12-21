@@ -359,13 +359,17 @@ impl AgentBuilder {
     pub(crate) fn build_with_subagent_manager(
         self,
         mgr: Arc<crate::subagent::SubagentManager>,
+        parent_mode: Option<crate::permissions::PermissionMode>,
     ) -> Result<AgentSession, Error> {
-        self.build_inner(Some(mgr))
+        self.build_inner(Some((mgr, parent_mode)))
     }
 
     fn build_inner(
         mut self,
-        injected_subagents: Option<Arc<crate::subagent::SubagentManager>>,
+        injected_subagents: Option<(
+            Arc<crate::subagent::SubagentManager>,
+            Option<crate::permissions::PermissionMode>,
+        )>,
     ) -> Result<AgentSession, Error> {
         let cwd = match self.working_dir.take() {
             Some(dir) => dir,
@@ -416,7 +420,10 @@ impl AgentBuilder {
                 custom.api_key,
             );
         }
-        if let Some(mgr) = injected_subagents {
+        if let Some((mgr, parent_mode)) = injected_subagents {
+            if let Some(mode) = parent_mode {
+                agent.permissions.mode = agent.permissions.mode.stricter(mode);
+            }
             agent.replace_subagent_manager(mgr)?;
         } else if self.args.subagents {
             agent.set_subagent_transport(self.subagent_transport)?;

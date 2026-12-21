@@ -56,57 +56,29 @@ mod interactive {
     const COPY: &str = "https://platform.claude.com/oauth/code/callback";
     const SCOPE: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
-    fn callback_values(query: &str) -> Result<(String, Option<String>), Error> {
-        let mut code = None;
-        let mut state = None;
-        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-            match key.as_ref() {
-                "code" => {
-                    if code.replace(value.into_owned()).is_some() {
-                        return Err("The callback contains duplicate OAuth fields".into());
-                    }
-                }
-                "state" => {
-                    if state.replace(value.into_owned()).is_some() {
-                        return Err("The callback contains duplicate OAuth fields".into());
-                    }
-                }
-                _ => {}
-            }
+    use crate::interactive::sign_in::authorization_code as input_code;
+
+    #[test]
+    fn claude_rejects_ambiguous_sign_in_responses_before_exchange() {
+        let url = Url::parse(REDIRECT).unwrap();
+        for query in [
+            "code=a&error=access_denied&state=current",
+            "error=access_denied&state=current",
+            "code=a&code=b&state=current",
+            "code=a&state=stale&state=current",
+            "code=a&state=current&%65rror=access_denied",
+            "%65rror=access_denied",
+            "code=%20&state=current",
+        ] {
+            assert!(input_code(&format!("{REDIRECT}?{query}"), "current", &url).is_err());
+            assert!(input_code(query, "current", &url).is_err());
         }
-        Ok((code.unwrap_or_default(), state))
+        let full = format!("{REDIRECT}?code=a&state=current");
+        assert_eq!(input_code(&full, "current", &url).unwrap(), "a");
+        assert_eq!(input_code("a#current", "current", &url).unwrap(), "a");
+        assert_eq!(input_code("a", "current", &url).unwrap(), "a");
     }
 
-    fn input_code(input: &str, expected: &str, redirect: &Url) -> Result<String, Error> {
-        let input = crate::interactive::sign_in::normalize(input)?;
-        let url = Url::parse(&input).ok();
-        let (code, state) = if let Some(url) = url.as_ref() {
-            if url.origin() != redirect.origin() || url.path() != redirect.path() {
-                return Err("Paste the callback URL from this Anthropic login".into());
-            }
-            callback_values(url.query().unwrap_or_default())?
-        } else if input.contains('#') {
-            let mut fields = input.split('#');
-            (
-                fields.next().unwrap_or("").to_owned(),
-                fields.next().map(str::to_owned),
-            )
-        } else if input.contains("code=") {
-            callback_values(input.trim_start_matches('?'))?
-        } else {
-            (input, None)
-        };
-        if url.is_some() && state.is_none() {
-            return Err("The callback URL is missing OAuth state".into());
-        }
-        if state.as_deref().is_some_and(|value| value != expected) {
-            return Err("OAuth state mismatch".into());
-        }
-        if code.is_empty() {
-            return Err("Missing authorization code".into());
-        }
-        Ok(code)
-    }
     pub(crate) fn login() -> Result<Option<Value>, Error> {
         let labels = ["Browser login (default)", "Copy code login (headless)"].map(str::to_owned);
         let Some(method) =
@@ -183,32 +155,19 @@ mod interactive {
                                     "Callback read failed. Paste the code or URL, or retry.",
                                 )?;
                             } else {
-                                match crate::mcp::browser_request(&mut stream, &redirect, &state) {
+                                match crate::mcp::browser_request_validated(
+                                    &mut stream,
+                                    &redirect,
+                                    &state,
+                                    |url| input_code(url.as_str(), &state, &redirect).is_ok(),
+                                ) {
                                     Ok(Some(callback)) => {
-                                        if let Some((_, error)) = callback
-                                            .query_pairs()
-                                            .find(|(key, _)| key == "error")
-                                        {
-                                            let reason = callback
-                                                .query_pairs()
-                                                .find(|(key, _)| key == "error_description")
-                                                .map_or(error, |(_, value)| value);
-                                            prompt.notice(
+                                        match input_code(callback.as_str(), &state, &redirect) {
+                                            Ok(code) => break code,
+                                            Err(_) => prompt.notice(
                                                 term,
-                                                &format!("Authorization failed: {reason}"),
-                                            )?;
-                                        } else {
-                                            match input_code(
-                                                callback.as_str(),
-                                                &state,
-                                                &redirect,
-                                            ) {
-                                                Ok(code) => break code,
-                                                Err(_) => prompt.notice(
-                                                    term,
-                                                    "Callback rejected. Paste the current URL or retry.",
-                                                )?,
-                                            }
+                                                "Callback rejected. Paste the current URL or retry.",
+                                            )?,
                                         }
                                     }
                                     Ok(None) => {}

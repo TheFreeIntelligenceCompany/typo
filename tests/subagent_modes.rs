@@ -139,6 +139,114 @@ fn real_local_rpc_workflow_delegates_to_native_children() {
     verify_planned_workflow(SubagentTransportKind::LocalRpcProcess);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "requires an offline Qwen3 llama-server on 127.0.0.1:40479"]
+fn real_local_rpc_crash_stops_chain() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    };
+
+    let (session, inherited) = local_subagent_session(SubagentTransportKind::LocalRpcProcess);
+    let manager = session.subagents();
+    manager.set_typo_exe_override(env!("CARGO_BIN_EXE_typo").into());
+    let cancel = Cancellation::default();
+    let attempted = Arc::new(AtomicBool::new(false));
+    let signaled_pid = Arc::new(AtomicU32::new(0));
+    let signal_error = Arc::new(AtomicBool::new(false));
+    let update_manager = manager.clone();
+    let attempted_update = attempted.clone();
+    let signaled_update = signaled_pid.clone();
+    let error_update = signal_error.clone();
+
+    let result = manager
+        .execute_subagent(
+            &json::object! {
+                chain: [
+                    {
+                        agent: "scout",
+                        task: "Return a numbered list from 1 through 120, with one short phrase per line. Do not stop early."
+                    },
+                    {
+                        agent: "reviewer",
+                        task: "Review the first step's output and state whether it completed all 120 items: {previous}"
+                    }
+                ]
+            },
+            &[],
+            &inherited,
+            &cancel,
+            move |update| {
+                let has_delta = update["textDelta"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty());
+                if !has_delta
+                    || attempted_update
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                {
+                    return;
+                }
+
+                let Some(id) = update["subagentId"].as_str() else {
+                    error_update.store(true, Ordering::Release);
+                    return;
+                };
+                let Some(pid) = update_manager
+                    .snapshot()
+                    .records
+                    .into_iter()
+                    .find(|record| {
+                        record.id == id
+                            && record.status == typo::subagent::SubagentStatus::Running
+                    })
+                    .and_then(|record| record.pid)
+                else {
+                    error_update.store(true, Ordering::Release);
+                    return;
+                };
+                if pid <= 1 || pid == std::process::id() {
+                    error_update.store(true, Ordering::Release);
+                    return;
+                }
+                let Ok(raw_pid) = i32::try_from(pid) else {
+                    error_update.store(true, Ordering::Release);
+                    return;
+                };
+                let Some(pid) = rustix::process::Pid::from_raw(raw_pid) else {
+                    error_update.store(true, Ordering::Release);
+                    return;
+                };
+                if rustix::process::kill_process(pid, rustix::process::Signal::KILL).is_err() {
+                    error_update.store(true, Ordering::Release);
+                    return;
+                }
+                signaled_update.store(raw_pid as u32, Ordering::Release);
+            },
+        )
+        .expect("the chain coordinator should return a failed first row");
+
+    assert!(
+        attempted.load(Ordering::Acquire),
+        "the first child must emit output before the test can terminate it"
+    );
+    assert!(!signal_error.load(Ordering::Acquire), "failed to signal owned child");
+    let raw_pid = signaled_pid.load(Ordering::Acquire);
+    assert!(raw_pid > 1, "the test must record the signaled child PID");
+    let pid = rustix::process::Pid::from_raw(raw_pid as i32).unwrap();
+    assert!(
+        rustix::process::test_kill_process(pid).is_err(),
+        "the terminated native child must be reaped before the chain returns"
+    );
+
+    let runs = result["details"]["runs"].members().collect::<Vec<_>>();
+    assert_eq!(runs.len(), 1, "the reviewer must not start after a child crash");
+    assert_eq!(runs[0]["agent"], "scout");
+    assert_eq!(runs[0]["status"], "failed");
+    assert_eq!(manager.running_count(), 0);
+}
+
 fn verify_planned_workflow(transport: SubagentTransportKind) {
     let (session, inherited) = local_subagent_session(transport);
     session
@@ -310,6 +418,86 @@ fn real_local_groups_share_the_parent_concurrency_limit() {
     assert!(
         (2..=4).contains(&peak.load(Ordering::Relaxed)),
         "concurrent groups must share four slots"
+    );
+}
+
+#[test]
+#[ignore = "requires Studio's offline Qwen3 llama-server on 127.0.0.1:40479"]
+fn real_local_abort_all_stops_queued_work() {
+    use std::{
+        collections::HashSet,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+    };
+
+    let (session, inherited) = local_subagent_session(SubagentTransportKind::InProcess);
+    let manager = session.subagents().clone();
+    let parent_cancel = Cancellation::default();
+    let starts = Arc::new(Mutex::new(HashSet::<String>::new()));
+    let aborts = Arc::new(AtomicUsize::new(0));
+    let aborted_once = Arc::new(AtomicBool::new(false));
+    let tasks: Vec<_> = (0..8)
+        .map(|index| {
+            json::object! {
+                agent: "scout",
+                task: format!("Return one brief arithmetic fact, task {index}.")
+            }
+        })
+        .collect();
+
+    let callback_manager = manager.clone();
+    let callback_starts = starts.clone();
+    let callback_aborts = aborts.clone();
+    let callback_aborted_once = aborted_once.clone();
+    let result = manager.execute_subagent(
+        &json::object! {tasks: tasks},
+        &[],
+        &inherited,
+        &parent_cancel,
+        move |update| {
+            if update["status"] != "running" {
+                return;
+            }
+            let Some(id) = update["subagentId"].as_str() else {
+                return;
+            };
+            let distinct_starts = {
+                let mut observed = callback_starts.lock().unwrap();
+                observed.insert(id.to_owned());
+                observed.len()
+            };
+            if distinct_starts == 4 && !callback_aborted_once.swap(true, Ordering::SeqCst) {
+                assert_eq!(
+                    callback_manager.running_count(),
+                    4,
+                    "abort_all should run after four distinct children start"
+                );
+                callback_aborts.fetch_add(1, Ordering::SeqCst);
+                // Do not hold the start-set lock while abort_all waits for and
+                // updates the running children; their progress callbacks may
+                // re-enter this closure.
+                callback_manager.abort_all();
+            }
+        },
+    );
+
+    assert!(!parent_cancel.aborted(), "the parent token must remain untouched");
+    assert_eq!(aborts.load(Ordering::SeqCst), 1, "abort_all runs exactly once");
+    assert!(
+        result
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.to_string().to_ascii_lowercase().contains("abort")),
+        "the grouped operation should return an abort error"
+    );
+    assert_eq!(starts.lock().unwrap().len(), 4, "queued tasks must not start");
+    assert_eq!(manager.snapshot().records.len(), 4, "only the active wave is recorded");
+    assert_eq!(manager.running_count(), 0, "all started children must be joined");
+    assert!(
+        manager.snapshot().records.iter().all(|record| record.status.is_terminal()),
+        "all started children must reach a terminal status"
     );
 }
 

@@ -211,6 +211,70 @@ pub(crate) fn normalize(input: &str) -> Result<String, Error> {
     Ok(value.to_owned())
 }
 
+/// Claude and Codex support both pasted codes and full redirects. A URL is
+/// always bound to this login, and a provider error never supplies a code.
+pub(crate) fn authorization_code(
+    input: &str,
+    expected: &str,
+    redirect: &url::Url,
+) -> Result<String, Error> {
+    let input = normalize(input)?;
+    let parsed = url::Url::parse(&input).ok();
+    let query = if let Some(url) = &parsed {
+        if url.origin() != redirect.origin()
+            || url.path() != redirect.path()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Paste the full callback URL from this sign-in".into());
+        }
+        Some(url.query().unwrap_or_default())
+    } else if input.starts_with('?')
+        || input.contains('=')
+            && url::form_urlencoded::parse(input.as_bytes()).any(|(key, _)| {
+                matches!(
+                    key.as_ref(),
+                    "code" | "state" | "error" | "error_description"
+                )
+            })
+    {
+        Some(input.trim_start_matches('?'))
+    } else {
+        None
+    };
+
+    let (code, state) = if let Some(query) = query {
+        let mut code = None;
+        let mut state = None;
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            let field = match key.as_ref() {
+                "error" | "error_description" => return Err("Sign-in was not completed".into()),
+                "code" => &mut code,
+                "state" => &mut state,
+                _ => continue,
+            };
+            if field.replace(value.into_owned()).is_some() {
+                return Err("The callback contains duplicate OAuth fields".into());
+            }
+        }
+        (code.unwrap_or_default(), state)
+    } else if let Some((code, state)) = input.split_once('#') {
+        (code.to_owned(), Some(state.to_owned()))
+    } else {
+        (input, None)
+    };
+    if parsed.is_some() && state.is_none() {
+        return Err("The callback URL is missing OAuth state".into());
+    }
+    if state.as_deref().is_some_and(|value| value != expected) {
+        return Err("OAuth state mismatch".into());
+    }
+    if code.trim().is_empty() || code.chars().any(char::is_control) {
+        return Err("Missing or invalid authorization code".into());
+    }
+    Ok(code)
+}
+
 fn retry_message(error: &str) -> String {
     let error = error.to_ascii_lowercase();
     if error.contains("state") {

@@ -55,3 +55,10 @@ sign-in status to the terminal because the token exchange can still fail. Claude
 copy-code path and the Codex device-code screen were also exercised. Fireworks
 and Boundless returned HTTP 401 without a key and offered a retry. These
 checks stopped before account approval or authenticated hosted inference.
+
+In fresh 80-column tmux sessions, Claude, Codex and ChatGPT each rejected two
+ambiguous redirects with the correct state. One contained both a code and an
+error, the other a code and an error description. Each listener returned HTTP
+400 with caching disabled. Both manual pastes stayed masked. After each
+rejection Tab still copied the original complete link. Escape closed the
+listener and left the credential store empty.

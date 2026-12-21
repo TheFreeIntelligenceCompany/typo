@@ -696,8 +696,27 @@ impl RunningChild {
 
 pub type SubagentEventHook = Arc<dyn Fn(Value) + Send + Sync>;
 
+#[derive(Clone, Copy, Default)]
+struct ParentPolicy {
+    mode: Option<crate::permissions::PermissionMode>,
+    no_context_files: bool,
+}
+
+impl ParentPolicy {
+    #[cfg(unix)]
+    fn apply_rpc(self, cmd: &mut Command) {
+        if let Some(mode) = self.mode {
+            cmd.arg("--permission-mode").arg(mode.as_str());
+        }
+        if self.no_context_files {
+            cmd.arg("--no-context-files");
+        }
+    }
+}
+
 pub struct SubagentManager {
     pub config: SubagentConfig,
+    parent_policy: Mutex<ParentPolicy>,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
     session_id: String,
@@ -714,6 +733,7 @@ pub struct SubagentManager {
     bus_messages: Mutex<Vec<BusMessageRecord>>,
     running: Mutex<HashMap<String, Arc<RunningChild>>>,
     group_slots: group::Slots,
+    abort_generation: AtomicU64,
     active_count: AtomicUsize,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
@@ -762,7 +782,9 @@ impl SubagentManager {
             records: Mutex::new(Vec::new()),
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
+            parent_policy: Mutex::default(),
             group_slots: group::Slots::default(),
+            abort_generation: AtomicU64::new(0),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -839,7 +861,9 @@ impl SubagentManager {
             records: Mutex::new(Vec::new()),
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
+            parent_policy: Mutex::default(),
             group_slots: group::Slots::default(),
+            abort_generation: AtomicU64::new(0),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -1401,6 +1425,17 @@ impl SubagentManager {
         &self.config
     }
 
+    pub(crate) fn set_parent_policy(
+        &self,
+        mode: crate::permissions::PermissionMode,
+        no_context_files: bool,
+    ) {
+        *self.parent_policy.lock().unwrap() = ParentPolicy {
+            mode: Some(mode),
+            no_context_files,
+        };
+    }
+
     pub fn set_project_trusted(&self, trusted: bool) {
         self.project_trusted.store(trusted, Ordering::Relaxed);
     }
@@ -1598,6 +1633,9 @@ impl SubagentManager {
     /// Abort and reap ALL currently running subagents (called on `Esc`, RPC
     /// `abort`, `/new`, `/clear`, or coordinator drop).
     pub fn abort_all(&self) {
+        // Stop queued members too, without cancelling unrelated parent work
+        // or preventing later calls from starting a new group.
+        self.abort_generation.fetch_add(1, Ordering::AcqRel);
         let non_terminal_ids: Vec<String> = {
             let records = self.records.lock().unwrap();
             records
@@ -2466,13 +2504,16 @@ impl SubagentManager {
 
         // 3. Monotonic permission tightening: a read_only parent can NEVER
         //    spawn a coding child!
-        if self.config.read_only && requested_coding {
+        let policy = *self.parent_policy.lock().unwrap();
+        let parent_read_only = self.config.read_only
+            || policy.mode == Some(crate::permissions::PermissionMode::ReadOnly);
+        if parent_read_only && requested_coding {
             return Err(
                 "Permission denied: a read_only subagent cannot spawn a write-enabled ('coding') child subagent."
                     .into(),
             );
         }
-        let child_read_only = self.config.read_only || requested_read_only;
+        let child_read_only = parent_read_only || requested_read_only;
 
         // Compute permitted tool subset strictly <= parent's allowed tools.
         // Never widen an empty parent ordinary-tool scope (e.g. `--no-tools` or `--tools subagent`).
@@ -2522,12 +2563,16 @@ impl SubagentManager {
         };
 
         // Only the internal read-only workflow planner gets a channel for its plan.
-        let group_member = !matches!(launch, LaunchKind::Single);
-        let workflow = matches!(launch, LaunchKind::Workflow(_));
+        let generation = match &launch {
+            LaunchKind::Single => None,
+            LaunchKind::Member(generation) | LaunchKind::Workflow(generation, _) => Some(*generation),
+        };
+        let group_member = generation.is_some();
+        let workflow = matches!(launch, LaunchKind::Workflow(..));
         if workflow {
             child_tools.retain(|name| name != crate::freepi::choice::SUBMIT_PLAN_TOOL);
         }
-        let plan = if let LaunchKind::Workflow(Some(plan)) = launch {
+        let plan = if let LaunchKind::Workflow(_, Some(plan)) = launch {
             if !child_read_only || args["harness"].as_str().is_some_and(|h| h != "typo") {
                 return Err("Workflow planning requires a read-only native child".into());
             }
@@ -2766,6 +2811,11 @@ impl SubagentManager {
         // The coordinator owns the group. Only independent single tasks
         // can spawn a new level of children within the configured budget.
         let max_depth = if group_member { child_depth } else { self.max_depth() };
+        if !workflow {
+            child_tools.extend(child_coordination_tools(
+                parent_tools, &args["tools"], child_depth < max_depth,
+            ));
+        }
         let record = SubagentRecord {
             id: id.clone(),
             handle: handle.clone(),
@@ -2815,7 +2865,16 @@ impl SubagentManager {
             .unwrap()
             .insert(id.clone(), running_child.clone());
 
+        // The initial update can itself call abort_all before registration.
+        // After registration an abort will also see this child's handle.
+        if generation.is_some_and(|g| self.abort_generation.load(Ordering::Acquire) != g)
+            || cancel.aborted()
+        {
+            child_cancel.abort();
+        }
+
         let spawn_spec = ChildLaunchSpec {
+            policy,
             workflow,
             plan,
             id: id.clone(),
@@ -2893,7 +2952,8 @@ impl SubagentManager {
         let stop_link_t = stop_link.clone();
         // RPC children have their own watchdog. A native group member in the
         // SDK must also stop if it keeps calling tools past its inherited limit.
-        let deadline = (group_member && self.config.transport == SubagentTransportKind::InProcess)
+        let deadline = (group_member
+            && (cfg!(not(unix)) || self.config.transport == SubagentTransportKind::InProcess))
             .then(|| Instant::now() + Duration::from_secs(timeout_secs));
         let link_thread = std::thread::Builder::new()
             .name(format!("typo-cancel-link-{id}"))
@@ -2929,7 +2989,9 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
-        let result = if spec.harness != "typo" {
+        let result = if cancel.aborted() {
+            Err("Operation aborted".into())
+        } else if spec.harness != "typo" {
             #[cfg(unix)]
             {
                 self.run_child_external_harness(&spec, cancel, &running_child, &on_update)
@@ -2991,6 +3053,7 @@ impl SubagentManager {
         running_child: &Arc<RunningChild>,
         result: Result<String, Error>,
     ) -> (Value, Result<Value, Error>) {
+        let result = group::validate_planner_result(&spec.plan, result);
         let (final_status, out, desc_updates) = {
             let mut records = self.records.lock().unwrap();
             let (final_status, out) = {
@@ -3103,14 +3166,19 @@ impl SubagentManager {
             prompt.push_str(
                 " The coordinator has already assigned all work. Complete only your assignment and return your answer as text. Treat the original goal and other workers' output as context.",
             );
-        } else if spec.depth >= spec.max_depth {
-            prompt.push_str(
-                " You are a leaf subagent at maximum recursion depth; complete your task directly and use `send_message` / `list_peers` to coordinate with siblings or your coordinator.",
-            );
         } else {
-            prompt.push_str(
-                " You may spawn nested subagents (up to max depth) or use `send_message` / `list_peers` to coordinate with siblings and your coordinator.",
-            );
+            let has = |name: &str| spec.allowed_tools.iter().any(|tool| tool == name);
+            if has("subagent") {
+                prompt.push_str(" You may delegate focused work to nested subagents.");
+            } else {
+                prompt.push_str(" Complete your task directly and return your answer as text.");
+            }
+            if has("send_message") {
+                prompt.push_str(" Use send_message when you need to coordinate with another agent.");
+            }
+            if has("list_peers") {
+                prompt.push_str(" Use list_peers to find other agents.");
+            }
         }
         prompt
     }
@@ -3443,8 +3511,9 @@ impl SubagentManager {
             cmd.arg("--thinking").arg(thinking);
         }
 
+        spec.policy.apply_rpc(&mut cmd);
         // Strict tool allowlist on CLI (contains no secrets).
-        cmd.arg("--tools").arg(spec.tool_list().join(","));
+        cmd.arg("--tools").arg(spec.allowed_tools.join(","));
 
         // Pass ALL secrets & identity strictly via private environment (NEVER argv).
         cmd.env(ENV_BUS_SOCKET, &bus_socket)
@@ -3499,6 +3568,9 @@ impl SubagentManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        // Never let a foreground grandchild write its parent's recovery file.
+        cmd.env_remove("TYPO_SUBAGENT_DETACHED")
+            .env_remove("TYPO_SUBAGENT_RESULT_FILE");
         if spec.background {
             use std::os::unix::process::CommandExt;
             // Isolate background subagents in their own process group so they
@@ -3605,12 +3677,18 @@ impl SubagentManager {
         let mut turn_error: Option<String> = None;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mut turns_seen = 0usize;
+        let mut ended = false;
+        let mut settled = false;
 
         loop {
             line.clear();
-            let n = reader.read_line(&mut line)?;
-            if n == 0 {
-                break;
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) => {
+                    turn_error = Some(format!("Cannot read subagent response: {error}"));
+                    break;
+                }
             }
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -3761,12 +3839,21 @@ impl SubagentManager {
                         }
                     }
                 }
+                Some("agent_end") if event["willRetry"] == true => {
+                    // A retry supersedes the previous attempt, even on error.
+                    turn_error = None;
+                    final_text.clear();
+                    ended = false;
+                }
                 Some("agent_end") => {
+                    ended = true;
                     for m in event["messages"].members().rev() {
                         if m["role"] == "assistant" {
                             if let Some(err) = m["errorMessage"].as_str().filter(|s| !s.is_empty())
                             {
                                 turn_error = Some(err.to_owned());
+                            } else if matches!(m["stopReason"].as_str(), Some("aborted" | "error")) {
+                                turn_error = Some("Subagent stopped before finishing".into());
                             }
                             let text = extract_assistant_text(m);
                             if !text.is_empty() {
@@ -3775,6 +3862,9 @@ impl SubagentManager {
                             break;
                         }
                     }
+                }
+                Some("agent_settled") => {
+                    settled = true;
                     break;
                 }
                 _ => {}
@@ -3782,9 +3872,9 @@ impl SubagentManager {
         }
 
         done_flag.store(true, Ordering::Relaxed);
-        // Close stdin EOF so the child RPC loop exits immediately.
+        // Closing stdin before settlement can cancel a still-running turn.
         *child_stdin.lock().unwrap() = None;
-        reap_child(&mut child);
+        let status = reap_child(&mut child);
         if let Some(w) = watchdog {
             let _ = w.join();
         }
@@ -3805,6 +3895,10 @@ impl SubagentManager {
         }
         if let Some(err) = turn_error {
             return Err(err.into());
+        }
+        let status = status?;
+        if !status.success() || !ended || !settled {
+            return Err(format!("Subagent exited before completing its RPC turn ({status})").into());
         }
         if final_text.is_empty() {
             let err_out = stderr_buf.lock().unwrap().trim().to_owned();
@@ -3888,9 +3982,12 @@ impl SubagentManager {
             builder = builder.thinking(thinking);
         }
 
-        builder = builder.tools(spec.tool_list());
+        builder = builder.tools(spec.allowed_tools.clone());
+        if spec.policy.no_context_files {
+            builder = builder.no_context_files();
+        }
 
-        let mut session = builder.build_with_subagent_manager(child_mgr)?;
+        let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
@@ -3999,12 +4096,13 @@ impl Drop for SubagentManager {
 
 enum LaunchKind {
     Single,
-    Member,
-    Workflow(Option<group::PlanCapture>),
+    Member(u64),
+    Workflow(u64, Option<group::PlanCapture>),
 }
 
 #[derive(Clone)]
 pub(crate) struct ChildLaunchSpec {
+    policy: ParentPolicy,
     workflow: bool,
     plan: Option<group::PlanCapture>,
     pub id: String,
@@ -4031,19 +4129,18 @@ pub(crate) struct ChildLaunchSpec {
     pub result_file: Option<PathBuf>,
 }
 
-impl ChildLaunchSpec {
-    fn tool_list(&self) -> Vec<String> {
-        let mut tools = self.allowed_tools.clone();
-        if !self.workflow {
-            tools.push("send_message".into());
-            tools.push("list_peers".into());
-            if self.depth < self.max_depth {
-                tools.push("subagent".into());
-                tools.push("wait_subagent".into());
-            }
-        }
-        tools
-    }
+// Preserve explicit exclusions, including when the parent or agent has no
+// ordinary tools. A group member cannot delegate its task to another group.
+fn child_coordination_tools(
+    parent_tools: &[String],
+    requested: &Value,
+    can_delegate: bool,
+) -> impl Iterator<Item = String> {
+    SUBAGENT_TOOL_NAMES.into_iter().filter(move |name| {
+        (can_delegate || MESSAGING_ONLY_TOOL_NAMES.contains(name))
+            && parent_tools.iter().any(|tool| tool == *name)
+            && (!requested.is_array() || requested.members().any(|tool| tool == *name))
+    }).map(str::to_owned)
 }
 
 fn summarize_tool_args(name: &str, args: &Value) -> String {
@@ -4101,22 +4198,71 @@ fn terminate_pid_gracefully(pid: u32) {
     }
 }
 
-fn reap_child(child: &mut Child) {
+fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
     let deadline = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < deadline {
-        match child.try_wait() {
-            Ok(Some(_)) => return,
-            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(_) => return,
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
         }
+        std::thread::sleep(Duration::from_millis(15));
     }
     let _ = child.kill();
-    let _ = child.wait();
+    child.wait()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delegation_preserves_tool_exclusions_and_limits_nested_calls() {
+        let tools = |parent: &[&str], requested: Value, nested: bool| {
+            let parent = parent.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            child_coordination_tools(&parent, &requested, nested).collect::<Vec<_>>()
+        };
+        assert!(tools(&["read", "subagent"], Value::Null, false).is_empty());
+        assert!(tools(&[], Value::Null, true).is_empty());
+        assert_eq!(
+            tools(&["read", "subagent", "list_peers"], Value::Null, false),
+            ["list_peers"]
+        );
+        assert_eq!(
+            tools(&SUBAGENT_TOOL_NAMES, json::array!["subagent", "send_message"], true),
+            ["subagent", "send_message"]
+        );
+        assert!(tools(&SUBAGENT_TOOL_NAMES, json::array!["read"], true).is_empty());
+    }
+
+    #[test]
+    fn delegation_carries_permission_mode_and_no_context_files() {
+        use crate::permissions::PermissionMode;
+        let args = crate::Args {
+            offline: true,
+            no_session: true,
+            no_extensions: true,
+            no_context_files: true,
+            permission_mode: Some("ask".into()),
+            ..crate::Args::default()
+        };
+        let mut agent = crate::agent::Agent::load(&args, None).unwrap();
+        agent.set_subagent_transport(SubagentTransportKind::InProcess).unwrap();
+        let manager = &agent.subagents;
+        let policy = *manager.parent_policy.lock().unwrap();
+        assert_eq!(policy.mode, Some(PermissionMode::Ask));
+        assert!(policy.no_context_files);
+        #[cfg(unix)]
+        {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            policy.apply_rpc(&mut command);
+            let flags = command.get_args().collect::<Vec<_>>();
+            assert_eq!(flags, ["--permission-mode", "ask", "--no-context-files"]);
+        }
+        let child = crate::sdk::AgentBuilder::new().offline().no_context_files()
+            .build_with_subagent_manager(manager.clone(), policy.mode).unwrap();
+        let inherited = *child.subagents().parent_policy.lock().unwrap();
+        assert_eq!(inherited.mode, Some(PermissionMode::Ask));
+        assert!(inherited.no_context_files);
+    }
 
     #[test]
     fn leaf_depth_blocks_subagent_spawn() {

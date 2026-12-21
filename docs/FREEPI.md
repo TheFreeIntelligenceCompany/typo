@@ -68,11 +68,11 @@ The pending proposal stays in memory for the current session. Changing sessions 
 
 ### Subagent delegation
 
-Use the native `subagent` tool for one task or a group. A single task can use a custom agent mode. Groups use four built-in roles. A `scout`, `planner` or `reviewer` can read, while a `worker` inherits the parent's tool permissions. A group member cannot start more agents.
+Use the native `subagent` tool for one task or a group. A single task can use a custom agent mode. Groups use four built-in roles. A `scout`, `planner` or `reviewer` can read, while a `worker` inherits the parent's tool permissions. A group member cannot start more agents. A single task resolves named local modes first, then matches built-in roles regardless of capitalization. Typo rejects an unknown name before launching a worker.
 
 - Use `tasks` for one to eight independent tasks. Groups in the same session share up to four slots, subject to the parent's lower limit.
 - Use `chain` for one to eight steps in order. Each `{previous}` marker inserts the preceding step's reply. The chain stops at the first failure.
-- Use `workflow` for a goal that needs planning and review. The read-only planner submits one structured plan with up to eight tasks. Typo runs workers in parallel and gives the reviewer the goal, plan and results.
+- Use `workflow` for a goal that needs planning and review. The read-only planner submits one structured plan with up to eight tasks. Typo runs workers in parallel and gives the reviewer the goal, complete plan and a bounded summary of each result. If the planner omits the plan or submits more than one, Typo marks the planner as failed and stops.
 
 This chain asks a scout to summarize a parser and a reviewer to check the summary.
 

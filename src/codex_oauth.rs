@@ -102,46 +102,29 @@ mod interactive {
             || aborted(term),
         )
     }
-    fn manual(input: &str, state: &str, redirect: &Url) -> Result<String, Error> {
-        let input = crate::interactive::sign_in::normalize(input)?;
-        let parsed = Url::parse(&input).ok();
-        let (code, returned) = if let Some(url) = parsed.as_ref() {
-            if url.origin() != redirect.origin() || url.path() != redirect.path() {
-                return Err("Paste the complete callback URL from this Codex login".into());
-            }
-            let fields: std::collections::HashMap<_, _> =
-                url::form_urlencoded::parse(url.query().unwrap_or_default().as_bytes())
-                    .into_owned()
-                    .collect();
-            (
-                fields.get("code").cloned().unwrap_or_default(),
-                fields.get("state").cloned(),
-            )
-        } else if input.contains("code=") {
-            let fields: std::collections::HashMap<_, _> =
-                url::form_urlencoded::parse(input.as_bytes())
-                    .into_owned()
-                    .collect();
-            (
-                fields.get("code").cloned().unwrap_or_default(),
-                fields.get("state").cloned(),
-            )
-        } else if let Some((code, state)) = input.split_once('#') {
-            (code.to_owned(), Some(state.to_owned()))
-        } else {
-            (input, None)
-        };
-        if parsed.is_some() && returned.is_none() {
-            return Err("The callback URL is missing OAuth state".into());
+    use crate::interactive::sign_in::authorization_code as manual;
+
+    #[test]
+    fn codex_rejects_ambiguous_sign_in_responses_before_exchange() {
+        let url = Url::parse(REDIRECT).unwrap();
+        for query in [
+            "code=a&error=access_denied&state=current",
+            "error=access_denied&state=current",
+            "code=a&code=b&state=current",
+            "code=a&state=stale&state=current",
+            "code=a&state=current&%65rror=access_denied",
+            "%65rror=access_denied",
+            "code=%20&state=current",
+        ] {
+            assert!(manual(&format!("{REDIRECT}?{query}"), "current", &url).is_err());
+            assert!(manual(query, "current", &url).is_err());
         }
-        if returned.is_some_and(|s| s != state) {
-            return Err("State mismatch".into());
-        }
-        if code.is_empty() {
-            return Err("Missing authorization code".into());
-        }
-        Ok(code)
+        let full = format!("{REDIRECT}?code=a&state=current");
+        assert_eq!(manual(&full, "current", &url).unwrap(), "a");
+        assert_eq!(manual("a#current", "current", &url).unwrap(), "a");
+        assert_eq!(manual("a", "current", &url).unwrap(), "a");
     }
+
     fn browser(term: &mut Terminal) -> Result<Value, Error> {
         let mut bytes = [0u8; 32];
         getrandom::getrandom(&mut bytes).map_err(|e| e.to_string())?;
@@ -194,7 +177,12 @@ mod interactive {
                             {
                                 prompt.notice(term, "Callback read failed. Paste code or URL.")?;
                             } else {
-                                match crate::mcp::browser_request(&mut stream, &redirect, &state) {
+                                match crate::mcp::browser_request_validated(
+                                    &mut stream,
+                                    &redirect,
+                                    &state,
+                                    |url| manual(url.as_str(), &state, &redirect).is_ok(),
+                                ) {
                                     Ok(Some(callback)) => {
                                         match manual(callback.as_str(), &state, &redirect) {
                                             Ok(code) => break code,

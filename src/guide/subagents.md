@@ -2,13 +2,25 @@
 
 Subagents run a focused task in their own context, in parallel. They are on by default in the terminal and off in `-p`, `--mode json` and `--mode rpc` unless you pass `--subagents`.
 
-- `subagent` starts one (several calls in one turn run concurrently); `background: true` returns a handle
+- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle.
 - `wait_subagent` waits for, inspects or aborts them
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
 Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running at once and 24 in total. For more parallel agents, start separate `typo` processes, for example with `--mode rpc`.
 
 `/tasks` shows running and finished subagents. An agent persona from `agents/*.md` can be chosen per subagent.
+
+## Task groups
+
+Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`. The built-in scout, planner and reviewer roles are read-only. A worker inherits the parent's permission mode and tool scope. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+
+For example, this chain passes the scout's reply into the reviewer's instructions.
+
+```json
+{"chain":[{"agent":"scout","task":"Find the parser."},{"agent":"reviewer","task":"Check this finding. {previous}"}]}
+```
+
+For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, up to four workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
 
 ## Coordinator Mode & Persistent Worker Sessions
 

@@ -201,6 +201,10 @@ typo -t read,grep,find,ls -p "Trace how sessions are saved"
 typo --no-tools -p "Explain Rust lifetimes in 3 bullets"
 ```
 
+### Delegate work within Typo
+
+Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/tasks` to follow each agent. Press **Esc** during the parent turn to stop the group, including queued tasks.
+
 ## 6. Use External Official Harnesses & Multi-Model Reviews
 
 Typo can orchestrate locally installed official CLIs—**Claude Code**, **OpenAI Codex**, **OpenCode**, **Gemini CLI** (recommended with `GEMINI_API_KEY` / Vertex AI), and custom ACP agents—directly as subagents, bridged over Typo's authenticated Tree Bus (`typo mcp bus-bridge`) so different models collaborate and critique each other's work:

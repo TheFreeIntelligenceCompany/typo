@@ -66,6 +66,28 @@ On macOS or Linux, run `/dream` to start a review in the background. You can kee
 
 The pending proposal stays in memory for the current session. Changing sessions or accounts clears it. On Windows, use `/dream --dry-run` to see the edits and apply them manually. Typo checks the files again before applying a change and backs up existing files under `dream-backups/` in the agent directory. Use `/dream --reset` to include older sessions again. A user-defined `dream` prompt or extension keeps its existing behavior. The local `typo dream` digest is available independently of FreePi.
 
+### Subagent delegation
+
+Use the native `subagent` tool for one task or a group. A single task can use a custom agent mode. Groups use four built-in roles. A `scout`, `planner` or `reviewer` can read, while a `worker` inherits the parent's tool permissions. A group member cannot start more agents. A single task resolves named local modes first, then matches built-in roles regardless of capitalization. Typo rejects an unknown name before launching a worker.
+
+- Use `tasks` for one to eight independent tasks. Groups in the same session share up to four slots, subject to the parent's lower limit.
+- Use `chain` for one to eight steps in order. Each `{previous}` marker inserts the preceding step's reply. The chain stops at the first failure.
+- Use `workflow` for a goal that needs planning and review. The read-only planner submits one structured plan with up to eight tasks. Typo runs workers in parallel and gives the reviewer the goal, complete plan and a bounded summary of each result. If the planner omits the plan or submits more than one, Typo marks the planner as failed and stops.
+
+This chain asks a scout to summarize a parser and a reviewer to check the summary.
+
+```json
+{"chain":[{"agent":"scout","task":"Find the parser entry point and summarize its inputs."},{"agent":"reviewer","task":"Check this summary for gaps. {previous}"}]}
+```
+
+For a planner-led review, send the goal as the only property inside `workflow`.
+
+```json
+{"workflow":{"goal":"Check how the parser handles invalid input and identify any missing tests."}}
+```
+
+Use one mode per call. A grouped task or goal can contain up to 16 KiB of text. Typo limits each returned reply to 16 KiB and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. Each member has a three-minute limit or the parent's shorter time allowance. The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
+
 ### Workflows and connected tools
 
 Use `web_search` for search, `docs_lookup` for library documentation and `freepi_stack` for product tracking and reports. `create_website` publishes a project folder with a root `index.html` or an inline file map. `manage_websites` lists sites, versions and data. Directory publishing omits the project’s local `artifacts/` folder and linked copies of those files. Rollback and unpublish require interactive confirmation.

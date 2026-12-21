@@ -106,13 +106,20 @@ Sessions
                               paper, system, or <light>/<dark>) or HTML export theme
 
 Subagents & peer messaging
-      --subagents             Enable native streaming subagent & bus tools:
-                              subagent, wait_subagent, send_message, list_peers
-                              (default: ON in interactive mode; OFF in -p/json/rpc
-                              unless --subagents or --max-subagent-depth is passed)
-      --no-subagents          Disable native subagent & bus tools
-      --max-subagent-depth N  Max recursion depth (default: 3; also enables subagents)
-      --peer-bus              Enable HMAC-SHA256 same-folder peer session bus
+      --subagents             Let Typo delegate work to other agents.
+                              Try "Ask two scouts to check this in parallel."
+                              Use a chain for ordered steps or a workflow
+                              for planning, parallel work and review.
+                              See /tasks for progress. Press Esc to stop the
+                              current turn and its group.
+                              Enables subagent, wait_subagent, send_message
+                              and list_peers. On by default in the terminal.
+                              In -p, JSON or RPC mode, pass --subagents
+                              or --max-subagent-depth to enable it.
+      --no-subagents          Disable task delegation and agent messaging
+      --max-subagent-depth N  Max recursion depth (default 3). Enables subagents.
+      --peer-bus              Let Typo sessions in the same folder exchange
+                              authenticated messages (HMAC-SHA256).
       --agent NAME            Start with an active agent mode (e.g. `coordinator`, `tutorial`)
       --tutorial              Start the interactive Typo Tutorial Coach (alias for --agent tutorial)
 

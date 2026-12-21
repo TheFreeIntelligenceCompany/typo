@@ -95,19 +95,26 @@ fn callback(
     if let Some(error) = field("error")? {
         return Err(format!("ChatGPT authorization failed: {error}").into());
     }
+    if field("error_description")?.is_some() {
+        return Err("ChatGPT authorization did not complete".into());
+    }
     let code = field("code")?
-        .filter(|value| !value.is_empty())
-        .ok_or("Missing authorization code")?;
+        .filter(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
+        .ok_or("Missing or invalid authorization code")?;
     if field("state")?.ok_or("Missing OAuth state")? != state {
         return Err("OAuth state mismatch".into());
     }
-    let client = match (field("client_id")?, issued_client_id) {
+    let returned_client = field("client_id")?;
+    if returned_client.as_ref().is_some_and(|id| !valid_client_id(id)) {
+        return Err("Invalid callback client ID".into());
+    }
+    let client = match (returned_client, issued_client_id) {
         (Some(returned), Some(issued)) if returned.trim() == issued => issued.to_owned(),
         (Some(_), Some(_)) => {
             return Err("The callback client ID did not match the issued registration".into());
         }
-        (Some(returned), None) if !returned.trim().is_empty() => returned.trim().to_owned(),
-        (None, Some(issued)) if !issued.trim().is_empty() => issued.to_owned(),
+        (Some(returned), None) => returned.trim().to_owned(),
+        (None, Some(issued)) if valid_client_id(issued) => issued.to_owned(),
         _ => {
             return Err(
                 "OpenAI OAuth registration callback did not contain an issued client ID".into(),
@@ -115,6 +122,11 @@ fn callback(
         }
     };
     Ok((code, client))
+}
+
+#[cfg(any(unix, windows))]
+fn valid_client_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
 }
 
 #[cfg(any(unix, windows))]
@@ -237,8 +249,7 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random()?;
     let nonce = random()?;
-    let existing_client_id =
-        existing_client_id.filter(|value| !value.trim().is_empty() && value.len() <= 512);
+    let existing_client_id = existing_client_id.filter(|id| valid_client_id(id)).map(str::trim);
     let client_id = existing_client_id.unwrap_or("dynamic_agent_client");
     let host = std::env::var("PI_OAUTH_CALLBACK_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let setup = callback_setup(&host, 1455)?;
@@ -410,6 +421,26 @@ mod tests {
                     .to_string()
                     .contains(reason)
             );
+        }
+    }
+
+    #[test]
+    fn chatgpt_rejects_ambiguous_sign_in_responses_before_exchange() {
+        let redirect = Url::parse(REDIRECT).unwrap();
+        for fields in [
+            "code=a&error=access_denied",
+            "code=a&error_description=declined",
+            "code=a&code=b",
+            "code=%20",
+            "code=%00",
+            "code=a&client_id=duplicate",
+        ] {
+            let raw = format!("{REDIRECT}?state=current&client_id=issued&{fields}");
+            assert!(callback(&raw, "current", &redirect, None).is_err(), "{fields}");
+        }
+        for id in ["%20", "registration%0a", &"x".repeat(513)] {
+            let raw = format!("{REDIRECT}?state=current&client_id={id}&code=a");
+            assert!(callback(&raw, "current", &redirect, None).is_err());
         }
     }
 

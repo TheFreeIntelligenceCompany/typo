@@ -330,6 +330,7 @@ impl BackgroundShellManager {
                 }
             }
         }
+        crate::shell::scrub_internal_shell_env(&mut cmd);
 
         #[cfg(unix)]
         {
@@ -821,6 +822,40 @@ mod tests {
                 .any(|line| line == "timeout-marker")
         );
         assert!(sibling_snapshot.status.is_running());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_shell_hides_internal_env_from_real_shell_processes() {
+        let manager = BackgroundShellManager {
+            next_id: AtomicU64::new(1),
+            entries: Mutex::new(Vec::new()),
+        };
+        let shell = crate::shell::internal_env_test_settings();
+        let started = manager
+            .spawn(
+                false,
+                &shell,
+                crate::shell::INTERNAL_ENV_PROBE_SCRIPT,
+                Some("environment isolation regression"),
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let snapshot = loop {
+            let snapshot = manager.get(&started.id).unwrap();
+            if !snapshot.status.is_running() || Instant::now() >= deadline {
+                break snapshot;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        if snapshot.status.is_running() {
+            let _ = manager.stop(&started.id);
+        }
+        assert!(
+            matches!(snapshot.status, ShellStatus::Exited(0)),
+            "background shell did not exit cleanly"
+        );
+        assert_eq!(snapshot.output_lines, ["ordinary=visible"]);
     }
 
     #[test]

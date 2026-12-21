@@ -8,7 +8,7 @@ mod log;
 mod oauth_discovery;
 mod oauth_login;
 #[cfg(any(unix, windows))]
-pub(crate) use oauth_login::{browser_request, browser_request_validated, open_browser};
+pub(crate) use oauth_login::{browser_request_validated, open_browser};
 pub(crate) use oauth_refresh::post_cancellable;
 mod oauth_refresh;
 mod oauth_store;

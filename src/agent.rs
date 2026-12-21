@@ -1484,20 +1484,29 @@ impl Agent {
             pending_goal_prompt: None,
             permissions: {
                 let agent_dir = resources::agent_dir().unwrap_or_default();
-                crate::permissions::PermissionPolicy::load(
+                // A native RPC child gets the session's live mode as a floor.
+                // Its own settings and project can still tighten that mode.
+                let child = subagent_cfg.is_child();
+                let mut policy = crate::permissions::PermissionPolicy::load(
                     &agent_dir,
                     cwd,
                     project_trusted,
-                    args.permission_mode
-                        .as_deref()
+                    args.permission_mode.as_deref().filter(|_| !child)
                         .or(resources.setting("permissionMode").as_str()),
                     resources.setting("permissionClassifierModel").as_str(),
                     resources.setting("permissionClassifierThreshold").as_f64(),
-                )
+                );
+                if child && let Some(mode) = args.permission_mode.as_deref()
+                    .and_then(crate::permissions::PermissionMode::parse)
+                {
+                    policy.mode = policy.mode.stricter(mode);
+                }
+                policy
             },
             permission_prompter: None,
             freehand,
         };
+        agent.sync_delegation_policy();
         if agent.freehand.enabled {
             agent.freehand.save_transcript(&agent.messages, true);
         }
@@ -1554,6 +1563,7 @@ impl Agent {
                 }
             }
         }
+        subagent_cfg.apply_child_tools(args, definitions)?;
         let include_harness = (subagent_cfg.enabled || args.hot_reload_policy.is_some())
             && subagent_cfg.depth == 0
             && !subagent_cfg.read_only
@@ -1845,11 +1855,13 @@ impl Agent {
                 updated.push(def)?;
             }
         }
+        mgr.config.apply_child_tools(&self.args, &mut updated)?;
         let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
         self.estimate
             .replace_system(prompt, &self.definitions, prompt, &updated);
         self.definitions = updated;
         self.subagents = mgr;
+        self.sync_delegation_policy();
         Ok(())
     }
 
@@ -1913,8 +1925,18 @@ impl Agent {
         })
     }
 
+    fn sync_delegation_policy(&self) {
+        self.subagents.set_parent_policy(self.permissions.mode, self.args.no_context_files);
+    }
+
     fn active_parent_tool_names(&self) -> Vec<String> {
-        self.definitions
+        // Only the bundled coordinator delegates the full session tool set
+        // while its own prompt is limited to orchestration.
+        let allowed = self.active_agent.as_ref()
+            .filter(|_| !self.freehand.enabled)
+            .filter(|mode| !(mode.scope == "builtin" && mode.name == "coordinator"))
+            .and_then(|mode| mode.tools.as_deref());
+        hosted_skills::scoped_tools(&self.definitions, allowed)
             .members()
             .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
             .collect()
@@ -2989,6 +3011,7 @@ impl Agent {
         };
         let mut next = self.definitions.clone();
         crate::freepi::tools::set_active_for_skills(&mut next, &self.args, active, mode);
+        self.subagents.config().apply_child_tools(&self.args, &mut next)?;
         if next != self.definitions {
             let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
             self.estimate.replace_system(prompt, &self.definitions, prompt, &next);
@@ -3924,6 +3947,12 @@ impl Agent {
         if let Some(reason) = crate::freepi::guard::check_tool_call(name, &args) {
             return Err(reason.into());
         }
+        if name == crate::freepi::choice::SUBMIT_PLAN_TOOL
+            && self.subagents.config().is_workflow_planner(&self.args)
+        {
+            if cancel.aborted() { return Err("Operation aborted".into()); }
+            return crate::freepi::choice::execute(name, &args, false);
+        }
         if crate::freepi::tools::is_freepi_tool(name) {
             let connection = self.selected()?;
             return crate::freepi::tools::execute_for(
@@ -4247,6 +4276,7 @@ impl Agent {
                     continue;
                 };
                 if *kind == ParallelToolKind::Subagent {
+                    self.sync_delegation_policy();
                     let subagents = self.subagents.clone();
                     let parent_tools = self.active_parent_tool_names();
                     let inherited = self.inherited_provider()?;
@@ -4314,6 +4344,8 @@ impl Agent {
                             );
                             args["task"] = hydrated.into();
                         }
+                        // A named local mode takes precedence over built-in role defaults.
+                        args.remove("agent");
                     }
                     let name = name.clone();
                     let cancel = sink.cancel.clone();
@@ -6010,6 +6042,7 @@ impl Agent {
         cancel: &provider::Cancellation,
     ) -> Result<crate::workflows::WorkflowRun, Error> {
         let agent_dir = resources::agent_dir()?;
+        self.sync_delegation_policy();
         let parent_tools = self.active_parent_tool_names();
         let inherited = self.inherited_provider()?;
         crate::workflows::execute_workflow(
@@ -6533,6 +6566,12 @@ impl Agent {
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
+        if tool_name == "subagent" && arguments.has_key("workflow")
+            && (self.args.no_builtin_tools
+                || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
+        {
+            return Ok(Some("This workflow needs the submit_plan tool, which is disabled.".into()));
+        }
         if let Some(selected) = &self.connection
             && selected.descriptor["api"] == "pi-virtual"
             && crate::freepi::fusion::is_model(&selected.provider, &selected.model)
@@ -10766,6 +10805,41 @@ mod result_hook_tests {
 #[cfg(test)]
 mod inherited_credentials_tests {
     use super::*;
+
+    #[test]
+    fn custom_parent_cannot_delegate_tools_outside_its_scope() {
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            no_session: true,
+            subagents: true,
+            permission_mode: Some("ask".into()),
+            ..Args::default()
+        };
+        let mut agent = Agent::load(&args, None).unwrap();
+        let all = agent.active_parent_tool_names();
+        for name in ["read", "write", "subagent", "send_message"] {
+            assert!(all.iter().any(|tool| tool == name), "expected {name}");
+        }
+        let mut coordinator = crate::agents_mode::parse_agent_markdown(
+            include_str!("builtin_agents/coordinator.md"),
+            "coordinator",
+            std::path::Path::new("coordinator.md"),
+            "builtin",
+        )
+        .unwrap();
+        agent.active_agent = Some(coordinator.clone());
+        assert_eq!(agent.active_parent_tool_names(), all);
+        // A project mode can use the same name. It must not inherit the
+        // bundled coordinator's ability to delegate the full session tool set.
+        coordinator.scope = "project".into();
+        coordinator.tools = Some(vec!["read".into(), "subagent".into()]);
+        agent.active_agent = Some(coordinator);
+        let mut delegated = agent.active_parent_tool_names();
+        delegated.sort();
+        assert_eq!(delegated, ["read", "subagent"]);
+    }
 
     #[test]
     fn keys_only_follow_the_provider_they_were_given_for() {

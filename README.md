@@ -131,6 +131,7 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
 
 - **Built-in orchestration tools** (enabled by default in interactive TUI; opt-in via `--subagents` / `--peer-bus` in headless `--mode rpc`, `--mode json`, `-p`, or `AgentBuilder::with_subagents(...)` in the Rust SDK):
   - `subagent` — spawn focused child agents concurrently in parallel (`parallel_tool_batch`) or asynchronously (`background: true`), with real-time `tool_execution_update` & `subagent_update` streaming.
+  - [Delegate a group](docs/FREEPI.md#subagent-delegation) with up to eight parallel or chained tasks. For a larger goal, let a planner divide the work and a reviewer check the results. The parent controls permissions and can cancel the group.
   - `send_message` — send authenticated messages to another subagent (`handle` / `id`), `"coordinator"`, `"siblings"`, `"tree"`, `"session:<id>"` (same-folder peer session), or `"workspace"`.
   - `list_peers` — inspect active/completed subagents in the tree plus discovered same-folder peer sessions.
   - `wait_subagent` — await, inspect, or abort background subagents.
@@ -139,7 +140,7 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - `InProcess`: runs child agents directly in-process over `InProcessBus` via `typo::sdk::AgentBuilder` for ultra-low-latency Rust embedding.
 - **Recursion depth & monotonic safety budgets**:
   - Enforces `--max-subagent-depth` (default `3`), max concurrency (`6`), and tree-wide spawn caps (`24`) to prevent fork bombs.
-  - Strict monotonic tightening: a `read_only` parent can never spawn a write-enabled (`coding`) child, child tool lists must be a subset of the parent's tools, and leaf workers at `max_depth` omit `subagent` while retaining `send_message` and `list_peers`.
+  - Native children inherit the active permission mode, tool exclusions and `--no-context-files`. A read-only parent cannot start a coding child. Leaf agents can only use messaging tools that the parent permits. The built-in coordinator may delegate tools enabled for its session, while custom agents are limited to their own tool list.
 - **Two local security domains + network-ready seam (`MessageTransport` / `RemoteStreamCodec`)**:
   - **Tree Bus**: ephemeral `0600` UDS + 256-bit random capability token + RFC 2104 HMAC-SHA256 envelopes + `ReplayGuard` + `RateLimiter` + 256 KiB payload cap + sender-identity binding.
   - **Same-Folder Workspace Peer Bus** (`--peer-bus` or `/peers on`): scoped to `ws-<sha256(canonical_cwd)>` with atomic `0600` `workspace.key` and `flock`-locked, stale-PID-pruned `peers.json`. Incoming peer-session messages are forcefully tagged `trust_tier = "workspace_peer"` and wrapped in untrusted-peer framing before LLM injection.

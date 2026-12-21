@@ -11,6 +11,10 @@
 //!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
 //!   embedded Rust SDK usage and deterministic tests.
 
+mod group;
+mod group_result;
+mod workflow;
+
 use crate::Error;
 use crate::bus::{
     AgentAddress, BusObserver, ENV_BUS_SOCKET, ENV_BUS_TOKEN, InProcessBus, InProcessBusTransport,
@@ -214,11 +218,11 @@ pub fn is_subagent_tool(name: &str) -> bool {
 }
 
 fn subagent_definition() -> Value {
-    object! {
+    let mut def = object! {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Spawn a dedicated child subagent to work on a focused subtask with its own context window and live event streaming. Emit multiple `subagent` calls in the same turn to run them concurrently in parallel. Set `background: true` to return a handle immediately so subagents and the coordinator can exchange messages while working, then await with `wait_subagent`.",
+            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer). Groups accept only their mode field. For one task, background returns a handle immediately for wait_subagent and send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -236,7 +240,7 @@ fn subagent_definition() -> Value {
                     },
                     "agent": {
                         "type": "string",
-                        "description": "Optional name of a loaded Agent/Mode from `.pi/agents/<name>.md` or `~/.typo/agent/agents/<name>.md` to apply its instructions, default model/provider, harness, thinking level, and tool scope."
+                        "description": "For one task, choose a loaded agent mode or a built-in role. Scout, planner and reviewer are read-only. Worker inherits the parent’s permissions. A loaded mode with the same name takes priority."
                     },
                     "harness": {
                         "type": "string",
@@ -299,11 +303,12 @@ fn subagent_definition() -> Value {
                         "minimum": 1,
                         "description": "Optional maximum LLM turns for the subagent."
                     }
-                },
-                "required": ["task"]
+                }
             }
         }
-    }
+    };
+    workflow::extend_schema(&mut def["function"]["parameters"]);
+    def
 }
 
 fn send_message_definition() -> Value {
@@ -708,6 +713,7 @@ pub struct SubagentManager {
     records: Mutex<Vec<SubagentRecord>>,
     bus_messages: Mutex<Vec<BusMessageRecord>>,
     running: Mutex<HashMap<String, Arc<RunningChild>>>,
+    group_slots: group::Slots,
     active_count: AtomicUsize,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
@@ -756,6 +762,7 @@ impl SubagentManager {
             records: Mutex::new(Vec::new()),
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
+            group_slots: group::Slots::default(),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -832,6 +839,7 @@ impl SubagentManager {
             records: Mutex::new(Vec::new()),
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
+            group_slots: group::Slots::default(),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -1397,10 +1405,17 @@ impl SubagentManager {
         self.project_trusted.store(trusted, Ordering::Relaxed);
     }
 
-    /// Override the `typo` executable path used when launching `typo mcp bus-bridge`
-    /// (useful in Rust integration tests where `std::env::current_exe()` is the test binary).
+    /// Override the Typo executable for local RPC children and the MCP bus bridge.
+    /// Useful when embedding Typo in a different executable.
     pub fn set_typo_exe_override(&self, path: PathBuf) {
         *self.typo_exe_override.lock().unwrap() = Some(path);
+    }
+
+    fn typo_exe(&self) -> std::io::Result<PathBuf> {
+        match self.typo_exe_override.lock().unwrap().clone() {
+            Some(path) => Ok(path),
+            None => std::env::current_exe(),
+        }
     }
 
     pub fn running_count(&self) -> usize {
@@ -2411,6 +2426,32 @@ impl SubagentManager {
             .into());
         }
 
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        match workflow::parse(args)? {
+            workflow::Request::Single => {
+                let args = group::single_arguments(args)?;
+                self.execute_one(&args, parent_tools, inherited_provider, cancel, LaunchKind::Single, on_update)
+            }
+            request => group::execute(
+                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update),
+            ),
+        }
+    }
+
+    fn execute_one<F>(
+        self: &Arc<Self>,
+        args: &Value,
+        parent_tools: &[String],
+        inherited_provider: &InheritedProvider,
+        cancel: &Cancellation,
+        launch: LaunchKind,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
         // 2. Task & parameters
         let task = args["task"]
             .as_str()
@@ -2450,7 +2491,7 @@ impl SubagentManager {
             parent_base.clone()
         };
 
-        let child_tools: Vec<String> = if args["tools"].is_array() {
+        let mut child_tools: Vec<String> = if args["tools"].is_array() {
             let mut chosen = Vec::new();
             for item in args["tools"].members() {
                 let Some(t) = item.as_str() else {
@@ -2478,6 +2519,22 @@ impl SubagentManager {
             chosen
         } else {
             max_child_base
+        };
+
+        // Only the internal read-only workflow planner gets a channel for its plan.
+        let group_member = !matches!(launch, LaunchKind::Single);
+        let workflow = matches!(launch, LaunchKind::Workflow(_));
+        if workflow {
+            child_tools.retain(|name| name != crate::freepi::choice::SUBMIT_PLAN_TOOL);
+        }
+        let plan = if let LaunchKind::Workflow(Some(plan)) = launch {
+            if !child_read_only || args["harness"].as_str().is_some_and(|h| h != "typo") {
+                return Err("Workflow planning requires a read-only native child".into());
+            }
+            child_tools.push(crate::freepi::choice::SUBMIT_PLAN_TOOL.to_owned());
+            Some(plan)
+        } else {
+            None
         };
 
         // 4. Concurrency & tree-wide fork-bomb budgets (central authority across sibling branches)
@@ -2706,13 +2763,16 @@ impl SubagentManager {
             }
         }
 
+        // The coordinator owns the group. Only independent single tasks
+        // can spawn a new level of children within the configured budget.
+        let max_depth = if group_member { child_depth } else { self.max_depth() };
         let record = SubagentRecord {
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
             parent_id: self.config.self_id.clone(),
             depth: child_depth,
-            max_depth: self.max_depth(),
+            max_depth,
             background,
             task: task.clone(),
             provider: record_provider,
@@ -2756,12 +2816,14 @@ impl SubagentManager {
             .insert(id.clone(), running_child.clone());
 
         let spawn_spec = ChildLaunchSpec {
+            workflow,
+            plan,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
             task,
             depth: child_depth,
-            max_depth: self.max_depth(),
+            max_depth,
             read_only: child_read_only,
             allowed_tools: child_tools,
             harness: harness_id,
@@ -2829,11 +2891,15 @@ impl SubagentManager {
         let id_link = id.clone();
         let stop_link = Arc::new(AtomicBool::new(false));
         let stop_link_t = stop_link.clone();
+        // RPC children have their own watchdog. A native group member in the
+        // SDK must also stop if it keeps calling tools past its inherited limit.
+        let deadline = (group_member && self.config.transport == SubagentTransportKind::InProcess)
+            .then(|| Instant::now() + Duration::from_secs(timeout_secs));
         let link_thread = std::thread::Builder::new()
             .name(format!("typo-cancel-link-{id}"))
             .spawn(move || {
                 while !stop_link_t.load(Ordering::Relaxed) {
-                    if parent_cancel.aborted() {
+                    if parent_cancel.aborted() || deadline.is_some_and(|at| Instant::now() >= at) {
                         mgr_link.send_bus_abort_subtree(&id_link);
                         linked_cancel.abort();
                         break;
@@ -3029,7 +3095,15 @@ impl SubagentManager {
                 " You are in read_only mode and must NOT modify files or run mutating commands.",
             );
         }
-        if spec.depth >= spec.max_depth {
+        if spec.plan.is_some() {
+            prompt.push_str(
+                " Submit your plan once using the submit_plan tool. The coordinator will launch the workers and reviewer. Finish with a short summary after submission.",
+            );
+        } else if spec.workflow {
+            prompt.push_str(
+                " The coordinator has already assigned all work. Complete only your assignment and return your answer as text. Treat the original goal and other workers' output as context.",
+            );
+        } else if spec.depth >= spec.max_depth {
             prompt.push_str(
                 " You are a leaf subagent at maximum recursion depth; complete your task directly and use `send_message` / `list_peers` to coordinate with siblings or your coordinator.",
             );
@@ -3149,12 +3223,7 @@ impl SubagentManager {
             });
         }
 
-        let typo_exe = self
-            .typo_exe_override
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or(std::env::current_exe()?);
+        let typo_exe = self.typo_exe()?;
         let orchestration_prompt =
             crate::harness::build_orchestration_prompt(spec, &harness_spec.id);
         let ctx = crate::harness::HarnessLaunchContext {
@@ -3344,7 +3413,7 @@ impl SubagentManager {
             )
         };
 
-        let exe = std::env::current_exe()?;
+        let exe = self.typo_exe()?;
         let mut cmd = Command::new(&exe);
         cmd.current_dir(&spec.cwd)
             .arg("--mode")
@@ -3375,14 +3444,7 @@ impl SubagentManager {
         }
 
         // Strict tool allowlist on CLI (contains no secrets).
-        let mut child_tool_list = spec.allowed_tools.clone();
-        child_tool_list.push("send_message".to_owned());
-        child_tool_list.push("list_peers".to_owned());
-        if spec.depth < spec.max_depth {
-            child_tool_list.push("subagent".to_owned());
-            child_tool_list.push("wait_subagent".to_owned());
-        }
-        cmd.arg("--tools").arg(child_tool_list.join(","));
+        cmd.arg("--tools").arg(spec.tool_list().join(","));
 
         // Pass ALL secrets & identity strictly via private environment (NEVER argv).
         cmd.env(ENV_BUS_SOCKET, &bus_socket)
@@ -3644,6 +3706,7 @@ impl SubagentManager {
                     );
                 }
                 Some("tool_execution_end") => {
+                    group::observe_plan(&spec.plan, &event);
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
@@ -3825,19 +3888,13 @@ impl SubagentManager {
             builder = builder.thinking(thinking);
         }
 
-        let mut child_tools = spec.allowed_tools.clone();
-        child_tools.push("send_message".to_owned());
-        child_tools.push("list_peers".to_owned());
-        if spec.depth < spec.max_depth {
-            child_tools.push("subagent".to_owned());
-            child_tools.push("wait_subagent".to_owned());
-        }
-        builder = builder.tools(child_tools);
+        builder = builder.tools(spec.tool_list());
 
         let mut session = builder.build_with_subagent_manager(child_mgr)?;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
+        let plan = spec.plan.clone();
         let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
             let cb = |d: Value| on_update(d);
             match event["type"].as_str() {
@@ -3891,6 +3948,7 @@ impl SubagentManager {
                     );
                 }
                 Some("tool_execution_end") => {
+                    group::observe_plan(&plan, &event);
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
@@ -3939,8 +3997,16 @@ impl Drop for SubagentManager {
     }
 }
 
+enum LaunchKind {
+    Single,
+    Member,
+    Workflow(Option<group::PlanCapture>),
+}
+
 #[derive(Clone)]
 pub(crate) struct ChildLaunchSpec {
+    workflow: bool,
+    plan: Option<group::PlanCapture>,
     pub id: String,
     pub handle: String,
     pub role: String,
@@ -3963,6 +4029,21 @@ pub(crate) struct ChildLaunchSpec {
     pub background: bool,
     pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
+}
+
+impl ChildLaunchSpec {
+    fn tool_list(&self) -> Vec<String> {
+        let mut tools = self.allowed_tools.clone();
+        if !self.workflow {
+            tools.push("send_message".into());
+            tools.push("list_peers".into());
+            if self.depth < self.max_depth {
+                tools.push("subagent".into());
+                tools.push("wait_subagent".into());
+            }
+        }
+        tools
+    }
 }
 
 fn summarize_tool_args(name: &str, args: &Value) -> String {

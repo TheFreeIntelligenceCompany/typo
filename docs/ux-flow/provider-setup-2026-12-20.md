@@ -47,7 +47,11 @@ Escape. A search for `ultrult` stayed on the selected tab and had no matches.
 
 Claude, Codex and ChatGPT produced complete browser links. Each matched the
 text copied through tmux. Unrelated loopback requests were rejected and a
-second ChatGPT port worked while Codex held the preferred one. Claude's
+second ChatGPT port worked while Codex held the preferred one. An incomplete
+ChatGPT callback returned HTTP 400 in Chromium at both widths. The browser
+explained that Typo was waiting and pointed to the latest sign-in link. Escape
+released the listener without saving credentials. The browser defers the final
+sign-in status to the terminal because the token exchange can still fail. Claude's
 copy-code path and the Codex device-code screen were also exercised. Fireworks
 and Boundless returned HTTP 401 without a key and offered a retry. These
 checks stopped before account approval or authenticated hosted inference.

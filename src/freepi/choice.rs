@@ -125,33 +125,38 @@ pub(crate) fn definitions() -> Vec<Value> {
                 },
             },
         },
-        object! {
-            type: "function",
-            function: {
-                name: SUBMIT_PLAN_TOOL,
-                description: "Submit the plan as 1 to 8 independent tasks for parallel workers. Call once, when done.",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        tasks: {
-                            type: "array",
-                            minItems: 1,
-                            maxItems: 8,
-                            items: {
-                                type: "object",
-                                properties: {
-                                    title: { type: "string" },
-                                    task: { type: "string" },
-                                },
-                                required: ["title", "task"],
+        plan_definition("Submit the plan as 1 to 8 independent tasks for parallel workers. Call once, when done."),
+    ]
+}
+
+/// The hosted tool and the coordinator's local result channel take the same plan.
+pub(crate) fn plan_definition(description: &str) -> Value {
+    object! {
+        type: "function",
+        function: {
+            name: SUBMIT_PLAN_TOOL,
+            description: description,
+            parameters: {
+                type: "object",
+                properties: {
+                    tasks: {
+                        type: "array",
+                        minItems: 1,
+                        maxItems: MAX_PLAN_TASKS,
+                        items: {
+                            type: "object",
+                            properties: {
+                                title: { type: "string" },
+                                task: { type: "string" },
                             },
+                            required: ["title", "task"],
                         },
                     },
-                    required: ["tasks"],
                 },
+                required: ["tasks"],
             },
         },
-    ]
+    }
 }
 
 /// Execute a FreePi choice/plan tool. `interactive` is true only when an

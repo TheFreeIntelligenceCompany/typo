@@ -108,6 +108,8 @@ Sessions
 Subagents & peer messaging
       --subagents             Enable native streaming subagent & bus tools:
                               subagent, wait_subagent, send_message, list_peers
+                              Delegate one task, a parallel group, a chain or
+                              a workflow with planning and review.
                               (default: ON in interactive mode; OFF in -p/json/rpc
                               unless --subagents or --max-subagent-depth is passed)
       --no-subagents          Disable native subagent & bus tools

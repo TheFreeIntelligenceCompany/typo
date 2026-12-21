@@ -137,9 +137,17 @@ pub(crate) fn browser_request_validated(
             .as_ref()
             .is_some_and(|u| authorization_response(u, state).is_ok() && validate(u));
     let (status, text) = if success {
-        ("200 OK", "Signed in. You may now close this page.")
+        ("200 OK", "Browser step complete. Return to Typo to check sign-in.")
+    } else if accepted {
+        (
+            "400 Bad Request",
+            "Sign-in did not finish. Return to Typo and try again.",
+        )
     } else {
-        ("400 Bad Request", "This callback did not complete sign-in.")
+        (
+            "400 Bad Request",
+            "This link did not complete sign-in. Typo is still waiting. Return to Typo and open the latest sign-in link.",
+        )
     };
     write!(
         stream,
@@ -605,11 +613,39 @@ mod tests {
             let mut stream = io::Cursor::new(request.into_bytes());
             let result = browser_request(&mut stream, &redirect, "right").unwrap();
             assert_eq!(result.is_some(), matched);
-            assert!(
-                String::from_utf8(stream.into_inner())
-                    .unwrap()
-                    .contains(&format!("HTTP/1.1 {status}"))
-            );
+            let wire = String::from_utf8(stream.into_inner()).unwrap();
+            let response = wire
+                .split_once("\r\n\r\n")
+                .expect("request headers are serialized")
+                .1;
+            let (response_headers, body) = response
+                .split_once("\r\n\r\n")
+                .expect("response headers and body are serialized");
+            assert!(response_headers.starts_with(&format!("HTTP/1.1 {status}")));
+            if status == "200 OK" {
+                assert!(body.contains("Browser step complete"));
+                assert!(body.contains("Return to Typo to check sign-in"));
+                assert!(!body.contains("Signed in"));
+            } else {
+                assert!(body.contains("Return to Typo"));
+                if matched {
+                    assert!(body.contains("try again"));
+                } else {
+                    assert!(body.contains("Typo is still waiting"));
+                    assert!(body.contains("latest sign-in link"));
+                }
+            }
+            for private_value in [
+                "right",
+                "wrong",
+                "other",
+                "ok",
+                "first",
+                "second",
+                "access_denied",
+            ] {
+                assert!(!body.contains(private_value));
+            }
         }
     }
 

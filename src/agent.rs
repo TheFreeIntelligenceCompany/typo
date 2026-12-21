@@ -1554,6 +1554,7 @@ impl Agent {
                 }
             }
         }
+        subagent_cfg.apply_child_tools(args, definitions)?;
         let include_harness = (subagent_cfg.enabled || args.hot_reload_policy.is_some())
             && subagent_cfg.depth == 0
             && !subagent_cfg.read_only
@@ -1845,6 +1846,7 @@ impl Agent {
                 updated.push(def)?;
             }
         }
+        mgr.config.apply_child_tools(&self.args, &mut updated)?;
         let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
         self.estimate
             .replace_system(prompt, &self.definitions, prompt, &updated);
@@ -2989,6 +2991,7 @@ impl Agent {
         };
         let mut next = self.definitions.clone();
         crate::freepi::tools::set_active_for_skills(&mut next, &self.args, active, mode);
+        self.subagents.config().apply_child_tools(&self.args, &mut next)?;
         if next != self.definitions {
             let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
             self.estimate.replace_system(prompt, &self.definitions, prompt, &next);
@@ -3924,6 +3927,12 @@ impl Agent {
         if let Some(reason) = crate::freepi::guard::check_tool_call(name, &args) {
             return Err(reason.into());
         }
+        if name == crate::freepi::choice::SUBMIT_PLAN_TOOL
+            && self.subagents.config().is_workflow_planner(&self.args)
+        {
+            if cancel.aborted() { return Err("Operation aborted".into()); }
+            return crate::freepi::choice::execute(name, &args, false);
+        }
         if crate::freepi::tools::is_freepi_tool(name) {
             let connection = self.selected()?;
             return crate::freepi::tools::execute_for(
@@ -4314,6 +4323,8 @@ impl Agent {
                             );
                             args["task"] = hydrated.into();
                         }
+                        // A named local mode takes precedence over built-in role defaults.
+                        args.remove("agent");
                     }
                     let name = name.clone();
                     let cancel = sink.cancel.clone();
@@ -6533,6 +6544,12 @@ impl Agent {
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
+        if tool_name == "subagent" && arguments.has_key("workflow")
+            && (self.args.no_builtin_tools
+                || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
+        {
+            return Ok(Some("This workflow needs the submit_plan tool, which is disabled.".into()));
+        }
         if let Some(selected) = &self.connection
             && selected.descriptor["api"] == "pi-virtual"
             && crate::freepi::fusion::is_model(&selected.provider, &selected.model)

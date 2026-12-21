@@ -175,6 +175,12 @@ typo mcp serve --read-only
 
 ---
 
+## Subagent groups
+
+`typo --describe` documents the `subagent` schema in `subagentTools`. With subagents enabled, use one of `task`, `tasks`, `chain` or `workflow` per call. See [subagent delegation](FREEPI.md#subagent-delegation) for examples and limits.
+
+For a group, streamed tool updates include the child's usual details plus `groupMode`. The final tool result has `details.kind` set to `freepi_subagent`, a `details.mode` of `parallel`, `chain` or `workflow`, and ordered `details.runs`. Each run includes `agent`, `name`, `status`, `elapsedMs` and a bounded `preview` or `error`. Check each status for partial failures. The group reports `isError` if no child succeeded. The existing single-child result stays unchanged.
+
 ## Background shell results
 
 A `bash` request with `background: true` returns `details.shellId`, `details.jobId` and `structuredContent.job_id` for the same command. Pass that ID as `job_id` to `bg_output` or `bg_stop`. `bg_list` lists jobs. A supplied timeout applies to the running process. The `/tools` setting affects the interactive transcript only. Clients continue to receive tool events and results.

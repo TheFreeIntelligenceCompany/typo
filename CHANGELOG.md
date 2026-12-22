@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.23
+
 - **Quitting leaves a clean screen.** `/exit` clears the terminal and shows `Bye from Typo!` with the command to resume the session. Earlier terminal output stays in the scrollback. To leave the conversation on screen as before, set **Fullscreen exit output** to `transcript` in `/settings`.
 
 ## 0.1.22

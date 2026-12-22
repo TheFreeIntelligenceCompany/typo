@@ -236,6 +236,20 @@ impl Query {
         }
     }
 }
+impl Query {
+    /// Whether `text` contains every word as typed.
+    fn literal(&self, text: &str) -> bool {
+        matches!(self, Self::Words(words) if words.iter().all(|(_, w)| text.contains(w.as_str())))
+    }
+}
+
+/// Once something contains what was typed, matches on scattered letters are noise.
+fn keep_literal<T>(rows: &mut Vec<T>, query: &Query, text: impl Fn(&T) -> bool) {
+    if matches!(query, Query::Words(_)) && rows.iter().any(&text) {
+        rows.retain(text);
+    }
+}
+
 fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
     let query = Query::parse(&filter.query);
     let mut indices: Vec<_> = items
@@ -870,6 +884,11 @@ fn model_picker_rows(
         })
         .filter_map(|(index, item)| Some((index, model_picker_score(query, item)?)))
         .collect();
+    keep_literal(&mut rows, query, |&(index, _)| {
+        let item = &items[index];
+        let text = format!("{} {} {} {}", item.provider_key, item.provider_label, item.model_id, item.search_name);
+        query.literal(&text.to_lowercase())
+    });
     // Equal matches: each provider's default model first, so the list opens on sensible choices.
     rows.sort_by_cached_key(|&(index, score)| {
         let item = &items[index];
@@ -1537,15 +1556,18 @@ fn select_preference(
     let mut retain_selection = None;
     loop {
         let filter = Query::parse_filter(query);
-        // Once something contains the typed text, scattered-letter matches are noise.
-        let typed = query.trim().to_lowercase();
-        let literal = !typed.is_empty() && search.iter().any(|s| s.contains(&typed));
+        let typed = query.trim();
         let mut rows: Vec<_> = search
             .iter()
             .enumerate()
-            .filter(|(i, s)| (!only_scoped || scoped[*i]) && (!literal || s.contains(&typed)))
+            .filter(|(i, _)| !only_scoped || scoped[*i])
             .filter_map(|(i, s)| Some((i, filter.score(s)?)))
             .collect();
+        keep_literal(&mut rows, &filter, |(i, _)| filter.literal(&search[*i]));
+        if new && !rows.iter().any(|(i, _)| filter.literal(&search[*i])) {
+            // A misspelt name may still match, but only the name itself.
+            rows.retain(|(i, _)| filter.score(search[*i].split("  ").next().unwrap_or_default()).is_some());
+        }
         rows.sort_by_key(|r| r.1);
         // An address never names a listed provider by its letters.
         let unknown = new && (rows.is_empty() || typed.contains("://")) && !typed.is_empty();
@@ -1601,7 +1623,13 @@ fn select_preference(
         let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = labels[i].split('\t').next().unwrap_or_default();
-            let add = (unknown && !query.trim().is_empty()).then(|| format!("+ Add {}", query.trim()));
+            let add = unknown.then(|| {
+                if typed.contains(['.', ':', '/']) {
+                    format!("+ Add {typed}")
+                } else {
+                    "+ Not in the list. Add it by its address".to_owned()
+                }
+            });
             modal.rows.push(modal::choice(add.as_deref().unwrap_or(label), row == cursor, w));
         }
         if rows.is_empty() {
@@ -1898,7 +1926,7 @@ fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usi
 }
 
 /// Key hints on at most `max` lines of `width`, never cut in the middle of one.
-fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Vec<String> {
+pub(crate) fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for (key, what) in keys {
         let hint = format!("{key} {what}");

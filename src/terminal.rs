@@ -1016,6 +1016,7 @@ impl Terminal {
             hint.push_str(&format!("{} set default   ", self.bindings.label(Key::Sort, "Ctrl+S")));
         }
         hint.push_str(&format!("{cancel} cancel"));
+        let mut hint = fit_hint(&hint, crate::modal::Layout::of(self).width + 1);
         if self.mode == Mode::TreeSelector {
             let fold = self.bindings.label(Key::TreeFold(true), "Ctrl+←");
             let unfold = self.bindings.label(Key::TreeFold(false), "Ctrl+→");
@@ -1027,11 +1028,7 @@ impl Terminal {
                 "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time   {cycle} filter"
             ));
         }
-        let width = match self.mode {
-            Mode::TreeSelector => self.width,
-            _ => crate::modal::Layout::of(self).width + 1,
-        };
-        fit_hint(&hint, width)
+        hint
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {

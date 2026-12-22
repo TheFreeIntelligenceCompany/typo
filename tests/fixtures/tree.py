@@ -87,7 +87,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         first = wait(b"Enter navigate   Esc cancel")
         assert first.index(b"current branch") < first.index(b"old sibling")
         # Like Pi's tree help, the footer names the filter-cycle key.
-        assert b"Ctrl+O filter" in wait(b"Ctrl+O filter"), first
+        assert b"Ctrl+O filter" in first, first
         send(b"\x1bOd")
         wait(b"Enter navigate   Esc cancel")
         send(b"\x1b[1;3D")
@@ -101,9 +101,9 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         filtered = wait(b"Enter navigate   Esc cancel")
         assert b"Session Tree   user-only" in filtered and b"assistant:" not in filtered
         send(b"no-such-entry")
-        wait(b"Search: no-such-entry")
+        wait(b"no-such-entry")
         send(b"\x1b")
-        wait(b"Search: \r")
+        wait(b"type to filter")
         send(b"\x01thinking: medium\r")
         wait(b"Already at this point")
         assert path.read_text()==original
@@ -205,7 +205,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         labels=[json.loads(row) for row in path.read_text().splitlines() if json.loads(row)["type"]=="label"]
         assert [(entry["targetId"],entry.get("label")) for entry in labels]==[("a1","Bookmark"),("a1",None)]
         send(b"\x1b")
-        wait(b"Search: \r")
+        wait(b"type to filter")
         send(b"\x1b")
         wait(b"\x1b[?2004h")
         wait(b"\x1b[7m \x1b[0m")

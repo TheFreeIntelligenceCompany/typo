@@ -82,6 +82,21 @@ pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>,
 
 /// `read_key`, asking again when the provider rejects the key. The key is only sent to
 /// the address it will be used with; being offline or an unknown address skips the check.
+pub(super) fn read_token(title: &str, issue: &str) -> Result<Option<String>, Error> {
+    let mut raw = String::new();
+    let field = Field {
+        title,
+        subtitle: "Paste your token. Typo checks it before saving.",
+        placeholder: "Token",
+        secret: true,
+        allow_blank: false,
+        action: "save",
+        options: false,
+    };
+    let answer = field.read_with_note(&mut raw, setup::valid_key, issue)?;
+    Ok(matches!(answer, Answer::Submit).then(|| endpoint::api_key(&raw)).transpose()?)
+}
+
 pub(super) fn read_checked_key(
     title: &str,
     provider: &str,
@@ -459,7 +474,7 @@ fn manage(
     let title = if action == setup::Action::Models {
         "Reload which model list?"
     } else {
-        "Replace which API key?"
+        "API key for which provider?"
     };
     let resolved = resolve_provider_reference(&entries, reference);
     let index = if let Some(index) = resolved {
@@ -531,7 +546,7 @@ pub(super) fn login_key(
 }
 
 /// Add a new model ID to an existing built-in or custom provider in models.json.
-pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error> {
+pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     let (config, _) = agent.prompt_resources.providers.config(&dir)?;
     let active_provider = agent.connection.as_ref().map(|c| c.provider.as_str());
@@ -555,45 +570,30 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
         .iter()
         .map(|(id, name)| {
             let tag = if active_provider == Some(id.as_str()) {
-                " · active"
+                "  ✓ in use"
             } else {
                 ""
             };
-            format!("{name} ({id}){tag}")
+            format!("{name}{tag}\t{id}")
         })
         .collect();
-    let Some(index) = select_provider("Add model — select provider:", &labels, "")? else {
+    let Some(index) = select_provider("Add a model to which provider?", &labels, "")? else {
         return Ok(false);
     };
     let (provider_id, provider_name) = &entries[index];
     let Some(model_id) = prompt_field(
-        &format!("Add model to {provider_name} ({provider_id}) — Model ID"),
-        "Exact model identifier sent to the API (e.g. claude-sonnet-5, gpt-5.5, qwen3:32b)",
-        "model-id",
+        &format!("Add a model · {provider_name}"),
+        "Type the model ID from the provider's documentation.",
+        "qwen3:32b",
         false,
         false,
     )?
     else {
         return Ok(false);
-    };
-    let Some(display_name) = prompt_field(
-        &format!("Add model ({model_id}) — Display name (optional)"),
-        "Press Enter to reuse the Model ID",
-        &model_id,
-        false,
-        true,
-    )?
-    else {
-        return Ok(false);
-    };
-    let display_name = if display_name.is_empty() {
-        model_id.clone()
-    } else {
-        display_name
     };
     let Some(ctx_str) = prompt_field_validated(
-        &format!("Add model ({model_id}) — Context window tokens (optional)"),
-        "Press Enter for default 200000",
+        &format!("Context window · {model_id}"),
+        "How many tokens the model can read at once. Press Enter for 200000.",
         "200000",
         false,
         true,
@@ -603,7 +603,7 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
             }
             match input.replace([',', '_'], "").parse::<u64>() {
                 Ok(n) if n > 0 => Ok(()),
-                _ => Err("Context window must be a positive integer (e.g. 200000).".into()),
+                _ => Err("Enter a number of tokens, such as 200000.".into()),
             }
         },
     )?
@@ -637,7 +637,7 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
         if !exists {
             entry["models"].push(object! {
                 id: model_id.as_str(),
-                name: display_name.as_str(),
+                name: model_id.as_str(),
                 contextWindow: context_window,
                 maxTokens: 16384
             })?;
@@ -646,19 +646,24 @@ pub(super) fn add_model(agent: &mut Agent, sink: &Events) -> Result<bool, Error>
         Ok(())
     })?;
     let _ = crate::model_config::load(&dir.join("models.json"))?;
-    let switched = activate_model(agent, provider_id, &model_id, sink)?;
+    let mut switched = activate_model(agent, provider_id, &model_id, sink)?;
+    if !switched {
+        // The model needs a connection: ask for the key now rather than leave it hidden.
+        super::auth::login(agent, args, provider_id, sink)?;
+        switched = activate_model(agent, provider_id, &model_id, sink)?;
+    }
     if switched {
         super::emit_notice(
             agent.settings.fullscreen,
             crate::canvas::success(&format!(
-                "✓ Added model \"{model_id}\" to {provider_name} and selected {provider_id}/{model_id}."
+                "Added {model_id} to {provider_name} and selected it."
             )),
         );
     } else {
         super::emit_notice(
             agent.settings.fullscreen,
             crate::canvas::warning(&format!(
-                "✓ Added model \"{model_id}\" to {provider_name}. Add an API key with /provider key to use it."
+                "Added {model_id} to {provider_name}. Connect {provider_name} with /login to use it."
             )),
         );
     }
@@ -681,22 +686,22 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
             .map(|p| {
                 let badge = match p.auth {
                     crate::harness::HarnessAuthState::Ready => "✓ ready",
-                    crate::harness::HarnessAuthState::LoginRequired => "⚠ login required",
-                    crate::harness::HarnessAuthState::NotInstalled => "○ not installed",
-                    crate::harness::HarnessAuthState::Unknown => "? unknown",
+                    crate::harness::HarnessAuthState::LoginRequired => "not signed in",
+                    crate::harness::HarnessAuthState::NotInstalled => "not installed",
+                    crate::harness::HarnessAuthState::Unknown => "installed",
                 };
                 let ver = p
                     .version
                     .as_deref()
                     .map(|v| format!(" · {v}"))
                     .unwrap_or_default();
-                let state = if p.enabled { "" } else { " · disabled" };
-                format!("{} ({}) · {badge}{ver}{state}", p.display_name, p.id)
+                let state = if p.enabled { "" } else { " · turned off" };
+                format!("{}  {badge}{ver}{state}\t{}", p.display_name, p.id)
             })
             .collect();
-        options.push("+ Add custom ACP / CLI harness (saves to harnesses.json)".to_owned());
+        options.push("+ Add your own (ACP or command line)".to_owned());
 
-        let Some(choice) = select_provider("Official Subscription Harnesses", &options, "")? else {
+        let Some(choice) = select_provider("External coding agents", &options, "")? else {
             return Ok(true);
         };
         if choice == probes.len() {
@@ -710,45 +715,33 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
             continue;
         };
         let toggle_label = if spec.enabled {
-            "Disable harness"
+            "Turn off"
         } else {
-            "Enable harness"
+            "Turn on"
         };
-        let login_label = format!("Sign in via official CLI (`{}`)", spec.login_hint());
-        let model_label = format!(
-            "Set default model (current: {})",
-            spec.default_model.as_deref().unwrap_or("harness default")
-        );
+        let login_label = if probe.installed {
+            format!("Sign in with `{}`", spec.login_hint())
+        } else {
+            "Check again".to_owned()
+        };
+        let model_label = format!("Model · {}", spec.default_model.as_deref().unwrap_or("its own default"));
         let perm_label = format!(
-            "Toggle coding permission mode (current: {})",
-            spec.permission_mode
+            "Edits · {}",
+            if spec.permission_mode == "plan" { "plan only" } else { "allowed" }
         );
         let actions = [
             login_label.as_str(),
             toggle_label,
             model_label.as_str(),
             perm_label.as_str(),
-            "Back",
-        ];
-        let title = format!(
-            "{} ({}) — {} · {}",
-            probe.display_name,
-            probe.id,
-            probe.auth.as_str(),
-            probe.auth_detail
-        );
-        let Some(action) = crate::session_picker::select_dialog(&title, &actions)? else {
+        ]
+        .map(str::to_owned);
+        let title = format!("{}\n{}", probe.display_name, probe.auth_detail);
+        let Some(action) = select_provider(&title, &actions, "")? else {
             continue;
         };
-        if action == actions[0] {
+        if action == 0 {
             if !probe.installed {
-                super::emit_notice(
-                    agent.settings.fullscreen,
-                    crate::canvas::warning(&format!(
-                        "`{}` is not installed on PATH. {}",
-                        spec.command, probe.auth_detail
-                    )),
-                );
                 continue;
             }
             let (bin, login_args) = if let Some((first, rest)) = spec.login_command.split_first() {
@@ -783,7 +776,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
                     crate::canvas::error(&format!("Could not run `{}`: {e}", spec.login_hint())),
                 ),
             }
-        } else if action == actions[1] {
+        } else if action == 1 {
             let next_enabled = !spec.enabled;
             let id = spec.id.clone();
             resources::update_global_settings(|settings| {
@@ -796,10 +789,10 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
                 settings["harnesses"][id.as_str()]["enabled"] = next_enabled.into();
                 Ok(())
             })?;
-        } else if action == actions[2] {
+        } else if action == 2 {
             if let Some(m) = prompt_field(
-                &format!("Default model for {} ({})", spec.display_name, spec.id),
-                "Leave blank to use the harness's own default model",
+                &format!("Model · {}", spec.display_name),
+                "Leave blank to use its own default.",
                 spec.default_model.as_deref().unwrap_or(""),
                 false,
                 true,
@@ -816,7 +809,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
                     Ok(())
                 })?;
             }
-        } else if action == actions[3] {
+        } else if action == 3 {
             let next_mode = if spec.permission_mode == "plan" {
                 "acceptEdits"
             } else {
@@ -839,19 +832,23 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
 
 fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Error> {
     let Some(id) = prompt_field_validated(
-        "Add Custom Harness — ID",
-        "Short lowercase slug used in subagent(harness: \"<id>\")",
+        "Add a coding agent",
+        "A short name, with letters, digits and dashes.",
         "my-acp-agent",
         false,
         false,
-        |s| crate::hot_reload::validate_slug(s).map(|_| ()),
+        |s| {
+            crate::hot_reload::validate_slug(s)
+                .map(|_| ())
+                .map_err(|_| "Use up to 64 letters, digits, - and _, starting with a letter or digit.".into())
+        },
     )?
     else {
         return Ok(());
     };
     let Some(command) = prompt_field(
-        &format!("Add Custom Harness ({id}) — Command"),
-        "Executable name on PATH or absolute path",
+        &format!("Command · {id}"),
+        "The program to run, or its full path.",
         "my-agent",
         false,
         false,
@@ -860,8 +857,8 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
         return Ok(());
     };
     let Some(args_raw) = prompt_field(
-        &format!("Add Custom Harness ({id}) — Arguments (optional)"),
-        "Space-separated arguments (e.g. `acp --stdio`)",
+        &format!("Arguments · {id}"),
+        "Separate them with spaces, or leave this blank.",
         "acp --stdio",
         false,
         true,
@@ -876,7 +873,7 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
         "opencode-jsonl",
     ];
     let Some(protocol) = crate::session_picker::select_dialog(
-        &format!("Add Custom Harness ({id}) — Protocol"),
+        &format!("Protocol · {id}"),
         &proto_choices,
     )?
     else {
@@ -902,13 +899,25 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
     super::emit_notice(
         fullscreen,
         crate::canvas::success(&format!(
-            "✓ Saved custom harness `{id}` ({protocol}) to ~/.typo/agent/harnesses.json."
+            "Added {id}. Typo's agents can now use it."
         )),
     );
     Ok(())
 }
 
 /// Interactive `/provider` and `/setup` hub.
+/// The provider list, reporting whether something was connected or added.
+pub(super) fn connect(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
+    let dir = resources::agent_dir()?;
+    let state = || -> Result<_, Error> {
+        Ok((resources::auth_config(&dir)?, resources::config(&dir, "models.json")?))
+    };
+    let before = state()?;
+    super::auth::login(agent, args, "", sink)?;
+    agent.update_footer_providers()?;
+    Ok(before != state()?)
+}
+
 pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> Result<bool, Error> {
     let sub = arg.trim().to_ascii_lowercase();
     let (command, rest) = sub.split_once(char::is_whitespace).unwrap_or((&sub, ""));
@@ -935,7 +944,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             };
             return index.map_or(Ok(false), |index| remove_provider(agent, &saved[index]));
         }
-        "model" | "add-model" => return add_model(agent, sink),
+        "model" | "add-model" => return add_model(agent, args, sink),
         "harnesses" | "harness" | "subscriptions" | "subscription" => {
             return manage_harnesses(agent);
         }
@@ -971,17 +980,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             None => return Ok(false),
             Some(index) if index < saved.len() => provider_menu(agent, args, sink, &saved[index])?,
             Some(index) => match index - saved.len() {
-                0 => {
-                    let dir = resources::agent_dir()?;
-                    let state = || -> Result<_, Error> {
-                        Ok((resources::auth_config(&dir)?, resources::config(&dir, "models.json")?))
-                    };
-                    let before = state()?;
-                    super::auth::login(agent, args, "", sink)?;
-                    agent.update_footer_providers()?;
-                    before != state()?
-                }
-                1 => add_model(agent, sink)?,
+                0 => connect(agent, args, sink)?,
+                1 => add_model(agent, args, sink)?,
                 _ => {
                     manage_harnesses(agent)?;
                     false
@@ -998,6 +998,7 @@ struct SavedProvider {
     id: String,
     name: String,
     status: &'static str,
+    has_key: bool,
     /// Typo saved something for it; otherwise an environment variable connects it.
     stored: bool,
     /// Signed in with an account instead of a key.
@@ -1045,12 +1046,17 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                 (false, true) => "✓ connected",
                 (false, false) => "added, no key",
             },
+            has_key: auth[id].is_object() || environment.contains(&id) || disk["providers"][id]["apiKey"].as_str().is_some_and(|key| key != "local"),
             stored: !environment.contains(&id),
             account: auth[id]["type"] == "oauth" || crate::freepi::is_freepi_provider(id),
         })
         .collect();
     saved.sort_by_cached_key(|p| (active != Some(p.id.as_str()), p.name.to_lowercase()));
     Ok(saved)
+}
+
+pub(super) fn has_saved(agent: &Agent) -> Result<bool, Error> {
+    Ok(!saved_providers(agent)?.is_empty())
 }
 
 fn provider_menu(
@@ -1081,7 +1087,7 @@ fn provider_menu(
         if setup::can_list(id)? {
             choices.push((if has_models { "Reload its model list" } else { "Load its models" }, Do::Reload));
         }
-        choices.push((if !provider.stored || provider.status == "added, no key" { "Add a key" } else { "Replace the key" }, Do::Key));
+        choices.push((if !provider.stored || !provider.has_key { "Add a key" } else { "Replace the key" }, Do::Key));
     }
     if provider.stored {
         choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));

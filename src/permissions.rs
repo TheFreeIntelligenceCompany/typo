@@ -395,7 +395,7 @@ fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allo
 #[derive(Clone, Debug)]
 pub struct PermissionPolicy {
     /// Why a permissions.json could not be read; everything is denied meanwhile.
-    broken: Option<String>,
+    pub broken: Option<String>,
     pub mode: PermissionMode,
     /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
     pub mode_configured: bool,

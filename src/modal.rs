@@ -4,7 +4,7 @@
 //! the box is blank, unless the box asks about the conversation: then
 //! the latest messages stay below it (`over_chat`).
 //!
-//! Full-screen browsers (`/tree`, `/tasks`) are the exception: they have their own layout.
+//! `/tasks` is the exception: it stays open while agents work and uses the whole screen.
 
 use crate::canvas;
 use crate::session_picker::{clipped_ellipsis, tail_ellipsis};

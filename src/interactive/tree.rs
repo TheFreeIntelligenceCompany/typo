@@ -5,10 +5,7 @@ use crate::{
     session_message,
     terminal::{Key, Mode, Terminal},
 };
-use std::{
-    collections::{HashMap, HashSet},
-    io::Write,
-};
+use std::collections::{HashMap, HashSet};
 
 struct Row {
     entry: usize,
@@ -430,31 +427,36 @@ fn select(
                 }
                 cursor = parents.get(id).copied().flatten();
             }
-            let count = term.height.saturating_sub(4).max(1);
+            let layout = crate::modal::Layout::of(&term);
+            let w = layout.width;
+            let hint = term.selection_hint("navigate", true);
+            let (hint, keys) = hint.split_once("\r\n").unwrap_or((hint.as_str(), ""));
+            let keys: Vec<_> = keys
+                .split("   ")
+                .filter_map(|part| part.split_once(' '))
+                .map(|(key, verb)| (key.to_owned(), verb))
+                .collect();
+            let keys = if layout.rows >= 12 {
+                crate::session_picker::key_lines(&keys, w, 2)
+            } else {
+                Vec::new()
+            };
+            let count = layout.rows.saturating_sub(1 + layout.gap * 2 + keys.len()).max(1);
             let start = index
                 .saturating_sub(count / 2)
                 .min(visible.len().saturating_sub(count));
-            let w = term.width.max(20);
-            let mut screen = crate::canvas::clear_screen_seq();
-            let counter = if visible.is_empty() {
-                String::new()
-            } else {
-                format!("  ({}/{})", index + 1, visible.len())
+            let mut modal = crate::modal::Modal {
+                counter: if visible.is_empty() {
+                    String::new()
+                } else {
+                    format!("({}/{})", index + 1, visible.len())
+                },
+                rows: vec![crate::modal::search(&query, w)],
+                min_rows: layout.rows,
+                hint: hint.to_owned(),
+                ..crate::modal::Modal::new(format!("Session Tree   {}", modes[mode]))
             };
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-                &crate::session_picker::title_with_count(
-                    &format!("Session Tree   {}", modes[mode]),
-                    &counter,
-                    w,
-                ),
-            )));
-            screen.push_str("\r\n");
-            let search_line = format!(
-                "Search: {}",
-                crate::session_picker::clipped(&query, w.saturating_sub(8))
-            );
-            screen.push_str(&crate::canvas::paint_line(&search_line));
-            screen.push_str("\r\n");
+            modal.rows.extend(vec![String::new(); layout.gap]);
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
                 let active = entries[row.entry]["id"]
                     .as_str()
@@ -473,7 +475,7 @@ fn select(
                         }
                     )
                 };
-                let cursor = if j == index { "› " } else { "  " };
+                let cursor = if j == index { "→ " } else { "  " };
                 let indent = "  ".repeat(row.depth.min(12));
                 let markers = format!(
                     "{}{}",
@@ -489,7 +491,12 @@ fn select(
                 // imported session cannot drive the terminal.
                 let styled = if lead_w + 4 <= w {
                     let label = crate::session_picker::clipped_ellipsis(&label, w);
-                    let body = crate::session_picker::clipped_ellipsis(&row.text, w - lead_w);
+                    let mut body = crate::session_picker::clipped_ellipsis(&row.text, w - lead_w);
+                    if j == index {
+                        // The bar spans the box, as in every other list.
+                        let used = unicode_width::UnicodeWidthStr::width(body.as_str());
+                        body.push_str(&" ".repeat((w - lead_w).saturating_sub(used)));
+                    }
                     paint_tree_row(cursor, &indent, &markers, &label, row.tone, &body, j == index)
                 } else {
                     let all = crate::session_picker::clipped_ellipsis(
@@ -498,26 +505,15 @@ fn select(
                     );
                     paint_tree_row("", "", "", "", "plain", &all, j == index)
                 };
-                screen.push_str(&crate::canvas::paint_line(&styled));
-                screen.push_str("\r\n");
+                modal.rows.push(styled);
             }
             if visible.is_empty() {
-                screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
-                    "No matching entries",
-                )));
-                screen.push_str("\r\n");
+                modal.rows.push(crate::canvas::muted("No matching entries"));
             }
-            let hint = term.selection_hint("navigate", true);
-            for (hi, hline) in hint.lines().enumerate() {
-                if hi > 0 {
-                    screen.push_str("\r\n");
-                }
-                screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                    &crate::session_picker::clipped_ellipsis(hline, w),
-                )));
-            }
-            term.output.write_all(screen.as_bytes())?;
-            term.output.flush()?;
+            let above_keys = layout.rows.saturating_sub(keys.len());
+            modal.rows.resize(above_keys.max(modal.rows.len()), String::new());
+            modal.rows.extend(keys.iter().map(|line| crate::canvas::dim(line)));
+            modal.draw(&mut term)?;
             // Remember the shown row only when it is the selected entry itself.
             // When a filter hides that entry the cursor falls back to an ancestor
             // or the first row; keeping the original lets the next Ctrl+O find it.
@@ -556,7 +552,7 @@ fn select(
                             &[
                                 (crate::canvas::bold_accent, format!("Session Tree   {}", modes[mode])),
                                 (crate::session_picker::plain, String::new()),
-                                (crate::session_picker::plain, format!("  › {}", row.text)),
+                                (crate::session_picker::plain, format!("  → {}", row.text)),
                                 (crate::canvas::muted, "  Label (empty to remove):".to_owned()),
                             ],
                             "  > ",

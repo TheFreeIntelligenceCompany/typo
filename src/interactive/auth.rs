@@ -450,6 +450,33 @@ fn ensure_freepi_consent(term: &mut Terminal, dir: &Path) -> Result<bool, Error>
     Ok(true)
 }
 
+/// Ask for a FreePi token and check it with FreePi before it is saved.
+fn freepi_token(dir: &Path, offline: bool) -> Result<Option<Value>, Error> {
+    {
+        let mut term = Terminal::open(Mode::DialogInput)?;
+        if !ensure_freepi_consent(&mut term, dir)? {
+            return Ok(None);
+        }
+    }
+    let mut issue = String::new();
+    loop {
+        let Some(token) = super::provider_setup::read_token("FreePi token", &issue)? else {
+            return Ok(None);
+        };
+        let base = crate::freepi::base_url();
+        if offline {
+            return Ok(Some(crate::freepi::credentials::account_record(&token, &base)));
+        }
+        match crate::freepi::api::fetch_me(&base, &token) {
+            Ok(_) => return Ok(Some(crate::freepi::credentials::account_record(&token, &base))),
+            Err(error) if error.to_string().starts_with("unauthorized") => {
+                issue = "FreePi rejected this token. Paste another one, or press Esc.".to_owned();
+            }
+            Err(error) => issue = printable(&error.to_string()),
+        }
+    }
+}
+
 /// Run the FreePi sign-in. Esc or Ctrl+C (also kitty-encoded, and on Windows) cancels
 /// the consent question and the wait for approval as keys, never as a signal that could
 /// end Typo. `None` when the user backed out.
@@ -818,7 +845,9 @@ fn login_with_method(
             let index = if allow_custom && index >= local_at + LOCAL.len() { index - LOCAL.len() } else { index };
             if local.is_some() || index >= choices.len() {
                 let local = local.map(|(id, _)| *id);
-                let typed = if local.is_none() { typed.as_str() } else { "" };
+                // Only an address is worth carrying over; "local" or "custom" was a search.
+                let address = local.is_none() && typed.contains(['.', ':', '/']);
+                let typed = if address { typed.as_str() } else { "" };
                 if super::provider_setup::add_custom_provider(agent, args, sink, local, typed)? {
                     return Ok(());
                 }
@@ -929,6 +958,8 @@ fn login_with_method(
             } else {
                 crate::codex_oauth::login()?
             }
+        } else if p.id == "free-pi" {
+            freepi_token(&dir, resources::offline(args.offline))?
         } else {
             credential(p, resources::offline(args.offline))?
         };
@@ -936,6 +967,12 @@ fn login_with_method(
             break (p, stored, pre_persisted_freepi, use_oauth);
         }
         if direct {
+            if p.id == "free-pi" {
+                super::emit_notice(
+                    agent.settings.fullscreen,
+                    "FreePi is not connected. Run /login to connect it or any other provider.",
+                );
+            }
             return Ok(());
         }
     };

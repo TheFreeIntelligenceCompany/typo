@@ -639,7 +639,7 @@ with tempfile.TemporaryDirectory() as tmp:
         buf.clear()
         os.write(m, b"/login\r")
         wait_for(b"Connect a provider")
-        wait_for(b"type to filter")
+        wait_for(b"paste an address")
         buf.clear()
         os.write(m, b"url")
         wait_for(b"by URL or name")

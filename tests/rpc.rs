@@ -3951,11 +3951,11 @@ fn rpc_prompt_runs_while_extension_navigation_holds_branch_summary() {
         "navigation-prompt",
         r#"
 if grep -q 'context summarization assistant' request; then
-    cp request summary-request
+    cp request summary-request.part && mv summary-request.part summary-request
     while [ ! -f finish-summary ]; do sleep 0.01; done
     printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"FIXTURE-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}'
 else
-    cp request prompt-request
+    cp request prompt-request.part && mv prompt-request.part prompt-request
     printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}'
 fi"#,
         |dir| {
@@ -4006,6 +4006,8 @@ fi"#,
     }
     let prompt = fs::read_to_string(c.dir.join("prompt-request")).unwrap();
     assert!(prompt.contains("while-summarising"), "{prompt}");
+    // This order needs the reply saved before navigation finishes.
+    c.until("type", "agent_end");
     fs::write(c.dir.join("finish-summary"), "").unwrap();
     let note = c.until("method", "notify");
     assert!(

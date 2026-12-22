@@ -477,7 +477,10 @@ fn set_provider_base(model: &mut Value, config: &Value) {
         {
             return;
         }
-        let base = if config["typoSetup"] == true && model["api"] == "anthropic-messages" {
+        // An address written for another protocol carries that protocol's /v1.
+        let base = if model["api"] == "anthropic-messages"
+            && (config["typoSetup"] == true || config["api"] != "anthropic-messages")
+        {
             url.trim_end_matches('/').strip_suffix("/v1").unwrap_or(url)
         } else {
             url
@@ -1972,6 +1975,14 @@ mod bundled_tests {
         );
         registry.replace_virtual_models(Value::new_object());
         assert!(reader.virtual_model("router", "auto").is_none());
+    }
+
+    #[test]
+    fn an_openai_address_works_for_the_same_providers_anthropic_models() {
+        let config = object! {baseUrl:"https://api.fireworks.ai/inference/v1",api:"openai-completions"};
+        let model = resolve("fireworks", "accounts/fireworks/models/deepseek-v4p1-flash", &config);
+        assert_eq!(model["api"], "anthropic-messages");
+        assert_eq!(model["baseUrl"], "https://api.fireworks.ai/inference");
     }
 
     #[test]

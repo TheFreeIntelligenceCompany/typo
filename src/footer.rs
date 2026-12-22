@@ -588,7 +588,12 @@ impl Footer {
         }
         let mut left_width = crate::width::visible_width(&left);
         // When both do not fit, which model answers matters more than token counts.
-        let model_width = self.model.as_ref().map_or(0, |m| crate::width::visible_width(&m.id));
+        // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
+        let label = self.model.as_ref().map_or("no-model", |m| match m.id.rsplit_once('/') {
+            Some((_, name)) if left_width + 2 + crate::width::visible_width(&m.id) > width => name,
+            _ => m.id.as_str(),
+        });
+        let model_width = crate::width::visible_width(label);
         if left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
@@ -603,10 +608,7 @@ impl Footer {
             left_width = crate::width::visible_width(&left);
         }
 
-        let mut right = self
-            .model
-            .as_ref()
-            .map_or_else(|| "no-model".into(), |model| model.id.clone());
+        let mut right = label.to_owned();
         if let Some(model) = &self.model
             && model.reasoning
         {
@@ -658,8 +660,7 @@ impl Footer {
             let available = width.saturating_sub(left_width + 2);
             // Whole parts go first; a few letters of a model name say nothing.
             if available >= 8 {
-                let id = self.model.as_ref().map_or("no-model", |model| model.id.as_str());
-                let truncated = truncate(id, available, "…");
+                let truncated = truncate(label, available, "…");
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",
@@ -1215,6 +1216,10 @@ mod tests {
         assert!(plain(&footer, 120)[1].contains("$0.000"));
         footer.price = Price::Unknown;
         assert!(plain(&footer, 120)[1].contains("cost unknown"));
+        // A long path-like id gives way before the cost does.
+        footer.model.as_mut().unwrap().id = "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast".into();
+        let line = &plain(&footer, 100)[1];
+        assert!(line.contains("cost unknown") && line.contains(" deepseek-v4p1-flash-1214-ultrafast"), "{line}");
         let none = json::object! {cost:{input:0,output:0}};
         let of = |cost: &json::JsonValue, provider, id| Price::of(cost, provider, id);
         assert!(of(&json::object! {cost:{input:1,output:2}}, "fireworks", "x") == Price::Paid);

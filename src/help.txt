@@ -112,8 +112,9 @@ Subagents & peer messaging
                               Use a chain for ordered steps or a workflow
                               for planning, parallel work and review.
                               /tasks shows every agent. In it: Enter output,
-                              M message, X stop one, Shift+X (or S) stop all,
-                              i details, Tab filter, Esc back one step.
+                              PgUp/PgDn scroll, M message, X stop one,
+                              Shift+X (or S) stop all, i details, Tab filter,
+                              Esc back one step.
                               In the chat, press Esc twice to stop the current
                               turn and its agents.
                               Enables subagent, wait_subagent, send_message

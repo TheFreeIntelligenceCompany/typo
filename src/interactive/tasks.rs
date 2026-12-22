@@ -99,6 +99,11 @@ fn first_line(text: &str) -> String {
     clean(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""))
 }
 
+/// A finished Typo agent continues its conversation when it gets a message.
+fn takes_messages(r: &SubagentRecord) -> bool {
+    is_working(r.status) || (r.status == SubagentStatus::Completed && r.harness == "typo")
+}
+
 fn is_working(status: SubagentStatus) -> bool {
     !status.is_terminal()
 }
@@ -665,7 +670,7 @@ fn handle_key(
             }
         }
         Key::Text('m' | 'M') => match selected {
-            Some(BrowserEntry::Subagent(r)) if !is_working(r.status) => {
+            Some(BrowserEntry::Subagent(r)) if !takes_messages(r) => {
                 state.notice = Some(format!("This agent is {}, so it can't receive messages.", state_word(r.status)));
             }
             Some(entry) => {
@@ -749,7 +754,7 @@ fn dialog_box(state: &BrowserState, snap: &SubagentSnapshot, width: usize) -> Op
             let typed = format!("> {text}\u{2588}");
             let mut rows = modal::text(&typed, width, str::to_owned);
             rows.drain(..rows.len().saturating_sub(4));
-            if let Some(r) = snap.records.iter().find(|r| &r.id == key && !is_working(r.status)) {
+            if let Some(r) = snap.records.iter().find(|r| &r.id == key && !takes_messages(r)) {
                 rows.push(crate::canvas::warning(&format!("It is now {}; a message can't reach it.", state_word(r.status))));
             }
             Modal {
@@ -1187,7 +1192,9 @@ fn render_screen(
             keys.push(("Tab filter", 5));
         }
     }
-    if working || matches!(selected, Some(BrowserEntry::Peer(_))) {
+    if matches!(selected, Some(BrowserEntry::Peer(_)))
+        || matches!(selected, Some(BrowserEntry::Subagent(r)) if takes_messages(r))
+    {
         keys.push(("M message", 2));
     }
     if working {

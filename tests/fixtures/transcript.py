@@ -173,12 +173,12 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 second=until(b"interim snapshot two")
                 assert "interim snapshot two" in visible() and "interim snapshot one" not in visible(), visible()
                 (root/"finish-tool").touch()
-                update=until(b"persisted tool output")
+                update=until(b"persisted tool output" if custom else b"13 lines")
                 if custom:
                     assert b"Plugin progress reused interim snapshot two" in second and b"Plugin complete reused persisted tool output" in update,update
                     assert b"Plugin call" not in path.read_bytes()
                 until(b"transformed final visible answer" if custom else b"final visible answer")
-                assert "persisted tool output" in visible() and "interim snapshot" not in visible(), visible()
+                assert ("persisted tool output" if custom else "13 lines") in visible() and "interim snapshot" not in visible(), visible()
                 if custom:
                     notices=until(b"renderer failed: entry issue")
                     assert b"Notice 1 false" in notices and b"Audit 2 false" in notices and b"secret hidden content" not in notices,notices

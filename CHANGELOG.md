@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Repeated tool calls share one row that counts up**, such as `Read 4 times` or `Bash 3 times`, with the latest file or command and any failure. **Ctrl+O** opens every call. Resumed sessions look the same.
+- **Hidden thinking stays in the working line.** The spinner says `Thinking` instead of adding a `Thinking...` row at each step.
+- **The footer shows the cost on paid models from the start.** A model you added without a price shows `cost unknown`. A long model ID gives up its path before the cost is dropped.
+- **Finished subagents keep their conversation.** Messaging one, from the model or with **M** in `/tasks`, continues where it stopped instead of starting over.
+- **Read-only subagents can see git changes** with `git_inspect`: status, diff, log, show and blame, without a shell.
+- **Subagent groups accept `timeout_secs` and `max_turns`** for each agent. Shortened group results keep every agent and say how to read each full report.
+- **`/tasks` scrolls the selected agent** with **PgUp**, **PgDn**, **Home**, **End** and the mouse wheel.
+- **Fixed:** the prompt and footer no longer disappear after **Enter** when FreePi asks about credits.
+- **Fixed:** Anthropic-format models of a provider saved with an OpenAI-format `/v1` address, such as Fireworks, no longer fail with `404 /v1/v1/messages`.
+
 ## 0.1.20
 
 - **One look for every dialog.** Pickers, settings, sign-in, approvals and text fields now share one box in one place, with the keys always in the same row. `/tree` uses it too. Lists keep their height while you type, and moving between steps no longer blanks the screen.

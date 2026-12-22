@@ -18,7 +18,7 @@ Claude Code, Codex and ACP agents cannot apply Typo's rules, tool list or hooks,
 - **The external agent's default limits.** Your session has all three tools, but asks for approval or has rules or hooks. Claude Code accepts edits and the shell commands it considers safe, and Codex stays in its workspace sandbox. Your rules and hooks are not checked inside it.
 - **Read-only.** You asked for it, or your session lacks one of the three tools.
 
-`permissionMode` for a harness in `harnesses.json` replaces the default, `"inherit"`. For example, `"plan"` keeps it read-only and `"acceptEdits"` keeps it at the second level. If a group task names a role for which you have an agent file that cannot change files, that limit applies.
+`permissionMode` for a harness in `harnesses.json` replaces the default, `"inherit"`. For example, `"plan"` or `"read-only"` keeps it read-only and `"acceptEdits"` keeps it at the second level. If a group task names a role for which you have an agent file that cannot change files, that limit applies.
 
 `/tasks` shows running and finished subagents. An agent persona from `agents/*.md` can be chosen per subagent.
 

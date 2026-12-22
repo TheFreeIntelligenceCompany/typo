@@ -315,6 +315,15 @@ pub(crate) fn is_claude_subscription_token(token: &str) -> bool {
     token.contains("sk-ant-oat")
 }
 
+fn refuse_claude_subscription(key: &str, headers: &Value) -> Result<(), Error> {
+    if is_claude_subscription_token(key)
+        || headers.entries().any(|(_, v)| v.as_str().is_some_and(is_claude_subscription_token))
+    {
+        return Err(CLAUDE_SUBSCRIPTION_HELP.into());
+    }
+    Ok(())
+}
+
 /// A Claude subscription sign-in saved by an earlier Typo or by Pi. It stays on
 /// disk for `/logout`, and counts as no credential everywhere else.
 pub(crate) fn is_retired_claude_login(record: &Value) -> bool {
@@ -596,7 +605,7 @@ pub(crate) fn provider_key(
         return Ok(None);
     }
     let resolved = source.resolve(&key, &stored["env"])?;
-    Ok((!resolved.is_empty()).then_some(resolved))
+    Ok((!resolved.is_empty() && !is_claude_subscription_token(&resolved)).then_some(resolved))
 }
 
 /// Explicit Anthropic thinking directive derived from SDK stream options.
@@ -741,7 +750,7 @@ impl Connection {
                 models,
                 registrations,
                 crate::resources::runtime_settings(&dir),
-                crate::resources::auth_config(&dir)?,
+                crate::resources::usable_auth_config(&dir)?,
             )
         };
         let available = &models["providers"];
@@ -1123,6 +1132,7 @@ impl Connection {
             return Err("These credentials are only available for built-in model requests.".into());
         }
         let (key, headers) = self.resolve_request_auth(None, cancel)?;
+        refuse_claude_subscription(&key, &headers)?;
         if key.is_empty() && self.auth_header {
             return Err(format!("No API key found for \"{}\"", self.provider).into());
         }
@@ -1283,12 +1293,7 @@ impl Connection {
         options: &Value,
     ) -> Result<Vec<String>, Error> {
         let bedrock = self.descriptor["api"] == "bedrock-converse-stream";
-        if self.descriptor["api"] == "anthropic-messages"
-            && (is_claude_subscription_token(key)
-                || options.entries().any(|(_, v)| v.as_str().is_some_and(is_claude_subscription_token)))
-        {
-            return Err(CLAUDE_SUBSCRIPTION_HELP.into());
-        }
+        refuse_claude_subscription(key, options)?;
         let mut headers = if bedrock {
             let mut h = vec!["Accept: application/vnd.amazon.eventstream".into()];
             if !key.is_empty()

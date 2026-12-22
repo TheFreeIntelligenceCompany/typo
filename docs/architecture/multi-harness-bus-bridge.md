@@ -177,6 +177,6 @@ Add any ACP-compliant or custom CLI harness globally in `~/.typo/agent/harnesses
 ### Security Invariants
 - **Trust gating**: `.pi/harnesses.json` is ignored unless the workspace is trusted.
 - **Global-only unsafe bypass**: `unsafeBypassPermissions` is NEVER honored from project-local `.pi/harnesses.json`—only from global `~/.typo/agent/settings.json` or `~/.typo/agent/harnesses.json`.
-- **Rights follow the session**: a harness runs without permission checks only when the session that starts it is unrestricted, has `bash`, `edit` and `write`, and has no rules or hooks that check tool calls. A project file can set a tighter `permissionMode` but not `"inherit"`. See `typo guide subagents`.
+- **Rights follow the session**: a harness runs without permission checks only when the session that starts it is unrestricted, has `bash`, `edit` and `write`, and has no rules or hooks that check tool calls. A project file can set a harness to `"plan"`, but cannot loosen a limit the user set. See `typo guide subagents`.
 - **Secret isolation**: Typo's `TYPO_SUBAGENT_API_KEY` and `TYPO_SUBAGENT_CUSTOM_*` environment variables are explicitly removed before spawning external harnesses.
 - **Zero-orphan reaping**: Every external harness runs in its own Unix process group (`CommandExt::process_group(0)`). Aborting sends Tree Bus `Abort` → protocol cancel (`session/cancel` / stdin EOF) → PGID `SIGTERM` → PGID `SIGKILL`, reaping the CLI, its `typo mcp bus-bridge`, and any nested child commands cleanly.

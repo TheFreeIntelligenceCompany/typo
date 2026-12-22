@@ -141,7 +141,8 @@ function anthropicApiKeyAuth() {
 
             const authToken = await ctx.env(ANTHROPIC_AUTH_TOKEN_ENV);
             signal?.throwIfAborted();
-            if (authToken) {
+            // Claude subscription tokens (sk-ant-oat) are never used.
+            if (authToken && !authToken.includes("sk-ant-oat")) {
                 return {
                     auth: { headers: { Authorization: `Bearer ${authToken}` } },
                     source: ANTHROPIC_AUTH_TOKEN_ENV,
@@ -151,7 +152,7 @@ function anthropicApiKeyAuth() {
             for (const envVar of [ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV]) {
                 const apiKey = await ctx.env(envVar);
                 signal?.throwIfAborted();
-                if (apiKey) return { auth: { apiKey }, source: envVar };
+                if (apiKey && !apiKey.includes("sk-ant-oat")) return { auth: { apiKey }, source: envVar };
             }
 
             // Workload identity federation: ids travel in env; the Anthropic

@@ -465,7 +465,7 @@ pub(crate) fn decide_acp_permission(
         true
     } else {
         match spec.permission_mode.as_str() {
-            "plan" => matches!(kind.as_str(), "read" | "search" | "think"),
+            mode if super::only_reads(mode) => matches!(kind.as_str(), "read" | "search" | "think"),
             _ => kind != "delete",
         }
     };

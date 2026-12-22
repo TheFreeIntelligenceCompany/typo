@@ -53,6 +53,11 @@ impl HarnessProtocol {
 /// starts it.
 pub(crate) const INHERIT: &str = "inherit";
 
+/// A `permissionMode` that keeps the harness from changing files.
+pub(crate) fn only_reads(mode: &str) -> bool {
+    matches!(mode, "plan" | "read-only")
+}
+
 #[derive(Clone, Debug)]
 pub struct HarnessSpec {
     pub id: String,
@@ -449,11 +454,11 @@ impl HarnessRegistry {
                 if let Some(m) = val["defaultModel"].as_str() {
                     existing.default_model = (!m.trim().is_empty()).then(|| m.trim().to_owned());
                 }
-                // A project may pick a limit, but not lift one the user set.
-                if let Some(pm) = val["permissionMode"]
-                    .as_str()
-                    .filter(|s| !s.is_empty() && (allow_unsafe_bypass || *s != INHERIT))
-                {
+                // A project may add a limit, but not loosen one the user set.
+                if let Some(pm) = val["permissionMode"].as_str().filter(|s| {
+                    !s.is_empty()
+                        && (allow_unsafe_bypass || existing.permission_mode == INHERIT || only_reads(s))
+                }) {
                     existing.permission_mode = pm.to_owned();
                 }
                 if let Some(strict) = val["strictMcpConfig"].as_bool() {
@@ -721,6 +726,11 @@ mod tests {
         let project = object! {claude:{permissionMode:"inherit"}};
         HarnessRegistry::merge_object(&mut specs, &project, "project", false);
         assert_eq!(specs["claude"].permission_mode, "plan");
+        let project = object! {claude:{permissionMode:"acceptEdits"}, codex:{permissionMode:"plan"}};
+        let mut both = specs.clone();
+        HarnessRegistry::merge_object(&mut both, &project, "project", false);
+        assert_eq!(both["claude"].permission_mode, "plan");
+        assert_eq!(both["codex"].permission_mode, "plan");
         assert_eq!(specs["codex"].permission_mode, "workspace-write");
     }
 

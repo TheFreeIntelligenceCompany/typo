@@ -197,7 +197,7 @@ pub(crate) fn run(
         cmd.arg("--dangerously-skip-permissions");
     } else {
         let perm = match spec.permission_mode.as_str() {
-            "plan" => "plan",
+            mode if super::only_reads(mode) => "plan",
             "default" => "default",
             _ => "acceptEdits",
         };

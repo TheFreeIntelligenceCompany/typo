@@ -729,7 +729,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
         let perm_label = format!(
             "Edits · {}",
             match spec.permission_mode.as_str() {
-                "plan" => "plan only",
+                mode if crate::harness::only_reads(mode) => "plan only",
                 crate::harness::INHERIT => "same rights as this session",
                 other => other,
             }
@@ -815,7 +815,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
                 })?;
             }
         } else if action == 3 {
-            let next_mode = if spec.permission_mode == "plan" {
+            let next_mode = if crate::harness::only_reads(&spec.permission_mode) {
                 crate::harness::INHERIT
             } else {
                 "plan"

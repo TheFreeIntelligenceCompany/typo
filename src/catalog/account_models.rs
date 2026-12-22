@@ -426,6 +426,9 @@ fn request_endpoint(
     if cancel.aborted() {
         return Err("Request was aborted".into());
     }
+    if headers.iter().any(|h| crate::connection::is_claude_subscription_token(h)) {
+        return Err(crate::connection::CLAUDE_SUBSCRIPTION_HELP.into());
+    }
     let mut child = std::process::Command::new("curl")
         .args([
             "-q",

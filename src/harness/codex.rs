@@ -112,7 +112,7 @@ pub(crate) fn run(
         cmd.arg(a);
     }
     let sandbox = if ctx.spec.read_only
-        || matches!(spec.permission_mode.as_str(), "plan" | "read-only")
+        || super::only_reads(&spec.permission_mode)
     {
         "read-only"
     } else if ctx.unrestricted(spec) {

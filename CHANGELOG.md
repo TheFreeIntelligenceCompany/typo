@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.24
 
 - **Removed: Claude subscription sign-in** (`/login claude` and `sk-ant-oat` tokens). A saved Claude sign-in is ignored until you replace it with an API key or run `/logout`. To use a Claude subscription, run `claude auth login` and ask Typo to spawn a claude subagent. To use Claude models directly, run `/login anthropic` with an API key.
 - **FreePi ads match the FreePi CLI.** Each message to FreePi asks for one ad, including messages you queue while Typo is working. The card is labeled `Sponsored`, disappears when there is no ad for the new message, and stays off for private models.

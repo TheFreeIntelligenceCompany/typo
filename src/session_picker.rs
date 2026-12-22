@@ -1,4 +1,5 @@
 //! Terminal session selection shared by startup and /resume.
+use crate::modal::{self, Layout, Modal, Tone};
 use crate::terminal::{Key, Terminal};
 use crate::{
     Error,
@@ -10,7 +11,7 @@ use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -381,97 +382,63 @@ impl ExtensionSelector {
     }
     fn draw(&mut self) -> Result<(), Error> {
         self.displayed_seconds = self.seconds_left();
-        let term = &mut self.term;
-        write!(term.output, "\x1b[H\x1b[2J")?;
-        let mut rows = 0;
-        // Keep room for up to three options, a blank row and the hint: on a short
-        // terminal the message (an approval preview) is cut, not the choices.
-        let max_rows = term
-            .height
-            .saturating_sub(self.options.len().min(3) + 5)
-            .max(1);
+        let layout = Layout::of(&self.term);
+        let w = layout.width;
+        let title = self.request["title"].as_str().map(clean_lines).unwrap_or_default();
+        let message = self.request["message"].as_str().map(clean_lines).unwrap_or_default();
+        let description = self.request["description"].as_str().map(clean_lines).unwrap_or_default();
+        let mut modal = Modal {
+            tone: if self.approval { Tone::Caution } else { Tone::Normal },
+            counter: self.displayed_seconds.map(|s| format!("({s}s)")).unwrap_or_default(),
+            ..Modal::default()
+        };
+        // A one-line question is the title. A longer one is repeated in the body, in full.
+        let title_fits = !title.contains('\n')
+            && title.width() + modal.counter.width() + 1 <= w.saturating_sub(2);
+        modal.title = title.lines().next().unwrap_or("Choose").to_owned();
+        // Keep room for up to three options: on a short terminal the message (an
+        // approval preview) is cut, not the choices.
+        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1).max(1);
+        if !title_fits {
+            // Too short to wrap the question and still show what is being asked
+            // about (the command): keep the question to the title.
+            if message.is_empty() || room > 4 {
+                modal.rows.extend(modal::text(&title, w, plain));
+            }
+        }
         let mut cut = false;
-        for field in ["title", "message"] {
-            if let Some(text) = self.request[field].as_str() {
-                let label = if field == "title"
-                    && let Some(seconds) = self.displayed_seconds
-                {
-                    std::borrow::Cow::Owned(format!("{text} ({seconds}s)"))
-                } else {
-                    std::borrow::Cow::Borrowed(text)
-                };
-                // Wrap rather than clip, so a long path or question stays readable.
-                // A line that fits is printed as is: wrapping collapses runs of spaces.
-                for line in label.lines() {
-                    let line = clean(line);
-                    let wrapped = if line.width() <= term.width {
-                        vec![line]
-                    } else if field == "title"
-                        && self.request["message"].is_string()
-                        && max_rows <= 3
-                    {
-                        // Too short to wrap the question and still show what is
-                        // being asked about (the command): keep the title to one row.
-                        vec![clipped_ellipsis(&line, term.width)]
-                    } else {
-                        wrap_with_hang(&line, "", "", term.width)
-                    };
-                    for row in wrapped {
-                        if field == "message" && rows >= max_rows {
-                            if !cut {
-                                cut = true;
-                                rows += 1;
-                                writeln!(term.output, "{}\r", crate::canvas::muted("…"))?;
-                            }
-                            break;
-                        }
-                        rows += 1;
-                        // Pi: an accent bold title; typo's message line is secondary.
-                        let row = if field == "title" {
-                            crate::canvas::bold_accent(&row)
-                        } else {
-                            crate::canvas::muted(&row)
-                        };
-                        writeln!(term.output, "{row}\r")?;
-                    }
-                }
+        if !message.is_empty() {
+            let rows = modal::text(&message, w, crate::canvas::muted);
+            let left = room.saturating_sub(modal.rows.len()).max(1);
+            cut = rows.len() > left;
+            modal.rows.extend(rows.into_iter().take(if cut { left.saturating_sub(1).max(1) } else { left }));
+            if cut {
+                modal.rows.push(crate::canvas::warning("… more than fits here"));
             }
         }
         self.cut = cut;
-        if self.request["message"].is_string() {
-            writeln!(term.output, "\r")?;
-            rows += 1;
+        modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
+        modal.rows.truncate(layout.rows.saturating_sub(1));
+        if !modal.rows.is_empty() && layout.rows > modal.rows.len() + self.options.len() {
+            modal.rows.push(String::new());
         }
-        if let Some(description) = self.request["description"].as_str() {
-            term.description(description)?;
-        }
-        // The question may wrap; the options get what is left of the screen.
-        let visible = term.height.saturating_sub(rows.max(2) + 3).max(1);
+        let visible = layout.rows.saturating_sub(modal.rows.len()).max(1);
         let start = (self.index + 1).saturating_sub(visible);
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
-            let label = clipped_ellipsis(option, term.width.saturating_sub(2));
-            let row = if self.index == i {
-                crate::canvas::accent(&format!("→ {label}"))
-            } else {
-                format!("  {label}")
-            };
-            writeln!(term.output, "{row}\r")?;
+            modal.rows.push(modal::choice(option, i == self.index, w));
         }
-        let hint = if self.approval {
+        modal.hint = if self.approval {
             approval_hint(
-                &term.key_label(Key::Up, "↑"),
-                &term.key_label(Key::Down, "↓"),
-                &term.key_label(Key::Enter, "Enter"),
-                &term.key_label(Key::Cancel, "Esc"),
-                term.width.saturating_sub(1),
+                &self.term.key_label(Key::Up, "↑"),
+                &self.term.key_label(Key::Down, "↓"),
+                &self.term.key_label(Key::Enter, "Enter"),
+                &self.term.key_label(Key::Cancel, "Esc"),
+                w,
             )
         } else {
-            term.selection_hint("select", true)
+            self.term.selection_hint("select", true)
         };
-        let hint = clipped_ellipsis(&hint, term.width.saturating_sub(1));
-        // Dim like every other dialog's hint, so it does not read as a fourth choice.
-        write!(term.output, "{}", crate::canvas::dim(&hint))?;
-        term.output.flush()?;
+        modal.draw(&mut self.term)?;
         Ok(())
     }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
@@ -540,7 +507,7 @@ pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Er
 pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, width: usize) -> String {
     let nav = if up == "↑" && down == "↓" { "↑↓".to_owned() } else { format!("{up}/{down}") };
     [
-        format!("{nav} select   {enter} choose   {cancel} deny"),
+        format!("{nav} move   {enter} choose   {cancel} deny"),
         format!("{enter} choose   {cancel} deny"),
         format!("{cancel} deny"),
     ]
@@ -607,64 +574,25 @@ fn select_dialog_inner(
     }
 }
 
-/// Pi's `/resume` header (session-selector.js:108-129): the title on the left; the
-/// `◉`/`○` scope, `Name:` and `Sort:` on the right, plus typo's `(k/N)` count. When
-/// narrow, whole parts drop in this order: title, Sort, Name, the inactive scope.
-fn resume_header(all: bool, sort: &str, named: bool, counter: &str, width: usize) -> String {
-    use crate::canvas::{accent, bold_accent, muted};
-    let title = if all { "Resume Session (All)" } else { "Resume Session (Current Folder)" };
-    let (active, inactive) = if all {
-        (("◉ All", false), ("○ Current Folder | ", true))
+/// The `/resume` filters: Pi's `◉`/`○` scope, `Name:` and `Sort:`. When narrow, whole
+/// parts drop in this order: Sort, Name, the inactive scope.
+fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
+    use crate::canvas::{accent, muted};
+    let (folder, every) = if all {
+        (muted("○ Current Folder | "), accent("◉ All"))
     } else {
-        (("◉ Current Folder", true), (" | ○ All", false))
+        (accent("◉ Current Folder"), muted(" | ○ All"))
     };
-    let name = if named { "Named" } else { "All" };
-    // (plain text, styled text) for each right-hand part, in display order.
-    let parts = |keep_inactive: bool, keep_name: bool, keep_sort: bool| {
-        let mut plain = String::new();
-        let mut styled = String::new();
-        let scope_first = inactive.1;
-        if keep_inactive && scope_first {
-            plain.push_str(inactive.0);
-            styled.push_str(&muted(inactive.0));
-        }
-        plain.push_str(active.0);
-        styled.push_str(&accent(active.0));
-        if keep_inactive && !scope_first {
-            plain.push_str(inactive.0);
-            styled.push_str(&muted(inactive.0));
-        }
-        if keep_name {
-            plain.push_str(&format!("  Name: {name}"));
-            styled.push_str(&format!("  {}{}", muted("Name: "), accent(name)));
-        }
-        if keep_sort {
-            plain.push_str(&format!("  Sort: {sort}"));
-            styled.push_str(&format!("  {}{}", muted("Sort: "), accent(sort)));
-        }
-        if !counter.is_empty() {
-            plain.push_str(&format!(" {counter}"));
-            styled.push_str(&format!(" {}", muted(counter)));
-        }
-        (crate::width::visible_width(&plain), styled)
-    };
-    let title_w = crate::width::visible_width(title);
-    for (keep_title, i, n, s) in [
-        (true, true, true, true),
-        (false, true, true, true),
-        (false, true, true, false),
-        (false, true, false, false),
-        (false, false, false, false),
-    ] {
-        let (right_w, right) = parts(i, n, s);
-        let need = if keep_title { title_w + 1 + right_w } else { right_w };
-        if need <= width {
-            let left = if keep_title { bold_accent(title) } else { String::new() };
-            let used = if keep_title { title_w } else { 0 };
-            return format!("{left}{}{right}", " ".repeat(width - right_w - used));
-        }
-    }
-    clipped_ellipsis(&format!("{} {counter}", active.0), width)
+    let name = format!("   {}{}", muted("Name: "), accent(if named { "Named" } else { "All" }));
+    let sort = format!("   {}{}", muted("Sort: "), accent(sort));
+    [
+        format!("{folder}{every}{name}{sort}"),
+        format!("{folder}{every}{name}"),
+        format!("{folder}{every}"),
+    ]
+    .into_iter()
+    .find(|line| crate::width::visible_width(line) <= width)
+    .unwrap_or(if all { every } else { folder })
 }
 
 /// A title with a `(k/N)` count: on a narrow terminal the title is shortened
@@ -678,17 +606,29 @@ pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> Stri
     }
 }
 
+/// A question answered with Enter or Esc.
 pub fn confirm(message: &str) -> Result<bool, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     loop {
-        let hint = term.selection_hint("confirm", false);
-        write!(term.output, "\x1b[H\x1b[2J{}\r\n{hint}", clean(message))?;
+        let layout = Layout::of(&term);
+        Modal {
+            rows: modal::text(&clean_lines(message), layout.width, plain),
+            hint: term.selection_hint("confirm", false),
+            tone: Tone::Caution,
+            ..Modal::new("Are you sure?")
+        }
+        .draw(&mut term)?;
         match term.key()? {
             Key::Enter => return Ok(true),
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(false),
             _ => {}
         }
     }
+}
+
+/// `clean`, keeping line breaks.
+fn clean_lines(text: &str) -> String {
+    text.lines().map(clean).collect::<Vec<_>>().join("\n")
 }
 
 /// The choices of the trust prompt, safest first when asking for the first time.
@@ -751,122 +691,69 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
     let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
     let _ = crate::interactive::markdown::Markdown::startup(configured.as_deref());
     loop {
-        let mut screen = crate::canvas::clear_screen_seq();
-        let push_row = |buf: &mut String, row: &str| {
-            buf.push_str(&crate::canvas::paint_line(row));
-            buf.push_str("\r\n");
-        };
-        // How many choices are listed (a window around the selection) and whether the hint fits.
-        let (mut shown, mut hint) = (options.len(), true);
+        let layout = Layout::of(&term);
+        let w = layout.width;
+        let path = crate::canvas::accent(&tail_ellipsis(&clean(&cwd.to_string_lossy()), w));
+        // How many choices are listed: a window around the selection on a short terminal.
+        let mut shown = options.len();
+        let mut modal = Modal { hint: term.selection_hint("save", true), ..Modal::default() };
         if let Some(current) = current {
-            push_row(&mut screen, &crate::canvas::bold_accent("Project trust"));
-            push_row(
-                &mut screen,
-                &crate::canvas::muted(&tail_ellipsis(&clean(&cwd.to_string_lossy()), term.width.saturating_sub(1))),
-            );
-            push_row(
-                &mut screen,
-                &crate::canvas::dim(&format!(
-                    "Saved decision: {}",
-                    clipped(&saved_text, term.width.saturating_sub(16))
-                )),
-            );
-            push_row(
-                &mut screen,
-                &crate::canvas::dim(&format!("Current session: {}", label(current))),
-            );
+            modal.title = "Project trust".into();
+            modal.rows.push(path);
+            modal.rows.push(crate::canvas::muted(&format!("Saved decision: {saved_text}")));
+            modal.rows.push(crate::canvas::muted(&format!("Current session: {}", label(current))));
+            if layout.rows > modal.rows.len() + options.len() {
+                modal.rows.push(String::new());
+            }
         } else {
-            // Never draw more rows than the terminal has, or the top scrolls away. Warnings (`!`)
-            // are why the prompt exists: the choices shrink to a window around the selection,
-            // then the hint and the title go, before a warning is hidden.
-            let height = term.height.max(1);
+            modal.title = "Trust this folder?".into();
+            modal.tone = Tone::Caution;
+            // Warnings (`!`) are why the prompt exists: the choices shrink to a window around
+            // the selection, and the explanation goes, before a warning is hidden.
             let all = trust_summary_lines(cwd);
             let warnings = all.iter().filter(|l| l.starts_with('!')).count();
-            shown = options.len().min(height.saturating_sub(warnings + 2)).max(1);
-            let mut summary = fit_summary(all, height.saturating_sub(shown + 2));
-            summary.truncate(height.saturating_sub(shown));
-            hint = height > summary.len() + shown;
-            let title = height > summary.len() + shown + 1;
-            // Title, "contains", the summary, the choices and the hint; the folder path and the
-            // blank and explanation rows are given up first on a short terminal.
-            let tight = 1 + 1 + summary.len() + shown + 1;
-            if title {
-                push_row(
-                    &mut screen,
-                    &crate::canvas::bold_accent("Trust this folder?"),
-                );
-            }
-            if term.height >= tight + 1 {
-                push_row(
-                    &mut screen,
-                    &crate::canvas::muted(&clipped_ellipsis(&cwd.to_string_lossy(), term.width)),
-                );
-            }
-            // On a short terminal the blank rows and the explanation go first: the title, the
-            // contents and the choices matter most.
-            // The explanation wraps instead of being cut: it is the one sentence
-            // that says what trusting does.
-            let explanation = wrap_with_hang(
+            shown = options.len().min(layout.rows.saturating_sub(warnings)).max(1);
+            let mut summary = fit_summary(all, layout.rows.saturating_sub(shown));
+            summary.truncate(layout.rows.saturating_sub(shown));
+            let explanation = modal::text(
                 "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
-                "",
-                "",
-                term.width.saturating_sub(1).max(10),
+                w,
+                crate::canvas::muted,
             );
-            // The sentence goes before the blank rows do: it needs the path row and
-            // its own rows; the blanks need three more.
-            let explain = term.height >= tight + 1 + explanation.len();
-            let roomy = explain && term.height >= tight + 1 + explanation.len() + 3;
-            if roomy {
-                push_row(&mut screen, "");
+            let mut spare = layout.rows - shown - summary.len();
+            let mut take = |rows: usize| {
+                let fits = spare >= rows;
+                spare -= if fits { rows } else { 0 };
+                fits
+            };
+            let (heading, folder) = (take(1), take(1));
+            let explain = take(explanation.len());
+            let roomy = take(3);
+            if folder {
+                modal.rows.push(path);
             }
             if explain {
-                for row in &explanation {
-                    push_row(&mut screen, &crate::canvas::muted(row));
-                }
+                modal.rows.extend(roomy.then(String::new));
+                modal.rows.extend(explanation);
             }
-            if roomy {
-                push_row(&mut screen, "");
-            }
-            if term.height >= tight {
-                push_row(&mut screen, &crate::canvas::bold_accent("This folder contains:"));
+            modal.rows.extend(roomy.then(String::new));
+            if heading {
+                modal.rows.push(crate::canvas::bold_accent("This folder contains:"));
             }
             for line in summary {
-                let clipped_line = clipped_ellipsis(&line, term.width.saturating_sub(2));
-                let styled = if line.starts_with('!') { crate::canvas::warning(&clipped_line) } else { crate::canvas::muted(&clipped_line) };
-                push_row(&mut screen, &format!("  {styled}"));
+                let text = clipped_ellipsis(&line, w.saturating_sub(2));
+                let styled = if line.starts_with('!') { crate::canvas::warning(&text) } else { crate::canvas::muted(&text) };
+                modal.rows.push(format!("  {styled}"));
             }
-            if roomy {
-                push_row(&mut screen, "");
-            }
+            modal.rows.extend(roomy.then(String::new));
         }
-        let first = (selected + 1).saturating_sub(shown);
-        for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(shown) {
-            let cursor = if i == selected { "→" } else { " " };
-            let marker = if Some(i) == initial { "✓" } else { " " };
-            let row = format!(
-                "{cursor} {marker} {}",
-                clipped_ellipsis(option, term.width.saturating_sub(4))
-            );
-            let styled = if i == selected {
-                crate::canvas::selected_row(&row)
-            } else {
-                row
-            };
-            push_row(&mut screen, &styled);
+        let visible = shown.min(layout.rows.saturating_sub(modal.rows.len())).max(1);
+        let first = (selected + 1).saturating_sub(visible);
+        for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(visible) {
+            let marker = if Some(i) == initial { "✓ " } else if initial.is_some() { "  " } else { "" };
+            modal.rows.push(modal::choice(&format!("{marker}{option}"), i == selected, w));
         }
-        if hint {
-            push_row(
-                &mut screen,
-                &crate::canvas::dim(&clipped_ellipsis(
-                    &term.selection_hint("save", true),
-                    term.width.saturating_sub(1).max(1),
-                )),
-            );
-        }
-        // No newline after the last row: it would scroll the title off a short terminal.
-        screen.truncate(screen.len() - 2);
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
+        modal.draw(&mut term)?;
         match term.key()? {
             Key::Up | Key::Text('k') => selected = selected.saturating_sub(1),
             Key::Down | Key::Text('j') => selected = (selected + 1).min(options.len() - 1),
@@ -892,74 +779,25 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
     const DESCRIPTION: &str =
         "Select a user message to copy the active path up to that point into a new session";
     loop {
-        // Pi's layout (user-message-selector.js:39-104): title, muted description, rules in
-        // the border colour, `› ` accent cursor with bold text, muted "Message i of N".
-        // Short terminals drop the rules and blank rows and keep one description row.
-        let w = term.width.max(20);
-        let full = term.height >= 16;
-        let rule = || match crate::canvas::border_pair() {
-            Some((start, end)) => format!("{start}{}{end}", "─".repeat(w.saturating_sub(1))),
-            None => "─".repeat(w.saturating_sub(1)),
+        let layout = Layout::of(&term);
+        let w = layout.width;
+        let mut modal = Modal {
+            title: "Fork from Message".into(),
+            counter: format!("({}/{})", selected + 1, messages.len()),
+            hint: term.selection_hint("fork", true),
+            ..Modal::default()
         };
-        let description: Vec<String> = if full {
-            let mut rows = wrap_with_hang(DESCRIPTION, " ", " ", w.saturating_sub(1));
-            if rows.len() > 2 {
-                let rest = rows[1..].join(" ");
-                rows.truncate(1);
-                rows.push(clipped_ellipsis(&rest, w.saturating_sub(1)));
-            }
-            rows
-        } else {
-            vec![clipped_ellipsis(&format!(" {DESCRIPTION}"), w.saturating_sub(1))]
-        };
-        let mut head: Vec<String> = Vec::new();
-        if full {
-            head.push(String::new());
+        if layout.rows >= 8 {
+            modal.rows = modal::text(DESCRIPTION, w, crate::canvas::muted);
+            modal.rows.push(String::new());
         }
-        head.push(crate::canvas::bold_accent(&clipped_ellipsis(" Fork from Message", w.saturating_sub(1))));
-        head.extend(description.iter().map(|row| crate::canvas::muted(row)));
-        if full {
-            head.extend([String::new(), rule(), String::new()]);
-        }
-        // Rows below the list: (scroll position), closing blank + rule, hint.
-        let tail_rows = if full { 4 } else { 2 };
-        let count = (term.height.saturating_sub(head.len() + tail_rows) / 3)
-            .clamp(1, 10)
-            .min(messages.len());
-        let start = selected
-            .saturating_sub(count / 2)
-            .min(messages.len() - count);
-        let mut screen = crate::canvas::clear_screen_seq();
-        let mut push_row = |row: &str| {
-            screen.push_str(&crate::canvas::paint_line(row));
-            screen.push_str("\r\n");
-        };
-        for row in &head {
-            push_row(row);
-        }
+        let count = layout.rows.saturating_sub(modal.rows.len()).clamp(1, messages.len());
+        let start = selected.saturating_sub(count / 2).min(messages.len() - count);
         for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
             let label = crate::tasks_loop::goal_label(text).unwrap_or_else(|| text.trim().to_owned());
-            let label = clipped_ellipsis(&label, w.saturating_sub(3));
-            if i == selected {
-                push_row(&format!("{}\x1b[1m{label}\x1b[22m", crate::canvas::accent("› ")));
-            } else {
-                push_row(&format!("  {label}"));
-            }
-            push_row(&crate::canvas::muted(&format!("  Message {} of {}", i + 1, messages.len())));
-            push_row("");
+            modal.rows.push(modal::choice(&format!("{}. {}", i + 1, clean(&label)), i == selected, w));
         }
-        if count < messages.len() {
-            push_row(&crate::canvas::muted(&format!("  ({}/{})", selected + 1, messages.len())));
-        }
-        if full {
-            push_row("");
-            push_row(&rule());
-        }
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&clipped_ellipsis(
-            &term.selection_hint("fork", true),
-            w.saturating_sub(1),
-        ))));
-        term.output.write_all(screen.as_bytes())?;
+        modal.draw(&mut term)?;
         match term.key()? {
             Key::Up => selected = (selected + messages.len() - 1) % messages.len(),
             Key::Down => selected = (selected + 1) % messages.len(),
@@ -1022,12 +860,17 @@ fn model_picker_rows(
     let mut rows: Vec<_> = items
         .iter()
         .enumerate()
-        .filter(|(_, item)| item.provider_key == active_key && (!only_scoped || item.scoped))
+        .filter(|(_, item)| {
+            (active_key == ALL_TAB_KEY || item.provider_key == active_key) && (!only_scoped || item.scoped)
+        })
         .filter_map(|(index, item)| Some((index, model_picker_score(query, item)?)))
         .collect();
     rows.sort_by_key(|row| row.1);
     rows
 }
+
+/// The first `/model` tab: every connected provider in one searchable list.
+const ALL_TAB_KEY: &str = "__all__";
 
 fn parse_model_query(query: &str) -> Query {
     if query.trim_start().starts_with("re:") || !query.contains('"') {
@@ -1076,7 +919,7 @@ fn initial_model_tab(
     if input.is_empty() {
         return None;
     }
-    for (index, (key, label)) in tabs.iter().enumerate() {
+    for (index, (key, label)) in tabs.iter().enumerate().filter(|(_, (key, _))| key != ALL_TAB_KEY) {
         for prefix in [key, label] {
             let remaining = model_query_for_provider(input, prefix);
             if remaining != input {
@@ -1096,14 +939,14 @@ fn initial_model_tab(
 }
 
 fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
-    if inner_width >= 68 {
-        format!("←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · {cancel_key} cancel")
-    } else if inner_width >= 54 {
-        format!("←→ tab · ↑↓ · Enter · Ctrl+S set default · {cancel_key} cancel")
-    } else if inner_width >= 32 {
-        format!("←→ tab · Enter · {cancel_key} cancel")
+    if inner_width >= 74 {
+        format!("↑↓ move   ←→ provider   Enter select   Ctrl+S set default   {cancel_key} cancel")
+    } else if inner_width >= 60 {
+        format!("←→ provider   Enter select   Ctrl+S default   {cancel_key} cancel")
+    } else if inner_width >= 35 {
+        format!("←→ tab  Enter select  {cancel_key} cancel")
     } else {
-        format!("Enter · {cancel_key}")
+        format!("Enter  {cancel_key} cancel")
     }
 }
 
@@ -1153,13 +996,14 @@ pub fn select_model(
             tabs.push((item.provider_key.clone(), item.provider_label.clone()));
         }
     }
+    // With one provider its own tab already lists everything.
+    if tabs.len() > 1 {
+        tabs.insert(0, (ALL_TAB_KEY.to_owned(), "All".to_owned()));
+    }
     const ADD_TAB_KEY: &str = "__add_provider__";
     tabs.push((ADD_TAB_KEY.to_owned(), "+ Add provider".to_owned()));
 
-    let mut active_tab: usize = current
-        .and_then(|cur| items.get(cur))
-        .and_then(|it| tabs.iter().position(|(k, _)| k == &it.provider_key))
-        .unwrap_or(0);
+    let mut active_tab: usize = 0;
     if let Some((best_tab, model_query)) = initial_model_tab(items, &tabs, only_scoped, &query) {
         active_tab = best_tab;
         query = model_query;
@@ -1168,8 +1012,6 @@ pub fn select_model(
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
-    // Rows the last frame drew, so a resize can clear what the new frame does not cover.
-    let mut last_rows: Option<std::ops::Range<usize>> = None;
     loop {
         let is_add_tab = tabs
             .get(active_tab)
@@ -1197,44 +1039,19 @@ pub fn select_model(
         }
         cursor = cursor.min(rows.len().saturating_sub(1));
 
-        // Centered floating modal geometry — never clears the underlying screen.
-        let box_w = term.width.saturating_sub(4).clamp(40, 92).min(term.width.max(20));
-        let inner_w = box_w.saturating_sub(4);
-        let overhead = 6 + usize::from(has_scope); // top, tabs, div, search, div, hint, bottom
-        let list_h = if term.height < 10 {
-            term.height.saturating_sub(4).max(1)
-        } else {
-            let max_box_h = term.height.saturating_sub(2).clamp(12, 22);
-            max_box_h.saturating_sub(overhead).max(4)
-        };
+        let layout = Layout::of(&term);
+        let inner_w = layout.width;
+        let head = 2 + usize::from(has_scope);
+        let list_h = layout.rows.saturating_sub(head + 1).max(1);
         let start = cursor
             .saturating_sub(list_h / 2)
             .min(rows.len().saturating_sub(list_h));
-
-        let pad_to = |plain: &str, width: usize| -> String {
-            let c = clipped(plain, width);
-            let w = crate::width::visible_width(&c);
-            format!("{c}{}", " ".repeat(width.saturating_sub(w)))
+        let mut modal = Modal {
+            title: "Select model".into(),
+            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            min_rows: layout.rows,
+            ..Modal::default()
         };
-
-        let mut modal_lines: Vec<String> = Vec::new();
-
-        // Top border with title
-        let title_text = if is_add_tab {
-            " Select model · Add provider ".to_owned()
-        } else {
-            format!(" Select model ({}) ", rows.len())
-        };
-        let top_dashes = box_w
-            .saturating_sub(2)
-            .saturating_sub(crate::width::visible_width(&title_text));
-        modal_lines.push(format!(
-            "{}{}{}{}",
-            crate::canvas::border_accent("╭"),
-            crate::canvas::bold_accent(&title_text),
-            crate::canvas::border_accent(&"─".repeat(top_dashes)),
-            crate::canvas::border_accent("╮"),
-        ));
 
         // Provider tab bar (horizontally scrolls to keep active_tab visible)
         let mut tab_bar = String::new();
@@ -1271,176 +1088,72 @@ pub fn select_model(
         }
         if truncated_right && tab_vis + 1 <= inner_w {
             tab_bar.push_str(&crate::canvas::dim("›"));
-            tab_vis += 1;
         }
-        tab_bar.push_str(&" ".repeat(inner_w.saturating_sub(tab_vis)));
-        modal_lines.push(format!(
-            "{} {} {}",
-            crate::canvas::border_accent("│"),
-            tab_bar,
-            crate::canvas::border_accent("│"),
-        ));
-
-        // Search bar
-        let search_plain = format!("Search: {}█", query);
-        modal_lines.push(format!(
-            "{} {} {}",
-            crate::canvas::border_accent("│"),
-            crate::canvas::accent(&pad_to(&search_plain, inner_w)),
-            crate::canvas::border_accent("│"),
-        ));
-
+        modal.rows.push(tab_bar);
+        modal.rows.push(modal::search(&query, inner_w));
         if has_scope {
-            let scope_plain = format!(
+            modal.rows.push(crate::canvas::dim(&format!(
                 "Scope: {}   {} switch",
                 if only_scoped { "scoped" } else { "all" },
                 term.scope_key_label()
-            );
-            modal_lines.push(format!(
-                "{} {} {}",
-                crate::canvas::border_accent("│"),
-                crate::canvas::dim(&pad_to(&scope_plain, inner_w)),
-                crate::canvas::border_accent("│"),
-            ));
+            )));
         }
+        modal.rows.push(String::new());
 
-        // Divider above model list
-        modal_lines.push(crate::canvas::border_accent(&format!(
-            "├{}┤",
-            "─".repeat(box_w.saturating_sub(2))
-        )));
-
-        // Single-list body for the active provider tab
         if is_add_tab {
-            let lines = [
-                "",
-                "  Add a new provider (Anthropic, OpenAI, OpenRouter, Google, etc.)",
-                "  Bring your own API key or OAuth account for private, ad-free runs.",
-                "",
-                "  ▸ Press Enter to open provider setup",
-            ];
-            for row_idx in 0..list_h {
-                let text = lines.get(row_idx).copied().unwrap_or("");
-                let styled = if row_idx == 4 {
-                    crate::canvas::selected_row(&pad_to(text, inner_w))
-                } else {
-                    crate::canvas::muted(&pad_to(text, inner_w))
-                };
-                modal_lines.push(format!(
-                    "{} {} {}",
-                    crate::canvas::border_accent("│"),
-                    styled,
-                    crate::canvas::border_accent("│"),
-                ));
-            }
-        } else if rows.is_empty() {
-            for row_idx in 0..list_h {
-                let text = if row_idx == 0 {
-                    "  No matches · ←→ switch provider"
-                } else {
-                    ""
-                };
-                modal_lines.push(format!(
-                    "{} {} {}",
-                    crate::canvas::border_accent("│"),
-                    crate::canvas::muted(&pad_to(text, inner_w)),
-                    crate::canvas::border_accent("│"),
-                ));
-            }
-        } else {
-            // Align display IDs and names without parsing decorated labels.
-            let natural_id_w = rows
-                .iter()
-                .skip(start)
-                .take(list_h)
-                .map(|&(i, _)| crate::width::visible_width(&items[i].display_id))
-                .max()
-                .unwrap_or(0);
-            // The id is what tells rows apart: when ids and a readable description can't
-            // both fit (narrow terminals), show ids only rather than truncating every id.
-            let show_desc = natural_id_w + 2 + 12 <= inner_w.saturating_sub(2);
-            let id_w = natural_id_w.min((inner_w.saturating_sub(2)) * 3 / 5);
-            for row_idx in 0..list_h {
-                let body = if let Some(&(i, _)) = rows.get(start + row_idx) {
-                    let is_sel = (start + row_idx) == cursor;
-                    let prefix = if is_sel { "→ " } else { "  " };
-                    let item = &items[i];
-                    let id = &item.display_id;
-                    let desc = &item.display_name;
-                    let line = if desc.is_empty() || !show_desc {
-                        format!("{prefix}{id}")
-                    } else {
-                        let id = clipped_ellipsis(id, id_w);
-                        let gap = id_w.saturating_sub(crate::width::visible_width(&id)) + 2;
-                        format!("{prefix}{id}{}{desc}", " ".repeat(gap))
-                    };
-                    let line = clipped_ellipsis(&line, inner_w);
-                    let text = format!(
-                        "{line}{}",
-                        " ".repeat(inner_w.saturating_sub(crate::width::visible_width(&line)))
-                    );
-                    if is_sel {
-                        crate::canvas::selected_row(&text)
-                    } else {
-                        text
-                    }
-                } else {
-                    " ".repeat(inner_w)
-                };
-                modal_lines.push(format!(
-                    "{} {} {}",
-                    crate::canvas::border_accent("│"),
-                    body,
-                    crate::canvas::border_accent("│"),
-                ));
-            }
-        }
-
-        // Divider above hint bar
-        modal_lines.push(crate::canvas::border_accent(&format!(
-            "├{}┤",
-            "─".repeat(box_w.saturating_sub(2))
-        )));
-
-        // Hint footer
-        let cancel_key = term.key_label(Key::Cancel, "Esc");
-        let hint = model_picker_hint(&cancel_key, inner_w);
-        modal_lines.push(format!(
-            "{} {} {}",
-            crate::canvas::border_accent("│"),
-            crate::canvas::muted(&pad_to(&hint, inner_w)),
-            crate::canvas::border_accent("│"),
-        ));
-
-        // Bottom border
-        modal_lines.push(crate::canvas::border_accent(&format!(
-            "╰{}╯",
-            "─".repeat(box_w.saturating_sub(2))
-        )));
-
-        let modal_h = modal_lines.len();
-        let top_row = term.height.saturating_sub(modal_h) / 2 + 1;
-        let left_col = term.width.saturating_sub(box_w) / 2 + 1;
-
-        let mut frame = String::from("\x1b[?25l");
-        // After a resize the old box can sit on rows the new one does not cover;
-        // clear those, or its corner stays on screen as a ghost.
-        let rows_now = top_row..top_row + modal_h;
-        if let Some(old) = last_rows.replace(rows_now.clone()) {
-            for row in old.filter(|r| !rows_now.contains(r) && *r <= term.height) {
-                frame.push_str(&format!("\x1b[{row};1H\x1b[0m\x1b[2K"));
-            }
-        }
-        // Clear each modal row across the full width, so the editor's rules and the
-        // welcome card's edges underneath never show beside the box as stray `─`/`│`.
-        for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!(
-                "\x1b[{row};1H\x1b[0m\x1b[2K\x1b[{row};{left_col}H{line}\x1b[0m",
-                row = top_row + i,
+            modal.rows.extend(modal::text(
+                "Connect Anthropic, OpenAI, OpenRouter, Google, a local server or any compatible API. With your own account there are no ads and nothing goes through FreePi.",
+                inner_w,
+                crate::canvas::muted,
             ));
+            modal.rows.push(String::new());
+            modal.rows.push(modal::choice("Add a provider", true, inner_w));
+        } else if rows.is_empty() {
+            let elsewhere = model_picker_rows(items, ALL_TAB_KEY, only_scoped, &filter).len();
+            let hint = if elsewhere > 0 {
+                format!("No match in this tab. ←→ to switch: {elsewhere} in other providers.")
+            } else {
+                "No matching models. Ctrl+U clears the search. ← opens + Add provider.".to_owned()
+            };
+            modal.rows.extend(modal::text(&hint, inner_w, crate::canvas::muted));
+        } else {
+            // The id tells rows apart, so it gets the room; on the All tab the provider
+            // follows it, and the name is shown when there is space left.
+            let on_all = active_key == ALL_TAB_KEY;
+            let shown = || rows.iter().skip(start).take(list_h).map(|&(i, _)| &items[i]);
+            let room = inner_w.saturating_sub(2);
+            let width_of = |text: &str| crate::width::visible_width(text);
+            let provider_w = if on_all && room >= 40 {
+                shown().map(|item| width_of(&item.provider_label)).max().unwrap_or(0).min(20)
+            } else {
+                0
+            };
+            let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
+            let id_w = shown().map(|item| width_of(&item.display_id)).max().unwrap_or(0).min(id_room);
+            let name_w = id_room.saturating_sub(id_w + 2);
+            let cell = |text: &str, width: usize| {
+                let text = clipped_ellipsis(text, width);
+                format!("{text}{}", " ".repeat(width.saturating_sub(width_of(&text))))
+            };
+            for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(list_h) {
+                let item = &items[i];
+                let mut line = cell(&item.display_id, id_w);
+                if provider_w > 0 {
+                    line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
+                }
+                if name_w >= 12 && !item.display_name.is_empty() {
+                    line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
+                }
+                modal.rows.push(if row == cursor {
+                    modal::choice(&line, true, inner_w)
+                } else {
+                    let (id, rest) = line.split_at(cell(&item.display_id, id_w).len());
+                    format!("  {id}{}", crate::canvas::muted(rest))
+                });
+            }
         }
-        term.output.write_all(frame.as_bytes())?;
-        term.output.flush()?;
+        modal.hint = model_picker_hint(term.key_label(Key::Cancel, "Esc"), inner_w);
+        modal.draw(&mut term)?;
 
         match term.key()? {
             Key::Scope if has_scope => {
@@ -1533,127 +1246,34 @@ pub fn select_freepi_switch_modal(has_messages: bool, model: &str) -> Result<Opt
     let mut cursor: usize = 0;
 
     loop {
-        let box_w = term.width.min(82).max(4);
-        let inner_w = box_w.saturating_sub(4);
-
-        let pad_to = |plain: &str, width: usize| -> String {
-            let c = clipped(plain, width);
-            let w = crate::width::visible_width(&c);
-            format!("{c}{}", " ".repeat(width.saturating_sub(w)))
-        };
-
-        let no_color = std::env::var_os("NO_COLOR").is_some();
-        let lav = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
-        let bold = if no_color { "" } else { "\x1b[1m" };
-        let reset = if no_color { "" } else { "\x1b[0m" };
-        let border_ch = |s: &str| format!("{lav}{s}{reset}");
-
-        let link = |label: &str, url: &str| -> String {
-            format!(
-                "{}{}",
-                crate::canvas::muted(label),
-                crate::canvas::accent(&crate::freepi::ads::osc8(url, url, None))
-            )
-        };
-
-        let mut modal_lines: Vec<String> = Vec::new();
-
-        // Top border
-        let title_plain = " Switch to FreePi Mode ";
-        let top_dashes = box_w
-            .saturating_sub(2)
-            .saturating_sub(crate::width::visible_width(title_plain));
-        modal_lines.push(format!(
-            "{}{lav}{bold}{title_plain}{reset}{}{}",
-            border_ch("╭"),
-            border_ch(&"─".repeat(top_dashes)),
-            border_ch("╮"),
-        ));
-
-        let push_plain = |lines: &mut Vec<String>, text: &str, dim: bool| {
-            let cell = pad_to(text, inner_w);
-            let styled = if dim {
-                crate::canvas::muted(&cell)
-            } else {
-                cell
-            };
-            lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
-        };
-
-        for (text, dim) in [
-            (model, false),
-            ("Some models use paid credits. Free models may show ads. Sessions may be used for training.", false),
-            ("Switching means you accept the FreePi Terms and Privacy Policy. Manage privacy in the dashboard.", true),
+        let layout = Layout::of(&term);
+        let w = layout.width;
+        let mut modal = Modal { hint: term.selection_hint("select", true), ..Modal::new("Switch to FreePi Mode") };
+        modal.rows.push(crate::canvas::accent(&clipped_ellipsis(model, w)));
+        for (body, style) in [
+            ("Some models use paid credits. Free models may show ads. Sessions may be used for training.", plain as fn(&str) -> String),
+            ("Switching means you accept the FreePi Terms and Privacy Policy. Manage privacy in the dashboard.", crate::canvas::muted),
         ] {
-            for line in wrap_with_hang(text, "", "", inner_w) {
-                push_plain(&mut modal_lines, &line, dim);
-            }
+            modal.rows.extend(modal::text(body, w, style));
         }
         for (label, path) in [("Terms", "terms"), ("Privacy", "privacy"), ("Dashboard", "dashboard")] {
             let url = format!("https://freepi.ai/{path}");
-            let label = if inner_w >= label.len() + 2 + url.len() {
-                format!("{label}: ")
-            } else {
-                String::new()
-            };
-            let pad = " ".repeat(inner_w.saturating_sub(label.len() + url.len()));
-            if url.len() <= inner_w {
-                modal_lines.push(format!("{} {}{pad} {}", border_ch("│"), link(&label, &url), border_ch("│")));
-            } else {
-                for line in wrap_with_hang(&url, "", "", inner_w) {
-                    push_plain(&mut modal_lines, &line, false);
-                }
-            }
-        }
-
-        // Divider above choices
-        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
-
-        // Choices
-        for (i, opt) in options.iter().enumerate() {
-            let is_sel = i == cursor;
-            let prefix = if is_sel { "▸ " } else { "  " };
-            for line in wrap_with_hang(opt, prefix, "  ", inner_w) {
-                let cell = pad_to(&line, inner_w);
-                let styled = if is_sel {
-                    crate::canvas::selected_row(&cell)
-                } else {
-                    cell
-                };
-                modal_lines.push(format!("{} {styled} {}", border_ch("│"), border_ch("│")));
-            }
-        }
-
-        // Divider above hint
-        modal_lines.push(border_ch(&format!("├{}┤", "─".repeat(box_w.saturating_sub(2)))));
-
-        let hint = "↑↓ select · Enter confirm · Esc cancel";
-        modal_lines.push(format!(
-            "{} {} {}",
-            border_ch("│"),
-            crate::canvas::dim(&pad_to(hint, inner_w)),
-            border_ch("│"),
-        ));
-
-        // Bottom border
-        modal_lines.push(border_ch(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2)))));
-
-        let modal_h = modal_lines.len();
-        let top_row = term.height.saturating_sub(modal_h) / 2 + 1;
-        let left_col = term.width.saturating_sub(box_w) / 2 + 1;
-
-        let mut frame = String::from("\x1b[?25l");
-        // Clear each modal row across the full width, so the editor's rules and the
-        // welcome card's edges underneath never show beside the box as stray `─`/`│`.
-        for (i, line) in modal_lines.iter().enumerate() {
-            frame.push_str(&format!(
-                "\x1b[{row};1H\x1b[0m\x1b[2K\x1b[{row};{left_col}H{line}\x1b[0m",
-                row = top_row + i,
+            let label = if w >= 11 + url.len() { format!("{label:<11}") } else { String::new() };
+            modal.rows.push(format!(
+                "{}{}",
+                crate::canvas::muted(&label),
+                crate::canvas::accent(&crate::freepi::ads::osc8(&url, &url, None))
             ));
         }
-        term.output.write_all(frame.as_bytes())?;
-        term.output.flush()?;
-
+        // The choices are never the part that is cut.
+        modal.rows.truncate(layout.rows.saturating_sub(options.len()));
+        if modal.rows.len() + options.len() < layout.rows {
+            modal.rows.push(String::new());
+        }
+        for (i, option) in options.iter().enumerate() {
+            modal.rows.push(modal::choice(option, i == cursor, w));
+        }
+        modal.draw(&mut term)?;
         match term.key()? {
             Key::Up | Key::Text('k') => cursor = (cursor + options.len() - 1) % options.len(),
             Key::Down | Key::Text('j') => cursor = (cursor + 1) % options.len(),
@@ -1728,72 +1348,45 @@ pub fn settings_menu(
             .collect();
         visible.sort_by_key(|(score, _)| *score);
         selected = selected.min(visible.len().saturating_sub(1));
-        let height = term.height.saturating_sub(5).clamp(1, 24);
+        let layout = Layout::of(&term);
+        let w = layout.width;
+        // The search row and the description of the selected setting stay in place.
+        let height = layout.rows.saturating_sub(3).max(1);
         let start = selected
             .saturating_sub(height / 2)
             .min(visible.len().saturating_sub(height));
-        let mut screen = crate::canvas::clear_screen_seq();
-        let push_row = |buf: &mut String, row: &str| {
-            buf.push_str(&crate::canvas::paint_line(row));
-            buf.push_str("\r\n");
+        let label_col = rows.iter().map(|row| row.label.width()).max().unwrap_or(16).min(w * 3 / 5);
+        let mut modal = Modal {
+            title: "Settings".into(),
+            counter: if visible.is_empty() { String::new() } else { format!("({}/{})", selected + 1, visible.len()) },
+            rows: vec![modal::search(&query, w)],
+            hint: term.selection_hint("change", true),
+            ..Modal::default()
         };
-        let header = if visible.is_empty() {
-            "Settings".to_owned()
-        } else {
-            format!("Settings  ({}/{})", selected + 1, visible.len())
-        };
-        push_row(&mut screen, &crate::canvas::bold_accent(&header));
-        push_row(
-            &mut screen,
-            &format!(
-                "{}{}",
-                crate::canvas::muted("Search: "),
-                clipped(&query, term.width.saturating_sub(8))
-            ),
-        );
-        let label_col = visible
-            .iter()
-            .skip(start)
-            .take(height)
-            .map(|&(_, i)| rows[i].label.width())
-            .max()
-            .unwrap_or(16)
-            .min(term.width.saturating_sub(14).max(12));
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
-            let marker = if cursor == selected { "→" } else { " " };
-            let suffix = if matches!(row.choices, SettingChoices::Submenu) {
-                " ›"
+            let label = clipped_ellipsis(row.label, label_col);
+            let pad = " ".repeat(label_col.saturating_sub(label.width()) + 2);
+            let suffix = if matches!(row.choices, SettingChoices::Submenu) { " ›" } else { "" };
+            let value = clipped_ellipsis(&row.current, w.saturating_sub(label_col + 4 + suffix.width()));
+            modal.rows.push(if cursor == selected {
+                modal::choice(&format!("{label}{pad}{value}{suffix}"), true, w)
             } else {
-                ""
-            };
-            let label_clipped = clipped(row.label, label_col);
-            let pad = if query.is_empty() {
-                label_col.saturating_sub(label_clipped.width()) + 4
-            } else {
-                4
-            };
-            let prefix = format!("{marker} {label_clipped}{}", " ".repeat(pad));
-            let full = format!("{prefix}{}{suffix}", row.current);
-            let text = clipped(&full, term.width);
-            let styled = if cursor == selected {
-                crate::canvas::selected_row(&text)
-            } else if let Some(val) = text.strip_prefix(&prefix) {
-                format!("{prefix}{}", crate::canvas::accent(val))
-            } else {
-                text
-            };
-            push_row(&mut screen, &styled);
+                format!("  {label}{pad}{}", match value.as_str() {
+                    "true" | "on" => crate::canvas::success(&value),
+                    "false" | "off" => crate::canvas::dim(&value),
+                    _ => crate::canvas::accent(&format!("{value}{suffix}")),
+                })
+            });
+        }
+        while modal.rows.len() < height + 1 {
+            modal.rows.push(String::new());
         }
         let active = visible.get(selected).map(|(_, i)| *i);
-        let description = active.map_or("No matching settings", |i| rows[i].description);
-        let desc_line = crate::footer::truncate(description, term.width, "…");
-        push_row(&mut screen, &crate::canvas::muted(&desc_line));
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-            &clipped_ellipsis(&term.selection_hint("change", true), term.width),
-        )));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
+        let description = active.map_or("No matching settings. Ctrl+U clears the search.", |i| rows[i].description);
+        modal.rows.extend(modal::text(description, w, crate::canvas::muted).into_iter().take(2));
+        modal.min_rows = layout.rows;
+        modal.draw(&mut term)?;
         let key = term.key()?;
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
@@ -1931,78 +1524,39 @@ fn select_preference(
             cursor = rows.iter().position(|(i, _)| *i == selected).unwrap_or(0);
         }
         cursor = cursor.min(rows.len().saturating_sub(1));
-        let height = term
-            .height
-            .saturating_sub(if has_scope { 5 } else { 4 })
-            .max(1);
-        let start = cursor.saturating_sub(height - 1);
-        let mut screen = crate::canvas::clear_screen_seq();
-        let push_row = |buf: &mut String, row: &str| {
-            buf.push_str(&crate::canvas::paint_line(row));
-            buf.push_str("\r\n");
+        let layout = Layout::of(&term);
+        let w = layout.width;
+        // Titles may span lines (e.g. /llama access notes): the rest are notes above the list.
+        let mut title_lines = title.lines();
+        let mut modal = Modal {
+            title: title_lines.next().unwrap_or("Choose").trim_end_matches(':').to_owned(),
+            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            hint: term.selection_hint("select", true),
+            ..Modal::default()
         };
-        let counter = if rows.is_empty() { String::new() } else { format!("  ({}/{})", cursor + 1, rows.len()) };
-        // Titles may span lines (e.g. /llama access notes): clip each line, count on the first.
-        let title_line = title
-            .split("\r\n")
-            .enumerate()
-            .map(|(i, line)| {
-                let width = term.width.saturating_sub(1).max(1);
-                if i == 0 { title_with_count(line, &counter, width) } else { clipped_ellipsis(line, width) }
-            })
-            .collect::<Vec<_>>()
-            .join("\r\n");
-        push_row(&mut screen, &crate::canvas::bold_accent(&title_line));
-        push_row(
-            &mut screen,
-            &format!(
-                "{}{}",
-                crate::canvas::muted("Search: "),
-                clipped(&query, term.width.saturating_sub(8))
-            ),
-        );
-        if has_scope {
-            push_row(
-                &mut screen,
-                &crate::canvas::muted(&format!(
-                    "Scope: {}   {} switch",
-                    if only_scoped { "scoped" } else { "all" },
-                    term.scope_key_label()
-                )),
-            );
+        modal.rows.extend(title_lines.map(|line| crate::canvas::muted(&clipped_ellipsis(line, w))));
+        // A handful of choices needs no search box, but typing still filters them.
+        if labels.len() > 6 || !query.is_empty() {
+            modal.rows.push(modal::search(&query, w));
         }
+        if has_scope {
+            modal.rows.push(crate::canvas::muted(&format!(
+                "Scope: {}   {} switch",
+                if only_scoped { "scoped" } else { "all" },
+                term.scope_key_label()
+            )));
+        }
+        let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
+        modal.min_rows = modal.rows.len() + labels.len();
+        let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
-            let label = clipped_ellipsis(&labels[i], term.width.saturating_sub(3));
-            let line = format!("{} {label}", if row == cursor { "→" } else { " " });
-            let styled = if row == cursor {
-                crate::canvas::selected_row(&line)
-            } else {
-                line
-            };
-            push_row(&mut screen, &styled);
+            modal.rows.push(modal::choice(&labels[i], row == cursor, w));
         }
         if rows.is_empty() {
-            let empty = if thinking {
-                "No matching levels"
-            } else if mode == crate::terminal::Mode::Selector {
-                "No matching options"
-            } else {
-                "No matching models"
-            };
-            push_row(&mut screen, &crate::canvas::muted(empty));
+            let empty = if thinking { "No matching levels" } else { "No matching options" };
+            modal.rows.push(crate::canvas::muted(&format!("{empty}. Ctrl+U clears the search.")));
         }
-        let width = term.width.saturating_sub(1);
-        let mut hint = term.selection_hint("select", true);
-        if hint.width() > width {
-            hint = term.selection_hint("select", false);
-        } else if !thinking && hint.width() + "Type to search   ".len() <= width {
-            hint.insert_str(0, "Type to search   ");
-        }
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
-            &clipped_ellipsis(&hint, width),
-        )));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
+        modal.draw(&mut term)?;
         match term.key()? {
             Key::Scope if has_scope => {
                 only_scoped = !only_scoped;
@@ -2065,22 +1619,17 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
     // Pi's rename layout (session-selector.js:632-644), plus one muted row naming
     // the session being renamed (its first message).
     let context = if first.trim().is_empty() { "(no messages)" } else { first.trim() };
-    let w = term.width.max(20).saturating_sub(1);
-    let head: [HeadRow; 3] = [
-        (crate::canvas::bold_accent, " Rename Session".into()),
-        (crate::canvas::muted, format!(" {}", clean(context))),
-        (plain, String::new()),
+    let head: [HeadRow; 2] = [
+        (crate::canvas::bold_accent, "Rename Session".into()),
+        (crate::canvas::muted, clean(context)),
     ];
     let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
-    let mut hint = format!(" {enter} to save · {esc} to cancel");
-    if hint.width() > w {
-        hint = format!(" {enter} save · {esc} cancel");
-    }
-    line_input(term, &head, "> ", &crate::canvas::muted(&clipped_ellipsis(&hint, w)), name, false)
+    let hint = format!("{enter} save   {esc} cancel");
+    line_input(term, &head, "› ", &hint, name, false)
 }
 
-/// A one-line text input drawn full screen under `head`, with Pi's `> ` prompt and a
-/// hint below. Returns the trimmed value, or `None` on Esc. `allow_empty` lets Enter
+/// A one-line text input in the shared modal. The first `head` row is its title, the
+/// others are notes above the field. Returns the trimmed value, or `None` on Esc. `allow_empty` lets Enter
 /// return an empty value (e.g. to remove a label).
 /// `text` if it fits in `width` cells, else "…" and as much of its end as fits:
 /// for a path or a cursor line, the end is the part that matters.
@@ -2123,8 +1672,7 @@ pub(crate) fn line_input(
     let mut before = clean(prefill);
     let mut after = String::new();
     loop {
-        let mut screen = crate::canvas::clear_screen_seq();
-        let w = term.width.max(20).saturating_sub(1);
+        let w = Layout::of(term).width;
         // Scroll horizontally so the cursor stays on screen: when the text before the
         // cursor is wider than the room, show its tail after "…".
         let room = w.saturating_sub(prompt.width() + 1).max(4);
@@ -2143,13 +1691,16 @@ pub(crate) fn line_input(
             after.chars().next_back().unwrap_or(' '),
             after_shown
         );
-        let head: Vec<String> = head.iter().map(|(style, text)| style(&clipped_ellipsis(text, w))).collect();
-        for row in head.iter().map(String::as_str).chain([input.as_str(), ""]) {
-            screen.push_str(&crate::canvas::paint_line(row));
-            screen.push_str("\r\n");
+        let mut modal = Modal::new(head.first().map_or("", |(_, text)| text.trim()));
+        for (style, text) in head.iter().skip(1) {
+            modal.rows.extend(modal::text(text.trim(), w, *style));
         }
-        screen.push_str(&crate::canvas::paint_line(hint));
-        term.output.write_all(screen.as_bytes())?;
+        if !modal.rows.is_empty() {
+            modal.rows.push(String::new());
+        }
+        modal.rows.push(input);
+        modal.hint = crate::session_list::clean(&crate::interactive::strip_ansi_and_controls(hint, false)).trim().to_owned();
+        modal.draw(term)?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => {
@@ -2225,29 +1776,19 @@ fn delete_session(
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
         return Err("Cannot delete the currently active session".into());
     }
-    // Pi: the selected row shows which session; the line is the question and keys,
-    // in the error colour, shortened with "…" rather than cut mid-word.
-    let confirm = term.key_label(Key::Enter, "Enter").to_owned();
-    let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    // The question is fitted to the width at the time it is drawn, so a resize never
-    // leaves text sized for the old width.
-    let question = |term: &Terminal| {
-        let room = term.width.saturating_sub(1).max(1);
-        let full = format!("Delete session? {confirm} confirm · {cancel} cancel");
-        // Narrow: keep both keys rather than Pi's wording cut before them.
-        let text = if full.width() <= room { full } else { format!("Delete? {confirm} yes · {cancel} no") };
-        crate::canvas::error(&clipped_ellipsis(&text, room))
-    };
-    // On open the question goes below the list, which still shows the session.
-    write!(term.output, "\r\n{}", question(term))?;
     loop {
+        let layout = Layout::of(term);
+        let mut rows = modal::text(target, layout.width, crate::canvas::accent);
+        rows.truncate(layout.rows.saturating_sub(1).max(1));
+        rows.push(crate::canvas::muted("The conversation moves to the trash, or is deleted if there is none."));
+        Modal {
+            rows,
+            hint: term.selection_hint("delete", false),
+            tone: Tone::Caution,
+            ..Modal::new("Delete session?")
+        }
+        .draw(term)?;
         match term.key()? {
-            // A resize clears the list, so name the session again above the question.
-            Key::Resize => {
-                let room = term.width.saturating_sub(1).max(1);
-                let name = crate::canvas::muted(&clipped_ellipsis(target, room));
-                write!(term.output, "\x1b[H\x1b[2J{name}\r\n{}", question(term))?
-            }
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => break,
             _ => {}
@@ -2329,10 +1870,12 @@ pub fn select(
     loop {
         let list = rows(&items, &filter);
         selected = selected.min(list.len().saturating_sub(1));
-        let count = term.height.saturating_sub(6).max(1);
+        let layout = Layout::of(&term);
+        let hint_rows = 2;
+        let count = layout.rows.saturating_sub(2 + hint_rows).max(1);
         let offset = selected.saturating_sub(count - 1);
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
-        let w = term.width.max(20);
+        let w = layout.width;
         let current = active
             .as_deref()
             .and_then(|a| a.session.as_ref())
@@ -2341,17 +1884,13 @@ pub fn select(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let counter = if list.is_empty() {
-            String::new()
-        } else {
-            format!("  ({}/{})", selected + 1, list.len())
+        let mut modal = Modal {
+            title: "Resume Session".into(),
+            counter: if list.is_empty() { String::new() } else { format!("({}/{})", selected + 1, list.len()) },
+            rows: vec![resume_header(all, order, filter.named, w), modal::search(&filter.query, w)],
+            hint: term.selection_hint("open", true),
+            ..Modal::default()
         };
-        let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&crate::canvas::paint_line(&resume_header(all, order, filter.named, counter.trim_start(), w.saturating_sub(1))));
-        screen.push_str("\r\n");
-        let search_line = format!("Search: {}", clipped(&filter.query, w.saturating_sub(9)));
-        screen.push_str(&crate::canvas::paint_line(&search_line));
-        screen.push_str("\r\n");
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
             let item = &items[i];
             let title = if filter.paths {
@@ -2378,7 +1917,7 @@ pub fn select(
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!("{} {indent}{display_title}", if n == selected { "›" } else { " " });
+            let prefix = format!("{} {indent}{display_title}", if n == selected { "→" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix
@@ -2413,65 +1952,34 @@ pub fn select(
                     format!("{colored}{pad}{}", crate::canvas::dim(age.trim_start()))
                 }
             };
-            screen.push_str(&crate::canvas::paint_line(&styled));
-            screen.push_str("\r\n");
+            modal.rows.push(styled);
         }
         if list.is_empty() {
             let named_key = term.key_label(Key::Named, "Ctrl+N");
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::muted(
-                &clipped_ellipsis(&empty_message(all, filter.named, named_key), w),
-            )));
-            screen.push_str("\r\n");
+            let empty = empty_message(all, filter.named, named_key);
+            modal.rows.extend(modal::text(&empty, w, crate::canvas::muted));
         }
-        let sort_key = term.key_label(Key::Sort, "Ctrl+S");
-        let named_key = term.key_label(Key::Named, "Ctrl+N");
-        let path_key = term.key_label(Key::Path, "Ctrl+P");
-        if w >= 76 {
-            let line1 = clipped_ellipsis(
-                &format!(
-                    "{}   Tab folders   {sort_key} sort   {named_key} named   {path_key} path",
-                    term.selection_hint("open", true),
-                ),
-                w,
-            );
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
-            screen.push_str("\r\n");
-            // One key notation throughout, like the rest of the hint.
-            let mut line2 = format!("{} delete", term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"));
-            if active.is_some() {
-                line2.push_str(&format!("   {} rename", term.key_label(Key::Rename, "Ctrl+R")));
-            }
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &clipped_ellipsis(&line2, w),
-            )));
-        } else {
-            let line1 = clipped_ellipsis(
-                &format!("Enter open  Esc cancel  Tab dir  {sort_key} sort"),
-                w,
-            );
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(&line1)));
-            let line2 = if active.is_some() {
-                format!(
-                    "{named_key} named  {path_key} path  {} del  {} rename",
-                    term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"),
-                    term.key_label(Key::Rename, "Ctrl+R")
-                )
-            } else {
-                format!("{named_key} named  {path_key} path  {} del", term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D"))
-            };
-            screen.push_str("\r\n");
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &clipped_ellipsis(&line2, w),
-            )));
+        while modal.rows.len() < layout.rows.saturating_sub(hint_rows) {
+            modal.rows.push(String::new());
         }
-        if !status.is_empty() {
-            screen.push_str("\r\n");
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::warning(
-                &clipped_ellipsis(&status, w),
-            )));
+        modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&status, w)));
+        let mut keys = vec![
+            ("Tab".to_owned(), "folders"),
+            (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "sort"),
+            (term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D").to_owned(), "delete"),
+            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "named"),
+            (term.key_label(Key::Path, "Ctrl+P").to_owned(), "path"),
+        ];
+        if active.is_some() {
+            keys.insert(2, (term.key_label(Key::Rename, "Ctrl+R").to_owned(), "rename"));
         }
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
+        // Whole keys only: the least used ones go first on a narrow terminal.
+        while keys.iter().map(|(k, v)| k.width() + v.len() + 4).sum::<usize>() > w + 3 {
+            keys.pop();
+        }
+        let keys: Vec<_> = keys.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        modal.rows.push(crate::canvas::dim(&keys.join("   ")));
+        modal.draw(&mut term)?;
         let key = term.key()?;
         if matches!(key, Key::Resize) {
             continue;

@@ -1,0 +1,227 @@
+//! The one box every dialog is drawn in: choices, text fields, confirmations and
+//! progress. All dialogs share a width, a top edge and a hint row, so moving from
+//! one step to the next never shifts what the user is looking at, and the
+//! conversation stays visible above and below the box.
+//!
+//! Full-screen browsers (`/tree`, `/tasks`) are the exception: they have their own layout.
+
+use crate::canvas;
+use crate::session_picker::{clipped_ellipsis, tail_ellipsis};
+use crate::terminal::Terminal;
+use crate::width::visible_width;
+use std::io::Write;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const MAX_WIDTH: usize = 92;
+const MAX_HEIGHT: usize = 24;
+
+/// Screen rows (1-based) of the box on screen, so the next one can clear what it leaves uncovered.
+static ON_SCREEN: Mutex<Option<std::ops::Range<usize>>> = Mutex::new(None);
+/// A dialog closed over the full-screen editor and the screen still shows it.
+static STALE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Tone {
+    #[default]
+    Normal,
+    /// Something is about to run, be deleted or be trusted.
+    Caution,
+}
+
+#[derive(Default)]
+pub(crate) struct Modal {
+    pub title: String,
+    /// `(3/40)`, kept when a long title is shortened.
+    pub counter: String,
+    /// Styled rows. Longer ones are cut with `…`; wrap text that must be read in full.
+    pub rows: Vec<String>,
+    /// Rows to reserve, so a list keeps its height while a search narrows it.
+    pub min_rows: usize,
+    pub hint: String,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Layout {
+    /// Columns inside the border and its padding.
+    pub width: usize,
+    /// Most body rows that fit.
+    pub rows: usize,
+    outer: usize,
+    left: usize,
+    top: usize,
+    /// Room for a divider above the hint.
+    divider: bool,
+}
+
+impl Layout {
+    pub(crate) fn of(term: &Terminal) -> Self {
+        Self::new(term.width, term.height)
+    }
+
+    fn new(width: usize, height: usize) -> Self {
+        let outer = if width < 48 { width } else { (width - 4).min(MAX_WIDTH) }.max(12);
+        let tall = if height < 14 { height } else { (height - 2).min(MAX_HEIGHT) }.max(4);
+        let divider = tall >= 8;
+        Self {
+            width: outer - 4,
+            rows: tall - 3 - usize::from(divider),
+            outer,
+            left: width.saturating_sub(outer) / 2 + 1,
+            top: height.saturating_sub(tall) / 2 + 1,
+            divider,
+        }
+    }
+}
+
+impl Modal {
+    pub(crate) fn new(title: impl Into<String>) -> Self {
+        Self { title: title.into(), ..Self::default() }
+    }
+
+    fn lines(&self, layout: Layout) -> Vec<String> {
+        let edge = |s: &str| match self.tone {
+            Tone::Normal => canvas::border_accent(s),
+            Tone::Caution => canvas::warning(s),
+        };
+        let row = |text: &str| {
+            let text = if visible_width(text) > layout.width {
+                crate::footer::truncate(text, layout.width, "…")
+            } else {
+                text.to_owned()
+            };
+            let pad = " ".repeat(layout.width.saturating_sub(visible_width(&text)));
+            format!("{} {text}{pad} {}", edge("│"), edge("│"))
+        };
+        let counter = if self.counter.is_empty() { String::new() } else { format!("{} ", self.counter) };
+        let title = clipped_ellipsis(
+            &self.title,
+            (layout.outer - 4).saturating_sub(visible_width(&counter)),
+        );
+        let used = 4 + visible_width(&title) + visible_width(&counter);
+        let mut lines = vec![format!(
+            "{}{}{}{}",
+            edge("╭"),
+            canvas::bold_accent(&format!(" {title} ")),
+            canvas::muted(&counter),
+            edge(&format!("{}╮", "─".repeat(layout.outer.saturating_sub(used))))
+        )];
+        lines.extend(self.rows.iter().take(layout.rows).map(|r| row(r)));
+        while lines.len() <= self.min_rows.min(layout.rows) {
+            lines.push(row(""));
+        }
+        let rule = "─".repeat(layout.outer - 2);
+        if layout.divider {
+            lines.push(edge(&format!("├{rule}┤")));
+        }
+        lines.push(row(&canvas::muted(&self.hint)));
+        lines.push(edge(&format!("╰{rule}╯")));
+        lines
+    }
+
+    /// Draw the box in one synchronized frame.
+    pub(crate) fn draw(&self, term: &mut Terminal) -> std::io::Result<()> {
+        let layout = Layout::of(term);
+        let lines = self.lines(layout);
+        let area = layout.top..layout.top + lines.len();
+        let blank = format!("{}\x1b[2K", canvas::reset_seq());
+        let mut frame = String::from("\x1b[?2026h\x1b[?25l");
+        let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace(area.clone());
+        for y in old.into_iter().flatten().filter(|y| !area.contains(y) && *y <= term.height) {
+            frame.push_str(&format!("\x1b[{y};1H{blank}"));
+        }
+        for (y, line) in area.zip(&lines) {
+            // The whole row is blanked, so nothing underneath shows beside the box.
+            frame.push_str(&format!("\x1b[{y};1H{blank}\x1b[{y};{}H{line}", layout.left));
+        }
+        frame.push_str(&canvas::reset_seq());
+        frame.push_str("\x1b[?2026l");
+        term.output.write_all(frame.as_bytes())?;
+        term.output.flush()
+    }
+}
+
+/// A dialog over the full-screen editor closed. The screen keeps showing it until the
+/// next dialog or the editor paints, so consecutive steps do not flash a blank screen.
+pub(crate) fn closed() {
+    STALE.store(true, Ordering::Release);
+}
+
+/// Whether the editor must clear the screen before its next frame.
+pub(crate) fn take_stale() -> bool {
+    let stale = STALE.swap(false, Ordering::AcqRel);
+    if stale {
+        forget();
+    }
+    stale
+}
+
+/// The screen was cleared or switched: no box is on it any more.
+pub(crate) fn forget() {
+    *ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// One choice. The selected row is highlighted across the full width.
+pub(crate) fn choice(label: &str, selected: bool, width: usize) -> String {
+    let text = clipped_ellipsis(&format!("{} {label}", if selected { "→" } else { " " }), width);
+    if selected {
+        canvas::selected_row(&format!("{text}{}", " ".repeat(width.saturating_sub(visible_width(&text)))))
+    } else {
+        text
+    }
+}
+
+/// The search row of a filterable list.
+pub(crate) fn search(query: &str, width: usize) -> String {
+    let room = width.saturating_sub("Search:  ".len()).max(1);
+    let shown = tail_ellipsis(&crate::session_list::clean(query), room);
+    let ghost = if query.is_empty() { canvas::dim("type to filter") } else { String::new() };
+    format!("{}{shown}\x1b[7m \x1b[27m{ghost}", canvas::muted("Search: "))
+}
+
+/// Plain text wrapped to the box and styled row by row.
+pub(crate) fn text(body: &str, width: usize, style: fn(&str) -> String) -> Vec<String> {
+    body.lines()
+        .flat_map(|line| match line.trim() {
+            "" => vec![String::new()],
+            _ => crate::session_picker::wrap_with_hang(line, "", "", width),
+        })
+        .map(|line| style(&line))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_size_fits_and_steps_share_an_origin() {
+        for (w, h) in [(200, 60), (100, 30), (80, 24), (60, 18), (47, 14), (40, 12), (30, 10), (20, 6)] {
+            let layout = Layout::new(w, h);
+            let long = Modal {
+                title: "A title that is much too long for a narrow terminal".into(),
+                counter: "(1/40)".into(),
+                rows: vec!["x".repeat(300); 80],
+                hint: "Enter select   Esc cancel".into(),
+                ..Modal::default()
+            };
+            let short = Modal { rows: vec!["one".into()], ..Modal::new("Short") };
+            for modal in [&long, &short] {
+                let lines = modal.lines(layout);
+                assert!(layout.top + lines.len() - 1 <= h, "{w}x{h}: {} rows", lines.len());
+                for line in &lines {
+                    assert_eq!(visible_width(line), layout.outer, "{w}x{h}: {line:?}");
+                }
+                assert!(layout.left + layout.outer - 1 <= w, "{w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrowed_list_keeps_its_height() {
+        let layout = Layout::new(100, 30);
+        let height = |n: usize| Modal { rows: vec![String::new(); n], min_rows: 10, ..Modal::new("t") }.lines(layout).len();
+        assert_eq!(height(0), height(10));
+    }
+}

@@ -1226,6 +1226,11 @@ impl Editor {
         if self.paint.len() <= SYNC_BEGIN.len() {
             return self.term.output.flush();
         }
+        if crate::modal::take_stale() {
+            // A dialog is still on screen: clear it inside this frame, not before it.
+            let clear = crate::canvas::clear_screen_seq();
+            self.paint.splice(SYNC_BEGIN.len()..SYNC_BEGIN.len(), clear.bytes());
+        }
         self.paint.extend_from_slice(SYNC_END);
         let result = self
             .term

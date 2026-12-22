@@ -107,6 +107,7 @@ mod llama;
 mod mcp;
 mod meta_oauth;
 mod mistral;
+mod modal;
 mod model_call;
 mod model_config;
 #[cfg(test)]

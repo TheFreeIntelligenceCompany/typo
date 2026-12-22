@@ -726,6 +726,7 @@ impl Terminal {
             dialog_focus(true)?;
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
+            crate::modal::forget();
             write!(self.output, "\x1b[?1049h")?;
         }
         if self.mode == Mode::FullscreenEditor {
@@ -1027,9 +1028,9 @@ impl Terminal {
             let up = self.bindings.label(Key::Up, "↑");
             let down = self.bindings.label(Key::Down, "↓");
             if up == "↑" && down == "↓" {
-                hint.push_str("↑↓ select   ");
+                hint.push_str("↑↓ move   ");
             } else {
-                hint.push_str(&format!("{up}/{down} select   "));
+                hint.push_str(&format!("{up}/{down} move   "));
             }
         }
         let confirm = self.bindings.label(Key::Enter, "Enter");
@@ -1052,7 +1053,11 @@ impl Terminal {
                 self.bindings.label(Key::Sort, "Ctrl+S")
             ));
         }
-        fit_hint(&hint, self.width)
+        let width = match self.mode {
+            Mode::TreeSelector => self.width,
+            _ => crate::modal::Layout::of(self).width + 1,
+        };
+        fit_hint(&hint, width)
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {
@@ -1814,7 +1819,15 @@ impl Terminal {
                 (Some(Mode::InlineEditor), mode) if mode != Mode::InlineEditor => {
                     "\x1b[?1049l\x1b[?2004h"
                 }
-                _ => "\x1b[2J\x1b[H\x1b[?2004h",
+                (Some(Mode::FullscreenEditor), _) => {
+                    crate::modal::closed();
+                    "\x1b[?2004h"
+                }
+                (Some(Mode::TreeSelector), _) => {
+                    crate::modal::forget();
+                    "\x1b[2J\x1b[H\x1b[?2004h"
+                }
+                _ => "\x1b[?2004h",
             };
             if self.mode == Mode::FullscreenEditor {
                 write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
@@ -2446,7 +2459,7 @@ fn fit_hint(hint: &str, width: usize) -> String {
                 return line.to_owned();
             }
             let mut line = line.to_owned();
-            if let Some((_, rest)) = line.split_once(" select   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
+            if let Some((_, rest)) = line.split_once(" move   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
                 line = rest.to_owned();
             }
             if !fits(&line) {
@@ -2463,7 +2476,7 @@ fn fit_hint(hint: &str, width: usize) -> String {
 mod fit_hint_tests {
     #[test]
     fn narrow_hints_keep_confirm_and_cancel() {
-        let hint = "↑↓ select   Enter confirm   Esc cancel";
+        let hint = "↑↓ move   Enter confirm   Esc cancel";
         assert_eq!(super::fit_hint(hint, 80), hint);
         assert_eq!(super::fit_hint(hint, 30), "Enter confirm   Esc cancel");
         assert_eq!(super::fit_hint(hint, 26), "Enter confirm  Esc cancel");

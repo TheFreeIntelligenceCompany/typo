@@ -6,7 +6,6 @@ import json
 import os
 import pathlib
 import pty
-import re
 import select
 import socket
 import subprocess
@@ -66,7 +65,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
     (root / 'mcp.json').write_text(json.dumps(dict(mcpServers=dict(docs=dict(url=base + '/mcp', exposure='direct', oauth=dict(clientId='fixture-client'))))))
     for name in ['open', 'xdg-open']:
         p = root / name
-        p.write_text('#!/bin/sh\nexit 0\n')
+        # The sign-in box wraps the link, so read it where the browser gets it.
+        p.write_text('#!/bin/sh\nprintf %s "$1" > ' + d + '/opened.tmp && mv ' + d + '/opened.tmp ' + d + '/opened\n')
         p.chmod(448)
     env = dict(PATH=d + ':' + os.environ['PATH'], HOME=d, PI_CODING_AGENT_DIR=d, PI_OFFLINE='1', TERM='xterm', OPENROUTER_API_KEY='fixture')
     master, slave = pty.openpty()
@@ -87,8 +87,15 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
         expect(b'\x1b[7m \x1b[0m')
         for mode in ['callback', 'paste']:
             os.write(master, b'/mcp login docs\r')
-            shown = expect(b'press Escape to cancel.')
-            url = re.search(b'http://127\\.0\\.0\\.1:\\d+/authorize\\?[^\\s\\x1b]+', shown)[0].decode()
+            expect(b'Sign in to MCP server docs')
+            expect(b'/authorize')
+            expect('\u256f'.encode())  # read the whole box, or the pty fills and blocks the sign-in
+            end = time.monotonic() + 12
+            while not (root / 'opened').exists():
+                assert time.monotonic() < end
+                time.sleep(0.02)
+            url = (root / 'opened').read_text()
+            (root / 'opened').unlink()
             params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
             redirect = params['redirect_uri'][0] + '?' + urllib.parse.urlencode(dict(state=params['state'][0], code='fixture-code'))
             if mode == 'callback':
@@ -104,7 +111,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
             expect(b'Signed out')
             expect(b'\x1b[7m \x1b[0m')
         os.write(master, b'/mcp login docs\r')
-        expect(b'press Escape to cancel.')
+        expect(b'Sign in to MCP server docs')
+        expect('\u256f'.encode())
         os.write(master, b'\x1b')
         expect(b'Sign-in cancelled')
         expect(b'\x1b[7m \x1b[0m')

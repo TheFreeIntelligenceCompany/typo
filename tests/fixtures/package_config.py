@@ -1,4 +1,6 @@
 """Verify Pi config global booleans and the three-state project override."""
+from pty_helpers import drain_wait
+
 import json
 import os
 from pathlib import Path
@@ -39,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(master,data)
     def query(name):
         send(b"\x15"+name.encode())
-        expect("> "+name+"\r")
+        expect("Search: "+name)
     try:
         expect("Global Resources")
         query("package-note")
@@ -72,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
         expect("[-] codemode  project unload")
         assert json.loads(ps.read_text())["extensions"]==["-builtin:codemode"]
         send(b"\x1b")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc,10,master)==0
         assert json.loads(us.read_text())["extra"]==json.loads(ps.read_text())["extra"]=="keep"
     finally:
         proc.kill()
@@ -101,7 +103,7 @@ with tempfile.TemporaryDirectory() as tmp:
         expect("Global Resources")
         expect("[x] global-note.md")
         send(b"\x1b")
-        assert proc.wait(timeout=10)==0
+        assert drain_wait(proc,10,master)==0
     finally:
         proc.kill()
         proc.wait()

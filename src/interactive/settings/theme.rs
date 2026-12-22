@@ -1,6 +1,7 @@
 use super::{Agent, Error, Events, Setting, apply, value};
 use crate::interactive::markdown::Markdown;
-use crate::session_picker::clipped;
+use crate::modal::{self, Layout, Modal};
+use crate::session_picker::clipped_ellipsis;
 use crate::terminal::{Key, Terminal};
 use std::io::Write;
 
@@ -193,69 +194,46 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
     items
 }
 
-fn automatic_header() -> [&'static str; 5] {
-    [
-        "Automatic Theme",
-        "",
-        "Choose themes for terminal light and dark appearance.",
-        "Light/dark detection requires terminal support.",
-        "",
-    ]
+const AUTOMATIC_INTRO: &str = "Choose themes for terminal light and dark appearance. Light/dark detection requires terminal support.";
+
+/// A hint for a screen where Esc returns to the previous one.
+fn back_hint(term: &Terminal, verb: &str) -> String {
+    term.selection_hint(verb, true).replace("cancel", "back")
 }
 
-fn select_hint(term: &Terminal) -> String {
-    format!(
-        "  {} to select · {} to go back",
-        term.key_label(Key::Enter, "Enter"),
-        term.key_label(Key::Cancel, "Esc")
-    )
-}
-
-fn change_hint(term: &Terminal) -> String {
-    format!(
-        "  {}/Space to change · {} to cancel",
-        term.key_label(Key::Enter, "Enter"),
-        term.key_label(Key::Cancel, "Esc")
-    )
+/// The whole screen is cleared in the previewed theme first, so nothing keeps the old colors.
+fn draw_preview(term: &mut Terminal, modal: &Modal) -> Result<(), Error> {
+    write!(term.output, "\x1b[?2026h{}", crate::canvas::clear_screen_seq())?;
+    crate::modal::forget();
+    modal.draw(term)?;
+    Ok(())
 }
 
 fn draw_theme_list(
     agent: &Agent,
     term: &mut Terminal,
-    header: &[&str],
     title: &str,
-    description: &str,
+    intro: &str,
     items: &[ThemeItem],
     selected: usize,
     hint: &str,
 ) -> Result<(), Error> {
     let md = Markdown::for_agent(agent);
-    let mut screen = crate::canvas::clear_screen_seq();
-    let push_row = |buf: &mut String, row: &str| {
-        buf.push_str(&crate::canvas::paint_line(row));
-        buf.push_str("\r\n");
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let mut modal = Modal {
+        title: title.into(),
+        counter: format!("({}/{})", selected + 1, items.len()),
+        hint: hint.into(),
+        min_rows: layout.rows,
+        ..Modal::default()
     };
-    for (index, line) in header.iter().enumerate() {
-        let line = crate::footer::truncate(line, term.width, "…");
-        let painted = if index == 0 {
-            md.bold(&md.paint("accent", &line))
-        } else {
-            md.paint("muted", &line)
-        };
-        push_row(&mut screen, &painted);
+    // The intro goes before the list is squeezed below three rows.
+    let intro = modal::text(intro, w, crate::canvas::muted);
+    if !intro.is_empty() && intro.len() + 1 + items.len().min(3) <= layout.rows {
+        modal.rows = intro;
+        modal.rows.push(String::new());
     }
-    push_row(
-        &mut screen,
-        &md.bold(&md.paint("accent", &crate::footer::truncate(title, term.width, "…"))),
-    );
-    if !description.is_empty() {
-        push_row(&mut screen, "");
-        push_row(
-            &mut screen,
-            &md.paint("muted", &crate::footer::truncate(description, term.width, "…")),
-        );
-    }
-    push_row(&mut screen, "");
     let label_width = (items
         .iter()
         .map(|item| unicode_width::UnicodeWidthStr::width(item.label.as_str()))
@@ -263,74 +241,52 @@ fn draw_theme_list(
         .unwrap_or(0)
         + 2)
     .clamp(12, 32);
-    // Fit the terminal: rows already drawn, plus the position line, a blank and
-    // the hint below the list. Otherwise the title and selection scroll away.
-    let above = screen.matches("\r\n").count();
-    let room = term.height.saturating_sub(above + 3).max(1);
+    let room = layout.rows.saturating_sub(modal.rows.len()).max(1);
     let visible = items.len().min(10).min(room);
     let start = selected
         .saturating_sub(visible / 2)
         .min(items.len() - visible);
     for (index, item) in items.iter().enumerate().skip(start).take(visible) {
-        let marker = if index == selected { "→ " } else { "  " };
-        let selected_row = index == selected;
-        let chip = item.swatch.as_deref().unwrap_or("");
-        let max_content = term.width.saturating_sub(if chip.is_empty() { 4 } else { 8 });
-        let mut line = format!("{marker}{}", clipped(&item.label, max_content));
-        let column = label_width.min(max_content);
-        let description_width = max_content.saturating_sub(column);
+        let chip = item.swatch.as_deref().map(|chip| format!("{chip} "));
+        let chip_width = if chip.is_some() { 4 } else { 0 };
+        let room = w.saturating_sub(2 + chip_width);
+        let mut label = clipped_ellipsis(&item.label, room);
+        let mut detail = String::new();
         if let Some(description) = &item.description
-            && term.width > 40
-            && description_width > 10
+            && room.saturating_sub(label_width) > 10
         {
-            let label = clipped(&item.label, column.saturating_sub(2));
-            let gap = column.saturating_sub(unicode_width::UnicodeWidthStr::width(label.as_str()));
-            let detail = format!(
-                "{}{}",
-                " ".repeat(gap),
-                clipped(description, description_width)
-            );
-            line = format!("{marker}{label}");
-            if selected_row {
-                line.push_str(&detail);
-            } else {
-                line.push_str(&md.paint("muted", &detail));
-            }
+            let gap = label_width.saturating_sub(unicode_width::UnicodeWidthStr::width(label.as_str()));
+            label.push_str(&" ".repeat(gap));
+            detail = clipped_ellipsis(description, room - label_width);
         }
-        let rest = line.strip_prefix(marker).unwrap_or(&line);
-        let chip = if chip.is_empty() { String::new() } else { format!("{chip} ") };
-        // The chip carries its own colours; the selection style resumes after it.
-        let painted = if selected_row {
-            format!("{}{chip}{}", crate::canvas::selected_row(marker), crate::canvas::selected_row(rest))
-        } else {
-            format!("{marker}{chip}{rest}")
+        let row = match chip {
+            None if index == selected => modal::choice(&format!("{label}{detail}"), true, w),
+            None => format!("  {label}{}", crate::canvas::muted(&detail)),
+            // The chip carries its own colours; the selection style resumes after it.
+            Some(chip) => {
+                let chip = chip.replace("\x1b[0m", &crate::canvas::reset_seq());
+                if index == selected {
+                    let pad = room.saturating_sub(unicode_width::UnicodeWidthStr::width(format!("{label}{detail}").as_str()));
+                    format!(
+                        "{}{chip}{}",
+                        crate::canvas::selected_row("→ "),
+                        crate::canvas::selected_row(&format!("{label}{detail}{}", " ".repeat(pad)))
+                    )
+                } else {
+                    format!("  {chip}{label}{}", crate::canvas::muted(&detail))
+                }
+            }
         };
-        push_row(&mut screen, &painted);
+        modal.rows.push(row);
     }
-    if items.len() > visible {
-        let position = format!("  ({}/{})", selected + 1, items.len());
-        push_row(
-            &mut screen,
-            &md.paint("muted", &clipped(&position, term.width.saturating_sub(2))),
-        );
-    }
-    push_row(&mut screen, "");
-    // A sample of what the interface will look like in this theme, if the screen has room.
-    let used = screen.matches("\r\n").count() + 2;
-    let sample = sample_preview(&md, term.width.min(100), term.height.saturating_sub(used));
-    for row in &sample {
-        push_row(&mut screen, row);
-    }
+    // A sample of what the interface will look like in this theme, if the box has room.
+    let sample = sample_preview(&md, w, layout.rows.saturating_sub(modal.rows.len()));
     if !sample.is_empty() {
-        push_row(&mut screen, "");
+        modal.rows.push(String::new());
+        // Keep the themed background across the resets inside each sample row.
+        modal.rows.extend(sample.iter().map(|row| crate::canvas::paint_line(row).replacen("\x1b[K", "", 1)));
     }
-    push_row(
-        &mut screen,
-        &md.paint("dim", &crate::footer::truncate(hint, term.width, "…")),
-    );
-    term.output.write_all(screen.as_bytes())?;
-    term.output.flush()?;
-    Ok(())
+    draw_preview(term, &modal)
 }
 
 /// A short transcript in the previewed theme: a prompt, a reply with a code block and a diff,
@@ -385,49 +341,31 @@ fn draw_automatic(
             "Switch to one theme for light and dark",
         ),
     ];
-    let md = Markdown::for_agent(agent);
-    let mut screen = crate::canvas::clear_screen_seq();
-    let push_row = |buf: &mut String, row: &str| {
-        buf.push_str(&crate::canvas::paint_line(row));
-        buf.push_str("\r\n");
+    // Sets the previewed theme before anything is painted.
+    let _ = Markdown::for_agent(agent);
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let mut modal = Modal {
+        title: "Automatic Theme".into(),
+        hint: back_hint(term, "change"),
+        min_rows: layout.rows,
+        ..Modal::default()
     };
-    for (index, line) in automatic_header().iter().enumerate() {
-        let line = crate::footer::truncate(line, term.width, "…");
-        let painted = if index == 0 {
-            md.bold(&md.paint("accent", &line))
-        } else {
-            md.paint("muted", &line)
-        };
-        push_row(&mut screen, &painted);
+    let intro = modal::text(AUTOMATIC_INTRO, w, crate::canvas::muted);
+    if intro.len() + 1 + items.len() <= layout.rows {
+        modal.rows = intro;
+        modal.rows.push(String::new());
     }
     for (index, (label, value, _)) in items.iter().enumerate() {
-        let marker = if index == selected { "→ " } else { "  " };
-        let line = crate::footer::truncate(&format!("{marker}{label:<11}  {value}"), term.width, "…");
-        let painted = if index == selected {
-            crate::canvas::selected_row(&line)
-        } else {
-            line
-        };
-        push_row(&mut screen, &painted);
+        modal.rows.push(modal::choice(&format!("{label:<11}  {value}"), index == selected, w));
     }
-    push_row(&mut screen, "");
-    push_row(
-        &mut screen,
-        &md.paint(
-            "dim",
-            &crate::footer::truncate(&format!("  {}", items[selected].2), term.width, "…"),
-        ),
-    );
-    push_row(
-        &mut screen,
-        &md.paint(
-            "dim",
-            &crate::footer::truncate(&change_hint(term), term.width, "…"),
-        ),
-    );
-    term.output.write_all(screen.as_bytes())?;
-    term.output.flush()?;
-    Ok(())
+    // Only when the whole description fits; half a sentence says nothing.
+    let description = modal::text(items[selected].2, w, crate::canvas::muted);
+    if layout.rows > modal.rows.len() + description.len() {
+        modal.rows.push(String::new());
+        modal.rows.extend(description);
+    }
+    draw_preview(term, &modal)
 }
 
 fn nested_theme_menu(
@@ -456,16 +394,7 @@ fn nested_theme_menu(
         .position(|name| name == current)
         .unwrap_or(0);
     loop {
-        draw_theme_list(
-            agent,
-            term,
-            &automatic_header(),
-            title,
-            description,
-            &items,
-            selected,
-            &select_hint(term),
-        )?;
+        draw_theme_list(agent, term, title, description, &items, selected, &back_hint(term, "select"))?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
             Key::Up => {
@@ -553,12 +482,11 @@ pub(super) fn select(
                 draw_theme_list(
                     agent,
                     term,
-                    &[],
                     "Theme",
                     "Select a theme, or choose automatic to follow terminal appearance.",
                     &items,
                     selected,
-                    &select_hint(term),
+                    &term.selection_hint("select", true),
                 )?;
                 match term.key()? {
                     Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
@@ -713,36 +641,21 @@ pub(super) fn onboarding_picker(
             "↑↓ preview".to_owned(),
             format!("c color-blind: {}", if agent.settings.color_blind { "on" } else { "off" }),
         ];
-        let mut hint = String::from(" ");
-        for (n, item) in items_hint.iter().enumerate() {
-            let piece = if n == 0 { format!(" {item}") } else { format!(" · {item}") };
-            if unicode_width::UnicodeWidthStr::width(format!("{hint}{piece}").as_str()) > term.width.saturating_sub(1) {
+        let width = Layout::of(&term).width;
+        let mut hint = String::new();
+        for item in &items_hint {
+            let piece = if hint.is_empty() { item.clone() } else { format!("   {item}") };
+            if unicode_width::UnicodeWidthStr::width(format!("{hint}{piece}").as_str()) > width {
                 break;
             }
             hint.push_str(&piece);
         }
-        // The intro wraps rather than being cut; a short terminal gets a one-row title.
-        let intro = crate::session_picker::wrap_with_hang(
-            "Choose a color mode to get started — change it anytime with /theme.",
-            "",
-            "",
-            term.width.saturating_sub(1).max(20),
-        );
-        let mut header: Vec<&str> = vec!["Welcome to Typo"];
-        header.extend(intro.iter().map(String::as_str));
-        header.push("");
-        let compact = term.height < header.len() + 2 + items.len() + 2;
-        let (header, title): (&[&str], &str) = if compact {
-            (&[], "Welcome to Typo · Color Mode")
-        } else {
-            (&header, "Color Mode")
-        };
+        let title = if width >= 34 { "Welcome to Typo · Color Mode" } else { "Color Mode" };
         draw_theme_list(
             agent,
             &mut term,
-            header,
             title,
-            "",
+            "Choose a color mode to get started — change it anytime with /theme.",
             &items,
             selected,
             &hint,

@@ -1,6 +1,7 @@
 //! Edit the ordered session scope independently from its saved defaults.
 use super::{Agent, Error};
 use crate::{
+    modal::{self, Layout, Modal},
     model_scope::ScopedModel,
     resources,
     terminal::{Key, Mode, Terminal},
@@ -8,7 +9,6 @@ use crate::{
 use json::JsonValue as Value;
 use std::{
     collections::{HashMap, HashSet},
-    io::Write,
 };
 
 fn full_id(model: &Value) -> String {
@@ -101,32 +101,81 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             .collect();
         rows.sort_by_key(|(score, _)| *score);
         cursor = cursor.min(rows.len().saturating_sub(1));
-        let height = t.height.saturating_sub(8).clamp(1, 20);
+        let layout = Layout::of(&t);
+        let w = layout.width;
+        let save = t.key_label(Key::Sort, "Ctrl+S").to_owned();
+        let cancel = t.key_label(Key::Cancel, "Esc").to_owned();
+        // Notes above and below the list, only where the list keeps at least three rows.
+        let roomy = layout.rows >= 10;
+        let status = if dirty {
+            Some(crate::canvas::warning(&format!("Unsaved changes ({save})")))
+        } else if saved {
+            Some(crate::canvas::success("Model selection saved"))
+        } else {
+            None
+        };
+        let mut modal = Modal {
+            title: "Model Configuration".into(),
+            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            min_rows: layout.rows,
+            ..Modal::default()
+        };
+        // The status takes the intro's place, so the list never moves.
+        if layout.rows >= 5 {
+            modal.rows.push(status.unwrap_or_else(|| {
+                let intro = format!("Models to cycle through. {save} keeps them.");
+                crate::canvas::muted(if crate::width::visible_width(&intro) <= w {
+                    &intro
+                } else {
+                    "Models to cycle through"
+                })
+            }));
+        }
+        modal.rows.push(modal::search(&query, w));
+        let footer = if roomy {
+            let keys = [
+                format!("{} all", t.key_label(Key::ModelsEnable(true), "Ctrl+A")),
+                format!("{} none", t.key_label(Key::ModelsEnable(false), "Ctrl+X")),
+                format!("{} provider", t.key_label(Key::ModelProvider, "Ctrl+P")),
+                format!(
+                    "{}/{} reorder",
+                    t.key_label(Key::ModelReorder(true), "Alt+↑"),
+                    t.key_label(Key::ModelReorder(false), "Alt+↓")
+                ),
+            ];
+            // Whole keys move to the next row, never half of one.
+            let mut legend = vec![String::new()];
+            for key in keys {
+                let line = legend.last_mut().expect("legend starts with a row");
+                if line.is_empty() {
+                    *line = key;
+                } else if crate::width::visible_width(&format!("{line}   {key}")) <= w {
+                    line.push_str(&format!("   {key}"));
+                } else {
+                    legend.push(key);
+                }
+            }
+            let detail = match rows.get(cursor) {
+                Some(&(_, i)) => match models.get(i) {
+                    Some(m) => crate::canvas::muted(&format!(
+                        "Model Name: {}",
+                        super::printable(m["name"].as_str().unwrap_or(""))
+                    )),
+                    None => crate::canvas::warning("Model unavailable"),
+                },
+                None => String::new(),
+            };
+            let mut footer = vec![String::new(), detail];
+            footer.extend(legend.iter().map(|line| crate::canvas::dim(line)));
+            footer
+        } else {
+            Vec::new()
+        };
+        let height = layout.rows.saturating_sub(modal.rows.len() + footer.len()).max(1);
         let start = cursor
             .saturating_sub(height / 2)
             .min(rows.len().saturating_sub(height));
-        let save = t.key_label(Key::Sort, "Ctrl+S");
-        let w = t.width.max(20);
-        let mut screen = crate::canvas::clear_screen_seq();
-        let mut push_line = |styled: String| {
-            screen.push_str(&crate::canvas::paint_line(&styled));
-            screen.push_str("\r\n");
-        };
-        push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-            "Model Configuration",
-            w,
-        )));
-        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-            &format!("Session-only. {save} to save to settings."),
-            w,
-        )));
-        push_line(format!(
-            "{} {}",
-            crate::canvas::muted("Search:"),
-            crate::session_picker::clipped_ellipsis(&super::printable(&query), w.saturating_sub(8))
-        ));
         for (n, &(_, i)) in rows.iter().enumerate().skip(start).take(height) {
-            let mark = if n == cursor { "→ " } else { "  " };
             let check = if i < available && (enabled.is_none() || set.contains(&i)) {
                 "✓ "
             } else {
@@ -136,76 +185,25 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 || format!("{} [unavailable]", ids[i]),
                 |m| format!("{} [{}]", m["id"], m["provider"]),
             );
-            let raw = crate::session_picker::clipped_ellipsis(
-                &format!("{mark}{check}{}", super::printable(&label)),
-                w,
-            );
-            if n == cursor {
-                push_line(crate::canvas::selected_row(&raw));
-            } else {
-                push_line(raw);
-            }
+            modal.rows.push(modal::choice(&format!("{check}{}", super::printable(&label)), n == cursor, w));
         }
         if rows.is_empty() {
-            push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-                "No matching models",
-                w,
-            )));
+            modal.rows.push(crate::canvas::muted("No matching models"));
         }
-        if let Some(&(_, i)) = rows.get(cursor) {
-            if let Some(m) = models.get(i) {
-                push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-                    &format!("Model Name: {}", super::printable(m["name"].as_str().unwrap_or(""))),
-                    w,
-                )));
-            } else {
-                push_line(crate::canvas::warning(&crate::session_picker::clipped_ellipsis(
-                    "Model unavailable",
-                    w,
-                )));
-            }
+        // The notes stay at the bottom while a search narrows the list.
+        while modal.rows.len() + footer.len() < layout.rows {
+            modal.rows.push(String::new());
         }
-        if dirty {
-            push_line(crate::canvas::warning(&crate::session_picker::clipped_ellipsis(
-                "Unsaved changes",
-                w,
-            )));
-        } else if saved {
-            push_line(crate::canvas::success(&crate::session_picker::clipped_ellipsis(
-                "Model selection saved to settings",
-                w,
-            )));
-        }
-        let enable_all = t.key_label(Key::ModelsEnable(true), "Ctrl+A");
-        let clear_all = t.key_label(Key::ModelsEnable(false), "Ctrl+X");
-        let provider_key = t.key_label(Key::ModelProvider, "Ctrl+P");
-        let up_key = t.key_label(Key::ModelReorder(true), "Alt+↑");
-        let down_key = t.key_label(Key::ModelReorder(false), "Alt+↓");
-        if w >= 76 {
-            push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
-                &format!("Enter toggle   {enable_all} enable all   {clear_all} clear all   {provider_key} provider"),
-                w,
-            )));
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &crate::session_picker::clipped_ellipsis(
-                    &format!("{up_key}/{down_key} reorder   Esc close"),
-                    w,
-                ),
-            )));
-        } else {
-            push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
-                &format!("Enter toggle  {enable_all} all  {clear_all} clear  {provider_key} prov"),
-                w,
-            )));
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &crate::session_picker::clipped_ellipsis(
-                    &format!("{up_key}/{down_key} move  {save} save  Esc close"),
-                    w,
-                ),
-            )));
-        }
-        t.output.write_all(screen.as_bytes())?;
-        t.output.flush()?;
+        modal.rows.extend(footer);
+        modal.hint = [
+            format!("↑↓ move   Enter toggle   {save} save   {cancel} close"),
+            format!("Enter toggle   {save} save   {cancel} close"),
+            format!("Enter toggle   {cancel} close"),
+        ]
+        .into_iter()
+        .find(|hint| crate::width::visible_width(hint) <= w)
+        .unwrap_or_else(|| format!("{cancel} close"));
+        modal.draw(&mut t)?;
         let key = t.key()?;
         let item = rows.get(cursor).map(|&(_, i)| i);
         match key {

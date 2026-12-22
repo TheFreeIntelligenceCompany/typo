@@ -5,14 +5,15 @@ use crate::{
     bug_report::Report,
     editor::Editor,
     events::Events,
+    modal::{self, Layout, Modal},
     provider::{self, Cancellation},
     session_picker::ExtensionSelector,
-    terminal::{Mode, Terminal},
+    terminal::{Key, Mode, Terminal},
 };
 use json::{JsonValue as Value, object};
-use std::{io::Write, time::Duration};
+use std::time::Duration;
 
-const DISCLOSURE: &str = "This independent Rust port can send a private report to the Pi developers at Earendil. It includes the version, operating system, model and provider configuration (without API keys), loaded extensions, settings, and session error diagnostics.\n\nWhat went wrong? (optional)";
+const DISCLOSURE: &str = "What went wrong? (optional)\n\nThis independent Rust port can send a private report to the Pi developers at Earendil. It includes the version, operating system, model and provider configuration (without API keys), loaded extensions, settings, and session error diagnostics.";
 const TRANSCRIPT: &str = "The transcript contains your messages, model output, tool calls and their results, including file contents and command output read during this session.";
 const SYSTEM: &str = "You are helping a user file a bug report about pi, the coding agent they are talking to. You will be shown the conversation transcript. Write a report for the pi developers describing what the user was doing and what went wrong.\n\nDo NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the report.";
 const INSTRUCTIONS: &str = "Write the bug report in Markdown with these sections:\n\n## What the user was doing\nOne short paragraph.\n\n## What went wrong\nConcrete description of the failure: wrong output, errors, hangs, tool failures, unexpected behavior. Quote error messages and tool output verbatim where they exist.\n\n## Steps to reproduce\nNumbered list, as specific as the transcript allows.\n\n## Relevant details\nTool calls involved, files touched, model behavior, anything else that helps a developer reproduce or locate the problem.\n\nDo not include file contents, secrets, or credentials from the transcript; refer to files by path only. Keep the report factual and concise.";
@@ -71,12 +72,16 @@ fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<Strin
     ];
     let cancel = Cancellation::default();
     let mut term = Terminal::open(Mode::Selector)?;
-    writeln!(
-        term.output,
-        "Writing summary with {}...   Esc cancel",
-        super::printable(name)
-    )?;
-    term.output.flush()?;
+    Modal {
+        rows: modal::text(
+            &format!("Writing summary with {}…", super::printable(name)),
+            Layout::of(&term).width,
+            crate::session_picker::plain,
+        ),
+        hint: format!("{} cancel", term.key_label(Key::Cancel, "Esc")),
+        ..Modal::new("Bug report")
+    }
+    .draw(&mut term)?;
     let retry = &agent.settings.retry;
     let result = std::thread::scope(|scope| -> Result<_, Error> {
         let worker = scope.spawn(|| -> Result<String, String> {

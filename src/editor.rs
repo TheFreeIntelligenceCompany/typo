@@ -858,6 +858,8 @@ pub struct Editor {
     pub(crate) submitted_follow_up: bool,
     term: Terminal,
     pub commands: crate::editor_completion::Catalog,
+    /// Title, description and single-line flag while this editor is a dialog box (`read_dialog`).
+    dialog: Option<(String, String, bool)>,
     widget_host: Option<std::sync::Arc<crate::extensions::Host>>,
     widget_revision: u64,
     completion_pending: bool,
@@ -919,6 +921,9 @@ impl Editor {
         frame: &crate::editor_layout::Frame,
         source: &str,
     ) -> std::io::Result<()> {
+        if self.dialog.is_some() {
+            return Ok(());
+        }
         if self.turn.is_some() {
             // A live turn renders the queued message in its own rows. Printing
             // the prompt here would duplicate the injected user message.
@@ -974,9 +979,78 @@ impl Editor {
         frame.finish(&mut self.term.output)
     }
 
+    /// `read_dialog`'s draft, in the shared modal box.
+    fn draw_dialog(
+        &mut self,
+        (title, description, single): &(String, String, bool),
+        text: &str,
+        cursor: usize,
+        pastes: &Pastes,
+    ) -> std::io::Result<()> {
+        use crate::modal::{self, Layout, Modal};
+        let layout = Layout::of(&self.term);
+        let w = layout.width;
+        let single = *single;
+        let draft = crate::editor_layout::Layout::new(text, cursor, w.saturating_sub(3).max(1), pastes);
+        let ranges = draft.row_ranges();
+        let current = ranges.partition_point(|row| row.start <= cursor).saturating_sub(1);
+        let mut rows = Vec::new();
+        if crate::width::visible_width(title) + 2 > w {
+            rows = modal::text(title, w, crate::session_picker::plain);
+        }
+        rows.extend(modal::text(description, w, crate::canvas::muted));
+        // A multi-line editor keeps a few rows, so the box does not grow with every line.
+        // They give way to the description, down to two.
+        let reserved = if single { 1 } else { layout.rows.saturating_sub(rows.len() + 1).clamp(2, 6) };
+        let room = layout.rows.saturating_sub(reserved + 1);
+        if rows.len() > room {
+            rows.truncate(room.saturating_sub(1));
+            if room > 0 {
+                rows.push(crate::canvas::muted("…"));
+            }
+        }
+        if !rows.is_empty() {
+            rows.push(String::new());
+        }
+        let above = rows.len();
+        let height = layout.rows.saturating_sub(above).max(1);
+        let start = (current + 1).saturating_sub(height);
+        for (i, range) in ranges.iter().enumerate().skip(start).take(height) {
+            let mut line = text[range.clone()].to_owned();
+            if i == current {
+                let at = cursor.saturating_sub(range.start).min(line.len());
+                let mut end = (at + pastes.motion(&text[cursor..], false, false)).min(line.len());
+                if end == at {
+                    line.insert(at, ' ');
+                    end = at + 1;
+                }
+                line.insert_str(end, "\x1b[27m");
+                line.insert_str(at, "\x1b[7m");
+            }
+            let prompt = if i == 0 { crate::canvas::accent("> ") } else { "  ".to_owned() };
+            rows.push(format!("{prompt}{line}"));
+        }
+        let mut hint = self.term.selection_hint("submit", false);
+        if !single {
+            let longer = format!("Shift+Enter new line   {hint}");
+            if crate::width::visible_width(&longer) <= w {
+                hint = longer;
+            }
+        }
+        Modal {
+            title: title.clone(),
+            min_rows: above + reserved,
+            rows,
+            hint,
+            ..Modal::default()
+        }
+        .draw(&mut self.term)
+    }
+
     pub fn open(mode: crate::terminal::Mode) -> Result<Self, Error> {
         Ok(Self {
             term: Terminal::open(mode)?,
+            dialog: None,
             commands: Default::default(),
             markdown: None,
             turn: None,
@@ -1044,6 +1118,7 @@ impl Editor {
     fn for_suite(term: Terminal) -> Self {
         Self {
             term,
+            dialog: None,
             commands: Default::default(),
             markdown: None,
             turn: None,
@@ -1510,6 +1585,11 @@ impl Editor {
         frame: &mut crate::editor_layout::Frame,
         widgets: Option<&crate::editor_layout::Widgets>,
     ) -> std::io::Result<()> {
+        if let Some(dialog) = self.dialog.take() {
+            let drawn = self.draw_dialog(&dialog, text, cursor, pastes);
+            self.dialog = Some(dialog);
+            return drawn;
+        }
         let width = self.layout_width();
         if self.absorb_turn_output(frame)? {
             let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
@@ -2418,21 +2498,16 @@ impl Editor {
             .replace('\r', "\n")
             .replace('\t', "    ");
         prefill.retain(|c| c == '\n' || !c.is_control());
-        let draw_header = |term: &mut Terminal| -> std::io::Result<()> {
-            let hint = term.selection_hint("submit", false);
-            write!(term.output, "\x1b[H\x1b[2J{title}\r\n")?;
-            if let Some(description) = request["description"].as_str() {
-                term.description(description)?;
-            }
-            write!(term.output, "{hint}\r\n> ")
-        };
-        draw_header(&mut editor.term)?;
+        let description = request["description"].as_str().unwrap_or("").to_owned();
+        editor.dialog = Some((title, description, input));
         editor.read_with(
             vec![EditorChange::Set(prefill)],
             request["externalEditor"].as_str().unwrap_or("nano"),
             input,
             |editor, _, _, _| {
-                draw_header(&mut editor.term)?;
+                // An external editor may have left its own screen behind.
+                write!(editor.term.output, "\x1b[H\x1b[2J")?;
+                crate::modal::forget();
                 Ok(Vec::new())
             },
             |editor| loop {

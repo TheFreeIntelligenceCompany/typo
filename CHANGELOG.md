@@ -13,7 +13,7 @@
 - **`/provider` lists your providers.** Pick one to choose a model, reload its list, replace its key or remove it.
 - **`/tasks` shows what each agent is doing**: one row per agent with its task, state, current step and time, a message box with read receipts, and a confirmation before stopping. Typo says when background agents finish. **Esc** stops the turn, and a second **Esc** stops background agents.
 - **`/permissions`** opens a list of modes. Approvals keep the conversation in view and show long commands in full.
-- **Easier to read.** Text in every theme has a contrast of at least 4.5:1, dialogs clear the screen behind them, narrow terminals keep the model name in the footer, and model errors say what to do next.
+- **Easier to read.** Long command descriptions end with `…` in the `/` list, and `/setup` no longer appears beside its twin `/provider`. Text in every theme has a contrast of at least 4.5:1, dialogs clear the screen behind them, narrow terminals keep the model name in the footer, and model errors say what to do next.
 - **Fixed:** a malformed tool call from a model no longer makes every later message fail. A message sent with no model connected goes back to the prompt. **Tab** on an empty prompt inserts nothing.
 - **Changed:** a `permissions.json` that cannot be read now blocks every tool and names the file. Before, its rules were silently ignored.
 - [FreePi guides](docs/FREEPI.md#skill-guides) load on demand. Use `/skill:<id>` with an optional task, or let the model look up relevant guides. Typo remembers the guide version for each session branch and checks it again after compaction.

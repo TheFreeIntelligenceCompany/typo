@@ -446,6 +446,10 @@ pub struct AgentSession {
 }
 
 impl AgentSession {
+    pub(crate) fn cache_session_id(&self) -> Option<&str> {
+        self.agent.cache_session_id()
+    }
+
     /// Register an additional native Rust tool on a live session.
     pub fn register_tool(&mut self, tool: CustomTool) -> Result<(), Error> {
         self.agent.register_native_tool(tool)

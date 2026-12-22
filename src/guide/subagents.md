@@ -12,7 +12,7 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running a
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`. The built-in scout, planner and reviewer roles are read-only. A worker inherits the parent's permission mode and tool scope. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`. The built-in scout, planner and reviewer roles are read-only. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 180 seconds each). A worker inherits the parent's permission mode and tool scope. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
 
 For example, this chain passes the scout's reply into the reviewer's instructions.
 
@@ -21,6 +21,16 @@ For example, this chain passes the scout's reply into the reviewer's instruction
 ```
 
 For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, up to four workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
+
+## Git in read-only children
+
+A read-only native child has no shell. If it can `read`, it also gets `git_inspect`: `status` (staged, unstaged and untracked), `diff` (unstaged, `staged`, a revision, `a..b` or `a...b`), `log`, `show` and `blame`. It runs `git` directly, shows at most 50 KB per call and stops after 30 seconds. External diff tools, textconv and clean/smudge filters, fsmonitor, hooks and signature checks are switched off, so a file that depends on a filter (Git LFS, for example) can show as modified. Submodule contents are not compared. `diff`, `show` and `blame` leave out files that the `read` tool would refuse or ask about; `status` and `log` still name them. External harness children and custom agents with their own `tools` list do not get it unless the list names it.
+
+## Follow-ups and full reports
+
+`send_message` to a child of yours that completed continues it: it keeps its conversation, tools, working directory, model and permissions, and `wait_subagent` (or `expect_reply: true`) returns the answer. A permission mode that became stricter since then applies. A follow-up counts as one run against the tree limit. This works for single and grouped children, as long as the parent session's process runs. Stopped or failed children, external harness children and children that finished before a hot reload cannot be continued; start a new one. Until the parent exits, the conversations are kept in a private `0700` folder, `/tmp/typo-<uid>/sa-conv-*` (under `XDG_RUNTIME_DIR` if it is set); a parent that is killed leaves the folder behind.
+
+A group result shows up to 16 KiB of each report, and a small context window shortens each agent's part further. `wait_subagent` with that agent's `subagent_id` returns its full report.
 
 ## Coordinator Mode & Persistent Worker Sessions
 

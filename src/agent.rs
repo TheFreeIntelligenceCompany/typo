@@ -3976,7 +3976,7 @@ impl Agent {
         crate::freepi::record_assistant_text(reply.as_deref());
     }
 
-    fn cache_session_id(&self) -> Option<&str> {
+    pub(crate) fn cache_session_id(&self) -> Option<&str> {
         self.session.as_ref().and_then(|s| s.header["id"].as_str())
     }
 
@@ -3995,6 +3995,9 @@ impl Agent {
         {
             if cancel.aborted() { return Err("Operation aborted".into()); }
             return crate::freepi::choice::execute(name, &args, false);
+        }
+        if name == crate::subagent::git_inspect::NAME && self.subagents.config().is_child() {
+            return crate::subagent::git_inspect::execute(&args, &self.settings.shell.cwd, &self.permissions);
         }
         if crate::freepi::tools::is_freepi_tool(name) {
             let connection = self.selected()?;

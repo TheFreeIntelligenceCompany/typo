@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.20
+
 - **One look for every dialog.** Pickers, settings, sign-in, approvals and text fields now share one box in one place, with the keys always in the same row. `/tree` uses it too. Lists keep their height while you type, and moving between steps no longer blanks the screen.
 - **Simpler sign-in.** `/login` is one searchable list with FreePi and popular providers first and a `✓ connected` mark. It asks how to connect only when there is a choice, and **Esc** goes back one step. Browser sign-in shows the link, code and elapsed time in a box. A key the provider rejects is caught before it is saved, for nearly every provider.
 - **First launch leads to a connected model.** The startup choice opens the matching sign-in. **Esc** there no longer quits Typo. `fd` and `rg` install in the background instead of holding up the prompt.
@@ -18,6 +20,7 @@
 - **Removing a provider** says what it forgets, keeps the comments and layout of `models.json` when nothing in it changes, and clears the provider as your default.
 - **Easier to read.** Long command descriptions end with `…` in the `/` list, and `/setup` no longer appears beside its twin `/provider`. Text in every theme has a contrast of at least 4.5:1, dialogs clear the screen behind them, narrow terminals keep the model name in the footer, and model errors say what to do next.
 - **Fixed:** a malformed tool call from a model no longer makes every later message fail. A message sent with no model connected goes back to the prompt. **Tab** on an empty prompt inserts nothing.
+- **Fixed on Windows:** background commands use Git Bash like foreground ones, and the bundled skills load correctly. The guard against deleting your home folder also recognizes `C:/Users/…`.
 - **Changed:** a `permissions.json` that cannot be read now blocks every tool and names the file. Before, its rules were silently ignored.
 - [FreePi guides](docs/FREEPI.md#skill-guides) load on demand. Use `/skill:<id>` with an optional task, or let the model look up relevant guides. Typo remembers the guide version for each session branch and checks it again after compaction.
 - [Provider setup](docs/GETTING_STARTED.md#adding-or-repairing-a-provider) loads models from a name or API URL. Replace a key with `/provider key`, reload models with `/provider models` and search inside the selected provider tab. Claude, Codex and ChatGPT sign-in links are selectable and copyable with Tab. ChatGPT can use another callback port and lets you correct a pasted redirect without restarting.

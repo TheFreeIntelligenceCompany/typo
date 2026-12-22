@@ -402,11 +402,7 @@ fn key_spec(
         }
     }
     if provider == crate::timp::ID {
-        let key = stored["key"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(crate::timp::api_key);
+        let key = crate::timp::token_or_local(stored["key"].as_str().map(str::to_owned));
         return Ok((key, KeySource::Literal));
     }
     if provider == crate::llama::ID

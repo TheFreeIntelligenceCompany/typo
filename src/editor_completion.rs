@@ -194,11 +194,18 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn load(agent: &Agent) -> Self {
+        let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
+        let shown = |name: &str| match name {
+            "proof" => private || crate::timp::enabled(),
+            "wallet" | "timp" | "keeper" => crate::timp::enabled(),
+            _ => true,
+        };
         let mut entries: Vec<_> = BUILTINS
             .iter()
+            .filter(|(n, _)| shown(n))
             .map(|&(n, d)| (n.to_string(), d.to_string()))
             .collect();
-        let mut immediate: Vec<String> = BUILTINS.iter().map(|&(n, _)| n.to_string()).collect();
+        let mut immediate: Vec<String> = entries.iter().map(|(n, _)| n.clone()).collect();
         let freepi_dream = crate::freepi::dream::available(agent);
         if freepi_dream {
             entries.push(("dream".into(), "[status | apply | discard | --dry-run | --reset] — Review sessions in the background".into()));
@@ -229,7 +236,7 @@ impl Catalog {
                     continue;
                 };
                 if freepi_dream && name == "dream" && source == "prompt" { continue; }
-                if source == "extension" && BUILTINS.iter().any(|(n, _)| *n == name) {
+                if source == "extension" && BUILTINS.iter().any(|(n, _)| *n == name && shown(n)) {
                     continue;
                 }
                 let info = &cmd["sourceInfo"];

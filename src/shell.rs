@@ -388,7 +388,7 @@ impl Settings {
         }
     }
 
-    fn executable(&self) -> Result<PathBuf, Error> {
+    pub(crate) fn executable(&self) -> Result<PathBuf, Error> {
         if let Some(shell) = &self.shell {
             let shell = crate::path_input::normalize(shell)?;
             if !shell.exists() {

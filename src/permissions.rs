@@ -501,9 +501,8 @@ fn is_dangerous_rm(cmd: &str) -> Option<&'static str> {
             .trim_matches(|c: char| matches!(c, '(' | ')' | '`'))
             .to_owned()
     };
-    let home = std::env::var("HOME")
-        .ok()
-        .map(|home| home.trim_end_matches('/').to_ascii_lowercase())
+    let home = crate::path_input::home_dir()
+        .map(|home| home.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase())
         .filter(|home| !home.is_empty());
     for segment in cmd.split([';', '\n', '|', '&']) {
         let tokens: Vec<String> = segment
@@ -1989,7 +1988,7 @@ mod tests {
 
     #[test]
     fn the_safety_floor_sees_quoted_home_and_longer_pipelines() {
-        let home = std::env::var("HOME").unwrap();
+        let home = crate::path_input::home_dir().unwrap().to_string_lossy().replace('\\', "/");
         for command in [r#"rm -rf "$HOME"/*"#.to_owned(), format!("rm -rf {home}")] {
             assert!(super::is_dangerous_rm(&command).is_some(), "{command}");
         }
@@ -2367,7 +2366,8 @@ mod tests {
     #[test]
     fn credential_floor_blocks_recursive_tools_on_ancestors_of_the_agent_folder() {
         let (root, agent, work) = credential_sandbox("ancestor");
-        let s = root.to_string_lossy().into_owned();
+        // Bash drops unquoted backslashes, so a Windows path is written with slashes there.
+        let s = root.to_string_lossy().replace('\\', "/");
         let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
         for command in ["grep -r token ..".to_owned(), format!("rg token {s}"), format!("tar czf /tmp/x.tgz {s}"), "cd .. && grep -R token .".to_owned()] {
             assert!(shell(&command).is_some(), "should block: {command}");

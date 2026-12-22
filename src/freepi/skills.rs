@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(copied.len(), seen.len(), "copied files vs manifest");
         for rel in copied {
             assert!(
-                seen.contains(rel.to_str().unwrap()),
+                seen.contains(rel.to_str().unwrap().replace('\\', "/").as_str()),
                 "{} is copied but never emitted",
                 rel.display()
             );

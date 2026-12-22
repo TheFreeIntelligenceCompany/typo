@@ -64,7 +64,7 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
         "Qwen Token Plan Individual API key",
     ),
     ("together", "Together", "Together API key"),
-    ("timp", "TIMP (TEE Inference)", "TIMP API key (optional)"),
+    ("timp", "TIMP (TEE Inference)", "TIMP proxy token"),
     (
         "vercel-ai-gateway",
         "Vercel AI Gateway",

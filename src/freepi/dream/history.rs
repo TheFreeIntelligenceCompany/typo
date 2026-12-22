@@ -800,7 +800,8 @@ mod tests {
         fs::create_dir_all(&sessions).unwrap();
         fs::create_dir_all(&project).unwrap();
         session(&sessions, "older", &project, "This real session is older");
-        let old_file = fs::File::open(sessions.join("older.jsonl")).unwrap();
+        // Windows changes a file's times only through a writable handle.
+        let old_file = fs::OpenOptions::new().append(true).open(sessions.join("older.jsonl")).unwrap();
         old_file
             .set_times(
                 fs::FileTimes::new()

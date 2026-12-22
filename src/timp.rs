@@ -32,6 +32,16 @@ pub(crate) fn normalize_provider_name(provider: &str) -> &str {
     }
 }
 
+/// TIMP is hidden until asked for: `--timp`, `TYPO_TIMP=1`, or a wallet, token or proxy
+/// address already set up on this computer. `--provider timp` and `typo timp` always work.
+pub(crate) fn enabled() -> bool {
+    static ASKED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::args_os().any(|arg| arg == "--timp")
+            || std::env::var("TYPO_TIMP").is_ok_and(|v| v.trim() == "1")
+    });
+    *ASKED || is_configured()
+}
+
 /// Return true only when TIMP has been explicitly configured in the environment
 /// (`TIMP_API_KEY` / `TIMP_PROXY_URL`) or initialized locally via `typo timp setup`
 /// (`~/.typo/timp/wallet.key` or `~/.typo/timp/proxy.token`).
@@ -102,6 +112,13 @@ pub(crate) fn api_key() -> String {
         }
     }
     DEFAULT_API_KEY.to_owned()
+}
+
+/// A token saved by `/login`, or the proxy's current one when the prompt was left blank.
+pub(crate) fn token_or_local(saved: Option<String>) -> String {
+    saved
+        .filter(|key| !key.is_empty() && key != DEFAULT_API_KEY)
+        .unwrap_or_else(api_key)
 }
 
 /// Base Sepolia JSON-RPC URL (`TIMP_RPC_URL` if set, else `https://sepolia.base.org`).

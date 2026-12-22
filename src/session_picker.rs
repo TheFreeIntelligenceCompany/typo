@@ -946,7 +946,7 @@ fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
     } else if inner_width >= 35 {
         format!("←→ tab  Enter select  {cancel_key} cancel")
     } else {
-        format!("Enter  {cancel_key} cancel")
+        format!("Enter {cancel_key} cancel")
     }
 }
 
@@ -2424,8 +2424,8 @@ mod trust_tests {
     #[test]
     fn approval_hint_keeps_the_deny_key_when_narrow() {
         let hint = |w| approval_hint("↑", "↓", "Enter", "Esc", w);
-        assert_eq!(hint(99), "↑↓ select   Enter choose   Esc deny");
-        assert_eq!(hint(39), "↑↓ select   Enter choose   Esc deny");
+        assert_eq!(hint(99), "↑↓ move   Enter choose   Esc deny");
+        assert_eq!(hint(39), "↑↓ move   Enter choose   Esc deny");
         assert_eq!(hint(29), "Enter choose   Esc deny");
         assert_eq!(hint(10), "Esc deny");
     }

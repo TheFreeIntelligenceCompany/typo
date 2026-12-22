@@ -35,14 +35,14 @@ def serve():
                     verification_uri="https://example.invalid/login", verification_uri_complete="https://example.invalid/login?code=TEST-123")
         if (root/"untrusted").exists():
             body["verification_uri"] = "http://example.invalid/login"
-        (root/"start").write_text(str(time.monotonic()))
+        (root/"start").write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
     elif url.endswith("/oauth2/token") and form["grant_type"] == ["refresh_token"]:
         assert form["refresh_token"] == ["synthetic-refresh"]
         body = dict(access_token="synthetic-refreshed",expires_in=7200)
     else:
         assert url.endswith("/oauth2/token")
         assert form == {"grant_type":["urn:ietf:params:oauth:grant-type:device_code"], "device_code":["synthetic-device"]}
-        assert time.monotonic() >= float((root/"start").read_text())+1
+        assert time.clock_gettime(time.CLOCK_MONOTONIC) >= float((root/"start").read_text())+1
         p = root/"polls"
         count = int(p.read_text()) if p.exists() else 0
         p.write_text(str(count+1))

@@ -30,11 +30,11 @@ def mock():
         reply = dict(device_code="device-secret-fixture", user_code="META-42",
                      verification_uri_complete="javascript:untrusted", verification_uri="https://valid.invalid/device",
                      interval=1, expires_in=90)
-        (root/"started").write_text(str(time.monotonic()))
+        (root/"started").write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
     elif url == "https://auth.meta.com/oidc/device/token/":
         assert parse_qs(data) == dict(client_id=["1031625952748946"], device_code=["device-secret-fixture"],
                                       grant_type=["urn:ietf:params:oauth:grant-type:device_code"])
-        assert time.monotonic()-float((root/"started").read_text()) >= 1
+        assert time.clock_gettime(time.CLOCK_MONOTONIC)-float((root/"started").read_text()) >= 1
         count = root/"polls"
         n = int(count.read_text()) if count.exists() else 0
         count.write_text(str(n+1))

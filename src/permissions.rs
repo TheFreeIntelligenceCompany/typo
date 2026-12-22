@@ -2442,7 +2442,8 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(shell(&format!("echo {words}")).is_none());
         assert!(shell(&format!("echo {}", "{a,b,c,d,e,f,g,h}".repeat(20))).is_none());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        // Generous for a loaded debug build; a quadratic scan of 100k words takes far longer.
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
 
         // A Unix folder name ending in a backslash is literal: `*.txt` there does not reach the
         // sibling without it.

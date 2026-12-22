@@ -1,5 +1,6 @@
 """Cycle Pi's transport selector and inspect the next streamSimple call."""
 from pty_helpers import drain_wait
+import re
 
 import json
 import os
@@ -26,10 +27,12 @@ with tempfile.TemporaryDirectory() as folder:
         pending=bytearray()
         def expect(needle):
             deadline=time.monotonic()+30
-            while needle not in pending:
+            # The settings list pads its value column; a run of spaces matches any run.
+            pattern=re.compile(re.sub(rb"(\\ ){2,}", rb" +", re.escape(needle)))
+            while not (found:=pattern.search(pending)):
                 assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(needle,pending[-500:])
                 pending.extend(os.read(master,16384))
-            end=pending.index(needle)+len(needle)
+            end=found.end()
             seen=bytes(pending[:end])
             del pending[:end]
             return seen

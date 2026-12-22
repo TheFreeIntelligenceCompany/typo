@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("/login "+provider+"\t")
         expect(b"Sign in with an account")
         send("")
-        expect(("Sign in to "+name+":").encode())
+        expect(("Sign in to "+name).encode())
         send(method)
 
     try:

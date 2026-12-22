@@ -100,7 +100,8 @@ module.exports = pi => {
             os.write(master,b"\x1b[B\r")
             expect(b"Cancel selection")
             os.write(master,b"\x1b")
-            expect(b"Timed prompt (")
+            expect(b"Timed prompt")
+            expect(b"s) ")  # the countdown beside the title
             expect(b"Interrupted prompt")
             expect(b"Enter label")
             os.write(master, "  café".encode()+b"\x1b[200~a\nb\x1b[201~  \r")

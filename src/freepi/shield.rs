@@ -4,7 +4,6 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -19,7 +18,11 @@ const MAX_SESSION_SECRET_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PEM_HEADER_BYTES: usize = 256;
 const MAX_PEM_BODY_CHARS: usize = 20_000;
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
+static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Unit tests run side by side in one process and must not switch this for each other.
+#[cfg(test)]
+thread_local!(static TEST_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 static SESSIONS: OnceLock<Mutex<HashMap<String, Arc<Mutex<SecretShield>>>>> = OnceLock::new();
 
 fn sessions() -> &'static Mutex<HashMap<String, Arc<Mutex<SecretShield>>>> {
@@ -27,11 +30,17 @@ fn sessions() -> &'static Mutex<HashMap<String, Arc<Mutex<SecretShield>>>> {
 }
 
 pub(crate) fn enabled() -> bool {
-    ENABLED.load(Ordering::Acquire)
+    #[cfg(test)]
+    return TEST_ENABLED.get();
+    #[cfg(not(test))]
+    ENABLED.load(std::sync::atomic::Ordering::Acquire)
 }
 
 pub(crate) fn set_enabled(next: bool) {
-    ENABLED.store(next, Ordering::Release);
+    #[cfg(test)]
+    TEST_ENABLED.set(next);
+    #[cfg(not(test))]
+    ENABLED.store(next, std::sync::atomic::Ordering::Release);
 }
 
 pub(crate) fn status() -> (bool, usize) {

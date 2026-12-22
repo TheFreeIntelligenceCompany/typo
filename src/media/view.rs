@@ -13,7 +13,20 @@ use std::{collections::VecDeque, io::IsTerminal, path::Path, sync::Mutex};
 
 const HELP: &str = "Preview a project image, video, audio file or 3D model\n  /preview FILE [IMAGE ...]   Compare up to four images\n  /preview --open FILE        Open an image, video, SVG or HTML file\n  /preview --play FILE        Play or stop local audio\n  /preview --stop             Stop audio\n  /preview --left|--right|--up|--down FILE   Rotate an OBJ or STL";
 const MAX_CARDS: usize = 8;
-static CARDS: Mutex<VecDeque<Card>> = Mutex::new(VecDeque::new());
+
+fn cards_store() -> &'static Mutex<VecDeque<Card>> {
+    // Unit tests run side by side in one process and must not clear each other's cards.
+    #[cfg(test)]
+    {
+        thread_local!(static CARDS: &'static Mutex<VecDeque<Card>> = Box::leak(Box::default()));
+        CARDS.with(|cards| *cards)
+    }
+    #[cfg(not(test))]
+    {
+        static CARDS: Mutex<VecDeque<Card>> = Mutex::new(VecDeque::new());
+        &CARDS
+    }
+}
 
 /// A mouse action is bound to the actual output of a local renderer. Never
 /// interpret a path or a terminal escape from model text as a command.
@@ -289,7 +302,7 @@ fn render(
     document: bool,
 ) -> Result<String, Error> {
     let want_pixels = images.show && (images.protocol.is_some() || truecolor());
-    let mut cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
+    let mut cards = cards_store().lock().map_err(|_| "Preview unavailable.")?;
     let existing = cards.iter().rposition(|c| {
         c.media.cwd == cwd
             && c.media.paths == paths
@@ -301,7 +314,7 @@ fn render(
     } else {
         drop(cards);
         let media = Media::load(cwd, paths.clone(), want_pixels, document)?;
-        cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
+        cards = cards_store().lock().map_err(|_| "Preview unavailable.")?;
         (
             Card {
                 id: if id.is_empty() {
@@ -329,7 +342,7 @@ fn render(
         // replacing a model cannot leave stale geometry in the card cache.
         drop(cards);
         card.media = Media::load(cwd, paths.clone(), want_pixels, document)?;
-        cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
+        cards = cards_store().lock().map_err(|_| "Preview unavailable.")?;
     }
     if !action.is_empty() {
         if !matches!(card.media.body, Body::Mesh(_)) {
@@ -483,7 +496,7 @@ pub(crate) fn press(
     y: usize,
     width: usize,
 ) -> Result<Option<Option<Drag>>, Error> {
-    let cards = CARDS.lock().map_err(|_| "Preview unavailable.")?;
+    let cards = cards_store().lock().map_err(|_| "Preview unavailable.")?;
     for card in cards.iter().rev().filter(|card| card.fullscreen) {
         let Some((prefix, _)) = message.split_once(&card.text) else {
             continue;
@@ -546,14 +559,14 @@ pub(crate) fn rotate(drag: &mut Drag, x: usize, y: usize) -> Option<Change> {
         return None;
     }
     (drag.x, drag.y) = (x, y);
-    let mut cards = CARDS.lock().ok()?;
+    let mut cards = cards_store().lock().ok()?;
     let card = cards.iter_mut().find(|card| card.id == drag.id)?;
     card.yaw += dx * 0.14;
     card.pitch = (card.pitch + dy * 0.10).clamp(-1.45, 1.45);
     card.update()
 }
 pub(crate) fn update_audio() -> Vec<Change> {
-    let Ok(mut cards) = CARDS.lock() else {
+    let Ok(mut cards) = cards_store().lock() else {
         return Vec::new();
     };
     cards
@@ -563,7 +576,7 @@ pub(crate) fn update_audio() -> Vec<Change> {
         .collect()
 }
 pub(crate) fn resize(width: usize) -> Vec<Change> {
-    let Ok(mut cards) = CARDS.lock() else {
+    let Ok(mut cards) = cards_store().lock() else {
         return Vec::new();
     };
     let height = crate::interactive::terminal_dimensions().1;
@@ -583,7 +596,7 @@ pub(crate) fn resize(width: usize) -> Vec<Change> {
 }
 pub(crate) fn clear() {
     audio_card::stop();
-    if let Ok(mut cards) = CARDS.lock() {
+    if let Ok(mut cards) = cards_store().lock() {
         cards.clear()
     }
 }
@@ -671,7 +684,7 @@ mod tests {
             rows: 0,
         };
         {
-            let mut cards = CARDS.lock().unwrap();
+            let mut cards = cards_store().lock().unwrap();
             cards.push_back(card("older", -0.8));
             cards.push_back(card("newer", 1.1));
         }
@@ -683,7 +696,7 @@ mod tests {
             80,
         )
         .unwrap();
-        let cards = CARDS.lock().unwrap();
+        let cards = cards_store().lock().unwrap();
         let older = cards.iter().find(|card| card.id == "older").unwrap();
         let newer = cards.iter().find(|card| card.id == "newer").unwrap();
         assert!((older.yaw - -0.8).abs() < f32::EPSILON);

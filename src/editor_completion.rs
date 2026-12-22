@@ -5,7 +5,6 @@ use crate::{agent::Agent, fuzzy::score_word};
 use json::{JsonValue as Value, object};
 use std::sync::Arc;
 use std::time::Instant;
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[

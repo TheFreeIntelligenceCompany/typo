@@ -7473,6 +7473,7 @@ impl Agent {
                 sink.notice(&message)?;
             }
         }
+        // Messages delivered together are one turn, so one ad.
         let sent: Vec<_> = inputs.iter().filter_map(|item| match item {
             TurnInput::User((text, _)) => Some(text.as_str()),
             TurnInput::Custom(_) => None,
@@ -8928,7 +8929,11 @@ impl Agent {
     // their matching skill and the rules about resuming jobs are a single unit.
     fn prepare_freepi_turn(&mut self, prompt: &str) -> Result<Option<String>, Error> {
         let freepi = self.connection.as_ref().filter(|c| crate::freepi::is_freepi_provider(&c.provider));
-        if freepi.is_none() || self.freehand.enabled {
+        if freepi.is_none() {
+            return Ok(None);
+        }
+        if self.freehand.enabled {
+            self.begin_freepi_message(prompt);
             return Ok(None);
         }
         let (videos, fusion) = self.configure_freepi_turn_tools()?;

@@ -222,14 +222,21 @@ pub fn fetch_ad_next(
         body: None,
         timeout_secs: 7, // the server waits up to 4 s for its ad network
         follow_redirects: false,
-    })?;
-    if resp.status == 204 {
-        return Ok(None);
+    });
+    let val = match &resp {
+        Ok(resp) if (200..300).contains(&resp.status) => resp.json(),
+        _ => JsonValue::Null,
+    };
+    // No ad for this message: the previous message's ad must not stay up. A newer request
+    // decides for itself.
+    if slot == "banner" && val.is_null()
+        && let Ok(mut st) = freepi::state().lock()
+        && st.ad_seq == seq
+        && st.latest_banner_ad.take().is_some()
+    {
+        freepi::bump_ui_revision();
     }
-    if !(200..300).contains(&resp.status) {
-        return Ok(None);
-    }
-    let val = resp.json();
+    resp?;
     let Some(ad_id) = val["ad_id"]
         .as_str()
         .or_else(|| val["id"].as_str())
@@ -679,15 +686,7 @@ pub fn refresh_banner_background(jwt: String, trigger: &'static str) {
         .name("freepi-ads".into())
         .spawn(move || {
             if freepi::ads_live() && freepi::credential_current(&base, &jwt) {
-                let turn = freepi::state().lock().map(|st| st.turn_id.clone()).unwrap_or_default();
-                // No ad for this message: the previous message's ad must not stay up.
-                if !matches!(fetch_ad_next(&base, &jwt, "banner", trigger), Ok(Some(_)))
-                    && let Ok(mut st) = freepi::state().lock()
-                    && st.turn_id == turn
-                    && st.latest_banner_ad.take().is_some()
-                {
-                    freepi::bump_ui_revision();
-                }
+                let _ = fetch_ad_next(&base, &jwt, "banner", trigger);
             }
         });
 }

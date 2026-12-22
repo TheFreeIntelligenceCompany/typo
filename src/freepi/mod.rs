@@ -558,11 +558,12 @@ pub fn refresh_session_async(offline: bool) {
     };
     let token = cred.token;
     let base = base_url();
-    if ads_live()
-        && let Ok(mut st) = state().lock()
-    {
+    // The launch ad belongs to the session's first message. After that (a model switch, say)
+    // the next message asks for its own.
+    let launch_turn = state().lock().ok().filter(|st| ads_live() && st.turn_count == 0).map(|mut st| {
         st.launch_ad = Some((token.clone(), std::time::Instant::now()));
-    }
+        st.turn_id.clone()
+    });
     let _ = std::thread::Builder::new()
         .name("freepi-mode-refresh".into())
         .spawn(move || {
@@ -583,7 +584,10 @@ pub fn refresh_session_async(offline: bool) {
             if !active_now() {
                 return;
             }
-            ads::refresh_banner_background(token.clone(), "launch");
+            // A private message sent in the meantime started its own turn, without an ad.
+            if launch_turn.is_some_and(|turn| state().lock().is_ok_and(|st| st.turn_id == turn)) {
+                ads::refresh_banner_background(token.clone(), "launch");
+            }
             if active_now() {
                 let _ = video_models::refresh(&base, &token);
             }

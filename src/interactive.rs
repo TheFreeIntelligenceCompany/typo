@@ -1276,8 +1276,8 @@ fn select_model(
     };
     if let Some((model, persist)) = model {
         // The first model someone chooses is the one Typo opens with next time.
-        let persist = persist
-            || !crate::resources::config(&crate::resources::agent_dir()?, "settings.json")?["defaultProvider"].is_string();
+        let first = !persist
+            && !crate::resources::config(&crate::resources::agent_dir()?, "settings.json")?["defaultProvider"].is_string();
         let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));
         let target_is_freepi = model["provider"]
             .as_str()
@@ -1291,6 +1291,9 @@ fn select_model(
                 agent.session_event(event, sink)?;
             }
             crate::freepi::bump_ui_revision();
+        }
+        if first {
+            persist_model_default(agent, model, false)?;
         }
         if persist {
             persist_model_default(agent, model, extend_scope)?;

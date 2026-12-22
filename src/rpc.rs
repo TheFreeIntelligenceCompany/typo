@@ -2196,7 +2196,14 @@ impl Server {
     }
 }
 
-pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
+pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
+    // A delegated child whose parent has a user asks there instead of refusing.
+    if ["TYPO_SUBAGENT_ID", crate::subagent::ask::ENV_SUBAGENT_ASK]
+        .iter()
+        .all(|key| std::env::var_os(key).is_some())
+    {
+        agent.set_permission_prompter(Some(crate::subagent::ask::child_prompter()));
+    }
     #[cfg(unix)]
     let stdout_flags = output::StdoutFlags::nonblocking()?;
     let (tx, rx) = mpsc::sync_channel(64);
@@ -2309,11 +2316,17 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             // Pi's UTF-8 stream decoder replaces malformed bytes within each record.
             let line = String::from_utf8_lossy(line).into_owned();
+            // Answered here: the server loop is busy with the turn that asked.
+            if crate::subagent::ask::deliver(&line) {
+                bytes.clear();
+                continue;
+            }
             if tx.send(Input::Line(line)).is_err() {
                 return;
             }
             bytes.clear();
         }
+        crate::subagent::ask::parent_gone();
         let _ = tx.send(Input::Eof);
     });
     s.session_hook(object! {"type":"session_start",reason:"startup"})?;

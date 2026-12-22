@@ -1936,7 +1936,11 @@ impl Agent {
     }
 
     fn sync_delegation_policy(&self) {
-        self.subagents.set_parent_policy(self.permissions.mode, self.args.no_context_files);
+        self.subagents.set_parent_policy(
+            self.permissions.mode,
+            self.args.no_context_files,
+            self.interactive_prompt_available,
+        );
     }
 
     fn active_parent_tool_names(&self) -> Vec<String> {

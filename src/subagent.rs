@@ -11,6 +11,7 @@
 //!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
 //!   embedded Rust SDK usage and deterministic tests.
 
+pub(crate) mod ask;
 mod group;
 mod group_result;
 mod workflow;
@@ -718,6 +719,8 @@ pub type SubagentEventHook = Arc<dyn Fn(Value) + Send + Sync>;
 struct ParentPolicy {
     mode: Option<crate::permissions::PermissionMode>,
     no_context_files: bool,
+    /// The parent has a user who can answer a child's approval requests.
+    can_ask: bool,
 }
 
 impl ParentPolicy {
@@ -728,6 +731,11 @@ impl ParentPolicy {
         }
         if self.no_context_files {
             cmd.arg("--no-context-files");
+        }
+        if self.can_ask {
+            cmd.env(ask::ENV_SUBAGENT_ASK, "1");
+        } else {
+            cmd.env_remove(ask::ENV_SUBAGENT_ASK);
         }
     }
 }
@@ -1422,10 +1430,12 @@ impl SubagentManager {
         &self,
         mode: crate::permissions::PermissionMode,
         no_context_files: bool,
+        can_ask: bool,
     ) {
         *self.parent_policy.lock().unwrap() = ParentPolicy {
             mode: Some(mode),
             no_context_files,
+            can_ask,
         };
     }
 
@@ -3746,6 +3756,43 @@ impl SubagentManager {
                             "type": "subagent_update",
                             "subagent": updated,
                         });
+                    }
+                }
+                Some("permission_request") => {
+                    let tool = event["toolName"].as_str().unwrap_or("tool");
+                    let mut who = format!("Agent {}", spec.id.strip_prefix("sa-").unwrap_or(&spec.id));
+                    if !spec.role.is_empty() && spec.role != spec.handle {
+                        who = format!("{who} · {}", spec.role);
+                    } else if spec.handle != spec.id {
+                        who = format!("{who} · {}", spec.handle);
+                    }
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
+                        on_update,
+                    );
+                    let choice = if spec.policy.can_ask && !cancel.aborted() {
+                        crate::permissions::prompt_child_approval(
+                            &crate::interactive::strip_ansi_and_controls(&who, false),
+                            tool,
+                            &event["args"],
+                            event["reason"].as_str().unwrap_or(""),
+                        )
+                        .unwrap_or(crate::permissions::PromptChoice::Deny)
+                    } else {
+                        crate::permissions::PromptChoice::Deny
+                    };
+                    let reply = object! {
+                        "type": "permission_response",
+                        id: event["id"].clone(),
+                        choice: ask::choice_word(choice),
+                    };
+                    if let Ok(mut guard) = child_stdin.lock()
+                        && let Some(stdin) = guard.as_mut()
+                    {
+                        // A child that is gone needs no answer.
+                        let _ = writeln!(stdin, "{}", reply.dump()).and_then(|()| stdin.flush());
                     }
                 }
                 // The child took a message in: `/tasks` shows it as read.

@@ -1869,13 +1869,40 @@ pub enum PromptChoice {
     Deny,
 }
 
-#[cfg(any(unix, windows))]
 pub(crate) fn prompt_user_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
 ) -> Result<PromptChoice, Error> {
-    let title = approval_question(tool_name, arguments);
+    approval(None, tool_name, arguments, reason)
+}
+
+/// The same dialog for a subagent's call, naming the agent. "For this session"
+/// means that agent's session only.
+pub(crate) fn prompt_child_approval(
+    agent: &str,
+    tool_name: &str,
+    arguments: &Value,
+    reason: &str,
+) -> Result<PromptChoice, Error> {
+    approval(Some(agent), tool_name, arguments, reason)
+}
+
+#[cfg(any(unix, windows))]
+fn approval(
+    agent: Option<&str>,
+    tool_name: &str,
+    arguments: &Value,
+    reason: &str,
+) -> Result<PromptChoice, Error> {
+    // Agents run side by side; their questions are asked one at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let question = approval_question(tool_name, arguments);
+    let title = match agent {
+        Some(agent) => format!("{agent} asks. {question}"),
+        None => question,
+    };
     // The preview goes first: a short terminal cuts the message from the
     // bottom, and the user must always see what they are approving.
     let reason = reason.replace('`', "");
@@ -1892,7 +1919,10 @@ pub(crate) fn prompt_user_approval(
         None => reason,
     };
     let opt_once = "Allow once".to_owned();
-    let opt_session = format!("Allow {tool_name} for this session");
+    let opt_session = match agent {
+        Some(_) => format!("Allow {tool_name} for this agent"),
+        None => format!("Allow {tool_name} for this session"),
+    };
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
     crate::sound::play_attention(crate::sound::Cue::Success);
@@ -1904,7 +1934,8 @@ pub(crate) fn prompt_user_approval(
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn prompt_user_approval(
+fn approval(
+    _agent: Option<&str>,
     _tool_name: &str,
     _arguments: &Value,
     _reason: &str,

@@ -403,6 +403,8 @@ pub(crate) struct BrowserState {
     pub(crate) full_output: bool,
     /// `usize::MAX` follows the end.
     pub(crate) scroll: usize,
+    /// The agent was working when last drawn.
+    live: bool,
     notice: Option<String>,
     internals: bool,
     dialog: Option<Dialog>,
@@ -418,6 +420,7 @@ impl BrowserState {
             selected_key: String::new(),
             full_output: false,
             scroll: 0,
+            live: false,
             notice: None,
             internals: false,
             dialog: None,
@@ -435,7 +438,15 @@ impl BrowserState {
     /// Keep the cursor on the same agent, or on the same line when it left the list.
     fn follow(&mut self, entries: &[BrowserEntry]) {
         match entries.iter().position(|e| e.key() == self.selected_key) {
-            Some(i) => self.selected = i,
+            Some(i) => {
+                self.selected = i;
+                let live = matches!(&entries[i], BrowserEntry::Subagent(r) if is_working(r.status));
+                // The answer moves above the task when an agent finishes, so show it from its start.
+                if self.full_output && self.live && !live {
+                    self.scroll = 0;
+                }
+                self.live = live;
+            }
             None => {
                 self.selected = self.selected.min(entries.len().saturating_sub(1));
                 self.selected_key = entries.get(self.selected).map(|e| e.key().to_owned()).unwrap_or_default();
@@ -1600,6 +1611,29 @@ mod tests {
             handle_key(&mut state, &snap, &entries, Key::Down, size);
             assert_eq!(state.scroll, 0);
         }
+    }
+
+    #[test]
+    fn an_open_agent_that_finishes_shows_its_answer() {
+        let mut snap = sample_snapshot();
+        let id = visible_entries(&snap, TaskFilter::Running)[0].key().to_owned();
+        let i = snap.records.iter().position(|r| r.id == id).unwrap();
+        snap.records[i].task = (1..=80).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        let mut state = BrowserState::new(TaskFilter::All);
+        let entries = visible_entries(&snap, TaskFilter::All);
+        state.select(&entries, entries.iter().position(|e| e.key() == id).unwrap());
+        state.follow(&entries);
+        handle_key(&mut state, &snap, &entries, Key::Enter, (80, 24));
+        assert_eq!(state.scroll, usize::MAX);
+        snap.records[i].status = SubagentStatus::Completed;
+        snap.records[i].final_output = Some("The finished answer.".into());
+        state.follow(&visible_entries(&snap, TaskFilter::All));
+        let text = screen(&snap, &state, 80, 24);
+        assert!(text.contains("The finished answer.") && !text.contains("line 80"), "{text}");
+        // End still reaches the bottom of a finished agent.
+        handle_key(&mut state, &snap, &entries, Key::End, (80, 24));
+        state.follow(&visible_entries(&snap, TaskFilter::All));
+        assert_eq!(state.scroll, usize::MAX);
     }
 
     #[test]

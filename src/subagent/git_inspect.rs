@@ -65,6 +65,8 @@ impl Git {
             ("core.hooksPath", "/dev/null"),
             ("core.quotePath", "false"),
             ("diff.external", ""),
+            // Names must be relative to the repository root for the permission check.
+            ("diff.relative", "false"),
             ("diff.submodule", "short"),
             ("log.showSignature", "false"),
         ];
@@ -405,5 +407,19 @@ mod tests {
             assert!(text.contains("Left out by permission rules: secret.txt"), "{text}");
         }
         assert!(repo.run(object! {operation: "blame", paths: ["secret.txt"]}, &policy).is_err());
+
+        // From a subfolder too, where `diff.relative` would shorten the names.
+        std::fs::create_dir(repo.0.join("sub")).unwrap();
+        repo.write("sub/hidden.txt", "one\n");
+        repo.git(&["add", "sub"]);
+        repo.git(&["commit", "-qm", "third"]);
+        repo.write("sub/hidden.txt", "TOPSECRET3\n");
+        repo.git(&["config", "diff.relative", "true"]);
+        let policy = PermissionPolicy {
+            deny: vec![PermissionRule::from_json(&object! {tool: "read", path: "sub/hidden.txt"}).unwrap()],
+            ..policy
+        };
+        let out = execute(&object! {operation: "diff"}, &repo.0.join("sub"), &policy).unwrap().dump();
+        assert!(!out.contains("TOPSECRET3") && out.contains("sub/hidden.txt"), "{out}");
     }
 }

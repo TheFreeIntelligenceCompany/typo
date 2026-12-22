@@ -195,6 +195,17 @@ pub struct InheritedProvider {
 
 pub(crate) use workflow::tidy as tidy_arguments;
 
+/// Drop the tools a continued child's parent no longer has. False when the message
+/// would move the parent's work to FreePi.
+fn fit_parent_scope(child: &str, allowed: &mut Vec<String>, parent: &str, tools: &[String]) -> bool {
+    allowed.retain(|t| {
+        is_subagent_tool(t)
+            || tools.contains(t)
+            || (t == git_inspect::NAME && tools.iter().any(|p| p == "read"))
+    });
+    !crate::freepi::subagent_would_leak(parent, child, None, None)
+}
+
 fn finished_notice(done: usize, failed: usize) -> Option<String> {
     let failed = if failed > 0 {
         format!(" ({failed} failed)")
@@ -747,6 +758,8 @@ impl ParentPolicy {
 pub struct SubagentManager {
     pub config: SubagentConfig,
     parent_policy: Mutex<ParentPolicy>,
+    /// The parent's current provider and tools, which a continued child may not exceed.
+    parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
     session_id: String,
@@ -819,6 +832,7 @@ impl SubagentManager {
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
+            parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -901,6 +915,7 @@ impl SubagentManager {
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
+            parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1449,6 +1464,10 @@ impl SubagentManager {
             no_context_files,
             can_ask,
         };
+    }
+
+    pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
+        *self.parent_scope.lock().unwrap() = Some((provider, tools));
     }
 
     pub fn set_project_trusted(&self, trusted: bool) {
@@ -2814,19 +2833,7 @@ impl SubagentManager {
 
         let background = args["background"] == true;
         let max_turns = args["max_turns"].as_u64().map(|n| n as usize);
-        #[cfg(unix)]
-        let result_file = if background
-            && !is_external
-            && self.config.transport == SubagentTransportKind::LocalRpcProcess
-        {
-            crate::bus::runtime_root()
-                .ok()
-                .map(|root| root.join(format!("sa-res-{}-{}-{}.json", id, std::process::id(), now_ms())))
-        } else {
-            None
-        };
-        #[cfg(not(unix))]
-        let result_file: Option<PathBuf> = None;
+        let result_file = (background && !is_external).then(|| self.result_file(&id)).flatten();
 
         let persistent_session_id: Option<String> =
             if let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -3076,6 +3083,17 @@ impl SubagentManager {
         Ok(())
     }
 
+    /// Where a background RPC child leaves its answer, so a hot reload can pick it up.
+    fn result_file(&self, id: &str) -> Option<PathBuf> {
+        #[cfg(unix)]
+        if self.config.transport == SubagentTransportKind::LocalRpcProcess {
+            let name = format!("sa-res-{id}-{}-{}.json", std::process::id(), now_ms());
+            return crate::bus::runtime_root().ok().map(|root| root.join(name));
+        }
+        let _ = id;
+        None
+    }
+
     fn conversations_dir(&self) -> Option<PathBuf> {
         self.conversations
             .get_or_init(|| {
@@ -3130,6 +3148,21 @@ impl SubagentManager {
             return refuse("its conversation is no longer available. Start a new `subagent` and put the earlier report in its task.");
         };
 
+        if let Some((provider, tools)) = &*self.parent_scope.lock().unwrap()
+            && !fit_parent_scope(&spec.provider, &mut spec.allowed_tools, provider, tools)
+        {
+            return refuse(&format!(
+                "it ran on FreePi and this session now uses {provider}, so FreePi would receive the message. Start a new `subagent`."
+            ));
+        }
+        if let Some(sid) = &spec.persistent_session_id
+            && self.records.lock().unwrap().iter().any(|r| {
+                r.status == SubagentStatus::Running && r.persistent_session_id.as_ref() == Some(sid)
+            })
+        {
+            return refuse(&format!("another agent is using its session \"{sid}\". Wait for that one to finish."));
+        }
+
         if !self.try_reserve_tree_spawn(Some(format!("{}/{}", spec.provider, spec.model))) {
             return refuse(&format!(
                 "the subagent tree limit ({}) is reached, and a follow-up counts as one run.",
@@ -3165,7 +3198,7 @@ impl SubagentManager {
         spec.plan = None;
         spec.allowed_tools.retain(|t| t != crate::freepi::choice::SUBMIT_PLAN_TOOL);
         spec.background = true;
-        spec.result_file = None;
+        spec.result_file = self.result_file(&id);
 
         let running_child = Arc::new(RunningChild::new(Cancellation::default()));
         let details = {
@@ -3180,7 +3213,7 @@ impl SubagentManager {
                 rec.finished_at = None;
                 rec.final_output = None;
                 rec.error = None;
-                rec.result_file = None;
+                rec.result_file.clone_from(&spec.result_file);
                 rec.transcript.push('\n');
                 self.running.lock().unwrap().insert(id.clone(), running_child.clone());
                 rec.progress_details(None)
@@ -4591,6 +4624,16 @@ mod tests {
         let inherited = *child.subagents().parent_policy.lock().unwrap();
         assert_eq!(inherited.mode, Some(PermissionMode::Ask));
         assert!(inherited.no_context_files);
+    }
+
+    #[test]
+    fn a_continued_child_stays_within_what_its_parent_has_now() {
+        let names = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut tools = names(&["read", "bash", "edit", "git_inspect", "send_message"]);
+        assert!(fit_parent_scope("fireworks", &mut tools, "fireworks", &names(&["read", "grep"])));
+        assert_eq!(tools, names(&["read", "git_inspect", "send_message"]));
+        assert!(!fit_parent_scope("free-pi", &mut tools, "ollama", &names(&["read"])));
+        assert!(fit_parent_scope("free-pi", &mut tools, "free-pi", &names(&["read"])));
     }
 
     #[test]

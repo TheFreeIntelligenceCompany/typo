@@ -1385,6 +1385,9 @@ impl Server {
                     .ok_or("send_bus_message requires `message`")?;
                 let topic = cmd["topic"].as_str().map(str::to_owned);
                 let recipient = crate::bus::Recipient::parse_target(to);
+                if let Some(agent) = &self.agent {
+                    agent.sync_delegation_policy();
+                }
                 let msg_id = self.subagents.send_message_direct(
                     recipient.clone(),
                     crate::bus::MessageKind::Direct,

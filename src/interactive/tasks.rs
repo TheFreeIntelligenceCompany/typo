@@ -475,6 +475,8 @@ fn tabs(snap: &SubagentSnapshot, current: TaskFilter) -> Vec<TaskFilter> {
 
 /// Open the agents view.
 pub(crate) fn run(agent: &Agent, initial_filter: TaskFilter) -> Result<(), Error> {
+    // A message from here may continue a finished agent.
+    agent.sync_delegation_policy();
     run_with_manager(&agent.subagents, initial_filter)
 }
 

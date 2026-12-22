@@ -1189,6 +1189,7 @@ fn parent(
     let session = AgentBuilder::new()
         .no_context_files()
         .custom_provider("localmock", &server.base_url, "openai-completions", "k", "mock")
+        .tools(parent_tools())
         .with_subagents(transport)
         .offline()
         .build()

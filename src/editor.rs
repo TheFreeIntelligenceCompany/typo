@@ -1487,6 +1487,7 @@ impl Editor {
     /// repaint cannot erase it. Inline mode prints it, where terminal scrollback
     /// already keeps it above the next prompt.
     pub(crate) fn show_status(&mut self, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {
             self.print_line(text);
             return;
@@ -1521,6 +1522,7 @@ impl Editor {
     /// Like `show_status`, but replaces the trailing status line in-place when
     /// it already matches `marker` (e.g. repeated `Shift+Tab` thinking cycles).
     pub(crate) fn show_status_replacing(&mut self, marker: &str, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {
             self.print_line(text);
             return;
@@ -1541,6 +1543,7 @@ impl Editor {
     /// redrawn below it, all in one frame.
     /// With no staged frame and no pending erase it prints directly.
     pub(crate) fn print_line(&mut self, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         if !self.staging && !self.erase_pending {
             println!("{text}");
             return;

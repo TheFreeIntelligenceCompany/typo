@@ -1935,12 +1935,15 @@ impl Agent {
         })
     }
 
-    fn sync_delegation_policy(&self) {
+    pub(crate) fn sync_delegation_policy(&self) {
         self.subagents.set_parent_policy(
             self.permissions.mode,
             self.args.no_context_files,
             self.interactive_prompt_available,
         );
+        if let Some(conn) = &self.connection {
+            self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
+        }
     }
 
     fn active_parent_tool_names(&self) -> Vec<String> {

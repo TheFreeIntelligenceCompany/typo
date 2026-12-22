@@ -1927,6 +1927,9 @@ impl Terminal {
             };
             if self.mode == Mode::FullscreenEditor {
                 write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+            } else if self.mode == Mode::TreeSelector {
+                // `wheel` may still be on when a panic unwinds through a list.
+                let _ = self.wheel(false);
             }
             if parent.is_none() {
                 let _ = write!(self.output, "\x1b[0m");

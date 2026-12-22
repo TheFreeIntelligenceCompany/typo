@@ -550,10 +550,15 @@ impl SecretShield {
     fn scrub_checked(&mut self, text: &str) -> Result<String, crate::Error> {
         let mut out = self.scrub_patterns(text)?;
         if self.enabled {
-            for (token, raw) in &self.secrets {
-                if stands_alone(token, raw) && out.contains(raw) {
-                    out = out.replace(raw, token);
-                }
+            let mut known: Vec<_> = self
+                .secrets
+                .iter()
+                .filter(|(token, raw)| stands_alone(token, raw) && out.contains(raw.as_str()))
+                .collect();
+            // Longest first, in case one secret contains another.
+            known.sort_by_key(|(_, raw)| std::cmp::Reverse(raw.len()));
+            for (token, raw) in known {
+                out = out.replace(raw.as_str(), token);
             }
         }
         Ok(out)
@@ -1073,6 +1078,9 @@ mod tests {
         shield.scrub_request(&mut request).unwrap();
         assert!(!request.dump().contains("Xk29vQ7pLm"), "{request}");
         assert_eq!(request.dump().matches(token).count(), 2);
+        // A secret that contains another one is masked whole.
+        shield.scrub("redis://app:Xk29vQ7pLm99@cache/0");
+        assert!(!shield.scrub("key Xk29vQ7pLm99 end").contains("99 end"));
     }
 
     #[test]

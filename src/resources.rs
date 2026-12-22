@@ -1155,6 +1155,9 @@ pub struct Resources {
     pub(crate) home: Option<PathBuf>,
     pub trusted: bool,
     pub resolved_project_trust: bool,
+    /// Trusted, and the project had files that need trust. A project without any is
+    /// `trusted` too, but nobody approved what may appear in it later.
+    pub(crate) project_files_trusted: bool,
     merged_settings: Option<Value>,
     pub user_settings: Value,
     pub project_settings: Value,
@@ -1181,6 +1184,7 @@ impl Resources {
             home: None,
             trusted: true,
             resolved_project_trust: true,
+            project_files_trusted: false,
             merged_settings: None,
             user_settings,
             project_settings,
@@ -1418,6 +1422,7 @@ impl Resources {
             user_settings,
             trusted: false,
             resolved_project_trust: false,
+            project_files_trusted: false,
             unavailable_packages: Default::default(),
             project_settings: Value::Null,
             bootstrap_host: None,
@@ -1457,6 +1462,7 @@ impl Resources {
                 }
             }
         };
+        resources.project_files_trusted = resources.trusted && has_resources;
         if resources.trusted {
             resources.project_settings =
                 read_runtime_settings(&project, previous.map(|(_, project)| project));

@@ -812,6 +812,7 @@ pub struct SubagentManager {
     detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
     project_trusted: AtomicBool,
+    project_files_trusted: AtomicBool,
     typo_exe_override: Mutex<Option<PathBuf>>,
     /// How each native child was launched, so a finished one can be continued in the same scope.
     resumable: Mutex<HashMap<String, ChildLaunchSpec>>,
@@ -870,6 +871,7 @@ impl SubagentManager {
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
             project_trusted: AtomicBool::new(false),
+            project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
             conversations: Default::default(),
@@ -954,6 +956,7 @@ impl SubagentManager {
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
             project_trusted: AtomicBool::new(false),
+            project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
             conversations: Default::default(),
@@ -1507,6 +1510,10 @@ impl SubagentManager {
 
     pub fn set_project_trusted(&self, trusted: bool) {
         self.project_trusted.store(trusted, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_project_files_trusted(&self, trusted: bool) {
+        self.project_files_trusted.store(trusted, Ordering::Relaxed);
     }
 
     /// Override the Typo executable for local RPC children and the MCP bus bridge.
@@ -3812,8 +3819,9 @@ impl SubagentManager {
 
         spec.policy.apply_rpc(&mut cmd);
         // "Trust this session only" is not saved, so the child would skip the
-        // project's rules and hooks. Never extend that trust to another folder.
-        if self.project_trusted.load(Ordering::Relaxed) && spec.cwd == self.cwd {
+        // project's rules and hooks. Never extend that trust to another folder, or
+        // to a project whose files nobody has approved.
+        if self.project_files_trusted.load(Ordering::Relaxed) && spec.cwd == self.cwd {
             cmd.arg("--approve");
         }
         // Strict tool allowlist on CLI (contains no secrets).

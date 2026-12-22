@@ -604,6 +604,7 @@ impl AgentSettings {
 pub struct PromptResources {
     pub providers: crate::catalog::ProviderRegistrations,
     pub resolved_project_trust: bool,
+    pub(crate) project_files_trusted: bool,
     pub trusted: bool,
     system: String,
     system_message: Value,
@@ -858,6 +859,7 @@ impl PromptResources {
                     .collect(),
                 trusted: resources.trusted,
                 resolved_project_trust: resources.resolved_project_trust,
+                project_files_trusted: resources.project_files_trusted,
                 providers: resources.providers(),
                 skills,
                 templates,
@@ -1372,6 +1374,7 @@ impl Agent {
             active_model_label,
         )?;
         subagents.set_project_trusted(prompt_resources.trusted);
+        subagents.set_project_files_trusted(prompt_resources.project_files_trusted);
         Self::attach_runtime_tools(
             &subagent_cfg,
             args,
@@ -2427,6 +2430,7 @@ impl Agent {
         );
         self.messages[0]["content"] = next.system.as_str().into();
         self.subagents.set_project_trusted(next.trusted);
+        self.subagents.set_project_files_trusted(next.project_files_trusted);
         self.prompt_resources = next.into();
         self.definitions = definitions;
         if let Some(prev) = self.active_agent.clone() {

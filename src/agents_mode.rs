@@ -336,7 +336,17 @@ pub fn parse_agent_markdown(
         model,
         thinking,
         service_tier,
-        tools,
+        // Claude Code agent files spell the same tools `Read`, `Grep` or `Bash`.
+        tools: tools.map(|tools| {
+            tools
+                .into_iter()
+                .map(|t| {
+                    let lower = t.to_ascii_lowercase();
+                    let builtin = ["read", "grep", "find", "ls", "bash", "edit", "write"];
+                    if builtin.contains(&lower.as_str()) { lower } else { t }
+                })
+                .collect()
+        }),
         read_only,
         replace_system_prompt,
         max_subagent_depth,
@@ -369,7 +379,7 @@ mod tests {
         let modes = AgentModes {
             modes: vec![
                 mode("reviewer", "mode: read_only"),
-                mode("scout", "tools: [read, grep]"),
+                mode("scout", "tools: [Read, Grep]"),
                 mode("worker", "tools: [read, edit]"),
             ],
             diagnostics: Vec::new(),

@@ -106,6 +106,17 @@ pub(crate) fn for_request(
     Ok(Some(shield))
 }
 
+/// `text` with its secrets masked for a third party, whether or not Secret Shield is on: its
+/// detections plus the stricter lookup ones. The text never comes back, so the session does not
+/// remember the values. An error means the text must not be sent.
+pub(crate) fn mask(text: &str) -> Result<String, crate::Error> {
+    let mut out = SecretShield::new(true)?.scrub_checked(text)?;
+    for pattern in lookup_patterns() {
+        out = pattern.replace_all(&out, " [redacted] ").into_owned();
+    }
+    Ok(out)
+}
+
 pub(crate) fn for_provider(
     provider: &str,
     session: Option<&str>,

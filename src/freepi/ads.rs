@@ -142,6 +142,19 @@ pub fn redact_secrets(input: &str) -> String {
     out
 }
 
+/// One side of the ad context: secrets masked first, then cut to size.
+fn ad_context_text(text: &str) -> Option<String> {
+    let start: String = text.chars().take(20_000).collect();
+    let masked = redact_secrets(&freepi::shield::mask(&start).ok()?);
+    let mut cut: String = masked.chars().take(MAX_AD_CONTEXT_CHARS).collect();
+    if masked[cut.len()..].starts_with(|c: char| !c.is_whitespace()) {
+        // Drop a word cut in half: half a secret no longer looks like one to the server.
+        cut.truncate(cut.rfind(char::is_whitespace).unwrap_or(0));
+    }
+    let cut = cut.trim();
+    (!cut.is_empty()).then(|| cut.to_owned())
+}
+
 /// Build the `x-ad-context` header value (base64url JSON `{"user"?, "assistant"?}`),
 /// or `"none"` when opted out or without current consent.
 pub fn build_ad_context_header(
@@ -149,19 +162,14 @@ pub fn build_ad_context_header(
     assistant_text: Option<&str>,
     consent_current: bool,
 ) -> String {
-    if !consent_current || freepi::ad_context_opted_out() || freepi::shield::enabled() {
+    if !consent_current || freepi::ad_context_opted_out() {
         return AD_CONTEXT_OPT_OUT.to_owned();
     }
     let mut obj = object! {};
-    if let Some(u) = user_text.filter(|s| !s.trim().is_empty()) {
-        let redacted = redact_secrets(u);
-        let clipped: String = redacted.chars().take(MAX_AD_CONTEXT_CHARS).collect();
-        obj["user"] = clipped.into();
-    }
-    if let Some(a) = assistant_text.filter(|s| !s.trim().is_empty()) {
-        let redacted = redact_secrets(a);
-        let clipped: String = redacted.chars().take(MAX_AD_CONTEXT_CHARS).collect();
-        obj["assistant"] = clipped.into();
+    for (key, text) in [("user", user_text), ("assistant", assistant_text)] {
+        if let Some(text) = text.and_then(ad_context_text) {
+            obj[key] = text.into();
+        }
     }
     if obj.is_empty() {
         return AD_CONTEXT_OPT_OUT.to_owned();
@@ -791,6 +799,29 @@ mod tests {
             build_ad_context_header(Some("hello"), None, false),
             AD_CONTEXT_OPT_OUT
         );
+    }
+
+    #[test]
+    fn secrets_are_masked_in_the_ad_context_and_keeps_the_rest() {
+        for shield in [true, false] {
+            freepi::shield::set_enabled(shield);
+            for secret in ["postgres://app:hunter2hunter2@db.local/main", "DB_PASSWORD=hunter2hunter2", "sk-ant-hunter2hunter2hunter2hunter2"] {
+                let text = format!("connect to {secret} please");
+                let encoded = build_ad_context_header(Some(&text), None, true);
+                let val = json::parse(&String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap()).unwrap();
+                let user = val["user"].as_str().unwrap();
+                assert!(!user.contains("hunter2"), "{user}");
+                assert!(user.starts_with("connect to") && user.ends_with("please"), "{user}");
+            }
+        }
+        freepi::shield::set_enabled(false);
+    }
+
+    #[test]
+    fn ad_context_never_ends_in_half_a_word() {
+        let text = format!("{} tail{}", "a".repeat(MAX_AD_CONTEXT_CHARS - 4), "b".repeat(50));
+        assert_eq!(ad_context_text(&text).unwrap(), "a".repeat(MAX_AD_CONTEXT_CHARS - 4));
+        assert_eq!(ad_context_text(&"é".repeat(MAX_AD_CONTEXT_CHARS + 1)), None);
     }
 
     #[test]

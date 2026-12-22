@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **FreePi ads match the FreePi CLI.** Each message to FreePi asks for one ad, including messages you queue while Typo is working. The card says `Ads keep Freepi Free`, disappears when there is no ad for the new message, and stays off for private models.
+- **Ads stay relevant with Secret Shield on.** API keys, tokens and passwords are masked in the text used to choose an ad. Before, turning on Secret Shield left ads with no context at all.
 - **Fixed:** the first FreePi message now carries the same turn ID as the ad fetched at launch, so FreePi can match them.
 
 ## 0.1.23

@@ -15,7 +15,6 @@ pub fn supported(provider: &str, registration: &Value) -> bool {
             | "xai"
             | "github-copilot"
             | "openrouter"
-            | "anthropic"
     ) || crate::radius_catalog::gateway(provider, registration).is_some()
         || registration["oauth"].is_object()
 }
@@ -112,7 +111,6 @@ pub(crate) fn refresh_credential(
             credential,
             cancel,
         )?,
-        "anthropic" => crate::anthropic_oauth::refresh(credential, cancel)?,
         "github-copilot" => crate::copilot_oauth::refresh(credential, cancel)?,
         "xai" => crate::xai_oauth::refresh(credential, cancel)?,
         "meta" => crate::meta_oauth::refresh(credential, cancel)?,
@@ -276,7 +274,6 @@ pub(crate) fn credential_with_validity(
     let models = registrations.disk_config(dir);
     let gateway = crate::radius_catalog::gateway(provider, &models["providers"][provider])
         .filter(|_| !registrations.has_extension_oauth(provider));
-    let anthropic = provider == "anthropic" && !registrations.has_extension_oauth(provider);
     let openrouter = provider == "openrouter" && !registrations.has_extension_oauth(provider);
     let copilot = provider == "github-copilot" && !registrations.has_extension_oauth(provider);
     let xai = provider == "xai" && !registrations.has_extension_oauth(provider);
@@ -308,8 +305,6 @@ pub(crate) fn credential_with_validity(
     if expires_soon(&credential, validity.trigger()) {
         let next = if let Some(gateway) = gateway {
             crate::radius_oauth::refresh(gateway, &credential, cancel)?
-        } else if anthropic {
-            crate::anthropic_oauth::refresh(&credential, cancel)?
         } else if openrouter {
             credential.clone()
         } else if copilot {
@@ -369,7 +364,7 @@ pub(crate) fn token_with_validity(
     }
     if native {
         match provider {
-            "openai-codex" | "anthropic" | "openrouter" | "github-copilot" | "kimi-coding"
+            "openai-codex" | "openrouter" | "github-copilot" | "kimi-coding"
             | "xai" | "meta" | "openai" => return Ok(js_access(&credential["access"])),
             _ => {}
         }

@@ -34,6 +34,20 @@ pub(crate) fn auth_config(dir: &Path) -> Result<Value, Error> {
     Ok(value)
 }
 
+/// `auth_config` for listings: without a retired Claude sign-in. Never write
+/// this back, or the record would be deleted from disk.
+pub(crate) fn usable_auth_config(dir: &Path) -> Result<Value, Error> {
+    let mut auth = auth_config(dir)?;
+    drop_retired_logins(&mut auth);
+    Ok(auth)
+}
+
+pub(crate) fn drop_retired_logins(auth: &mut Value) {
+    if crate::connection::is_retired_claude_login(&auth["anthropic"]) {
+        auth.remove("anthropic");
+    }
+}
+
 /// Read `auth.json` under the same directory lock writers use. Callers holding
 /// a lock of their own must use `auth_config` instead.
 pub(crate) fn read_auth_config(

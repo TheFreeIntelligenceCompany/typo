@@ -70,7 +70,7 @@ Typo checks every key with the provider before saving it, and a rejected key bri
 
 `/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key or remove it. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
-For account sign-in, use `/login claude`, `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
+For account sign-in, use `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
 
 See [Provider setup and credential storage](CONFIGURATION.md#provider-setup-and-credential-storage) for API formats, offline setup and key storage.
 
@@ -96,7 +96,7 @@ typo --list-models
 typo auth check --provider openai --json
 ```
 
-For interactive subscription/OAuth sign-in (Anthropic, OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`.
+For interactive subscription/OAuth sign-in (OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`. Anthropic takes an API key (`/login anthropic`). Claude subscriptions work through [Claude Code](#6-use-external-official-harnesses--multi-model-reviews): run `claude auth login`, then ask Typo to spawn a claude subagent.
 
 In Typo, `/login` → FreePi shows the sign-in link, the code to confirm and how long it has waited. **Tab** copies the link, which is also clickable, and you can select it with the mouse. Esc or Ctrl+C cancels the wait. After signing in, if the active model belongs to another provider and was picked automatically (a saved default or an env key such as a stale `ANTHROPIC_API_KEY`), Typo asks the same privacy question as `/model` (continue on FreePi, start fresh, or cancel) and then switches to FreePi's default model and saves it as `defaultProvider`/`defaultModel`. A model chosen with `--model`, `--provider` or `--models` is kept. Signing into a personal provider while FreePi is active selects its available default model unless the command line pinned a model.
 

@@ -28,7 +28,7 @@ impl Saved {
         if self.auth["freepiByo"] == true {
             return Err("This key is managed by /connect. Use /connect to replace it.".into());
         }
-        if !self.auth.is_null() && self.auth["type"] != "api_key" {
+        if !self.auth.is_null() && self.auth["type"] != "api_key" && !crate::connection::is_retired_claude_login(&self.auth) {
             return Err("This provider has an account sign-in. Use /login to reconnect or /logout before adding a key.".into());
         }
         Ok(())

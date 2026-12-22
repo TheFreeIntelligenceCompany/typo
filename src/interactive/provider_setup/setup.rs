@@ -74,6 +74,9 @@ pub(super) fn catalog_endpoint(id: &str) -> Option<Endpoint> {
 
 /// Checks a key field before anything is sent.
 pub(super) fn valid_key(text: &str) -> Result<(), String> {
+    if crate::connection::is_claude_subscription_token(text) {
+        return Err(crate::connection::CLAUDE_SUBSCRIPTION_HELP.into());
+    }
     endpoint::key_problem(text).map_or_else(
         || endpoint::api_key(text).map(|_| ()),
         |problem| Err(problem.into()),

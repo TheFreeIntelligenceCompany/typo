@@ -139,10 +139,10 @@ pub(crate) fn ads_live() -> bool {
 }
 
 /// Whether the launch ad, fetched with `token`, still covers this first prompt.
-pub(crate) fn take_launch_ad(token: &str) -> bool {
+pub(crate) fn take_launch_ad(token: Option<&str>) -> bool {
     state().lock().is_ok_and(|mut st| {
         st.launch_ad.take().is_some_and(|(owner, at)| {
-            owner == token && at.elapsed() < LAUNCH_AD_MAX_AGE
+            Some(owner.as_str()) == token && at.elapsed() < LAUNCH_AD_MAX_AGE
         })
     })
 }
@@ -435,9 +435,19 @@ pub fn state() -> &'static Mutex<RuntimeState> {
 
 /// Start a new user turn (rotates `turn_id` and increments turn counter).
 pub fn begin_turn(user_text: Option<&str>) -> String {
-    let turn = new_uuid();
+    begin_message(user_text, true)
+}
+
+/// `begin_turn`, or with `rotate` false, the first message on the turn whose launch ad covers it:
+/// FreePi matches a completion to its ad request by turn ID.
+pub(crate) fn begin_message(user_text: Option<&str>, rotate: bool) -> String {
+    let mut turn = new_uuid();
     if let Ok(mut guard) = state().lock() {
-        guard.turn_id = turn.clone();
+        if rotate {
+            guard.turn_id = turn.clone();
+        } else {
+            turn = guard.turn_id.clone();
+        }
         guard.turn_count = guard.turn_count.saturating_add(1);
         guard.last_user_text = user_text.map(str::to_owned);
         if user_text.is_none() {
@@ -476,6 +486,7 @@ pub fn set_session_id(session_id: &str) {
         guard.pending_tool_errors.clear();
         guard.pending_compacted = None;
         guard.active_ad_token = None;
+        guard.launch_ad = None; // it was requested for the previous session
         drop(guard);
         // Joining a review worker can require the FreePi state lock.
         #[cfg(any(unix, windows))]

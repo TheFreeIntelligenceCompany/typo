@@ -7473,6 +7473,13 @@ impl Agent {
                 sink.notice(&message)?;
             }
         }
+        let sent: Vec<_> = inputs.iter().filter_map(|item| match item {
+            TurnInput::User((text, _)) => Some(text.as_str()),
+            TurnInput::Custom(_) => None,
+        }).collect();
+        if !sent.is_empty() {
+            self.begin_freepi_message(&sent.join("\n\n"));
+        }
         Ok(inputs)
     }
 
@@ -8948,21 +8955,31 @@ impl Agent {
             append_prompt.push('\n');
             append_prompt.push_str(crate::freepi::choice::CHOICE_RULES);
         }
-        let private = self.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
-        // A subagent's task is not the user's prompt and draws no ad.
-        if !self.subagents.config().is_child() {
-            crate::freepi::begin_turn((!private).then_some(prompt));
-            self.publish_freepi_history();
-            if !private && !crate::resources::offline(self.args.offline)
-                && let Ok(dir) = crate::resources::agent_dir()
-                && let Some(cred) =
-                    crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-                && !crate::freepi::take_launch_ad(&cred.token)
-            {
-                crate::freepi::ads::refresh_banner_background(cred.token, "user_message");
-            }
-        }
+        self.begin_freepi_message(prompt);
         Ok(Some(append_prompt))
+    }
+
+    /// Every message the user sends to FreePi starts a turn with its own ad, also one
+    /// queued during a run. The first message uses the ad and turn fetched at launch.
+    fn begin_freepi_message(&self, prompt: &str) {
+        // A subagent's task is not the user's prompt and draws no ad.
+        if self.subagents.config().is_child() {
+            return;
+        }
+        let private = self.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
+        let token = (!crate::resources::offline(self.args.offline))
+            .then(crate::resources::agent_dir)
+            .and_then(Result::ok)
+            .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
+            .map(|cred| cred.token);
+        let covered = crate::freepi::take_launch_ad(token.as_deref()) && !private;
+        crate::freepi::begin_message((!private).then_some(prompt), !covered);
+        self.publish_freepi_history();
+        if private {
+            crate::freepi::ads::clear_banner();
+        } else if !covered && let Some(token) = token {
+            crate::freepi::ads::refresh_banner_background(token, "user_message");
+        }
     }
 
     fn before_agent_start_event(&mut self, prompt: &str, images: &[Value]) -> Result<Value, Error> {

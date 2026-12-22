@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **FreePi ads match the FreePi CLI.** Each message to FreePi asks for one ad, including messages you queue while Typo is working. The card says `Ads keep Freepi Free`, disappears when there is no ad for the new message, and stays off for private models.
+- **Fixed:** the first FreePi message now carries the same turn ID as the ad fetched at launch, so FreePi can match them.
+
 ## 0.1.23
 
 - **Quitting leaves a clean screen.** `/exit` clears the terminal and shows `Bye from Typo!` with the command to resume the session. Earlier terminal output stays in the scrollback. To leave the conversation on screen as before, set **Fullscreen exit output** to `transcript` in `/settings`.

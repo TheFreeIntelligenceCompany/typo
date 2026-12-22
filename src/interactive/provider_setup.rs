@@ -98,11 +98,12 @@ pub(super) fn read_token(title: &str, issue: &str) -> Result<Option<String>, Err
 }
 
 pub(super) fn read_checked_key(
+    providers: &catalog::ProviderRegistrations,
     title: &str,
     provider: &str,
     offline: bool,
 ) -> Result<Option<String>, Error> {
-    let endpoint = setup::known_endpoint(provider)?.filter(|_| !offline);
+    let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
     let mut raw = String::new();
     let mut issue = "";
     loop {
@@ -502,7 +503,7 @@ fn save_key(
     } else {
         "API key"
     };
-    let Some(key) = read_checked_key(&format!("{verb} · {name}"), id, args.offline)? else {
+    let Some(key) = read_checked_key(&agent.prompt_resources.providers, &format!("{verb} · {name}"), id, args.offline)? else {
         return Ok(false);
     };
     saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;

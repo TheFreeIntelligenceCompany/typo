@@ -3680,7 +3680,10 @@ impl SubagentManager {
         }
 
         // Companion watchdog for timeout & cancellation reaping.
-        let deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        let mut deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        // Waiting for the user does not use up the agent's time.
+        let asking = Arc::new(AtomicBool::new(false));
+        let wd_asking = asking.clone();
         let done_flag = Arc::new(AtomicBool::new(false));
         let timed_out = Arc::new(AtomicBool::new(false));
         let wd_done = done_flag.clone();
@@ -3690,8 +3693,14 @@ impl SubagentManager {
         let watchdog = std::thread::Builder::new()
             .name(format!("typo-sa-wd-{}", spec.id))
             .spawn(move || {
+                let mut last = Instant::now();
                 while !wd_done.load(Ordering::Relaxed) {
-                    let expired = Instant::now() >= deadline;
+                    let now = Instant::now();
+                    if wd_asking.load(Ordering::Relaxed) {
+                        deadline += now - last;
+                    }
+                    last = now;
+                    let expired = now >= deadline;
                     if wd_cancel.aborted() || expired {
                         if expired {
                             wd_timed_out.store(true, Ordering::Relaxed);
@@ -3782,6 +3791,7 @@ impl SubagentManager {
                         |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
                         on_update,
                     );
+                    asking.store(true, Ordering::Relaxed);
                     let choice = if spec.policy.can_ask && !cancel.aborted() {
                         crate::permissions::prompt_child_approval(
                             &crate::interactive::strip_ansi_and_controls(&who, false),
@@ -3794,6 +3804,7 @@ impl SubagentManager {
                     } else {
                         crate::permissions::PromptChoice::Deny
                     };
+                    asking.store(false, Ordering::Relaxed);
                     self.update_record_and_emit(
                         &spec.id,
                         None,

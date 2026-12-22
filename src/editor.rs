@@ -2304,6 +2304,7 @@ impl Editor {
                     while crate::working_indicator::open_dialogs() > 0 && !shutdown_requested() {
                         std::thread::sleep(std::time::Duration::from_millis(20));
                     }
+                    editor.mark_viewport_dirty();
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if let Some(turn) = editor.turn.clone() {
@@ -2325,6 +2326,10 @@ impl Editor {
                     // its way until it closes, then repaint once.
                     if turn.blocked() {
                         std::thread::sleep(std::time::Duration::from_millis(20));
+                        if !turn.blocked() {
+                            editor.mark_viewport_dirty();
+                            return Ok(Key::Edit(EditKey::RefreshWidgets));
+                        }
                         continue;
                     }
                     if turn.needs_redraw() {
@@ -2633,6 +2638,7 @@ impl Editor {
         ) -> Result<Vec<EditorChange>, Error>,
         mut next_key: impl FnMut(&mut Self) -> Result<Key, Error>,
     ) -> Result<Option<String>, Error> {
+        crate::terminal::ParentTerminal::capture().publish();
         let EditingState {
             mut before,
             mut after,

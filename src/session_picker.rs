@@ -524,7 +524,8 @@ impl ExtensionSelector {
                     }));
                 }
             }
-            Key::Resize => {}
+            // Back on top of another dialog, or moved: keys already on their way are not for it.
+            Key::Resize => self.opened = std::time::Instant::now(),
             _ => return Ok(None),
         }
         self.render()?;
@@ -557,8 +558,9 @@ pub fn approval_dialog(
     options: &[&str],
     cut_default: usize,
     start_on_cut_default: bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, true)
+    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, Some(stopped))
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -569,7 +571,7 @@ pub fn select_dialog_with_message(
     cut_default: Option<usize>,
     start_on_cut_default: bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, false)
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None)
 }
 
 fn select_dialog_inner(
@@ -578,7 +580,8 @@ fn select_dialog_inner(
     options: &[&str],
     cut_default: Option<usize>,
     start_on_cut_default: bool,
-    approval: bool,
+    // Set for an approval: says when the call it asks about is gone.
+    approval: Option<&dyn Fn() -> bool>,
 ) -> Result<Option<String>, Error> {
     let mut request = json::object! {
         method: "select",
@@ -594,10 +597,27 @@ fn select_dialog_inner(
     if let Some(message) = message {
         request["message"] = message.into();
     }
-    request["approval"] = approval.into();
+    request["approval"] = approval.is_some().into();
     let mut selector = ExtensionSelector::open(request)?;
     loop {
-        let key = selector.next_key()?;
+        let key = match approval {
+            Some(stopped) => {
+                if stopped() {
+                    return Ok(None);
+                }
+                match selector.term.wait_key(std::time::Duration::from_millis(200))? {
+                    Some(key) => key,
+                    // The prompt may have painted over it: never take an answer unseen.
+                    None => {
+                        if !selector.term.is_covered() {
+                            selector.render()?;
+                        }
+                        continue;
+                    }
+                }
+            }
+            None => selector.next_key()?,
+        };
         if let Some(reply) = selector.handle_key(key)? {
             return Ok(reply["value"].as_str().map(str::to_owned));
         }

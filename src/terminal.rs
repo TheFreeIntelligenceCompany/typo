@@ -126,6 +126,52 @@ fn dialog_focus(open: bool) -> io::Result<()> {
     crate::working_indicator::dialog(open)
 }
 
+/// Who may read the keyboard. Dialogs can open on several threads at once (a turn's
+/// question over a background agent's approval); only the newest, the one on
+/// screen, takes keys, so an answer never reaches a dialog hidden under it.
+struct Keyboard {
+    dialogs: Vec<u64>,
+    last_id: u64,
+    /// A program such as `$EDITOR` has the terminal: no dialog opens over it.
+    foreground: bool,
+}
+static KEYBOARD: Mutex<Keyboard> = Mutex::new(Keyboard { dialogs: Vec::new(), last_id: 0, foreground: false });
+
+fn keyboard() -> std::sync::MutexGuard<'static, Keyboard> {
+    KEYBOARD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Keyboard {
+    fn open(&mut self) -> u64 {
+        self.last_id += 1;
+        self.dialogs.push(self.last_id);
+        self.last_id
+    }
+    fn close(&mut self, id: u64) {
+        self.dialogs.retain(|&open| open != id);
+    }
+    fn covers(&self, id: u64) -> bool {
+        self.foreground || self.dialogs.last() != Some(&id)
+    }
+}
+
+/// The terminal belongs to another program until this is dropped.
+struct Foreground;
+impl Foreground {
+    fn begin() -> io::Result<Self> {
+        keyboard().foreground = true;
+        let held = Self;
+        dialog_focus(true)?;
+        Ok(held)
+    }
+}
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        keyboard().foreground = false;
+        let _ = dialog_focus(false);
+    }
+}
+
 /// The console the prompt editor owns, for dialogs opened by threads that did not
 /// start as a turn (a subagent's approval).
 static EDITOR_CONSOLE: Mutex<Option<ParentTerminal>> = Mutex::new(None);
@@ -149,6 +195,9 @@ impl ParentTerminal {
 
     /// Remember the calling thread's console as the editor's.
     pub(crate) fn publish(&self) {
+        if !matches!(self.mode, Some(Mode::InlineEditor | Mode::FullscreenEditor)) {
+            return;
+        }
         *EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.clone());
     }
 
@@ -329,6 +378,10 @@ impl TerminalInput {
 }
 
 pub(crate) struct Terminal {
+    /// This dialog's place in `KEYBOARD`; `None` for the prompt editor.
+    dialog: Option<u64>,
+    /// Another dialog was on top at the last read, so this one must be redrawn.
+    covered: bool,
     pub(crate) live_reader: bool,
     bindings: crate::keybindings::Bindings,
     pub menu_visible: bool,
@@ -531,6 +584,11 @@ impl Terminal {
 
     #[cfg(unix)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
+        if !matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            while keyboard().foreground && process_signal() == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let (file, output) = if !mode.is_selector() {
             (
                 File::from(io::stdin().as_fd().try_clone_to_owned()?),
@@ -562,6 +620,11 @@ impl Terminal {
     }
     #[cfg(windows)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
+        if !matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            while keyboard().foreground && process_signal() == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         if !io::stdin().is_terminal() {
             return Err("Interactive mode requires a terminal".into());
         }
@@ -589,6 +652,8 @@ impl Terminal {
             .dimensions()
             .unwrap_or_else(crate::interactive::fallback_terminal_dimensions);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
@@ -614,6 +679,8 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
@@ -654,6 +721,8 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::builtin(Mode::InlineEditor),
             menu_visible: false,
@@ -698,6 +767,10 @@ impl Terminal {
             Some(Key::Cancel | Key::Interrupt | Key::Eof)
         ))
     }
+    /// Whether another dialog is on top of this one.
+    pub(crate) fn is_covered(&self) -> bool {
+        self.dialog.is_some_and(|id| keyboard().covers(id))
+    }
     pub fn enter(&mut self) -> Result<(), Error> {
         #[cfg(unix)]
         {
@@ -734,6 +807,7 @@ impl Terminal {
             ORIGINAL_INPUT.with_borrow_mut(|slot| *slot = Some(original));
         }
         if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            self.dialog = Some(keyboard().open());
             dialog_focus(true)?;
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
@@ -774,6 +848,7 @@ impl Terminal {
     }
 
     pub(crate) fn foreground<T>(&mut self, run: impl FnOnce() -> T) -> Result<T, Error> {
+        let held = Foreground::begin()?;
         self.leave()?;
         #[cfg(windows)]
         let foreground_input = crate::windows_console::RawInput::foreground()?;
@@ -821,6 +896,7 @@ impl Terminal {
         };
         #[cfg(windows)]
         drop(foreground_input);
+        drop(held);
         let entered = self.enter();
         let result = result?;
         restored?;
@@ -1140,6 +1216,19 @@ impl Terminal {
                 (self.width, self.height) = (width, height);
                 return Ok(NextInput::Resize);
             }
+            if let Some(id) = self.dialog {
+                if keyboard().covers(id) {
+                    self.covered = true;
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        return Ok(NextInput::Idle);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                if std::mem::take(&mut self.covered) {
+                    return Ok(NextInput::Resize);
+                }
+            }
             // A buffered reply prefix that never completed is ordinary input.
             let timed_out = {
                 let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
@@ -1216,6 +1305,11 @@ impl Terminal {
                 let focus = generation.map(|_| FOCUS_GENERATION.lock().unwrap());
                 if focus.as_deref().copied() != generation {
                     return Ok(NextInput::Idle);
+                }
+                // Held while reading, so no dialog can open in between.
+                let board = keyboard();
+                if self.dialog.is_some_and(|id| board.covers(id)) {
+                    continue;
                 }
                 self.read_transport(Self::now_micros())?;
             } else if expired {
@@ -1797,6 +1891,9 @@ impl Terminal {
     pub fn leave(&mut self) -> Result<(), Error> {
         if self.entered {
             self.entered = false;
+            if let Some(id) = self.dialog.take() {
+                keyboard().close(id);
+            }
             let parent = MODES.with_borrow_mut(|modes| {
                 modes.pop();
                 modes.last().copied()
@@ -2000,6 +2097,19 @@ impl Mouse {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_dialog_reads_keys() {
+        let mut board = Keyboard { dialogs: Vec::new(), last_id: 0, foreground: false };
+        let approval = board.open();
+        assert!(!board.covers(approval));
+        let question = board.open();
+        assert!(board.covers(approval) && !board.covers(question));
+        board.close(question);
+        assert!(!board.covers(approval));
+        board.foreground = true;
+        assert!(board.covers(approval), "an external editor has the keyboard");
+    }
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};
 

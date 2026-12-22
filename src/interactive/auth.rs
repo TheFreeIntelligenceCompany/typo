@@ -298,7 +298,11 @@ pub(super) fn byo_disconnect(agent: &mut Agent, reference: &str) -> Result<(), E
     Ok(())
 }
 
-fn credential(provider: &Provider, offline: bool) -> Result<Option<Value>, Error> {
+fn credential(
+    registry: &crate::catalog::ProviderRegistrations,
+    provider: &Provider,
+    offline: bool,
+) -> Result<Option<Value>, Error> {
     if provider.id == crate::llama::ID {
         let default =
             std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| crate::llama::DEFAULT_URL.into());
@@ -382,7 +386,7 @@ fn credential(provider: &Provider, offline: bool) -> Result<Option<Value>, Error
     } else {
         provider.key_name.clone()
     };
-    let Some(key) = super::provider_setup::read_checked_key(&title, &provider.id, offline)?
+    let Some(key) = super::provider_setup::read_checked_key(registry, &title, &provider.id, offline)?
     else {
         return Ok(None);
     };
@@ -961,7 +965,7 @@ fn login_with_method(
         } else if p.id == "free-pi" {
             freepi_token(&dir, resources::offline(args.offline))?
         } else {
-            credential(p, resources::offline(args.offline))?
+            credential(&agent.prompt_resources.providers, p, resources::offline(args.offline))?
         };
         if let Some(stored) = stored {
             break (p, stored, pre_persisted_freepi, use_oauth);

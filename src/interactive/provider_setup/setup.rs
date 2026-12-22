@@ -209,7 +209,19 @@ pub(super) fn fetch(
 }
 
 /// The address a stored or built-in provider's key goes to, when it can list models.
-pub(super) fn known_endpoint(id: &str) -> Result<Option<Endpoint>, Error> {
+/// `None` when an extension registers the provider or its models name their own
+/// addresses: the key is not for the address known here, so it must not be sent there.
+pub(super) fn known_endpoint(
+    providers: &catalog::ProviderRegistrations,
+    id: &str,
+) -> Result<Option<Endpoint>, Error> {
+    let (config, registered) = providers.describe_provider(&resources::agent_dir()?, id)?;
+    let own_address = |models: &json::JsonValue| {
+        models.members().chain(models.entries().map(|(_, m)| m)).any(|m| m["baseUrl"].is_string())
+    };
+    if registered || own_address(&config["models"]) || own_address(&config["modelOverrides"]) {
+        return Ok(None);
+    }
     Ok(configured(id, &Saved::read(&resources::agent_dir()?, id)?)?.or_else(|| catalog_endpoint(id)))
 }
 

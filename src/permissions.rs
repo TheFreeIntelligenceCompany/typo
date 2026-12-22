@@ -1710,26 +1710,44 @@ pub fn describe_tool_call(tool_name: &str, arguments: &Value) -> String {
     )
 }
 
+/// What a delegation can set besides its task: where it runs, and with what.
+const DELEGATION_EXTRAS: [&str; 6] = ["harness", "provider", "model", "cwd", "tools", "session_id"];
+
+/// Whether any agent in the call gets something else than the usual setup.
+fn runs_elsewhere(arguments: &Value) -> bool {
+    std::iter::once(arguments)
+        .chain(arguments["tasks"].members())
+        .chain(arguments["chain"].members())
+        .any(|item| DELEGATION_EXTRAS.iter().any(|&key| !item[key].is_empty()))
+}
+
 /// The approval prompt's question, e.g. "Allow write to notes.txt?".
 /// Delegation reads as a question about agents and one line per task, not as JSON.
 fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
     let one_line = |v: &Value| visible_controls(&v.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "));
     // Where and with what it runs, when the call asks for something else than usual.
     let line = |n: usize, item: &Value| {
-        let mut extra: Vec<String> = ["harness", "model", "cwd"]
+        let mut extra: Vec<String> = DELEGATION_EXTRAS
             .iter()
             .filter_map(|&key| {
-                let value = item[key].as_str().or_else(|| arguments[key].as_str())?;
-                (!value.is_empty()).then(|| format!("{key} {}", visible_controls(value)))
+                let value = if item[key].is_null() { &arguments[key] } else { &item[key] };
+                let value = match value.as_str() {
+                    Some(text) => text.to_owned(),
+                    None if value.is_empty() => return None,
+                    None => value.members().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", "),
+                };
+                let label = if key == "session_id" { "session" } else { key };
+                (!value.is_empty()).then(|| format!("{label} {}", visible_controls(&value)))
             })
             .collect();
         if arguments["background"] == true {
             extra.push("in the background".into());
         }
-        let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) };
+        // Before the task, so a long one cannot push them out of sight.
+        let extra = if extra.is_empty() { String::new() } else { format!("({}) ", extra.join(", ")) };
         let who = ["handle", "agent", "role"].iter().find_map(|&key| item[key].as_str().filter(|s| !s.is_empty()));
         let who = who.map_or_else(String::new, |who| format!("{} · ", visible_controls(who)));
-        format!("{n}. {who}{}{extra}", one_line(&item["task"]))
+        format!("{n}. {who}{extra}{}", one_line(&item["task"]))
     };
     let goal = &arguments["workflow"]["goal"];
     if goal.is_string() {
@@ -1826,7 +1844,7 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     };
     // What runs is wrapped, never clipped: a cut tail could hide anything, and
     // wrapped rows count toward the "more lines" marker that starts on Deny.
-    let rows: Vec<String> = if runs_what_it_shows(tool_name) {
+    let rows: Vec<String> = if runs_what_it_shows(tool_name) || tool_name == "subagent" {
         text.lines()
             .flat_map(|line| crate::wrap::wrap_text_with_ansi(&visible_controls(line), max_w))
             .collect()
@@ -1922,7 +1940,7 @@ fn approval(
     let preview = approval_preview(tool_name, arguments);
     // A command or edit with hidden lines starts on Deny: any hidden line could
     // change what runs, or hide the replacement text.
-    let hidden_command = runs_what_it_shows(tool_name)
+    let hidden_command = (runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments))
         && preview
             .as_deref()
             .and_then(|p| p.lines().last())
@@ -1939,7 +1957,7 @@ fn approval(
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
     crate::sound::play_attention(crate::sound::Cue::Success);
-    match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command)? {
+    match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command, stopped)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
@@ -2054,8 +2072,12 @@ mod tests {
         assert_eq!(approval_question("subagent", &one), "Start 1 agent?");
         assert_eq!(
             approval_preview("subagent", &one).unwrap(),
-            "  1. Count lines (harness claude-code, cwd /tmp, in the background)"
+            "  1. (harness claude-code, cwd /tmp, in the background) Count lines"
         );
+        // A long task cannot hide where it runs.
+        let long = json::object! {task:"word ".repeat(400), provider:"acme", tools:["bash"], session_id:"s1"};
+        let preview = approval_preview("subagent", &long).unwrap();
+        assert!(preview.starts_with("  1. (provider acme, tools bash, session s1) word"), "{preview}");
     }
 
     #[test]

@@ -353,6 +353,8 @@ impl BackgroundShellManager {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| default_label(command));
+        // The model wrote it, and it is printed.
+        let resolved_label = strip_control(&resolved_label);
 
         let inner = Arc::new(Mutex::new(ShellInner {
             id: id.clone(),

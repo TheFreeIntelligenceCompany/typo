@@ -2303,6 +2303,17 @@ pub(crate) struct Live {
 }
 
 impl Live {
+    /// Paint streamed text not yet on screen, at most once every 32 ms.
+    pub(crate) fn flush_held(&mut self, out: &mut impl Write) -> io::Result<()> {
+        if self
+            .stream
+            .painted_at
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(32))
+        {
+            self.stream.paint(&self.markdown, out, true)?;
+        }
+        Ok(())
+    }
     fn gap(&mut self, next: Block, out: &mut impl std::io::Write) -> std::io::Result<()> {
         if self.block.is_some_and(|last| last != next) {
             writeln!(out)?;
@@ -2483,13 +2494,7 @@ impl Live {
                     if !thinking || !hide_thinking {
                         self.stream.thinking = thinking;
                         self.stream.source.push_str(delta);
-                        if self
-                            .stream
-                            .painted_at
-                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(32))
-                        {
-                            self.stream.paint(&self.markdown, &mut out, true)?;
-                        }
+                        self.flush_held(&mut out)?;
                     } else if first && !continuation {
                         write!(
                             out,
@@ -3050,6 +3055,26 @@ mod tests {
             String::from_utf8(output).unwrap(),
             "Example\r\x1b[2KExample\nfirst\nsecond\r\x1b[2A\x1b[JExample\nnext\r\x1b[1A\x1b[JExample\ndone\n"
         );
+    }
+
+    #[test]
+    fn text_held_by_the_repaint_limit_appears_without_another_delta() {
+        let mut live = Live::default();
+        let mut output = Vec::new();
+        for delta in ["first", " second"] {
+            live.render(
+                &object! {"type":"message_update",assistantMessageEvent:{
+                "type":"text_delta",contentIndex:0,delta:delta}},
+                false,
+                false,
+                &Display::default(),
+                &mut output,
+            )
+            .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        live.flush_held(&mut output).unwrap();
+        assert!(String::from_utf8(output).unwrap().contains("second"));
     }
 
     #[test]

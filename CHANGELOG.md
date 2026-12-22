@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.21
+
 - **Repeated tool calls share one row that counts up**, such as `Read 4 times` or `Bash 3 times`, with the latest file or command and any failure. **Ctrl+O** opens every call. Resumed sessions look the same.
 - **Hidden thinking stays in the working line.** The spinner says `Thinking` instead of adding a `Thinking...` row at each step.
 - **The footer shows the cost on paid models from the start.** A model you added without a price shows `cost unknown`. A long model ID gives up its path before the cost is dropped.

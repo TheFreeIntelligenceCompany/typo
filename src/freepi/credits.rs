@@ -36,7 +36,7 @@ pub(crate) fn model_tier(model: &Value) -> ModelTier {
 
 pub(crate) fn model_badge(model: &Value) -> String {
     let mut badge = match model_tier(model) {
-        ModelTier::Unlimited => " · Free Unlimited (ads)",
+        ModelTier::Unlimited => " · Free Unlimited",
         ModelTier::Daily => " · Free Daily Allowance",
         ModelTier::Credits => " · Credit-only",
         ModelTier::Unspecified => "",
@@ -675,7 +675,7 @@ mod tests {
         let unlimited = json::object! {freepiAccess:"free_unlimited",freepiUsageX:"3"};
         assert_eq!(model_badge(&daily), " · Free Daily Allowance · <0.1x");
         assert_eq!(model_badge(&limited), " · Credit-only · ~2x");
-        assert_eq!(model_badge(&unlimited), " · Free Unlimited (ads)");
+        assert_eq!(model_badge(&unlimited), " · Free Unlimited");
         assert!(model_tier(&unlimited) < model_tier(&daily));
         assert!(model_tier(&daily) < model_tier(&limited));
         assert_eq!(
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn an_unhealthy_model_is_badged_in_the_picker() {
         let model = json::object! {freepiAccess:"free_unlimited", freepiHealthy:false};
-        assert_eq!(model_badge(&model), " · Free Unlimited (ads) · no route");
+        assert_eq!(model_badge(&model), " · Free Unlimited · no route");
     }
 
     #[test]

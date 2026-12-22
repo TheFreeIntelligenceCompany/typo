@@ -10350,6 +10350,7 @@ impl Agent {
                 );
                 let response_started = std::time::Instant::now();
                 self.publish_freepi_history();
+                crate::freepi::refresh_account(false, self.args.offline);
                 let res = sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,
@@ -10363,6 +10364,7 @@ impl Agent {
                 (res, response_started.elapsed().as_millis() as u64)
             };
             let (response, response_duration_ms) = response;
+            crate::freepi::refresh_account(true, self.args.offline);
             if sink.print_run.rejected() {
                 // Print mode disposes the run when its awaited prompt rejects;
                 // the aborted assistant attempt is not persisted or announced.

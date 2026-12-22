@@ -2,7 +2,7 @@
 
 Typo includes FreePi and personal providers in one harness. The [startup preference](CONFIGURATION.md#free-mode-at-startup) is on by default. Choosing a personal model switches off FreePi behavior for that session, regardless of the preference.
 
-Use `/free` to switch providers in a running session. You can also use `/free on`, `/free off` or `/free MODEL`. The FreePi model picker shows whether a model uses the daily allowance, unlimited ad-supported access or paid credits. The usage multiplier comes from the catalog. If a refresh fails, the picker flags the cached list. When switching would resend at least 2,000 tokens to a more expensive model, Typo explains the cost before you send another message. Keyboard cycling stays in the current mode. When you bring an existing personal conversation to FreePi, Typo explains how FreePi uses data and lets you continue, start fresh or cancel.
+Use `/free` to switch providers in a running session. You can also use `/free on`, `/free off` or `/free MODEL`. The FreePi model picker shows whether a model uses the daily allowance, unlimited free access or paid credits. The usage multiplier comes from the catalog. If a refresh fails, the picker flags the cached list. When switching would resend at least 2,000 tokens to a more expensive model, Typo explains the cost before you send another message. Keyboard cycling stays in the current mode. When you bring an existing personal conversation to FreePi, Typo explains how FreePi uses data and lets you continue, start fresh or cancel.
 
 The selected model controls the tools, prompt, footer and account requests. In FreePi mode you see an allowance meter and, when available, a banner above the editor. Choosing a personal provider restores the standard Typo controls. A bare `/model refresh` on a personal account skips FreePi. Session history stays in the selected session.
 
@@ -50,7 +50,11 @@ To collect an existing job after an interruption, ask Typo to use `resume_video`
 - `--api-key` is used for FreePi only when the model is named with `--model free-pi/<id>` or the key is a FreePi token.
 - After you switch providers, FreePi requests send `x-ad-context: none` while the latest exchange came from another provider. Switching away stops pending FreePi account and banner requests.
 
+Typo refreshes your account (`GET /me`) once per model reply. The interactive app does it when the reply ends. Print, RPC and subagent runs do it when the request is sent, because they can exit right after the reply. FreePi limits accounts that send requests without checking in, so keep this while ads are off.
+
 ## Ads
+
+**Ads are off until Typo launches.** `ADS_ON` in `src/freepi/mod.rs` is `false`, so Typo requests, shows and reports none. The rest of this section describes how they work when it is on.
 
 Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. Each message you send to FreePi asks for one ad, including messages queued while Typo is working. The first message reuses the ad fetched at launch. When FreePi has no ad for a message, the card disappears. Private models and other providers show no ads, and Pro and Max plans are ad-free. The ad context includes your latest message and the latest reply, with recognized secrets masked. Secret Shield can stay on: ads remain relevant to the conversation. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once, when at least half of the card is on screen. The card is labeled `Sponsored` and shows the complete ad text. Its link goes straight to Gravity (`x-ad-clicks: direct`), and Typo reports the click to FreePi (`clicked` on `POST /ads/impression`) when it opens your browser. Gravity counts Typo separately from the FreePi CLI, under the placement `freepi-cli-typo`.
 

@@ -25,7 +25,7 @@ argument starts a turn. Piped stdin and @file attachments go into the first turn
 For programmatic/agent discovery, run `typo --describe` to print a complete
 machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 
-On first launch choose Free Mode (ads, possible training) or your own account.
+On first launch choose Free Mode (possible training) or your own account.
 Use /settings to change Free Mode at startup, or /free to switch this session.
 Selecting your own model skips FreePi even when the startup setting is on.
 

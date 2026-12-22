@@ -160,11 +160,11 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
     {
         return Ok(true);
     }
-    const FREE: &str = "Free models with FreePi, supported by ads";
+    const FREE: &str = "Free models with FreePi";
     crate::interactive::markdown::Markdown::startup(settings["theme"].as_str());
     let Some(choice) = session_picker::select_dialog_with_message(
         "How should Typo start?",
-        Some("FreePi is free: it shows ads and may use conversations for training. With your own account there are no ads and nothing goes to FreePi. You can change this in /settings."),
+        Some("FreePi is free: it may use conversations for training. With your own account nothing goes to FreePi. You can change this in /settings."),
         &[FREE, "My own account or API key"],
         None,
         false,

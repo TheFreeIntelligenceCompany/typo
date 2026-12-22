@@ -132,10 +132,13 @@ pub(crate) fn set_interactive(interactive: bool) {
     INTERACTIVE.store(interactive, Ordering::Release);
 }
 
+/// Off until Typo launches (owner, 2026-12-22): nothing requests, shows or reports an ad.
+const ADS_ON: bool = false;
+
 /// Ads are requested and reported only for an interactive FreePi terminal:
 /// never for -p, JSON, RPC, ACP, SDK or subagent runs.
 pub(crate) fn ads_live() -> bool {
-    active_now() && INTERACTIVE.load(Ordering::Acquire)
+    ADS_ON && active_now() && INTERACTIVE.load(Ordering::Acquire)
 }
 
 /// Whether the launch ad, fetched with `token`, still covers this first prompt.
@@ -541,6 +544,30 @@ pub(crate) fn publish_account(base: &str, token: &str, me: api::MeResponse) -> b
     st.latest_me = Some(me);
     bump_ui_revision();
     true
+}
+
+/// Refresh `/me` once per model reply, as the FreePi CLI does. This keeps the credit
+/// display current, and FreePi limits accounts that send requests but never check in.
+/// Print, RPC and subagent runs can exit right after the reply, so they refresh as the
+/// request goes out instead.
+pub(crate) fn refresh_account(after_reply: bool, offline: bool) {
+    if !active_now()
+        || after_reply != INTERACTIVE.load(Ordering::Acquire)
+        || crate::resources::offline(offline)
+    {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("freepi-account".into()).spawn(|| {
+        let base = base_url();
+        let credential = crate::resources::agent_dir()
+            .ok()
+            .and_then(|dir| credentials::load_credential(&dir, &base));
+        if let Some(cred) = credential
+            && let Ok(me) = api::fetch_me(&base, &cred.token)
+        {
+            publish_account(&base, &cred.token, me);
+        }
+    });
 }
 
 /// Trigger a non-blocking background refresh of `/me`, banner ad, and `/client-version`

@@ -140,9 +140,11 @@ pub fn repair<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
                 open.clear();
                 for (index, call) in message["tool_calls"].members().enumerate() {
                     let recorded = call["id"].as_str().unwrap_or("");
-                    // Responses IDs are "call|item"; the call half must be unique.
+                    // Responses IDs are "call|item" and only the call half is
+                    // sent, so that half must be unique there.
                     let (head, item) = recorded
                         .find('|')
+                        .filter(|_| crate::responses::uses_api(model))
                         .map_or((recorded, ""), |at| recorded.split_at(at));
                     let base = if head.is_empty() { "call_repair" } else { head };
                     let mut unique = base.to_owned();

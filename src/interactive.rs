@@ -2001,7 +2001,7 @@ fn command(
                 let modes = [
                     (PermissionMode::Unrestricted, "Run everything without asking"),
                     (PermissionMode::Ask, "Ask before edits and commands"),
-                    (PermissionMode::Auto, "Approve safe actions, ask about the rest"),
+                    (PermissionMode::Auto, "Ask only when it looks risky"),
                     (PermissionMode::ReadOnly, "Look only: no edits, no commands"),
                 ];
                 let labels: Vec<_> = modes
@@ -3500,7 +3500,7 @@ fn builtin_header(agent: &Agent) -> String {
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
     } else if agent.settings.free_mode_at_startup {
-        "Start with /login: use FreePi's free models or your own account."
+        "Type /login to get started."
     } else {
         "Start with /login to connect a provider."
     };

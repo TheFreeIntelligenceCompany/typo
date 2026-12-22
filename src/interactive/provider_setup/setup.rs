@@ -206,7 +206,7 @@ fn key_prompt(
     } else if allow_blank {
         "Leave blank if no key is needed."
     } else {
-        "Paste a key, Bearer header or KEY=value."
+        "Paste your key. Typo checks it before saving."
     };
     let name = crate::provider_names::display_name(&ep.id);
     let title = if replacing && !allow_blank {

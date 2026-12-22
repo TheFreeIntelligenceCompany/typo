@@ -944,15 +944,14 @@ fn initial_model_tab(
 }
 
 fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
-    if inner_width >= 74 {
-        format!("↑↓ move   ←→ provider   Enter select   Ctrl+S set default   {cancel_key} cancel")
-    } else if inner_width >= 60 {
-        format!("←→ provider   Enter select   Ctrl+S default   {cancel_key} cancel")
-    } else if inner_width >= 35 {
-        format!("←→ tab  Enter select  {cancel_key} cancel")
-    } else {
-        format!("{cancel_key} cancel")
-    }
+    // Whole hints go when the box is narrow; what stays keeps its wording.
+    let cancel = format!("{cancel_key} cancel");
+    let all = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S set default", cancel.as_str()];
+    [&[0, 1, 2, 3, 4][..], &[1, 2, 3, 4], &[1, 2, 4], &[2, 4], &[4]]
+        .iter()
+        .map(|keep| keep.iter().map(|&i| all[i]).collect::<Vec<_>>().join("   "))
+        .find(|hint| crate::width::visible_width(hint) <= inner_width)
+        .unwrap_or(cancel)
 }
 
 fn active_provider_chip(label: &str, inner_width: usize) -> String {
@@ -1146,7 +1145,7 @@ pub fn select_model(
                 if provider_w > 0 {
                     line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
                 }
-                if name_w >= 12 && !item.display_name.is_empty() {
+                if name_w >= 24 && !item.display_name.is_empty() {
                     line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
                 }
                 modal.rows.push(if row == cursor {
@@ -1356,7 +1355,7 @@ pub fn settings_menu(
         let layout = Layout::of(&term);
         let w = layout.width;
         // The search row and the description of the selected setting stay in place.
-        let height = layout.rows.saturating_sub(3).max(1);
+        let height = layout.rows.saturating_sub(3 + 2 * layout.gap).max(1);
         let start = selected
             .saturating_sub(height / 2)
             .min(visible.len().saturating_sub(height));
@@ -1368,6 +1367,7 @@ pub fn settings_menu(
             hint: term.selection_hint("change", true),
             ..Modal::default()
         };
+        modal.rows.resize(1 + layout.gap, String::new());
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
             let row = &rows[i];
             let label = clipped_ellipsis(row.label, label_col);
@@ -1384,7 +1384,7 @@ pub fn settings_menu(
                 })
             });
         }
-        while modal.rows.len() < height + 1 {
+        while modal.rows.len() < height + 1 + 2 * layout.gap {
             modal.rows.push(String::new());
         }
         let active = visible.get(selected).map(|(_, i)| *i);
@@ -1561,6 +1561,9 @@ fn select_preference(
                 if only_scoped { "scoped" } else { "all" },
                 term.scope_key_label()
             )));
+        }
+        if !modal.rows.is_empty() {
+            modal.rows.resize(modal.rows.len() + layout.gap, String::new());
         }
         let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
         modal.min_rows = modal.rows.len() + labels.len();
@@ -1889,7 +1892,7 @@ pub fn select(
         selected = selected.min(list.len().saturating_sub(1));
         let layout = Layout::of(&term);
         let hint_rows = 2;
-        let count = layout.rows.saturating_sub(2 + hint_rows).max(1);
+        let count = layout.rows.saturating_sub(2 + layout.gap + hint_rows).max(1);
         let offset = selected.saturating_sub(count - 1);
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
         let w = layout.width;
@@ -1908,6 +1911,7 @@ pub fn select(
             hint: term.selection_hint("open", true),
             ..Modal::default()
         };
+        modal.rows.resize(2 + layout.gap, String::new());
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
             let item = &items[i];
             let title = if filter.paths {

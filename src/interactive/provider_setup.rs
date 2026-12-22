@@ -73,7 +73,7 @@ pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>,
     let subtitle = if allow_blank {
         "Leave blank if no key is needed."
     } else {
-        "Paste a key, Bearer header or KEY=value."
+        "Paste your key. Typo checks it before saving."
     };
     prompt_field_validated(title, subtitle, "API key", true, allow_blank, |s| {
         endpoint::api_key(s).map(|_| ())
@@ -95,7 +95,7 @@ pub(super) fn read_checked_key(
     loop {
         let field = Field {
             title,
-            subtitle: "Paste a key, Bearer header or KEY=value.",
+            subtitle: "Paste your key. Typo checks it before saving.",
             placeholder: "API key",
             secret: true,
             allow_blank: false,

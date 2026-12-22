@@ -1,7 +1,7 @@
 //! The one box every dialog is drawn in: choices, text fields, confirmations and
 //! progress. All dialogs share a width, a top edge and a hint row, so moving from
-//! one step to the next never shifts what the user is looking at, and the
-//! conversation stays visible above and below the box.
+//! one step to the next never shifts what the user is looking at. The screen around
+//! the box is blank, except that a `Caution` box keeps the conversation it asks about.
 //!
 //! Full-screen browsers (`/tree`, `/tasks`) are the exception: they have their own layout.
 
@@ -18,6 +18,8 @@ const MAX_HEIGHT: usize = 24;
 
 /// Screen rows (1-based) of the box on screen, so the next one can clear what it leaves uncovered.
 static ON_SCREEN: Mutex<Option<std::ops::Range<usize>>> = Mutex::new(None);
+/// The rows around the box on screen are already blank.
+static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
 static STALE: AtomicBool = AtomicBool::new(false);
 
@@ -48,6 +50,8 @@ pub(crate) struct Layout {
     pub width: usize,
     /// Most body rows that fit.
     pub rows: usize,
+    /// Blank rows between a list and what is above or below it: 1 when there is room.
+    pub gap: usize,
     outer: usize,
     left: usize,
     top: usize,
@@ -67,6 +71,7 @@ impl Layout {
         Self {
             width: outer - 4,
             rows: tall - 3 - usize::from(divider),
+            gap: usize::from(tall >= 16),
             outer,
             left: width.saturating_sub(outer) / 2 + 1,
             top: height.saturating_sub(tall) / 2 + 1,
@@ -128,7 +133,13 @@ impl Modal {
         let blank = format!("{}\x1b[2K", canvas::reset_seq());
         let mut frame = String::from("\x1b[?2026h\x1b[?25l");
         let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace(area.clone());
-        for y in old.into_iter().flatten().filter(|y| !area.contains(y) && *y <= term.height) {
+        // Cutting through what is underneath leaves half-boxes above and below this one.
+        let old = match self.tone {
+            Tone::Normal => old.filter(|_| CLEARED.load(Ordering::Acquire)).unwrap_or(1..term.height + 1),
+            Tone::Caution => old.unwrap_or_default(),
+        };
+        CLEARED.store(self.tone == Tone::Normal, Ordering::Release);
+        for y in old.filter(|y| !area.contains(y) && *y <= term.height) {
             frame.push_str(&format!("\x1b[{y};1H{blank}"));
         }
         for (y, line) in area.zip(&lines) {

@@ -145,8 +145,8 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
     if !st.turn_id.is_empty() {
         headers.push(("x-turn-id".into(), st.turn_id.clone()));
     }
-    if let Some(ref tok) = st.active_ad_token {
-        headers.push(("x-freepi-ad-token".into(), tok.clone()));
+    if let Some(tok) = st.active_ad_token.take() {
+        headers.push(("x-freepi-ad-token".into(), tok));
     }
     if let Some(ref arm) = st.cost_experiment_arm {
         headers.push(("x-freepi-cost-exp".into(), arm.clone()));

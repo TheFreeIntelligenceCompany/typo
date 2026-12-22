@@ -31,6 +31,70 @@ pub struct AdCreative {
     pub url: Option<String>,
     pub cta: Option<String>,
     pub sponsor: Option<String>,
+    /// `gravity` ads carry an impression pixel the client must fire.
+    pub source: Option<String>,
+    pub imp_url: Option<String>,
+}
+
+/// Gravity's impression pixel, on its own hosts only.
+fn gravity_imp_url(ad: &AdCreative) -> Option<&str> {
+    let raw = ad.imp_url.as_deref().filter(|_| ad.source.as_deref() == Some("gravity"))?;
+    let url = url::Url::parse(raw).ok()?;
+    let host = url.host_str()?;
+    (url.scheme() == "https"
+        && ["trygravity.ai", "trygravity.com"].iter().any(|domain| {
+            host == *domain || host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.'))
+        }))
+    .then_some(raw)
+}
+
+fn local_timezone() -> Option<String> {
+    std::env::var("TZ").ok().filter(|tz| !tz.is_empty()).or_else(|| {
+        let link = std::fs::read_link("/etc/localtime").ok()?;
+        link.to_str()?.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
+    })
+}
+
+/// `x-gravity-context`: the device description Gravity's terminal SDK sends
+/// (`gravityContext()` in `@gravity-ai/api`), with the hashed FreePi user id.
+fn gravity_context(jwt: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    static SESSION: OnceLock<String> = OnceLock::new();
+    let payload = URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1)?).ok()?;
+    let subject = json::parse(std::str::from_utf8(&payload).ok()?).ok()?["sub"]
+        .as_str()?
+        .to_owned();
+    let user: String = Sha256::digest(subject.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let (os, platform) = match std::env::consts::OS {
+        "macos" => ("macos", "darwin"),
+        "windows" => ("windows", "win32"),
+        other => (other, other),
+    };
+    let language = env("LANG")
+        .and_then(|lang| lang.split('.').next().map(|l| l.replace('_', "-")))
+        .unwrap_or_else(|| "en".into());
+    let mut device = object! {
+        os: os, platform: platform, arch: std::env::consts::ARCH,
+        browser: "cli", device_type: "desktop",
+        language: language.as_str(), locale: language.as_str(),
+        is_ci: env("CI").is_some(),
+    };
+    if let Some(zone) = local_timezone() {
+        device["timezone"] = zone.into();
+    }
+    for (key, name) in [("term_program", "TERM_PROGRAM"), ("term", "TERM"), ("colorterm", "COLORTERM")] {
+        if let Some(value) = env(name) {
+            device[key] = value.into();
+        }
+    }
+    let context = object! {
+        sessionId: SESSION.get_or_init(freepi::new_uuid).as_str(),
+        user: { id: user },
+        device: device,
+    }
+    .dump();
+    (context.len() <= 8192).then(|| URL_SAFE_NO_PAD.encode(context))
 }
 
 /// Redact likely API keys, bearer tokens, JWTs, private keys, and secrets BEFORE
@@ -97,17 +161,21 @@ pub fn fetch_ad_next(
     trigger: &str,
 ) -> Result<Option<AdCreative>, Error> {
     let url = format!("{}/ads/next?slot={slot}", base_url.trim_end_matches('/'));
-    let (session_id, turn_id, ad_ctx) = {
-        let st = freepi::state().lock().map_err(|_| "FreePi state poisoned")?;
+    let (session_id, turn_id, ad_ctx, seq, consented) = {
+        let mut st = freepi::state().lock().map_err(|_| "FreePi state poisoned")?;
+        st.ad_seq += 1;
         let ctx = build_ad_context_header(
             st.last_user_text.as_deref(),
             st.last_assistant_text.as_deref(),
             st.consent_current,
         );
-        (st.session_id.clone(), st.turn_id.clone(), ctx)
+        (st.session_id.clone(), st.turn_id.clone(), ctx, st.ad_seq, st.consent_current)
     };
+    let gravity = (consented && !freepi::ad_context_opted_out())
+        .then(|| gravity_context(jwt))
+        .flatten();
     let ver = freepi::client_version();
-    let headers = [
+    let mut headers = vec![
         ("x-session-id", session_id.as_str()),
         ("x-turn-id", turn_id.as_str()),
         ("x-client-name", freepi::CLIENT_NAME),
@@ -120,6 +188,9 @@ pub fn fetch_ad_next(
         ("x-ad-context", ad_ctx.as_str()),
         ("x-ad-trigger", trigger),
     ];
+    if let Some(context) = &gravity {
+        headers.push(("x-gravity-context", context.as_str()));
+    }
     let resp = send(&HttpRequest {
         method: "GET",
         url: &url,
@@ -156,6 +227,8 @@ pub fn fetch_ad_next(
             .map(str::to_owned)
             .or_else(|| click_token.clone()),
         click_token,
+        source: val["source"].as_str().map(str::to_owned),
+        imp_url: val["imp_url"].as_str().map(str::to_owned),
         title: creative_obj["headline"]
             .as_str()
             .or_else(|| creative_obj["title"].as_str())
@@ -177,13 +250,10 @@ pub fn fetch_ad_next(
             .map(str::to_owned),
     };
     if let Ok(mut st) = freepi::state().lock() {
-        if st.session_id != session_id || st.turn_id != turn_id
+        if st.session_id != session_id || st.ad_seq != seq
             || !freepi::credential_current(base_url, jwt)
         {
             return Ok(None);
-        }
-        if let Some(ref tok) = creative.ad_token {
-            st.active_ad_token = Some(tok.clone());
         }
         if slot == "banner" {
             st.latest_banner_ad = Some(creative.clone());
@@ -195,13 +265,52 @@ pub fn fetch_ad_next(
     Ok(Some(creative))
 }
 
-/// Record an ad render impression (`POST /ads/impression`). Best-effort.
-pub fn post_impression(base_url: &str, jwt: &str, ad: &AdCreative) {
+/// Note that `ad` is on screen. The first time, its click token goes on the
+/// next completion and the impression is reported in the background.
+fn note_rendered(st: &mut freepi::RuntimeState, ad: &AdCreative) {
+    let key = ad.click_token.as_deref().unwrap_or(&ad.ad_id);
+    if !freepi::ads_live() || st.rendered_ad.as_deref() == Some(key) {
+        return;
+    }
+    st.rendered_ad = Some(key.to_owned());
+    st.active_ad_token = ad.ad_token.clone();
+    let (ad, session) = (ad.clone(), st.session_id.clone());
+    let _ = std::thread::Builder::new()
+        .name("freepi-impression".into())
+        .spawn(move || {
+            let base = freepi::base_url();
+            if let Ok(dir) = crate::resources::agent_dir()
+                && let Some(cred) = freepi::credentials::load_credential(&dir, &base)
+                && freepi::ads_live()
+            {
+                post_impression(&base, &cred.token, &session, &ad);
+            }
+        });
+}
+
+/// Fire Gravity's pixel from this machine, then record the render with FreePi
+/// (`POST /ads/impression`). Best-effort.
+fn post_impression(base_url: &str, jwt: &str, session: &str, ad: &AdCreative) {
+    let pixel = gravity_imp_url(ad);
+    if let Some(url) = pixel {
+        // No FreePi credential or headers go to the ad network.
+        let _ = send(&HttpRequest {
+            method: "GET",
+            url,
+            bearer: None,
+            headers: &[],
+            body: None,
+            timeout_secs: 3,
+            follow_redirects: false,
+        });
+    }
     let url = format!("{}/ads/impression", base_url.trim_end_matches('/'));
     let mut body = object! {
         ad_id: ad.ad_id.as_str(),
-        imp_fired: true,
     };
+    if pixel.is_some() {
+        body["imp_fired"] = true.into();
+    }
     if let Some(ref tok) = ad.click_token {
         body["click_token"] = tok.as_str().into();
     }
@@ -210,7 +319,10 @@ pub fn post_impression(base_url: &str, jwt: &str, ad: &AdCreative) {
         method: "POST",
         url: &url,
         bearer: Some(jwt),
-        headers: &[("x-client-version", freepi::client_version())],
+        headers: &[
+            ("x-client-version", freepi::client_version()),
+            ("x-session-id", session),
+        ],
         body: Some(&body_str),
         timeout_secs: 4,
         follow_redirects: false,
@@ -387,7 +499,7 @@ pub fn render_above_editor_widget(
     columns: usize,
     hovered: bool,
 ) -> (Vec<String>, Option<std::ops::Range<usize>>) {
-    let Ok(st) = freepi::state().lock() else {
+    let Ok(mut st) = freepi::state().lock() else {
         return (Vec::new(), None);
     };
     let no_color = std::env::var_os("NO_COLOR").is_some();
@@ -435,9 +547,10 @@ pub fn render_above_editor_widget(
     if freepi::shield::enabled() {
         lines.push(format!(" {lavender}Secret Shield on{reset}"));
     }
-    let ad_range = if let Some(ref ad) = st.latest_banner_ad {
+    let ad_range = if let Some(ad) = st.latest_banner_ad.clone() {
+        note_rendered(&mut st, &ad);
         let start = lines.len();
-        lines.extend(render_ad_card(ad, columns, hovered));
+        lines.extend(render_ad_card(&ad, columns, hovered));
         let end = lines.len();
         Some(start..end)
     } else {
@@ -537,16 +650,18 @@ pub(crate) fn branch_pair<'a>(
     (pair_private, reply)
 }
 
-/// Spawn a non-blocking background fetch for a banner ad and report its impression.
-pub fn refresh_banner_background(jwt: String) {
+/// Spawn a non-blocking background fetch for a banner ad. Its impression is
+/// reported only once the editor draws it.
+pub fn refresh_banner_background(jwt: String, trigger: &'static str) {
+    if !freepi::ads_live() {
+        return;
+    }
     let base = freepi::base_url();
     let _ = std::thread::Builder::new()
         .name("freepi-ads".into())
         .spawn(move || {
-            if freepi::active_now()
-                && freepi::credential_current(&base, &jwt)
-                && let Ok(Some(ad)) = fetch_ad_next(&base, &jwt, "banner", "turn") {
-                post_impression(&base, &jwt, &ad);
+            if freepi::ads_live() && freepi::credential_current(&base, &jwt) {
+                let _ = fetch_ad_next(&base, &jwt, "banner", trigger);
             }
         });
 }
@@ -580,6 +695,36 @@ mod tests {
         assert!(pair(&history).0, "the latest reply is still the other provider's");
         history.push(reply("free-pi", "fine"));
         assert_eq!(pair(&history), (false, Some("fine".into())));
+    }
+
+    fn ad(source: &str, imp_url: &str) -> AdCreative {
+        AdCreative {
+            ad_id: "a".into(), click_token: None, ad_token: None, title: String::new(),
+            body: String::new(), url: None, cta: None, sponsor: None,
+            source: Some(source.into()), imp_url: Some(imp_url.into()),
+        }
+    }
+
+    #[test]
+    fn only_gravity_pixels_on_gravity_hosts_are_fired() {
+        let good = "https://server.trygravity.ai/i?x=1";
+        assert_eq!(gravity_imp_url(&ad("gravity", good)), Some(good));
+        for url in ["http://server.trygravity.ai/i", "https://eviltrygravity.ai/i", "file:///etc/passwd"] {
+            assert_eq!(gravity_imp_url(&ad("gravity", url)), None, "{url}");
+        }
+        assert_eq!(gravity_imp_url(&ad("own", good)), None);
+    }
+
+    #[test]
+    fn gravity_context_describes_the_terminal_without_the_raw_user_id() {
+        // Payload {"sub":"user-1"}.
+        let encoded = gravity_context("x.eyJzdWIiOiJ1c2VyLTEifQ.y").unwrap();
+        let text = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap();
+        let value = json::parse(&text).unwrap();
+        assert_eq!(value["device"]["browser"], "cli");
+        assert_eq!(value["user"]["id"].as_str().unwrap().len(), 64);
+        assert!(!text.contains("user-1"));
+        assert!(gravity_context("not-a-token").is_none());
     }
 
     #[test]

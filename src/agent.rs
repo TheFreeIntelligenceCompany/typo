@@ -1668,6 +1668,7 @@ impl Agent {
     }
 
     pub fn set_interactive_prompt_available(&mut self, available: bool) {
+        crate::freepi::set_interactive(available);
         self.interactive_prompt_available = available;
     }
 
@@ -3956,10 +3957,11 @@ impl Agent {
             return;
         }
         let Some(session) = &self.session else { return };
-        let (private, _) = crate::freepi::ads::branch_pair(session.branch_entries());
+        let (private, reply) = crate::freepi::ads::branch_pair(session.branch_entries());
         if let Ok(mut state) = crate::freepi::state().lock() {
             state.latest_pair_private = private;
         }
+        crate::freepi::record_assistant_text(reply.as_deref());
     }
 
     fn cache_session_id(&self) -> Option<&str> {
@@ -8806,13 +8808,18 @@ impl Agent {
             append_prompt.push_str(crate::freepi::choice::CHOICE_RULES);
         }
         let private = self.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
-        crate::freepi::begin_turn((!private).then_some(prompt));
-        if !private && !crate::resources::offline(self.args.offline)
-            && let Ok(dir) = crate::resources::agent_dir()
-            && let Some(cred) =
-                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-        {
-            crate::freepi::ads::refresh_banner_background(cred.token);
+        // A subagent's task is not the user's prompt and draws no ad.
+        if !self.subagents.config().is_child() {
+            crate::freepi::begin_turn((!private).then_some(prompt));
+            self.publish_freepi_history();
+            if !private && !crate::resources::offline(self.args.offline)
+                && let Ok(dir) = crate::resources::agent_dir()
+                && let Some(cred) =
+                    crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+                && !crate::freepi::take_launch_ad(&cred.token)
+            {
+                crate::freepi::ads::refresh_banner_background(cred.token, "user_message");
+            }
         }
         Ok(Some(append_prompt))
     }

@@ -542,6 +542,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     agent.publish_freepi_history();
     let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
     freepi::set_active(freepi_active);
+    freepi::set_interactive(interactive && args.mode.as_deref() != Some("rpc"));
     if freepi_active {
         freepi::refresh_session_async(args.offline);
     }

@@ -64,6 +64,29 @@ use std::sync::{
 static UI_REVISION: AtomicU64 = AtomicU64::new(0);
 /// Whether the session's selected model is a FreePi one.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether a person is at an interactive terminal that can draw ads.
+static INTERACTIVE: AtomicBool = AtomicBool::new(false);
+/// How long the ad fetched at launch still covers the first prompt.
+const LAUNCH_AD_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+pub(crate) fn set_interactive(interactive: bool) {
+    INTERACTIVE.store(interactive, Ordering::Release);
+}
+
+/// Ads are requested and reported only for an interactive FreePi terminal:
+/// never for -p, JSON, RPC, ACP, SDK or subagent runs.
+pub(crate) fn ads_live() -> bool {
+    active_now() && INTERACTIVE.load(Ordering::Acquire)
+}
+
+/// Whether the launch ad, fetched with `token`, still covers this first prompt.
+pub(crate) fn take_launch_ad(token: &str) -> bool {
+    state().lock().is_ok_and(|mut st| {
+        st.launch_ad.take().is_some_and(|(owner, at)| {
+            owner == token && at.elapsed() < LAUNCH_AD_MAX_AGE
+        })
+    })
+}
 
 /// Record the selected provider. Background FreePi work stops once it is false.
 pub(crate) fn set_active(active: bool) {
@@ -314,7 +337,14 @@ pub struct RuntimeState {
     pub latest_me: Option<api::MeResponse>,
     pub latest_banner_ad: Option<ads::AdCreative>,
     pub latest_inline_ad: Option<ads::AdCreative>,
+    /// Click token of the ad on screen, attached to the next completion once.
     pub active_ad_token: Option<String>,
+    /// The ad whose impression was already reported.
+    pub rendered_ad: Option<String>,
+    /// Numbers banner requests so a late reply cannot replace a newer one.
+    pub ad_seq: u64,
+    /// Token and time of the launch ad request, unused by a prompt so far.
+    pub launch_ad: Option<(String, std::time::Instant)>,
     pub last_user_text: Option<String>,
     pub last_assistant_text: Option<String>,
     /// The newest user/assistant pair includes another provider's messages.
@@ -359,9 +389,9 @@ pub fn begin_turn(user_text: Option<&str>) -> String {
 }
 
 /// Record assistant reply text for ad-context generation (redacted before sending).
-pub fn record_assistant_text(text: &str) {
+pub fn record_assistant_text(text: Option<&str>) {
     if let Ok(mut guard) = state().lock() {
-        guard.last_assistant_text = Some(text.to_owned());
+        guard.last_assistant_text = text.map(str::to_owned);
     }
 }
 
@@ -458,6 +488,11 @@ pub fn refresh_session_async(offline: bool) {
     };
     let token = cred.token;
     let base = base_url();
+    if ads_live()
+        && let Ok(mut st) = state().lock()
+    {
+        st.launch_ad = Some((token.clone(), std::time::Instant::now()));
+    }
     let _ = std::thread::Builder::new()
         .name("freepi-mode-refresh".into())
         .spawn(move || {
@@ -474,7 +509,7 @@ pub fn refresh_session_async(offline: bool) {
             if !active_now() {
                 return;
             }
-            ads::refresh_banner_background(token.clone());
+            ads::refresh_banner_background(token.clone(), "launch");
             if active_now() {
                 let _ = video_models::refresh(&base, &token);
             }

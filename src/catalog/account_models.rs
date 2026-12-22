@@ -248,6 +248,11 @@ pub(crate) fn parse_provider_models(
                 else {
                     continue;
                 };
+                // Marketplaces list image, video and music models too; those cannot chat.
+                let output = &item["architecture"]["output_modalities"];
+                if output.is_array() && !output.is_empty() && !output.contains("text") {
+                    continue;
+                }
                 if !seen.insert(id.to_owned()) {
                     continue;
                 }
@@ -265,7 +270,8 @@ pub(crate) fn parse_provider_models(
                         .or_else(|| item["max_model_len"].as_u64()),
                     max_tokens: item["max_output_tokens"]
                         .as_u64()
-                        .or_else(|| item["max_tokens"].as_u64()),
+                        .or_else(|| item["max_tokens"].as_u64())
+                        .or_else(|| item["top_provider"]["max_completion_tokens"].as_u64().filter(|&n| n > 0)),
                 });
             }
         }
@@ -853,6 +859,19 @@ mod tests {
         assert!(allowed.contains("gpt-6.1-sol"));
         assert!(allowed.contains("user-custom-model"));
         assert!(!allowed.contains("gpt-4o-not-entitled"));
+    }
+
+    #[test]
+    fn a_compatible_list_leaves_out_models_that_do_not_write_text() {
+        let body = r#"{"data":[
+            {"id":"chat","architecture":{"output_modalities":["text"]},"top_provider":{"max_completion_tokens":16384}},
+            {"id":"both","architecture":{"output_modalities":["image","text"]}},
+            {"id":"film","architecture":{"output_modalities":["video"]}},
+            {"id":"plain"}
+        ]}"#;
+        let models = parse_provider_models("surplusintelligence", body, &HashSet::new()).unwrap();
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["both", "chat", "plain"]);
+        assert_eq!(models[1].max_tokens, Some(16384));
     }
 
     #[test]

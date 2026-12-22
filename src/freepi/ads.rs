@@ -21,7 +21,7 @@ pub const AD_PLACEMENT_ID: &str = "freepi-cli-typo";
 const MAX_AD_CONTEXT_CHARS: usize = 1000;
 
 /// Ad creative returned by `GET /ads/next?slot=banner|inline`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AdCreative {
     pub ad_id: String,
     pub click_token: Option<String>,
@@ -303,6 +303,15 @@ pub fn fetch_ad_next(
     Ok(Some(creative))
 }
 
+/// The editor just drew at least half of the banner card: count it, once per ad.
+pub(crate) fn banner_drawn() {
+    if let Ok(mut st) = freepi::state().lock()
+        && let Some(ad) = st.latest_banner_ad.clone()
+    {
+        note_rendered(&mut st, &ad);
+    }
+}
+
 /// Note that `ad` is on screen. The first time, its click token goes on the
 /// next completion and the impression is reported in the background.
 fn note_rendered(st: &mut freepi::RuntimeState, ad: &AdCreative) {
@@ -407,7 +416,7 @@ pub fn osc8(text: &str, url: &str, id: Option<&str>) -> String {
     format!("\x1b]8;{params};{url}\x07{text}\x1b]8;;\x07")
 }
 
-/// Stable 12-hex-char link ID from sha256(url) so terminals group all 5 card rows as one link.
+/// Stable 12-hex-char link ID from sha256(url) so terminals group all card rows as one link.
 fn link_id(url: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(url.as_bytes());
@@ -452,7 +461,8 @@ fn fit_cells(text: &str, width: usize, right_align: bool) -> String {
     }
 }
 
-/// Render the 5-row framed FreePi ad card (matching `packages/pi-ads/src/style.ts`).
+/// Render the framed FreePi ad card (matching `packages/pi-ads/src/style.ts`), except that long
+/// copy takes another row: Gravity requires the complete ad text, never cut with "…".
 ///
 /// - Normal state: lavender accent (`#a798e2`) with 3-step lavender gradient blocks
 /// - Hovered state: warm amber/gold highlight (`#d9a441`) across the entire frame & text
@@ -505,18 +515,18 @@ pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<Str
     };
 
     let cta_right = !headline.starts_with('░');
-    vec![
-        format!(" {}", osc8(&top_styled, &url, id.as_deref())),
-        make_row(&headline, true, false),
-        make_row(&body, false, false),
-        make_row(&format!("▸ {cta}"), false, cta_right),
-        format!(" {}", osc8(&bottom_styled, &url, id.as_deref())),
-    ]
+    let wrap = |text: &str| crate::session_picker::wrap_with_hang(text, "", "", inner_width);
+    let mut rows = vec![format!(" {}", osc8(&top_styled, &url, id.as_deref()))];
+    rows.extend(wrap(&headline).iter().map(|line| make_row(line, true, false)));
+    rows.extend(wrap(&body).iter().map(|line| make_row(line, false, false)));
+    rows.extend(wrap(&format!("▸ {cta}")).iter().map(|line| make_row(line, false, cta_right)));
+    rows.push(format!(" {}", osc8(&bottom_styled, &url, id.as_deref())));
+    rows
 }
 
 /// Build the FreePi above-editor widget lines:
 /// - Optional meter notice line (e.g. `Unlimited (owner account)` or low-credit warning)
-/// - 5-row framed ad card (lavender normally, amber when hovered, fully clickable)
+/// - framed ad card (lavender normally, amber when hovered, fully clickable)
 ///
 /// Returns `(lines, ad_row_range)` where `ad_row_range` is the index range of the
 /// ad card rows within `lines`.
@@ -581,7 +591,6 @@ pub fn render_above_editor_widget(
         lines.push(format!(" {lavender}Secret Shield on{reset}"));
     }
     let ad_range = if let Some(ad) = st.latest_banner_ad.clone() {
-        note_rendered(&mut st, &ad);
         let start = lines.len();
         lines.extend(render_ad_card(&ad, columns, hovered));
         let end = lines.len();
@@ -791,6 +800,29 @@ mod tests {
         assert_eq!(value["user"]["id"].as_str().unwrap().len(), 64);
         assert!(!text.contains("user-1"));
         assert!(gravity_context("not-a-token").is_none());
+    }
+
+    #[test]
+    fn the_card_shows_the_whole_ad_at_every_width() {
+        let ad = AdCreative {
+            title: "Serverless Postgres that scales to zero for every branch".into(),
+            body: "Branch your database like code, restore any point in time, and pay only for the seconds you use. Start free today!".into(),
+            cta: Some("Try Neon Free with your whole team".into()),
+            url: Some("https://api.freepi.ai/c/x".into()),
+            ..Default::default()
+        };
+        for columns in [30, 60, 110, 200] {
+            let rows: Vec<String> = render_ad_card(&ad, columns, false)
+                .iter()
+                .map(|row| crate::interactive::strip_ansi_and_controls(row, false))
+                .collect();
+            assert!(rows.iter().all(|row| crate::width::visible_width(row) == columns - 1), "{rows:#?}");
+            let text = rows.join(" ").replace(['│', '…'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            for part in [&ad.title, &ad.body, "Try Neon Free with your whole team"] {
+                assert!(text.contains(part), "{columns}: {text}");
+            }
+        }
+        assert_eq!(render_ad_card(&ad, 200, false).len(), 5);
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Quitting leaves a clean screen.** `/exit` clears the terminal and shows `Bye from Typo!` with the command to resume the session. Earlier terminal output stays in the scrollback. To leave the conversation on screen as before, set **Fullscreen exit output** to `transcript` in `/settings`.
+
 ## 0.1.22
 
 - **Code Mode scripts become reusable tools.** When a script is worth keeping, the agent saves it with `saveTool`, and later sessions find it with `searchTools` and call it as `tools.<name>(args)`. Tools are saved in the project (`.pi/codemode/`). Saving one for every project asks you first. `/codemode` lists, shows, deletes, or makes a tool global.

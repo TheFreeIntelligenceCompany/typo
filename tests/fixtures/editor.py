@@ -64,7 +64,7 @@ sys.exit(int(text == "retain"))
         ({}, [], True),
         ({"tuiMode": "fullscreen"}, ["--tui-mode", "regular"], False),
         ({"tuiMode": "regular"}, [], False),
-        ({"tuiMode": "regular", "fullscreenExitOutput": "resume-hint"},
+        ({"tuiMode": "regular", "fullscreenExitOutput": "transcript"},
          ["--tui-mode", "fullscreen"], True),
     ]:
         if fullscreen and flag:
@@ -486,7 +486,7 @@ sys.exit(int(text == "retain"))
             assert b"To resume this session:" in remaining, remaining
             if fullscreen:
                 after = remaining.split(LEAVE, 1)[1]
-                assert (b"fixture answer" in after) == (config.get("fullscreenExitOutput") != "resume-hint"), after
+                assert (b"fixture answer" in after) == (config.get("fullscreenExitOutput") == "transcript"), after
         finally:
             reading[0] = False
             reader.join(timeout=1)

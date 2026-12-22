@@ -62,7 +62,7 @@ Common settings:
   "defaultThinkingLevel": "medium",
   "defaultTools": ["read", "bash", "edit", "write", "grep", "find", "ls"],
   "tuiMode": "fullscreen",
-  "fullscreenExitOutput": "transcript",
+  "fullscreenExitOutput": "resume-hint",
   "editorPaddingX": 1,
   "outputPad": 1,
   "fullscreenBottomMargin": 1,

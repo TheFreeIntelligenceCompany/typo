@@ -2763,7 +2763,7 @@ export class SettingsManager {
         this.#save();
     }
     getFullscreenExitOutput() {
-        return this.#settings.fullscreenExitOutput === "resume-hint" ? "resume-hint" : "transcript";
+        return this.#settings.fullscreenExitOutput === "transcript" ? "transcript" : "resume-hint";
     }
     setFullscreenExitOutput(output) {
         this.#globalSettings.fullscreenExitOutput = output;

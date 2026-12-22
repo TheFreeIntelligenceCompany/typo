@@ -539,7 +539,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         freepi::set_session_id(id);
     }
-    if agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider)) {
+    agent.publish_freepi_history();
+    let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
+    freepi::set_active(freepi_active);
+    if freepi_active {
         freepi::refresh_session_async(args.offline);
     }
     if args.mode.as_deref() == Some("rpc") {

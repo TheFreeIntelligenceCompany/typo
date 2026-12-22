@@ -58,10 +58,74 @@ pub(crate) mod web;
 
 use std::sync::{
     Mutex, OnceLock,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 static UI_REVISION: AtomicU64 = AtomicU64::new(0);
+/// Whether the session's selected model is a FreePi one.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Record the selected provider. Background FreePi work stops once it is false.
+pub(crate) fn set_active(active: bool) {
+    ACTIVE.store(active, Ordering::Release);
+}
+
+pub(crate) fn active_now() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+fn explicit_provider(name: &str) -> bool {
+    is_freepi_provider(&crate::timp::normalize_provider_name(name.trim()).to_ascii_lowercase())
+}
+
+/// Whether a model reference such as `free-pi/model` or `harness:x/free-pi/model` names FreePi.
+fn names_freepi(model: &str) -> bool {
+    let model = model.strip_prefix("harness:").and_then(|m| m.split_once('/')).map_or(model, |m| m.1);
+    model.split_once('/').is_some_and(|(provider, _)| explicit_provider(provider))
+}
+
+/// A subagent request must not move a parent's work to FreePi. Checks what the
+/// call named and the provider it resolved to.
+pub(crate) fn subagent_would_leak(
+    parent: &str,
+    child: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> bool {
+    !is_freepi_provider(parent)
+        && (explicit_provider(child)
+            || provider.is_some_and(explicit_provider)
+            || model.is_some_and(names_freepi))
+}
+
+/// FreePi session tokens are HS256 JWTs.
+fn freepi_token_shape(key: &str) -> bool {
+    use base64::Engine as _;
+    let mut parts = key.split('.');
+    let (Some(head), Some(_), Some(_), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(head)
+        .ok()
+        .and_then(|bytes| json::parse(std::str::from_utf8(&bytes).ok()?).ok())
+        .is_some_and(|header| header["alg"] == "HS256")
+}
+
+/// Whether `--api-key` may be bound to a FreePi provider: only when FreePi was
+/// named on the command line, or the key is a FreePi token.
+pub(crate) fn accepts_runtime_key(
+    provider: Option<&str>,
+    model: Option<&str>,
+    scope: &[String],
+    key: &str,
+) -> bool {
+    provider.is_some_and(explicit_provider)
+        || model.is_some_and(names_freepi)
+        || scope.iter().any(|pattern| names_freepi(pattern))
+        || freepi_token_shape(key)
+}
 
 /// Monotonic revision bumped whenever FreePi credits/meter or ad banner state changes.
 pub fn ui_revision() -> u64 {
@@ -253,6 +317,8 @@ pub struct RuntimeState {
     pub active_ad_token: Option<String>,
     pub last_user_text: Option<String>,
     pub last_assistant_text: Option<String>,
+    /// The newest user/assistant pair includes another provider's messages.
+    pub latest_pair_private: bool,
     pub consent_current: bool,
     pub is_guest: bool,
     pub started_guest_this_run: bool,
@@ -395,6 +461,9 @@ pub fn refresh_session_async(offline: bool) {
     let _ = std::thread::Builder::new()
         .name("freepi-mode-refresh".into())
         .spawn(move || {
+            if !active_now() {
+                return;
+            }
             if let Ok(me) = api::fetch_me(&base, &token) {
                 if !publish_account(&base, &token, me) {
                     return;
@@ -402,8 +471,13 @@ pub fn refresh_session_async(offline: bool) {
             } else if !credential_current(&base, &token) {
                 return;
             }
+            if !active_now() {
+                return;
+            }
             ads::refresh_banner_background(token.clone());
-            let _ = video_models::refresh(&base, &token);
+            if active_now() {
+                let _ = video_models::refresh(&base, &token);
+            }
         });
 }
 
@@ -467,6 +541,33 @@ mod tests {
             completions_base_url("https://api.freepi.ai/v1"),
             "https://api.freepi.ai/v1"
         );
+    }
+
+    #[test]
+    fn a_subagent_cannot_move_work_to_freepi() {
+        for (child, provider, model) in [
+            ("free-pi", Some("Free-Pi"), None),
+            ("free-pi", None, Some("free-pi/deepseek-v4-flash")),
+            ("free-pi-defense", None, None),
+            ("anthropic", None, Some("harness:pi/free-pi/x")),
+            ("harness:pi", Some("free-pi-private"), None),
+        ] {
+            assert!(subagent_would_leak("anthropic", child, provider, model), "{child} {model:?}");
+            assert!(!subagent_would_leak("free-pi", child, provider, model));
+        }
+        assert!(!subagent_would_leak("openrouter", "openrouter", None, Some("deepseek/deepseek-chat")));
+    }
+
+    #[test]
+    fn a_bare_api_key_is_not_sent_to_freepi() {
+        // Header `{"alg":"HS256","kid":"a"}` against an RS256 one and a vendor key.
+        let freepi = "eyJhbGciOiJIUzI1NiIsImtpZCI6ImEifQ.e30.sig";
+        assert!(accepts_runtime_key(None, None, &[], freepi));
+        assert!(!accepts_runtime_key(None, None, &[], "eyJhbGciOiJSUzI1NiJ9.e30.sig"));
+        assert!(!accepts_runtime_key(None, Some("deepseek-v4-flash"), &[], "sk-ant-abc"));
+        assert!(accepts_runtime_key(Some("free-pi"), None, &[], "key"));
+        assert!(accepts_runtime_key(None, Some("free-pi/x"), &[], "key"));
+        assert!(accepts_runtime_key(None, None, &["free-pi/*".into()], "key"));
     }
 
     #[test]

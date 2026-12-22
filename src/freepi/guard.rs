@@ -151,7 +151,7 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
     if let Some(ref arm) = st.cost_experiment_arm {
         headers.push(("x-freepi-cost-exp".into(), arm.clone()));
     }
-    if !st.consent_current || freepi::ad_context_opted_out() {
+    if !st.consent_current || st.latest_pair_private || freepi::ad_context_opted_out() {
         headers.push(("x-ad-context".into(), ads::AD_CONTEXT_OPT_OUT.into()));
     }
 

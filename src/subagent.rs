@@ -2693,6 +2693,20 @@ impl SubagentManager {
                 inherited_provider.model.clone(),
             ),
         };
+        if crate::freepi::subagent_would_leak(
+            &inherited_provider.provider,
+            &child_provider,
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        ) {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return Err(format!(
+                "Refusing to start this subagent on FreePi: this session uses {}, and FreePi would receive the task. Omit `provider` and `model`, or switch the session to FreePi with /model first.",
+                inherited_provider.provider
+            )
+            .into());
+        }
         let child_thinking = args["thinking"]
             .as_str()
             .map(str::to_owned)

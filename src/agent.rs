@@ -1209,6 +1209,15 @@ impl Agent {
             let provider = cli.as_ref().map(|model| model.provider.as_str())
                 .or_else(|| initial?.model["provider"].as_str())
                 .ok_or("--api-key requires a model to be specified via --model, --provider/--model, or --models")?;
+            if crate::freepi::is_freepi_provider(provider)
+                && !crate::freepi::accepts_runtime_key(
+                    args.provider.as_deref(), args.model.as_deref(), &args.models, key,
+                )
+            {
+                return Err(format!(
+                    "--api-key was not sent to FreePi: it is not a FreePi token. Name the model it belongs to with --model provider/id (for FreePi, --model {provider}/<id>)."
+                ).into());
+            }
             resources.runtime_key =
                 Some(std::sync::Arc::new((provider.to_owned(), key.to_owned())));
         }
@@ -2272,6 +2281,10 @@ impl Agent {
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
             crate::freepi::set_session_id(id);
         }
+        crate::freepi::set_active(
+            self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+        );
+        self.publish_freepi_history();
         self.permissions.mode = mode;
         self.interactive_prompt_available = interactive;
         self.permission_prompter = prompter;
@@ -3004,6 +3017,10 @@ impl Agent {
 
     pub(crate) fn sync_provider_tools(&mut self) -> Result<(), Error> {
         let active = self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        if !self.subagents.config().is_child() {
+            crate::freepi::set_active(active);
+            self.publish_freepi_history();
+        }
         let mode = if active && crate::freepi::tools::hosted_skills_enabled(&self.args) {
             crate::resources::agent_dir().ok().map(|dir| hosted_skills::mode(&dir, true, false))
         } else {
@@ -3933,6 +3950,18 @@ impl Agent {
             .into();
         Ok(context)
     }
+    /// Tell the FreePi headers what the conversation's latest pair may be used for.
+    pub(crate) fn publish_freepi_history(&self) {
+        if self.subagents.config().is_child() {
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        let (private, _) = crate::freepi::ads::branch_pair(session.branch_entries());
+        if let Ok(mut state) = crate::freepi::state().lock() {
+            state.latest_pair_private = private;
+        }
+    }
+
     fn cache_session_id(&self) -> Option<&str> {
         self.session.as_ref().and_then(|s| s.header["id"].as_str())
     }
@@ -10199,6 +10228,7 @@ impl Agent {
                     &initial,
                 );
                 let response_started = std::time::Instant::now();
+                self.publish_freepi_history();
                 let res = sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,

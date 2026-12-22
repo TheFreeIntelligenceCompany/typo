@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use json::object;
+use json::{JsonValue, object};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -477,13 +477,74 @@ pub fn format_banner_line(ad: &AdCreative) -> String {
     }
 }
 
+/// From a session branch (newest entry first): whether the latest user message
+/// or assistant reply is private, and the latest reply that is not. Private
+/// means written with another provider, which FreePi must not keep for ads.
+/// Mirrors `privateMessageIndexes` / `latestPairIsPrivate` in pi-ads `api.ts`.
+pub(crate) fn branch_pair<'a>(
+    newest_first: impl Iterator<Item = &'a JsonValue>,
+) -> (bool, Option<String>) {
+    let public = |provider: &str| {
+        matches!(provider, freepi::PROVIDER_ID | freepi::DEFENSE_PROVIDER_ID)
+    };
+    let mut entries: Vec<_> = newest_first.collect();
+    entries.reverse();
+    let mut selected = None;
+    // (role, text, private) per message, oldest first.
+    let mut messages: Vec<(&str, String, bool)> = Vec::new();
+    let mut pending = 0;
+    for entry in entries {
+        if entry["type"] == "model_change" {
+            selected = entry["provider"].as_str();
+        }
+        if entry["type"] != "message" {
+            continue;
+        }
+        let message = &entry["message"];
+        let Some(role) = message["role"].as_str() else { continue };
+        let text = message["content"].as_str().map(str::to_owned).unwrap_or_else(|| {
+            message["content"]
+                .members()
+                .filter(|part| part["type"] == "text")
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        let private = match role {
+            "assistant" => message["provider"].as_str().is_some_and(|p| !public(p)),
+            "user" => selected.is_some_and(|p| !public(p)),
+            _ => false,
+        };
+        messages.push((role, text, private));
+        if role == "assistant" {
+            if private {
+                for earlier in &mut messages[pending..] {
+                    earlier.2 = true;
+                }
+            }
+            pending = messages.len();
+        }
+    }
+    let latest = |role: &str| {
+        messages.iter().rev().find(|m| m.0 == role && !m.1.trim().is_empty())
+    };
+    let pair_private = ["user", "assistant"].into_iter().filter_map(latest).any(|m| m.2);
+    let reply = messages
+        .iter()
+        .rev()
+        .find(|m| m.0 == "assistant" && !m.2 && !m.1.trim().is_empty())
+        .map(|m| m.1.clone());
+    (pair_private, reply)
+}
+
 /// Spawn a non-blocking background fetch for a banner ad and report its impression.
 pub fn refresh_banner_background(jwt: String) {
     let base = freepi::base_url();
     let _ = std::thread::Builder::new()
         .name("freepi-ads".into())
         .spawn(move || {
-            if freepi::credential_current(&base, &jwt)
+            if freepi::active_now()
+                && freepi::credential_current(&base, &jwt)
                 && let Ok(Some(ad)) = fetch_ad_next(&base, &jwt, "banner", "turn") {
                 post_impression(&base, &jwt, &ad);
             }
@@ -501,6 +562,24 @@ mod tests {
         assert!(!out.contains("eyJhbGci"));
         assert!(!out.contains("sk-1234567890abcdef"));
         assert!(out.contains("[redacted]"));
+    }
+
+    #[test]
+    fn a_pair_from_another_provider_is_private() {
+        let switch = |p: &str| object! {type:"model_change", provider: p};
+        let user = |t: &str| object! {type:"message", message:{role:"user", content: t}};
+        let reply = |p: &str, t: &str| object! {type:"message", message:{
+            role:"assistant", provider: p, content:[{type:"text", text: t}]}};
+        let mut history = vec![
+            switch("free-pi"), user("a"), reply("free-pi", "public"),
+            switch("anthropic"), user("b"), reply("anthropic", "secret"), switch("free-pi"),
+        ];
+        let pair = |h: &[JsonValue]| branch_pair(h.iter().rev());
+        assert_eq!(pair(&history), (true, Some("public".into())));
+        history.push(user("c"));
+        assert!(pair(&history).0, "the latest reply is still the other provider's");
+        history.push(reply("free-pi", "fine"));
+        assert_eq!(pair(&history), (false, Some("fine".into())));
     }
 
     #[test]

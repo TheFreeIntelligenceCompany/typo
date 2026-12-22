@@ -102,7 +102,7 @@ Common settings:
 }
 ```
 
-`defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you add `"-subagent"`. A plain list replaces the defaults, subagent tools included.
+`defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included.
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
 

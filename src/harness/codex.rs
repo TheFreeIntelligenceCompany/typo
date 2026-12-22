@@ -111,7 +111,9 @@ pub(crate) fn run(
     for a in &spec.args {
         cmd.arg(a);
     }
-    let sandbox = if ctx.spec.read_only {
+    let sandbox = if ctx.spec.read_only
+        || matches!(spec.permission_mode.as_str(), "plan" | "read-only")
+    {
         "read-only"
     } else if ctx.unrestricted(spec) {
         "danger-full-access"

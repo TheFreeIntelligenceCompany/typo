@@ -1232,13 +1232,18 @@ impl Resources {
     }
 
     /// Whether `defaultTools` leaves the default subagent tools on: unset, or
-    /// only `+name`/`-name` changes that do not remove `subagent`.
+    /// only `+name`/`-name` changes that remove none of them.
     pub(crate) fn default_tools_keep_subagents(setting: &Value) -> bool {
         setting.is_null()
-            || !setting.is_empty()
+            || setting.is_array()
+                && !setting.is_empty()
                 && setting.members().all(|t| {
                     t.as_str()
-                        .is_some_and(|s| s.starts_with(['+', '-']) && s != "-subagent")
+                        .is_some_and(|s| {
+                        s.starts_with('+')
+                            || s.strip_prefix('-')
+                                .is_some_and(|name| !crate::subagent::is_subagent_tool(name))
+                    })
                 })
     }
 
@@ -1713,6 +1718,8 @@ mod tests {
             (json::array!["+codemode"], true),
             (json::array!["+grep", "-write"], true),
             (json::array!["-subagent"], false),
+            (json::array!["-send_message"], false),
+            ("read".into(), false),
             (json::array!["read", "+codemode"], false),
             (json::array![], false),
         ] {

@@ -1944,7 +1944,9 @@ impl Agent {
             self.interactive_prompt_available,
             !self.permissions.deny.is_empty()
                 || !self.permissions.ask.is_empty()
-                || self.permissions.broken.is_some(),
+                || self.permissions.broken.is_some()
+                || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
+                || self.extensions.listens("tool_call"),
         );
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
@@ -4344,6 +4346,9 @@ impl Agent {
                     } else {
                         args.clone()
                     };
+                    if name == "subagent" {
+                        self.prompt_resources.agents.restrict_group(&mut args);
+                    }
                     if name == "subagent"
                         && let Some(agent_name) = args["agent"]
                             .as_str()

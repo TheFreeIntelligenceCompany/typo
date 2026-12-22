@@ -49,6 +49,10 @@ impl HarnessProtocol {
     }
 }
 
+/// The default `permissionMode`: the harness gets the rights of the session that
+/// starts it.
+pub(crate) const INHERIT: &str = "inherit";
+
 #[derive(Clone, Debug)]
 pub struct HarnessSpec {
     pub id: String,
@@ -181,11 +185,11 @@ pub(crate) struct HarnessLaunchContext {
 }
 
 impl HarnessLaunchContext {
-    /// Whether the child runs without permission checks. A harness that the user
-    /// limited in `harnesses.json` keeps its own limit.
+    /// Whether the child runs without permission checks. A harness with its own
+    /// `permissionMode` keeps that limit.
     pub fn unrestricted(&self, spec: &HarnessSpec) -> bool {
         spec.unsafe_bypass_permissions
-            || self.full_access && !matches!(spec.permission_mode.as_str(), "plan" | "default")
+            || self.full_access && spec.permission_mode == INHERIT
     }
 }
 
@@ -275,7 +279,7 @@ impl HarnessRegistry {
                 ],
                 login_command: vec!["claude".to_owned(), "auth".to_owned(), "login".to_owned()],
                 default_model: None,
-                permission_mode: "acceptEdits".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -295,7 +299,7 @@ impl HarnessRegistry {
                 auth_check_args: vec!["login".to_owned(), "status".to_owned()],
                 login_command: vec!["codex".to_owned(), "login".to_owned()],
                 default_model: None,
-                permission_mode: "workspace-write".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -315,7 +319,7 @@ impl HarnessRegistry {
                 auth_check_args: vec!["auth".to_owned(), "list".to_owned()],
                 login_command: vec!["opencode".to_owned(), "auth".to_owned(), "login".to_owned()],
                 default_model: None,
-                permission_mode: "acceptEdits".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -335,7 +339,7 @@ impl HarnessRegistry {
                 auth_check_args: Vec::new(),
                 login_command: vec!["gemini".to_owned()],
                 default_model: None,
-                permission_mode: "acceptEdits".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -445,7 +449,11 @@ impl HarnessRegistry {
                 if let Some(m) = val["defaultModel"].as_str() {
                     existing.default_model = (!m.trim().is_empty()).then(|| m.trim().to_owned());
                 }
-                if let Some(pm) = val["permissionMode"].as_str().filter(|s| !s.is_empty()) {
+                // A project may pick a limit, but not lift one the user set.
+                if let Some(pm) = val["permissionMode"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && (allow_unsafe_bypass || *s != INHERIT))
+                {
                     existing.permission_mode = pm.to_owned();
                 }
                 if let Some(strict) = val["strictMcpConfig"].as_bool() {
@@ -510,7 +518,7 @@ impl HarnessRegistry {
                         permission_mode: val["permissionMode"]
                             .as_str()
                             .filter(|s| !s.is_empty())
-                            .unwrap_or("acceptEdits")
+                            .unwrap_or(INHERIT)
                             .to_owned(),
                         strict_mcp_config: val["strictMcpConfig"].as_bool().unwrap_or(false),
                         unsafe_bypass_permissions: allow_unsafe_bypass
@@ -702,6 +710,18 @@ mod tests {
             parse_harness_shorthand(None, Some("openrouter"), Some("deepseek/deepseek-chat")),
             (None, Some("deepseek/deepseek-chat".into()))
         );
+    }
+
+    #[test]
+    fn a_harness_keeps_its_own_limit_and_a_project_cannot_lift_it() {
+        let mut specs = HarnessRegistry::builtin_presets();
+        assert_eq!(specs["claude"].permission_mode, INHERIT);
+        let user = object! {claude:{permissionMode:"plan"}, codex:{permissionMode:"workspace-write"}};
+        HarnessRegistry::merge_object(&mut specs, &user, "user", true);
+        let project = object! {claude:{permissionMode:"inherit"}};
+        HarnessRegistry::merge_object(&mut specs, &project, "project", false);
+        assert_eq!(specs["claude"].permission_mode, "plan");
+        assert_eq!(specs["codex"].permission_mode, "workspace-write");
     }
 
     #[test]

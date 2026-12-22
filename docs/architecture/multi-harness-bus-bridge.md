@@ -37,7 +37,7 @@ Or interactively inside Typo:
 The interactive hub runs a bounded parallel probe (`--version` + each vendor's official auth status command) and lets you:
 - Launch official CLI sign-in (`claude auth login`, `codex login`, `opencode auth login`, `gemini`).
 - Enable or disable individual harnesses.
-- Set a default model or coding permission mode (`acceptEdits` vs `plan`) per harness.
+- Set a default model per harness, and whether it gets the same rights as your session (the default) or only plans.
 - Register custom ACP or CLI harnesses in `~/.typo/agent/harnesses.json`.
 
 ### 2. Spawn subagents on different harnesses
@@ -167,7 +167,7 @@ Add any ACP-compliant or custom CLI harness globally in `~/.typo/agent/harnesses
       "versionArgs": ["--version"],
       "loginCommand": ["/usr/local/bin/my-agent", "login"],
       "defaultModel": "internal-coder-v2",
-      "permissionMode": "acceptEdits",
+      "permissionMode": "inherit",
       "enabled": true
     }
   }
@@ -177,5 +177,6 @@ Add any ACP-compliant or custom CLI harness globally in `~/.typo/agent/harnesses
 ### Security Invariants
 - **Trust gating**: `.pi/harnesses.json` is ignored unless the workspace is trusted.
 - **Global-only unsafe bypass**: `unsafeBypassPermissions` is NEVER honored from project-local `.pi/harnesses.json`—only from global `~/.typo/agent/settings.json` or `~/.typo/agent/harnesses.json`.
+- **Rights follow the session**: a harness runs without permission checks only when the session that starts it is unrestricted, has `bash`, `edit` and `write`, and has no rules or hooks that check tool calls. A project file can set a tighter `permissionMode` but not `"inherit"`. See `typo guide subagents`.
 - **Secret isolation**: Typo's `TYPO_SUBAGENT_API_KEY` and `TYPO_SUBAGENT_CUSTOM_*` environment variables are explicitly removed before spawning external harnesses.
 - **Zero-orphan reaping**: Every external harness runs in its own Unix process group (`CommandExt::process_group(0)`). Aborting sends Tree Bus `Abort` → protocol cancel (`session/cancel` / stdin EOF) → PGID `SIGTERM` → PGID `SIGKILL`, reaping the CLI, its `typo mcp bus-bridge`, and any nested child commands cleanly.

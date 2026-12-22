@@ -736,19 +736,20 @@ struct ParentPolicy {
     no_context_files: bool,
     /// The parent has a user who can answer a child's approval requests.
     can_ask: bool,
-    /// The parent has `deny` or `ask` rules, which only native children can apply.
+    /// The parent has `deny` or `ask` rules, or hooks that check tool calls. Only
+    /// native children can apply those.
     has_rules: bool,
 }
 
 /// Map the parent's rights onto another vendor's CLI, which cannot take Typo's
-/// tool list or rules. Returns (everything the parent has, read-only): without
-/// any tool that changes files, the child only reads.
+/// tool list or rules. Returns (everything the parent has, read-only): when a
+/// tool that changes files is missing, the child only reads, because these CLIs
+/// cannot be given some of them.
 fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (bool, bool) {
     let has = |name: &&str| tools.iter().any(|t| t == name);
     let coding = ["bash", "edit", "write"];
-    let read_only = read_only || !coding.iter().any(has);
+    let read_only = read_only || !coding.iter().all(has);
     let full = !read_only
-        && coding.iter().all(has)
         && !policy.has_rules
         && policy.mode == Some(crate::permissions::PermissionMode::Unrestricted);
     (full, read_only)
@@ -4663,7 +4664,7 @@ mod tests {
         assert_eq!(access(Ask, false, false, &all), (false, false));
         assert_eq!(access(Unrestricted, true, false, &all), (false, false));
         assert_eq!(access(Unrestricted, false, true, &all), (false, true));
-        assert_eq!(access(Unrestricted, false, false, &["read", "edit"]), (false, false));
+        assert_eq!(access(Unrestricted, false, false, &["read", "edit", "write"]), (false, true));
         assert_eq!(access(Unrestricted, false, false, &["read", "grep"]), (false, true));
     }
 

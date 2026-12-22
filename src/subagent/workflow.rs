@@ -17,6 +17,8 @@ pub(super) enum Request {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Task {
     pub agent: String,
+    /// Short title shown to the person, e.g. "Web page".
+    pub title: Option<String>,
     pub task: String,
     /// The caller limited this child to reading.
     pub read_only: bool,
@@ -114,6 +116,7 @@ fn parse_tasks(value: &Value, read_only: bool) -> Result<Vec<Task>, Error> {
             }
             Ok(Task {
                 agent: agent.to_owned(),
+                title: item["role"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(60).collect()),
                 task: bounded_text(&item["task"], "Subagent task must be nonempty text.")?,
                 read_only: read_only || restricted(item),
             })
@@ -236,6 +239,10 @@ fn task_list_schema(description: &str) -> Value {
                     "enum": ["scout", "planner", "worker", "reviewer"],
                     "description": "scout | planner | worker | reviewer",
                 },
+                "role": {
+                    "type": "string",
+                    "description": "Short 2-4 word title the user sees for this agent, different for each one (e.g. 'Web page', 'API tests').",
+                },
                 "task": {
                     "type": "string",
                     "minLength": 1,
@@ -244,7 +251,7 @@ fn task_list_schema(description: &str) -> Value {
                 },
                 "read_only": {
                     "type": "boolean",
-                    "description": "Limit this agent to reading. Leave it out to give it your own rights.",
+                    "description": "Limit this agent to reading: it has no shell, so it cannot run commands or tests. Leave it out to give it your own rights.",
                 },
             },
             "required": ["agent", "task"],

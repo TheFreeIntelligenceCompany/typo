@@ -1,5 +1,5 @@
 //! Files that ship inside the program but are used by the agent as ordinary files: the `typo` skill with
-//! its guide topics, and the `/dream` prompt template. Skills and templates are found by path, so these
+//! its guide topics, and the `/dream` and `/plan` prompt templates. Skills and templates are found by path, so these
 //! are kept up to date under `<agent folder>/builtin/`, away from the user's own `skills/` and `prompts/`.
 use std::{
     fs,
@@ -12,6 +12,7 @@ const TIMP_SKILL: &str = include_str!("builtin_skills/timp/SKILL.md");
 const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
 const TUTORIAL_AGENT: &str = include_str!("builtin_agents/tutorial.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
+const PLAN: &str = include_str!("builtin_prompts/plan.md");
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
 const MODE: u32 = 0o644;
@@ -25,6 +26,7 @@ pub(crate) struct Builtin {
     #[cfg_attr(not(test), allow(dead_code))]
     pub tutorial_agent: PathBuf,
     pub dream: PathBuf,
+    pub plan: PathBuf,
 }
 
 /// Write any file that is missing or out of date and return the entry points. Failure (for
@@ -37,6 +39,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let coordinator_agent = root.join("agents/coordinator.md");
     let tutorial_agent = root.join("agents/tutorial.md");
     let dream = root.join("prompts/dream.md");
+    let plan = root.join("prompts/plan.md");
     let mut files = vec![
         (skill.clone(), SKILL),
         (browser_skill.clone(), BROWSER_SKILL),
@@ -44,6 +47,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
         (coordinator_agent.clone(), COORDINATOR_AGENT),
         (tutorial_agent.clone(), TUTORIAL_AGENT),
         (dream.clone(), DREAM),
+        (plan.clone(), PLAN),
     ];
     let topics: Vec<_> = crate::guide::names().filter_map(|name| Some((root.join(format!("skills/typo/guide/{name}.md")), crate::guide::topic(name)?))).collect();
     files.extend(topics);
@@ -55,6 +59,7 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
         coordinator_agent,
         tutorial_agent,
         dream,
+        plan,
     })
 }
 
@@ -122,6 +127,7 @@ mod tests {
             (&built.coordinator_agent, "coordinator"),
             (&built.tutorial_agent, "tutorial"),
             (&built.dream, "dream"),
+            (&built.plan, "plan"),
         ] {
             let (fields, body) = crate::resources::read_frontmatter(path).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(fields["description"].as_str().is_some_and(|d| d.len() > 20), "{name} has no description");

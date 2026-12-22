@@ -164,11 +164,13 @@ impl Hooks {
         if queued > 0 {
             rows.push(crate::editor_layout::status_line(
                 // Says when a steering message is read; it can be minutes away.
-                &dim(format!(
-                    "↳ {}{} to edit all queued messages",
-                    if steering.is_empty() { "" } else { "Steering is read after this step · " },
-                    self.hint
-                )),
+                &dim(if steering.is_empty() {
+                    format!("↳ {} to edit all queued messages", self.hint)
+                } else if let Some(stop) = crate::working_indicator::slow_command() {
+                    format!("↳ Read when the command ends · {stop} stops it and keeps your message · {} to edit", self.hint)
+                } else {
+                    format!("↳ Steering is read after this step · {} to edit all queued messages", self.hint)
+                }),
                 width,
             ));
         }
@@ -623,7 +625,7 @@ pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
 /// Live::render overwrites a partial tool result using a carriage return and
 /// erase-line, or cursor-up and erase-display. Apply those edits to the view's
 /// text and return how many previously published lines the replacement spans.
-fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
+pub(crate) fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
     if !stream.contains(&b'\r') {
         return 0;
     }

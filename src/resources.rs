@@ -1049,6 +1049,21 @@ pub fn merge_settings(global: &Value, project: &Value) -> Value {
     merged
 }
 
+/// `.agents/skills` in the folder and the folders above it, except the user's own in their home.
+/// These need trust too, so the trust prompt has to name them.
+fn shared_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
+    let home = crate::path_input::home_dir().map(|h| h.join(".agents/skills"));
+    let home_real = home.as_ref().and_then(|p| p.canonicalize().ok());
+    cwd.ancestors()
+        .map(|a| a.join(".agents/skills"))
+        .filter(|p| {
+            Some(p) != home.as_ref()
+                && p.exists()
+                && home_real.as_ref().is_none_or(|home| p.canonicalize().ok().as_ref() != Some(home))
+        })
+        .collect()
+}
+
 /// What a project folder would load and run if trusted, for the trust prompt. Items that run
 /// code come first and are marked.
 pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
@@ -1108,6 +1123,12 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
         let n = count_dir(name);
         if n > 0 {
             out.push((false, plural(n, one, many)));
+        }
+    }
+    for shared in shared_skill_dirs(cwd) {
+        let n = fs::read_dir(&shared).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
+        if n > 0 {
+            out.push((false, format!("{} from {}", plural(n, "skill", "skills"), shared.display())));
         }
     }
     if read("permissions.json").is_some() {
@@ -1383,8 +1404,6 @@ impl Resources {
         // ancestor resource discovery must follow the same physical directory.
         let cwd = cwd.canonicalize()?;
         let project = cwd.join(".pi");
-        let home_skills = crate::path_input::home_dir().map(|h| h.join(".agents/skills"));
-        let home_real = home_skills.as_ref().and_then(|p| p.canonicalize().ok());
         let has_resources = [
             "settings.json",
             "mcp.json",
@@ -1402,13 +1421,7 @@ impl Resources {
         ]
         .iter()
         .any(|f| project.join(f).exists())
-            || cwd.ancestors().map(|a| a.join(".agents/skills")).any(|p| {
-                Some(&p) != home_skills.as_ref()
-                    && p.exists()
-                    && home_real
-                        .as_ref()
-                        .is_none_or(|home| p.canonicalize().ok().as_ref() != Some(home))
-            });
+            || !shared_skill_dirs(&cwd).is_empty();
         let user_settings = read_runtime_settings(&agent, previous.map(|(global, _)| global));
         let mut resources = Self {
             runtime_key: None,

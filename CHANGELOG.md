@@ -1,5 +1,17 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.25
+
+- **New: `/plan <what to build>`** plans with you first. Typo looks at the project, replies with a short plan, and builds it with subagents once you agree.
+- **The cost includes your subagents.** The footer and `/session` left out what subagents spent. They now count it, including nested and background subagents, and the cost and context size update while Typo works.
+- **Agents have clear names.** Agents started together show a short title, such as "Web page", instead of the start of their instructions.
+- **Opening an agent in `/tasks` shows its work first.** A working agent opens at its newest output and a finished one at its answer. The instructions come last.
+- **You can see when a command may be stuck.** After 10 seconds the working line says "Running a command for 3m 05s". If you send a message then, Typo tells you how to stop the command and keep your message.
+- **Subagents have 10 minutes by default**, up from 3, so they can finish writing code and running tests.
+- **The folder trust question names shared skills** from a folder above, instead of saying there is nothing to load.
+- **OpenCode and Gemini subagents ask before running a command** when your session asks for approval. OpenCode used to run commands without asking. If nobody can answer, the command is refused.
+- **Fixed:** a project's own harness settings load only after you trust that project's files.
+
 ## 0.1.24
 
 - **Typo shows no ads for now.** It no longer requests, shows or reports FreePi ads.

@@ -127,6 +127,14 @@ fn given_name(r: &SubagentRecord) -> Option<String> {
     (!id_like(r, &r.handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
 }
 
+/// A title written for this agent, not one of the roles many agents share.
+fn own_title(r: &SubagentRecord) -> Option<String> {
+    let role = clean(&r.role);
+    let role = role.trim();
+    let shared = ["subagent", "scout", "planner", "worker", "reviewer", "agent", "tester"];
+    (!role.is_empty() && !id_like(r, role) && !shared.iter().any(|s| role.eq_ignore_ascii_case(s))).then(|| role.to_owned())
+}
+
 /// The role goes first, so agents with similar tasks can still be told apart.
 fn after_role(r: &SubagentRecord, task: &str) -> String {
     let role = clean(&r.role);
@@ -138,9 +146,9 @@ fn after_role(r: &SubagentRecord, task: &str) -> String {
     }
 }
 
-/// A short name: the given name, else the role and the task's first words.
+/// A short name: the given name or title, else the role and the task's first words.
 fn name(r: &SubagentRecord) -> String {
-    given_name(r).unwrap_or_else(|| {
+    given_name(r).or_else(|| own_title(r)).unwrap_or_else(|| {
         let task = first_line(&r.task);
         let task = task.trim();
         after_role(r, if task.is_empty() { "unnamed task" } else { task })
@@ -152,10 +160,17 @@ fn name(r: &SubagentRecord) -> String {
 fn names(records: &[SubagentRecord]) -> std::collections::HashMap<String, String> {
     let tasks: Vec<(&SubagentRecord, Vec<&str>)> = records
         .iter()
-        .filter(|r| given_name(r).is_none())
+        .filter(|r| {
+            // A title two agents share does not tell them apart; their tasks do.
+            let twin = |title: String| records.iter().any(|o| o.id != r.id && own_title(o).as_deref() == Some(title.as_str()));
+            given_name(r).is_none() && own_title(r).is_none_or(twin)
+        })
         .map(|r| (r, r.task.split_whitespace().collect()))
         .collect();
     let mut names: std::collections::HashMap<_, _> = records.iter().map(|r| (r.id.clone(), name(r))).collect();
+    for (r, _) in tasks.iter().filter(|(r, _)| own_title(r).is_some()) {
+        names.insert(r.id.clone(), after_role(r, &first_line(&r.task)));
+    }
     let Some((_, first)) = tasks.first() else { return names };
     let same = (0..first.len())
         .take_while(|&i| tasks.iter().all(|(_, words)| words.get(i) == first.get(i)))
@@ -335,7 +350,7 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     let fixed = 2 + 2 + 3 + 9 + time.len() + 1;
     let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
     let room = width.saturating_sub(fixed + name_w);
-    let doing = if room >= 8 {
+    let doing = if room >= 12 {
         format!("{} ", pad_or_clip(&activity(r), room - 1))
     } else {
         " ".repeat(room)
@@ -368,7 +383,8 @@ fn name_column(names: &std::collections::HashMap<String, String>, width: usize) 
         .map(|name| UnicodeWidthStr::width(name.as_str()))
         .max()
         .unwrap_or(0)
-        .min((width / 3).clamp(12, 30))
+        // In a narrow list the name says more than a few letters of the latest message.
+        .min(if width < 60 { width.saturating_sub(22) } else { width / 3 }.clamp(12, 30))
 }
 
 #[derive(Clone, Debug)]
@@ -614,6 +630,7 @@ fn handle_key(
     if back {
         if state.full_output {
             state.full_output = false;
+            state.scroll = 0;
             state.notice = None;
             return false;
         }
@@ -649,6 +666,8 @@ fn handle_key(
         }
         Key::Enter | Key::Text('o' | 'O') if !state.full_output && selected.is_some() => {
             state.full_output = true;
+            let working = matches!(selected, Some(BrowserEntry::Subagent(r)) if is_working(r.status));
+            state.scroll = if working { usize::MAX } else { 0 };
         }
         Key::Text('i' | 'I') => state.internals = !state.internals,
         Key::Text('x') => match selected {
@@ -969,9 +988,6 @@ fn detail_lines(
             out.extend(body);
         }
     };
-    section("Task", wrap(&r.task, "  ", width));
-    section("Messages", message_lines(r, &snap.messages, width));
-
     let skip = if full { 0 } else { r.tool_calls.len().saturating_sub(3) };
     let steps = r.tool_calls[skip..]
         .iter()
@@ -985,7 +1001,18 @@ fn detail_lines(
             crate::footer::truncate(line.trim_end(), width, "…")
         })
         .collect();
-    section(if full { "Steps" } else { "Recent steps" }, steps);
+    let steps: Vec<String> = steps;
+    let steps_title = if full { "Steps" } else { "Recent steps" };
+    let task = wrap(&r.task, "  ", width);
+    let messages = message_lines(r, &snap.messages, width);
+    // People open an agent to see what it is doing or found, not what it was told. The open
+    // view of a working agent follows its newest output, so there the output comes last.
+    let following = full && is_working(r.status);
+    if following {
+        section("Task", task.clone());
+        section("Messages", messages.clone());
+        section(steps_title, steps.clone());
+    }
 
     if r.status == SubagentStatus::Failed {
         section("Error", wrap(r.error.as_deref().unwrap_or("No reason given."), "  ", width));
@@ -1014,6 +1041,11 @@ fn detail_lines(
         _ => "Output before it ended",
     };
     section(title, body);
+    if !following {
+        section(steps_title, steps);
+        section("Messages", messages);
+        section("Task", task);
+    }
     out
 }
 
@@ -1432,6 +1464,45 @@ mod tests {
         let entries = visible_entries(&snap, TaskFilter::All);
         let titles: Vec<String> = entries.iter().map(BrowserEntry::title).collect();
         assert_eq!(titles, ["1 · researcher 1", "1.1 · leaf grep", "2 · blue haiku", "10 · Write a haiku about red"]);
+    }
+
+    #[test]
+    fn a_title_names_the_agent_unless_two_share_it() {
+        let mut records = sample_snapshot().records;
+        records.truncate(1);
+        for (i, role) in ["Web page", "API server", "worker"].iter().enumerate() {
+            let mut r = records[0].clone();
+            r.id = format!("sa-{}", i + 7);
+            r.handle = r.id.clone();
+            r.role = (*role).into();
+            r.task = format!("Implement part {i} of the app");
+            records.push(r);
+        }
+        let shown = |records: &[SubagentRecord]| records[1..].iter().map(|r| names(records)[&r.id].clone()).collect::<Vec<_>>();
+        assert_eq!(shown(&records)[..2], ["Web page", "API server"]);
+        assert!(shown(&records)[2].contains("part 2"), "a shared role still shows the task");
+        records[2].role = "Web page".into();
+        let twins = shown(&records);
+        assert_ne!(twins[0], twins[1], "{twins:?}");
+    }
+
+    #[test]
+    fn opening_an_agent_shows_its_output_before_its_instructions() {
+        let mut snap = sample_snapshot();
+        snap.records[0].task = "instruction ".repeat(600);
+        snap.records[1].task = "instruction ".repeat(600);
+        let mut state = BrowserState::new(TaskFilter::All);
+        let open = |state: &mut BrowserState| {
+            handle_key(state, &snap, &visible_entries(&snap, TaskFilter::All), Key::Enter, (100, 30));
+            screen(&snap, state, 100, 30)
+        };
+        // Working: follows the newest output.
+        assert!(open(&mut state).contains("Checking parallel_tool_batch"));
+        // Finished: starts at the answer.
+        let mut state = BrowserState::new(TaskFilter::All);
+        state.select(&visible_entries(&snap, TaskFilter::All), 1);
+        let text = open(&mut state);
+        assert!(text.find("Found 4 callers.").unwrap() < text.find("instruction").unwrap(), "{text}");
     }
 
     #[test]

@@ -2439,6 +2439,8 @@ impl Live {
         out: impl Write,
     ) -> io::Result<()> {
         let kind = event["type"].as_str().unwrap_or("");
+        crate::working_indicator::tool(event);
+        crate::footer::observe(event);
         match kind {
             "message_update" => crate::working_indicator::thinking(
                 event["assistantMessageEvent"]["type"].as_str().is_some_and(|k| k.starts_with("thinking_") && k != "thinking_end"),
@@ -3283,6 +3285,20 @@ mod tests {
     }
 
     #[test]
+    fn streamed_rows_always_keep_their_margin() {
+        let text = "End-to-end works: server boots, persists to JSON, balances/settlements are correct (Bob owes Ana $15.00), static files serve, traversal blocked, no leftover temp files. Let me clean up the smoke-test data dir and now run the reviewer subagent as requested.";
+        let markdown = super::super::markdown::Markdown::with_styles(true);
+        for width in [60, 80, 100, 119, 120, 121] {
+            for end in 1..=text.len() {
+                let rows = markdown.render(&text[..end], width, "assistant", end < text.len());
+                for row in crate::interactive::strip_ansi_and_controls(&rows, true).lines() {
+                    assert!(row.starts_with(' '), "width {width}, {end} bytes: {row:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_closing_delimiter_repaints_only_the_changed_streamed_row() {
         for fullscreen in [true, false] {
             let mut live = Live::default();
@@ -3398,6 +3414,49 @@ mod renderer_text_tests {
             .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("OUT   A ໍາ"), "{output:?}");
+    }
+
+    /// However a reply is cut into pieces, the transcript ends up with the same rows.
+    #[test]
+    fn streamed_pieces_end_as_the_final_render() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let text = "End-to-end works: server boots, persists to `JSON`, balances/settlements are correct (Bob owes Ana $15.00), static files serve, **traversal blocked**, no leftover temp files. Let me clean up the smoke-test data dir and now run the reviewer subagent as requested.";
+        super::VIEWPORT_ACTIVE.store(true, Relaxed);
+        let mut seed = 7usize;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
+            (seed >> 8) % n
+        };
+        for round in 0..200 {
+            let markdown = Markdown::with_styles(true);
+            let mut stream = StreamText::default();
+            let (mut pending, mut rows) = (Vec::new(), vec![String::new(); 3]);
+            let mut drain = |pending: &mut Vec<u8>, all: bool| {
+                let rewind = crate::turn_input::apply_progress_rewrites(pending);
+                rows.truncate(rows.len() - rewind);
+                let end = if all { pending.len() } else { pending.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1) };
+                let done: Vec<u8> = pending.drain(..end).collect();
+                rows.extend(String::from_utf8(done).unwrap().lines().map(str::to_owned));
+                rows.clone()
+            };
+            let mut at = 0;
+            while at < text.len() {
+                let next = (at + 1 + random(40)).min(text.len());
+                stream.source.push_str(&text[at..next]);
+                at = next;
+                stream.paint(&markdown, &mut pending, true).unwrap();
+                if random(3) == 0 {
+                    drain(&mut pending, false);
+                }
+            }
+            stream.paint(&markdown, &mut pending, false).unwrap();
+            pending.push(b'\n');
+            let rows = drain(&mut pending, true);
+            let width = super::super::terminal_width();
+            let expected: Vec<String> = markdown.render(text, width, "assistant", false).lines().map(str::to_owned).collect();
+            assert_eq!(rows[3..], expected, "round {round}");
+        }
+        super::VIEWPORT_ACTIVE.store(false, Relaxed);
     }
 
     /// A width change re-wraps rows already shown. In the viewport every changed row

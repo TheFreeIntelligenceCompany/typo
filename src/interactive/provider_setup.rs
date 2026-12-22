@@ -679,7 +679,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
         let registry = crate::harness::HarnessRegistry::load(
             &agent.settings.shell.cwd,
             &dir,
-            agent.prompt_resources.trusted,
+            agent.prompt_resources.project_files_trusted,
         );
         let probes = registry.probe_all();
         let mut options: Vec<String> = probes

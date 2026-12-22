@@ -115,7 +115,7 @@ typo
 - **While a turn runs:** a working line shows the elapsed time and the stop key from the moment you send a message. With no model connected, your message stays in the editor. `Tab` on an empty prompt does nothing, and `.git` is completed only if you type it.
 - **Editor shortcuts:** `Ctrl+J` or `Shift+Enter` or `\`+`Enter` for newline, `Ctrl+G` for external `$EDITOR`, `Ctrl+L` model picker, `Ctrl+P` cycle models, `Shift+Tab` cycle thinking level, `Ctrl+O` toggle expanded tool output (closed, repeated calls of one tool share a row such as `Read 4 times`), `Ctrl+U`/`Ctrl+K`/`Ctrl+Y`/`Alt+Y` kill ring, `Ctrl+-` undo.
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.
-- **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
+- **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/plan`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
 - **Quitting:** `/exit` or `/quit` clears the screen and shows the command that resumes the session. Earlier terminal output stays in the scrollback. Set `fullscreenExitOutput` to `transcript` to leave the conversation on screen instead.
 
 In a FreePi session, ask for help with a specialized task or enter a [guide ID](FREEPI.md#skill-guides) directly. For example, `/skill:3d-cad check the dimensions of bracket.stl` loads the guide and passes along your request. A local skill with the same name takes priority. Both `/help` and `typo --help` show the command. In a terminal under 80 columns wide, the command-line help puts FreePi command descriptions on separate indented lines.
@@ -206,6 +206,8 @@ typo --no-tools -p "Explain Rust lifetimes in 3 bullets"
 ```
 
 ### Delegate work within Typo
+
+To plan before anything changes, type `/plan` and what you want to build. Typo looks at the project, replies with a short plan and builds it once you agree.
 
 Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/tasks` to follow each agent: **Enter** shows its output, **PgUp** and **PgDn** or the mouse wheel scroll it, **M** sends it a message (a finished agent continues from where it stopped), **X** stops it and **Shift+X** stops all of them (both ask first). Press **Esc** twice to stop the turn and the group, including queued tasks.
 

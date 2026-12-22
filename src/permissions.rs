@@ -1801,7 +1801,8 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     // Grow with the terminal: a cut preview starts on Deny, so a fixed small cap
     // would make every ordinary edit open on Deny with no way to read the rest.
     let max_rows = height.saturating_sub(12).max(1);
-    let max_w = width.saturating_sub(6).clamp(20, 100);
+    // The dialog must not wrap these rows again. Two columns are the indent.
+    let max_w = crate::modal::Layout::text_width(width).saturating_sub(2).max(6);
     let field = match tool_name {
         "bash" | "powershell" | "background_shell" => arguments["command"].as_str(),
         "write" => arguments["content"].as_str(),

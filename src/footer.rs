@@ -26,6 +26,49 @@ impl Totals {
         self.cache_write = self.cache_write.saturating_add(token("cacheWrite"));
         self.cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
     }
+
+    fn merge(&mut self, other: &Self) {
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.cost += other.cost;
+    }
+}
+
+/// What this turn added since the footer was built; the session is not readable while it runs.
+#[derive(Default, Clone)]
+struct Live {
+    totals: Totals,
+    /// The newest reply's context size and cache hit rate.
+    context: Option<u64>,
+    cache_hit: Option<f64>,
+}
+static LIVE: std::sync::LazyLock<std::sync::Mutex<Live>> = std::sync::LazyLock::new(std::sync::Mutex::default);
+
+/// Keep the footer's cost and context current while a turn runs.
+pub(crate) fn observe(event: &Value) {
+    if event["type"] == "entry_appended" && event["entry"]["type"] == "usage" {
+        LIVE.lock().unwrap_or_else(|e| e.into_inner()).totals.add(&event["entry"]["usage"]);
+    }
+    let message = &event["message"];
+    if event["type"] != "message_end" || !message["usage"].is_object() {
+        return;
+    }
+    let usage = &message["usage"];
+    let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    live.totals.add(usage);
+    if message["role"] == "assistant" {
+        live.cache_hit = cache_hit(usage);
+        live.context = usage["totalTokens"].as_u64().filter(|n| *n > 0).or(live.context);
+    }
+}
+
+fn cache_hit(usage: &Value) -> Option<f64> {
+    let token = |name: &str| usage[name].as_u64().unwrap_or(0);
+    let read = token("cacheRead");
+    let prompt = token("input").saturating_add(read).saturating_add(token("cacheWrite"));
+    (prompt > 0).then_some(read as f64 / prompt as f64 * 100.)
 }
 
 #[derive(Clone)]
@@ -104,6 +147,10 @@ pub(crate) struct Footer {
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
+    /// Built from a session: also count what the running turn adds.
+    live: bool,
+    /// What the drawn rows count, to tell when they are out of date.
+    shown: (u64, u64),
 }
 
 fn nonempty_env(name: &str) -> Option<String> {
@@ -279,6 +326,7 @@ fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistr
 
 impl Footer {
     pub(crate) fn from_agent(agent: &crate::agent::Agent) -> Self {
+        *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Live::default();
         let cwd = agent.settings.shell.cwd.clone();
         let session = agent.session.as_ref();
         let mut totals = Totals::default();
@@ -291,12 +339,7 @@ impl Footer {
                     Some("message") if message["role"] == "assistant" => {
                         let usage = &message["usage"];
                         totals.add(usage);
-                        let input = usage["input"].as_u64().unwrap_or(0);
-                        let read = usage["cacheRead"].as_u64().unwrap_or(0);
-                        let write = usage["cacheWrite"].as_u64().unwrap_or(0);
-                        let prompt = input.saturating_add(read).saturating_add(write);
-                        latest_cache_hit =
-                            (prompt > 0).then_some(read as f64 / prompt as f64 * 100.);
+                        latest_cache_hit = cache_hit(usage);
                     }
                     Some("message") if message["role"] == "toolResult" => {
                         if message["usage"].is_object() {
@@ -422,7 +465,10 @@ impl Footer {
             subagents: Some(agent.subagents.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
+            live: true,
+            shown: (0, 0),
         };
+        footer.shown = footer.spent_key();
         footer.update_status_line(agent);
         footer
     }
@@ -460,13 +506,16 @@ impl Footer {
     }
 
     pub(crate) fn watches_branch(&self) -> bool {
-        self.git.paths.is_some() || self.status_line.is_some()
+        self.live || self.git.paths.is_some() || self.status_line.is_some()
     }
 
     /// Re-read the git HEAD file and pick up fresh status line output. Custom footer watchers
     /// live in the extension host; this keeps the built-in footer live when no host is loaded.
     pub(crate) fn refresh_branch(&mut self) -> bool {
         let mut changed = self.git.refresh();
+        // The rows are kept between frames, so say when the running turn has spent more.
+        let spent = self.spent_key();
+        changed |= std::mem::replace(&mut self.shown, spent) != spent;
         if let Some(status) = &self.status_line {
             let lines = status.lines();
             if lines != self.custom {
@@ -475,6 +524,22 @@ impl Footer {
             }
         }
         changed
+    }
+
+    fn spent_key(&self) -> (u64, u64) {
+        let spent = self.spent().1;
+        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits())
+    }
+
+    /// This turn so far, and the session's totals with it and with running agents.
+    fn spent(&self) -> (Live, Totals) {
+        let live = if self.live { LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Live::default() };
+        let mut totals = self.totals.clone();
+        totals.merge(&live.totals);
+        if let Some(usage) = self.subagents.as_ref().and_then(|s| s.uncounted_usage(false)) {
+            totals.add(&usage);
+        }
+        (live, totals)
     }
 
     pub(crate) fn render(
@@ -492,33 +557,38 @@ impl Footer {
             pwd_styled.push_str(&theme.paint("dim", &format!(" • {name}")));
         }
 
+        let (live, totals) = self.spent();
+        let context_percent = match live.context {
+            Some(used) if self.context_window > 0 => Some(used as f64 / self.context_window as f64 * 100.),
+            _ => self.context_percent,
+        };
         let mut stats = Vec::new();
-        if self.totals.input > 0 {
+        if totals.input > 0 {
             stats.push(format!(
                 "↑{}",
-                crate::usage::format_tokens(self.totals.input)
+                crate::usage::format_tokens(totals.input)
             ));
         }
-        if self.totals.output > 0 {
+        if totals.output > 0 {
             stats.push(format!(
                 "↓{}",
-                crate::usage::format_tokens(self.totals.output)
+                crate::usage::format_tokens(totals.output)
             ));
         }
-        if self.totals.cache_read > 0 {
+        if totals.cache_read > 0 {
             stats.push(format!(
                 "R{}",
-                crate::usage::format_tokens(self.totals.cache_read)
+                crate::usage::format_tokens(totals.cache_read)
             ));
         }
-        if self.totals.cache_write > 0 {
+        if totals.cache_write > 0 {
             stats.push(format!(
                 "W{}",
-                crate::usage::format_tokens(self.totals.cache_write)
+                crate::usage::format_tokens(totals.cache_write)
             ));
         }
-        if (self.totals.cache_read > 0 || self.totals.cache_write > 0)
-            && let Some(rate) = self.latest_cache_hit
+        if (totals.cache_read > 0 || totals.cache_write > 0)
+            && let Some(rate) = live.cache_hit.or(self.latest_cache_hit)
         {
             stats.push(format!("CH{rate:.1}%"));
         }
@@ -527,23 +597,23 @@ impl Footer {
             .as_ref()
             .is_some_and(|m| m.provider == crate::timp::ID);
         if is_timp {
-            if self.totals.cost < 0.01 {
-                stats.push(format!("Cost: ${:.4} USDC", self.totals.cost));
+            if totals.cost < 0.01 {
+                stats.push(format!("Cost: ${:.4} USDC", totals.cost));
             } else {
-                stats.push(format!("Cost: ${:.3} USDC", self.totals.cost));
+                stats.push(format!("Cost: ${:.3} USDC", totals.cost));
             }
-        } else if self.price == Price::Unknown && self.totals.cost == 0. && !self.subscription {
+        } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
-        } else if self.totals.cost != 0. || self.subscription || self.price == Price::Paid {
+        } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
             stats.push(format!(
                 "${:.3}{}",
-                self.totals.cost,
+                totals.cost,
                 if self.subscription { " (sub)" } else { "" }
             ));
         }
 
-        let percent_value = self.context_percent.unwrap_or(0.);
-        let percent = if self.context_available && self.context_percent.is_none() {
+        let percent_value = context_percent.unwrap_or(0.);
+        let percent = if self.context_available && context_percent.is_none() {
             "?".to_owned()
         } else {
             format!("{percent_value:.1}")
@@ -1048,6 +1118,8 @@ mod tests {
             subagents: None,
             status_line: None,
             custom: Vec::new(),
+            live: false,
+            shown: (0, 0),
         }
     }
 

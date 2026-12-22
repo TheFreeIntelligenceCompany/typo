@@ -127,6 +127,7 @@ pub(crate) fn run_jsonl(
 
     scrub_typo_secrets(&mut cmd);
     cmd.env("OPENCODE_CONFIG_CONTENT", inline_cfg.dump());
+    super::limit_opencode(&mut cmd, spec, ctx);
     configure_isolated_process_group(&mut cmd);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())

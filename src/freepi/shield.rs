@@ -1369,7 +1369,7 @@ mod tests {
 
     #[test]
     fn request_registry_is_session_scoped_clearable_and_opt_in() {
-        clear_all();
+        // Only this test's sessions: `clear_all` would empty those of tests running beside it.
         set_enabled(false);
         assert!(for_request(Some("shield-test-session")).unwrap().is_none());
         set_enabled(true);
@@ -1389,7 +1389,7 @@ mod tests {
         assert_eq!(b.lock().unwrap().restore(&token), token);
         clear_session("shield-test-session");
         assert_eq!(a.lock().unwrap().restore(&token), token);
-        clear_all();
+        clear_session("shield-other-session");
         set_enabled(false);
     }
 }

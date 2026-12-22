@@ -2248,6 +2248,14 @@ impl Agent {
         )
     }
 
+    /// An aborted turn takes its background agents with it, except in the TUI,
+    /// where Esc asks first (`Editor::escape_agents`).
+    fn abort_background_with_turn(&self, sink: &Events) {
+        if sink.mode() != "tui" {
+            self.subagents.abort_all();
+        }
+    }
+
     pub fn replace_session(
         &mut self,
         next: Self,
@@ -4023,6 +4031,7 @@ impl Agent {
     fn contextual_shell(&self, connection: &Connection) -> crate::shell::Settings {
         let mut contextual = self.settings.shell.clone();
         let session = self.session.as_ref();
+        contextual.deny = self.permissions.deny.clone();
         contextual.shared_session = session.and_then(crate::freepi::room_policy::trust_for_session).is_some();
         contextual.session_env = vec![
             (
@@ -4311,7 +4320,12 @@ impl Agent {
                     let subagents = self.subagents.clone();
                     let parent_tools = self.active_parent_tool_names();
                     let inherited = self.inherited_provider()?;
-                    let mut args = args.clone();
+                    let mut args = if name == "subagent" {
+                        // Before an agent mode fills in the fields the model left empty.
+                        crate::subagent::tidy_arguments(args)
+                    } else {
+                        args.clone()
+                    };
                     if name == "subagent"
                         && let Some(agent_name) = args["agent"]
                             .as_str()
@@ -10569,7 +10583,7 @@ impl Agent {
                     .to_owned();
                 let mut pending = self.dequeue_checked(sink, true)?;
                 let inbox_arrived = if sink.cancel.aborted() {
-                    self.subagents.abort_all();
+                    self.abort_background_with_turn(sink);
                     0
                 } else {
                     self.drain_subagent_inbox(sink, &mut new_messages)?
@@ -10799,7 +10813,7 @@ impl Agent {
             }
             let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
             if sink.cancel.aborted() {
-                self.subagents.abort_all();
+                self.abort_background_with_turn(sink);
             } else {
                 let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
             }

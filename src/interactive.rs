@@ -1158,7 +1158,7 @@ fn select_model(
             if fullscreen {
                 show_document(agent);
             }
-            return Err("No models available. Run /setup or /provider to add an API key or custom provider.".into());
+            return Err("No models available. Run /login to connect a provider.".into());
         }
         return Err("No models available".into());
     }
@@ -3406,8 +3406,8 @@ fn slash_help_text() -> String {
         }
     };
     section(&mut out, "Quick Start & Appearance");
-    row(&mut out, "/provider, /setup", "Guided setup: API key, OAuth, custom provider, or model");
-    row(&mut out, "/login, /logout", "Sign in, try /login guest or remove credentials");
+    row(&mut out, "/provider, /setup", "Your providers: models, keys, add or remove");
+    row(&mut out, "/login, /logout", "Connect a provider, or sign out");
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
     row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
@@ -3538,7 +3538,7 @@ fn builtin_header(agent: &Agent) -> String {
         ("@", "files"),
         ("!", "shell"),
         ("/tasks", "agents"),
-        ("/provider", "setup"),
+        ("/provider", "manage"),
         ("/theme", "colors"),
     ] {
         used += name.len() + label.len() + 3;
@@ -5070,7 +5070,14 @@ pub fn run(
                         &crate::freepi::ads::redact_secrets(&line),
                     );
                 }
+                let unsent = agent.connection.is_none().then(|| line.clone());
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                // With no model the message went nowhere: put it back in the editor.
+                if let Some(line) = unsent
+                    && turn.as_ref().is_ok_and(|turn| turn.result.is_err())
+                {
+                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                }
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
                     |turn| {

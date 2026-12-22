@@ -377,8 +377,12 @@ fn credential(provider: &Provider, offline: bool) -> Result<Option<Value>, Error
             return Ok(Some(stored));
         }
     }
-    let Some(key) =
-        super::provider_setup::read_checked_key(&provider.key_name, &provider.id, offline)?
+    let title = if provider.key_name.ends_with("API key") {
+        format!("API key · {}", provider.name)
+    } else {
+        provider.key_name.clone()
+    };
+    let Some(key) = super::provider_setup::read_checked_key(&title, &provider.id, offline)?
     else {
         return Ok(None);
     };
@@ -410,7 +414,7 @@ fn refresh_target<'a>(active: &'a str, changed: &str) -> Option<&'a str> {
     .then_some(active)
 }
 
-fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
+pub(super) fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
     if let Some(active) = agent
         .connection
         .as_ref()
@@ -792,11 +796,14 @@ fn login_with_method(
         let p = if direct {
             &choices[0]
         } else {
-            let Some(index) = crate::session_picker::select_provider_at(
+            // Text that matches no provider goes to the last row, which can be an address.
+            let mut typed = if picked.is_none() { reference.to_owned() } else { String::new() };
+            let Some(index) = crate::session_picker::select_provider_or_new(
                 "Connect a provider",
                 &labels,
-                if picked.is_none() { reference } else { "" },
+                &mut typed,
                 picked,
+                allow_custom,
             )?
             else {
                 return Ok(());
@@ -804,7 +811,8 @@ fn login_with_method(
             picked = Some(index);
             if allow_custom && index >= choices.len() {
                 let local = LOCAL.get(index - choices.len()).map(|(id, _)| *id);
-                if super::provider_setup::add_custom_provider(agent, args, sink, local)? {
+                let typed = if local.is_none() { typed.as_str() } else { "" };
+                if super::provider_setup::add_custom_provider(agent, args, sink, local, typed)? {
                     return Ok(());
                 }
                 continue;
@@ -1064,7 +1072,7 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
     if stored.is_empty() {
         super::emit_notice(
             agent.settings.fullscreen,
-            "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.",
+            "No stored credentials to remove. To remove a server you added, open /provider.",
         );
         return Ok(());
     }

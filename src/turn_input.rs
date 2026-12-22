@@ -76,6 +76,12 @@ impl Hooks {
     }
     pub(crate) fn stop_from_remote(&self) {
         self.cancel.abort();
+        // A remote stop cannot press Esc twice, so it takes background agents too.
+        if let Some(subagents) = self.subagents.clone() {
+            let _ = std::thread::Builder::new()
+                .name("typo-abort-subagents".into())
+                .spawn(move || subagents.abort_all());
+        }
     }
     /// An extension dialog is drawing and reading the console itself.
     pub(crate) fn blocked(&self) -> bool {
@@ -730,6 +736,9 @@ pub(crate) fn run(
     };
     let pending = crate::working_indicator::framed(true);
     hooks.stream().extend(pending);
+    // Working from the moment the message is sent, not from the first event.
+    crate::working_indicator::stop_key(&sink.interrupt_key);
+    crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
     let active = Arc::new(Mutex::new(crate::agent::ActiveRun::begin(agent)));
@@ -779,6 +788,8 @@ pub(crate) fn run(
     agent.finish_rpc_run();
     editor.set_turn(None);
     hooks.finish();
+    // A turn that failed before it started never reports `agent_end`.
+    crate::working_indicator::active(false)?;
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
     // A failed write must not bypass progress cleanup or lose queued commands.
@@ -832,11 +843,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
-                    if let Some(subagents) = hooks.subagents.clone() {
-                        let _ = std::thread::Builder::new()
-                            .name("typo-abort-subagents".into())
-                            .spawn(move || subagents.abort_all());
-                    }
+                    // Stops nothing on the first press while background agents run.
+                    editor.escape_agents();
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {

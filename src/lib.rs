@@ -1452,7 +1452,7 @@ pub fn describe_cli() -> JsonValue {
         ],
         "options": options,
         "providerSetup": {
-            "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider model"],
+            "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider remove [id]", "/provider model"],
             "accountShortcuts": ["/login claude", "/login codex", "/login chatgpt"],
             "apiFormats": ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"],
             "modelSearch": "active provider tab",

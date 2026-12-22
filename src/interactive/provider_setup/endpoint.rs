@@ -247,6 +247,29 @@ pub(super) fn provider_id(raw: &str) -> Result<String, String> {
     Ok(id)
 }
 
+/// What went wrong with text typed where an address belongs, when that is recognizable.
+pub(super) fn address_problem(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let scheme = text.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+    if scheme.is_some_and(|scheme| !matches!(scheme.as_str(), "http" | "https")) {
+        return Some("Addresses start with https:// or http://. Check the first letters.");
+    }
+    if text.contains(['?', '#']) && text.contains(['.', '/']) {
+        return Some("Leave out the ? or # and everything after it. The key is asked for next.");
+    }
+    if text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' ']) {
+        return Some("That looks like an API key. Paste the address first; the key is asked for next.");
+    }
+    None
+}
+
+/// The same for text typed where a key belongs.
+pub(super) fn key_problem(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    (text.starts_with("http://") || text.starts_with("https://"))
+        .then_some("That is an address, not a key. Paste the API key from the provider's website.")
+}
+
 /// Extract a key from common copied header or environment assignment forms.
 pub(super) fn api_key(raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
@@ -517,7 +540,7 @@ fn has_controls_or_whitespace(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Endpoint, api_key, builtin, parse, provider_id, with_api};
+    use super::{Endpoint, address_problem, api_key, builtin, key_problem, parse, provider_id, with_api};
 
     #[test]
     fn normalizes_catalog_providers_and_chat_endpoint_suffixes() {
@@ -700,6 +723,18 @@ mod tests {
         assert_eq!(anthropic.api, "anthropic-messages");
         let openai = with_api(&anthropic, "openai-completions");
         assert_eq!(openai.base, "https://example.test/proxy/v1");
+    }
+
+    #[test]
+    fn things_pasted_in_the_wrong_place_are_named() {
+        for text in ["htps://api.example.com", "https://api.example.com/v1?key=x", "sk-bad"] {
+            assert!(parse(text).is_err() && address_problem(text).is_some(), "{text}");
+        }
+        for text in ["https://api.example.com/v1", "localhost:1234", "groq"] {
+            assert_eq!(address_problem(text), None, "{text}");
+        }
+        assert!(key_problem("https://api.example.com").is_some());
+        assert_eq!(key_problem("sk-good"), None);
     }
 
     #[test]

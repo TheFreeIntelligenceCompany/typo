@@ -36,6 +36,8 @@ For FreePi sessions, `src/freepi/tool_view.rs` applies the local display prefere
 
 In the interactive FreePi path, Typo resolves commands, applies input hooks and expands templates before the credit check. The worker checks steering and follow-up batches again when it removes them from the queue. Secret Shield stores placeholders by session and masks restored arguments again at the hosted tool boundary. The provider checks text before and after request hooks. A scan limit stops the request before transport. The decoder buffers incomplete placeholders separately for text, reasoning and each indexed tool call. It escapes restored values when inserting them into JSON argument strings. Shared-session search applies the project path policy to each result.
 
+Before every provider request, `tool_history::repair` rewrites anything a provider would reject in the recorded history: an empty tool name, a missing or repeated call ID, arguments that are not a JSON object and a result without its call. `tool_history::prepare` adds a result for a call that was interrupted. The session file is left as recorded.
+
 ## Module Map (`src/`)
 
 | Layer | Key Modules | Responsibility |

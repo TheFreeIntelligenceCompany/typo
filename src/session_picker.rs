@@ -1309,8 +1309,9 @@ pub fn select_thinking(
         "Thinking Level",
         labels,
         &[],
-        "",
+        &mut String::new(),
         current,
+        false,
     )
 }
 
@@ -1501,15 +1502,20 @@ pub fn select_provider_at(
     initial: &str,
     current: Option<usize>,
 ) -> Result<Option<usize>, Error> {
-    Ok(select_preference(
-        crate::terminal::Mode::Selector,
-        title,
-        labels,
-        &[],
-        initial,
-        current,
-    )?
-    .map(|(index, _)| index))
+    select_provider_or_new(title, labels, &mut initial.to_owned(), current, false)
+}
+
+/// With `new`, the last label stays when nothing else matches, and `query` returns what
+/// was typed so that it can be added.
+pub(crate) fn select_provider_or_new(
+    title: &str,
+    labels: &[String],
+    query: &mut String,
+    current: Option<usize>,
+    new: bool,
+) -> Result<Option<usize>, Error> {
+    Ok(select_preference(crate::terminal::Mode::Selector, title, labels, &[], query, current, new)?
+        .map(|(index, _)| index))
 }
 
 fn select_preference(
@@ -1517,12 +1523,12 @@ fn select_preference(
     title: &str,
     labels: &[String],
     scoped: &[bool],
-    initial: &str,
+    query: &mut String,
     current: Option<usize>,
+    new: bool,
 ) -> Result<Option<(usize, bool)>, Error> {
     let thinking = mode == crate::terminal::Mode::ThinkingSelector;
     let mut term = Terminal::open(mode)?;
-    let mut query = initial.to_owned();
     let search: Vec<_> = labels.iter().map(|s| s.to_lowercase()).collect();
     let has_scope = scoped.iter().any(|&included| included);
     let mut only_scoped = has_scope;
@@ -1530,14 +1536,22 @@ fn select_preference(
     let mut cursor = 0;
     let mut retain_selection = None;
     loop {
-        let filter = Query::parse_filter(&query);
+        let filter = Query::parse_filter(query);
+        // Once something contains the typed text, scattered-letter matches are noise.
+        let typed = query.trim().to_lowercase();
+        let literal = !typed.is_empty() && search.iter().any(|s| s.contains(&typed));
         let mut rows: Vec<_> = search
             .iter()
             .enumerate()
-            .filter(|(i, _)| !only_scoped || scoped[*i])
+            .filter(|(i, s)| (!only_scoped || scoped[*i]) && (!literal || s.contains(&typed)))
             .filter_map(|(i, s)| Some((i, filter.score(s)?)))
             .collect();
         rows.sort_by_key(|r| r.1);
+        // An address never names a listed provider by its letters.
+        let unknown = new && (rows.is_empty() || typed.contains("://")) && !typed.is_empty();
+        if unknown {
+            rows = vec![(labels.len() - 1, 0)];
+        }
         if highlight_current {
             cursor = if query.is_empty() {
                 rows.iter()
@@ -1569,7 +1583,7 @@ fn select_preference(
         }
         // A handful of choices needs no search box, but typing still filters them.
         if labels.len() > 8 || !query.is_empty() {
-            modal.rows.push(modal::search(&query, w));
+            modal.rows.push(modal::search(query, w));
         }
         if has_scope {
             modal.rows.push(crate::canvas::muted(&format!(
@@ -1586,7 +1600,8 @@ fn select_preference(
         let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = labels[i].split('\t').next().unwrap_or_default();
-            modal.rows.push(modal::choice(label, row == cursor, w));
+            let add = (unknown && !query.trim().is_empty()).then(|| format!("+ Add {}", query.trim()));
+            modal.rows.push(modal::choice(add.as_deref().unwrap_or(label), row == cursor, w));
         }
         if rows.is_empty() {
             let empty = if thinking { "No matching levels" } else { "No matching options" };
@@ -1615,7 +1630,7 @@ fn select_preference(
             Key::End if !rows.is_empty() => cursor = rows.len().saturating_sub(1),
             Key::WordErase => {
                 if !query.is_empty() {
-                    erase_word(&mut query);
+                    erase_word(query);
                     cursor = 0;
                 }
             }

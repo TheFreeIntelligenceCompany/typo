@@ -60,13 +60,15 @@ Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `
 
 ### Adding or repairing a provider
 
-Open `/login` and pick a provider. FreePi and popular providers come first, and typing searches the list by name (`claude` and `chatgpt` work too). Connected providers are marked `✓ connected`. Choose **Another provider, by URL or name** at the end of the list for a local or custom server. **Esc** always goes back one step.
+Open `/login` and pick a provider. FreePi and popular providers come first, and typing searches the list by name (`claude` and `chatgpt` work too). Connected providers are marked `✓ connected`. **Ollama** and **LM Studio** are in the list too, marked `this computer`. Choose **Another provider, by URL or name** for anything else. **Esc** always goes back one step.
 
-1. Paste the server URL or type a name such as Fireworks, Boundless, Ollama or LM Studio. Check the destination shown on the next screen. **Tab** opens the endpoint, provider name and API format options.
-2. Paste your API key. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Leave the field empty if the server needs no key.
-3. Pick a model from the endpoint to use it now and save it as your default. You can also enter a model ID manually or save without switching.
+1. Paste the address as the provider's documentation gives it, or type a name such as Groq or Ollama. Typo finds the `/v1` model list by itself and uses the Anthropic format for addresses such as `https://api.example.com/anthropic` or `…/v1/messages`. The address of a provider Typo already supports opens that provider's own sign-in.
+2. Paste your API key. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Servers on your computer or network are asked for a key only if they require one. **Tab** opens the address, name and API format options.
+3. Pick a model to use it now and save it as your default. If the provider does not list its models, type a model ID. If a local server is not running, Typo says how to start it and tries again when you are ready.
 
-A rejected key brings you back to the same field. Run `/provider key fireworks` to replace a saved Fireworks key or `/provider models fireworks` to reload its model list. Substitute your provider ID for `fireworks`. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
+Typo checks every key with the provider before saving it, and a rejected key brings you back to the same field. You can also paste an address straight into the `/login` search.
+
+`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key or remove it. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
 For account sign-in, use `/login claude`, `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
 
@@ -109,7 +111,8 @@ typo
 ```
 
 - Uses fullscreen alternate-screen mode by default (`--tui-mode regular` stays inline in your shell).
-- **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn, `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn, or `Ctrl+C` twice to exit. In FreePi mode, Typo checks queued messages for credit use before sending. Declined messages return to the editor when the turn ends.
+- **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn, `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn (background agents keep running until a second `Esc`), or `Ctrl+C` twice to exit. In FreePi mode, Typo checks queued messages for credit use before sending. Declined messages return to the editor when the turn ends.
+- **While a turn runs:** a working line shows the elapsed time and the stop key from the moment you send a message. With no model connected, your message stays in the editor. `Tab` on an empty prompt does nothing, and `.git` is completed only if you type it.
 - **Editor shortcuts:** `Ctrl+J` or `Shift+Enter` or `\`+`Enter` for newline, `Ctrl+G` for external `$EDITOR`, `Ctrl+L` model picker, `Ctrl+P` cycle models, `Shift+Tab` cycle thinking level, `Ctrl+O` toggle expanded tool output, `Ctrl+U`/`Ctrl+K`/`Ctrl+Y`/`Alt+Y` kill ring, `Ctrl+-` undo.
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.
 - **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/dream`, `/hotkeys`, `/copy`, `/quit`.

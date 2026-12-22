@@ -235,6 +235,7 @@ impl McpServerState {
         }
         let mut shell = crate::shell::Settings::load(&resources);
         shell.cwd = cfg.cwd.clone();
+        shell.deny = policy.deny.clone();
         Ok(Self {
             cfg,
             resources,

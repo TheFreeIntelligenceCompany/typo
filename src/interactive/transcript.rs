@@ -2660,7 +2660,6 @@ impl Live {
                         let line = crate::codemode::preview(line, width);
                         write!(out, "   {}", crate::canvas::dim(&line))?;
                         self.partial = Some((id.to_owned(), 1, true));
-                        crate::working_indicator::clear_partial_if_framed();
                     }
                 }
             }

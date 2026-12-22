@@ -890,6 +890,8 @@ pub struct Editor {
     kills: Vec<String>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
+    /// When Esc last offered to stop the background agents.
+    stop_agents_offered: Option<std::time::Instant>,
     /// First visible layout row. Pi keeps this offset while the cursor stays in
     /// view and only moves it when the cursor leaves the visible page.
     scroll: usize,
@@ -1089,6 +1091,7 @@ impl Editor {
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
+            stop_agents_offered: None,
             scroll: 0,
             border_color: None,
             autocomplete_provider: None,
@@ -1157,6 +1160,7 @@ impl Editor {
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
+            stop_agents_offered: None,
             scroll: 0,
             border_color: None,
             autocomplete_provider: None,
@@ -1400,6 +1404,33 @@ impl Editor {
                 eprintln!("{error}");
             }
         }
+    }
+
+    /// Esc never stops background agents at once: the first press says what a
+    /// second one would do. Returns whether this press was about the agents.
+    pub(crate) fn escape_agents(&mut self) -> bool {
+        let Some(subagents) = self.subagents.clone() else {
+            return false;
+        };
+        let running = subagents.running_background();
+        if running == 0 {
+            return false;
+        }
+        let agents = if running == 1 { "agent" } else { "agents" };
+        if self
+            .stop_agents_offered
+            .take()
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(5))
+        {
+            let _ = std::thread::Builder::new()
+                .name("typo-abort-subagents".into())
+                .spawn(move || subagents.abort_all());
+            self.show_status(&format!("Stopped {running} {agents}"));
+        } else {
+            self.stop_agents_offered = Some(std::time::Instant::now());
+            self.show_status(&format!("Press Esc again to stop {running} {agents}"));
+        }
+        true
     }
 
     pub(crate) fn show_dequeue_status(&mut self, count: usize) {
@@ -2339,6 +2370,15 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
+                if editor.turn.is_none()
+                    && let Some(notice) = editor
+                        .subagents
+                        .as_ref()
+                        .and_then(|subagents| subagents.take_finished_notice())
+                {
+                    editor.show_status(&notice);
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 // The live handler cannot rebuild from the agent until it settles.
                 if editor.turn.is_none() && let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();
@@ -2849,6 +2889,14 @@ impl Editor {
                     &self.widget_data,
                     self.widget_host.as_ref(),
                 )?;
+                key = Key::Edit(EditKey::RefreshWidgets);
+            }
+            // Dialogs read their own keys, so an Esc that closed one never gets
+            // here. Any other key withdraws the offer.
+            if !matches!(key, Key::Cancel | Key::Release | Key::Resize | Key::Edit(_)) {
+                self.stop_agents_offered = None;
+            }
+            if key == Key::Cancel && self.turn.is_none() && self.escape_agents() {
                 key = Key::Edit(EditKey::RefreshWidgets);
             }
             if key == Key::Cancel && before.trim().is_empty() && after.trim().is_empty() {

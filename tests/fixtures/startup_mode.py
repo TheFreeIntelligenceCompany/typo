@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
             end = time.monotonic() + 6
             # Column padding counts as one space, so settings rows match at any width.
             while needle not in re.sub(rb" {2,}", b" ", bytes(buf)):
-                assert time.monotonic() < end, (needle, bytes(buf[-750:]))
+                assert time.monotonic() < end, (needle, option, expected, personal, re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]|\xe2\x94\x80| {2,}", b" ", bytes(buf))[-1200:])
                 if select.select([m], [], [], 0.1)[0]:
                     chunk = os.read(m, 32768)
                     assert chunk
@@ -58,8 +58,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 wait_for(b"Session Info")
                 assert b"FreePi credits" not in buf and b"/login free-pi" not in buf
             elif expected:
-                wait_for(b"/login free-pi")
-                if option:
+                if option:  # choosing free models goes straight to connecting FreePi
+                    wait_for(b"Connect FreePi")
+                    buf.clear()
+                    os.write(m, b"\x1b")
+                    wait_for(b"no-model")
                     buf.clear()
                     os.write(m, b"/settings\r")
                     wait_for(b"Free Mode at startup")
@@ -80,16 +83,18 @@ with tempfile.TemporaryDirectory() as tmp:
                     wait_for(b"Connect a provider")
                     buf.clear()
                     os.write(m, b"\x1b")
-                    wait_for(b"\x1b[7m ")
+                    wait_for(b"Welcome to Typo!")
+            buf.clear()
             os.write(m, b"/exit\r")
             end = time.monotonic() + 5
             while process.poll() is None and time.monotonic() < end:
                 if select.select([m], [], [], 0.1)[0]:
                     try:
-                        os.read(m, 32768)
+                        buf.extend(os.read(m, 32768))
                     except OSError:
                         break
-            assert process.wait(timeout=2) == 0
+            assert process.poll() is not None, (option, expected, personal, bytes(buf[-1500:]))
+            assert process.returncode == 0
         finally:
             if process.poll() is None:
                 process.kill()

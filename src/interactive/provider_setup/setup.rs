@@ -48,11 +48,36 @@ fn known_provider(text: &str) -> Option<&'static str> {
         return None;
     }
     let plain = |url: &str| url.trim_end_matches('/').trim_end_matches("/v1").to_owned();
+    let anthropic = |api: &str| api == "anthropic-messages";
     crate::provider_names::PROVIDERS.iter().map(|(id, _, _)| *id).find(|id| {
-        catalog::provider(id).and_then(|models| models.values().next()).is_some_and(|m| {
-            m["api"] == ep.api && m["baseUrl"].as_str().is_some_and(|url| plain(url) == plain(&ep.base))
+        catalog::provider(id).is_some_and(|models| {
+            models.values().any(|m| {
+                m["api"].as_str().is_some_and(|api| anthropic(api) == anthropic(ep.api))
+                    && m["baseUrl"].as_str().is_some_and(|url| plain(url) == plain(&ep.base))
+            })
         })
     })
+}
+
+/// Where a built-in provider's key can be tried out.
+pub(super) fn catalog_endpoint(id: &str) -> Option<Endpoint> {
+    catalog::provider(id)?.values().find_map(|m| {
+        let base = m["baseUrl"].as_str().filter(|url| !url.contains('{'))?.trim_end_matches('/');
+        let (api, base) = match m["api"].as_str()? {
+            "mistral-conversations" => ("openai-completions", format!("{base}/v1")),
+            api => (api, base.to_owned()),
+        };
+        let &(api, _) = FORMATS.iter().find(|(key, _)| *key == api)?;
+        Some(Endpoint { id: id.into(), base, api })
+    })
+}
+
+/// Checks a key field before anything is sent.
+pub(super) fn valid_key(text: &str) -> Result<(), String> {
+    endpoint::key_problem(text).map_or_else(
+        || endpoint::api_key(text).map(|_| ()),
+        |problem| Err(problem.into()),
+    )
 }
 
 fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
@@ -66,15 +91,24 @@ fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
         options: false,
     };
     let valid = |s: &str| {
-        if known_provider(s).is_some() { Ok(()) } else { endpoint::parse(s).map(|_| ()) }
+        if known_provider(s).is_some() {
+            return Ok(());
+        }
+        endpoint::parse(s)
+            .map(|_| ())
+            .map_err(|error| endpoint::address_problem(s).map_or(error, str::to_owned))
     };
     if !matches!(field.read(value, valid)?, Answer::Submit) {
         return Ok(None);
     }
-    Ok(Some(match known_provider(value) {
+    resolve(value).map(Some)
+}
+
+fn resolve(text: &str) -> Result<Endpoint, Error> {
+    Ok(match known_provider(text) {
         Some(id) => endpoint::builtin(id).unwrap_or(Endpoint { id: id.into(), base: String::new(), api: "" }),
-        None => endpoint::parse(value)?,
-    }))
+        None => endpoint::parse(text)?,
+    })
 }
 
 fn edit_id(ep: &mut Endpoint, reason: &str) -> Result<bool, Error> {
@@ -176,15 +210,22 @@ pub(super) fn fetch(
 
 /// The address a stored or built-in provider's key goes to, when it can list models.
 pub(super) fn known_endpoint(id: &str) -> Result<Option<Endpoint>, Error> {
-    configured(id, &Saved::read(&resources::agent_dir()?, id)?)
+    Ok(configured(id, &Saved::read(&resources::agent_dir()?, id)?)?.or_else(|| catalog_endpoint(id)))
+}
+
+/// Whether `run` can ask this provider for its models.
+pub(super) fn can_list(id: &str) -> Result<bool, Error> {
+    Ok(configured(id, &Saved::read(&resources::agent_dir()?, id)?)?.is_some())
 }
 
 pub(super) fn rejects_key(ep: &Endpoint, result: &Result<Vec<DiscoveredModel>, DiscoveryError>) -> bool {
-    // Google answers 400 for an unknown key. A 403 can be a valid key that may not
+    // Google and xAI answer 400 for an unknown key. A 403 can be a valid key that may not
     // list models, so it is not a rejection.
     match result {
         Err(DiscoveryError::Http(401)) => true,
-        Err(DiscoveryError::Http(400)) => ep.api == "google-generative-ai",
+        Err(DiscoveryError::Http(400)) => {
+            ep.api == "google-generative-ai" || ep.base.starts_with("https://api.x.ai/")
+        }
         _ => false,
     }
 }
@@ -236,7 +277,7 @@ fn key_prompt(
     let instruction = if allow_blank && can_reuse {
         "Leave blank to use the configured key."
     } else if allow_blank {
-        "Leave blank if no key is needed."
+        "Paste your key, or leave this blank if the server needs none."
     } else {
         "Paste your key. Typo checks it before saving."
     };
@@ -256,15 +297,15 @@ fn key_prompt(
             "API key"
         },
         action: if action == Action::Key && replacing {
-            "check and save"
+            "save"
         } else {
-            "list models"
+            "next"
         },
         allow_blank,
         secret: true,
         options: action == Action::Add,
     };
-    field.read_with_note(raw, |s| endpoint::api_key(s).map(|_| ()), issue)
+    field.read_with_note(raw, valid_key, issue)
 }
 
 enum Choice {
@@ -282,10 +323,13 @@ fn choose(
     listing: &Result<Vec<DiscoveredModel>, DiscoveryError>,
     action: Action,
     offline: bool,
+    again: bool,
 ) -> Result<Choice, Error> {
     use Choice::*;
     let mut options = Vec::new();
     let mut actions = Vec::new();
+    // Say that a retry happened, or the same screen looks like a dead key.
+    let still = if again { "still " } else { "" };
     let title = match listing {
         Ok(models) => {
             for (i, m) in models.iter().enumerate() {
@@ -301,9 +345,9 @@ fn choose(
         }
         Err(_) if offline => "You are offline\nTypo could not look up the models.".to_owned(),
         Err(DiscoveryError::Unreachable) => match ep.id.as_str() {
-            "ollama" => format!("Ollama is not running\nNothing answered at {}. Open Ollama, or run `ollama serve`, then try again.", ep.base),
-            "lmstudio" => format!("LM Studio is not running\nNothing answered at {}. Start its server in LM Studio, or run `lms server start`, then try again.", ep.base),
-            _ => format!("Nothing answered\nTypo could not reach {}. Check that it is running and that the address is right.", ep.base),
+            "ollama" => format!("Ollama is {still}not running\nNothing answered at {}. Open Ollama, or run `ollama serve`, then try again.", ep.base),
+            "lmstudio" => format!("LM Studio is {still}not running\nNothing answered at {}. Start its server in LM Studio, or run `lms server start`, then try again.", ep.base),
+            _ => format!("{}\nTypo could not reach {}. Check that it is running and that the address is right.", if again { "Still no answer" } else { "Nothing answered" }, ep.base),
         },
         Err(DiscoveryError::Empty) if ep.id == "ollama" => "Ollama has no models yet\nDownload one with `ollama pull qwen3`, then try again.".into(),
         Err(DiscoveryError::Empty) if ep.id == "lmstudio" => "LM Studio has no models yet\nDownload one in LM Studio, then try again.".into(),
@@ -321,7 +365,9 @@ fn choose(
     }
     if listing.is_err() && !offline {
         add("Try again", Retry);
-        add("Change the key", Key);
+        if !matches!(listing, Err(DiscoveryError::Unreachable)) {
+            add("Change the key", Key);
+        }
         if action == Action::Add {
             add("Change the address or format", Edit);
         }
@@ -369,6 +415,7 @@ pub(super) fn run(
     sink: &Events,
     id: Option<&str>,
     action: Action,
+    typed: &str,
 ) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     let (mut ep, mut saved) = if let Some(id) = id {
@@ -394,7 +441,10 @@ pub(super) fn run(
             }
         }
     } else {
-        let Some(ep) = endpoint_field(&mut String::new())? else {
+        // An address already typed in the provider list is not asked for again.
+        let ready = known_provider(typed).is_some() || endpoint::parse(typed).is_ok();
+        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field(&mut typed.to_owned())? };
+        let Some(ep) = entered else {
             return Ok(false);
         };
         if ep.base.is_empty() {
@@ -407,6 +457,7 @@ pub(super) fn run(
     };
     let mut raw = String::new();
     let mut issue = "";
+    let mut again = false;
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
     loop {
@@ -511,7 +562,7 @@ pub(super) fn run(
         let choice = if repair && (listing.is_ok() || offline) {
             Choice::Save
         } else {
-            choose(&ep, &listing, action, offline)?
+            choose(&ep, &listing, action, offline, std::mem::take(&mut again))?
         };
         issue = "";
         let models = listing.as_deref().unwrap_or_default();
@@ -530,6 +581,7 @@ pub(super) fn run(
                 continue;
             }
             Choice::Retry => {
+                again = true;
                 ask = false;
                 continue;
             }
@@ -542,10 +594,11 @@ pub(super) fn run(
         let entry = saved.entry(&ep, new_key, models, manual);
         saved.publish(&dir, &ep.id, new_key, Some(entry))?;
         super::refresh_current_provider(agent, &ep.id)?;
+        let name = crate::provider_names::display_name(&ep.id);
         let mut message = if new_key.is_some() {
-            format!("Saved API key for {}.", ep.id)
+            format!("Saved API key for {name}.")
         } else {
-            format!("Saved {}.", ep.id)
+            format!("Saved {name}.")
         };
         if !models.is_empty() {
             message.push_str(&format!(
@@ -561,7 +614,7 @@ pub(super) fn run(
         } else {
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {
-                message.push_str(&format!(" List models with /provider models {}.", ep.id));
+                message.push_str(" Load its models from /provider when it is ready.");
             } else {
                 message.push_str(" Use /model to switch.");
             }

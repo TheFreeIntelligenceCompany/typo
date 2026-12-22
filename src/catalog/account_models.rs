@@ -407,6 +407,16 @@ fn fetch_endpoint(
     headers: &[String],
     cancel: &Cancellation,
 ) -> Result<(u16, String), Error> {
+    request_endpoint(url, headers, None, cancel)
+}
+
+/// GET `url`, or POST `body` to it.
+fn request_endpoint(
+    url: &str,
+    headers: &[String],
+    body: Option<&str>,
+    cancel: &Cancellation,
+) -> Result<(u16, String), Error> {
     if cancel.aborted() {
         return Err("Request was aborted".into());
     }
@@ -438,6 +448,9 @@ fn fetch_endpoint(
         for header in headers {
             config.push_str(&format!("header = {}\n", json::stringify(header.as_str())));
         }
+        if let Some(body) = body {
+            config.push_str(&format!("data = {}\n", json::stringify(body)));
+        }
         if let Err(error) = stdin.write_all(config.as_bytes()) {
             drop(stdin);
             let _ = child.kill();
@@ -468,9 +481,50 @@ pub(crate) enum DiscoveryError {
     Empty,
 }
 
+/// Whether the chat address turns this key away. The request is empty, so a good key gets
+/// "bad request" and nothing is generated or charged. Many model lists are public or
+/// missing, and then only this tells a wrong key from a right one.
+#[cfg(any(unix, windows))]
+fn chat_rejects_key(base: &str, api: &str, key: &str, cancel: &Cancellation) -> bool {
+    let (path, header) = match api {
+        "anthropic-messages" => ("/v1/messages", "x-api-key: "),
+        "openai-completions" => ("/chat/completions", "Authorization: Bearer "),
+        "openai-responses" => ("/responses", "Authorization: Bearer "),
+        _ => return false,
+    };
+    let headers = [
+        "Content-Type: application/json".to_owned(),
+        "anthropic-version: 2023-06-01".to_owned(),
+        format!("{header}{key}"),
+    ];
+    request_endpoint(&format!("{base}{path}"), &headers, Some("{}"), cancel)
+        .is_ok_and(|(status, _)| status == 401)
+}
+
 /// Query exactly the endpoint the user confirmed, before replacing any credential.
 #[cfg(any(unix, windows))]
 pub(crate) fn discover_endpoint(
+    provider: &str,
+    base: &str,
+    api: &str,
+    key: &str,
+    cancel: &Cancellation,
+) -> Result<Vec<DiscoveredModel>, DiscoveryError> {
+    use DiscoveryError::*;
+    let listing = list_endpoint(provider, base, api, key, cancel);
+    let settled = matches!(listing, Err(Http(401 | 403) | Unreachable));
+    if !key.is_empty()
+        && !settled
+        && !key.chars().any(char::is_control)
+        && chat_rejects_key(base.trim_end_matches('/'), api, key, cancel)
+    {
+        return Err(Http(401));
+    }
+    listing
+}
+
+#[cfg(any(unix, windows))]
+fn list_endpoint(
     provider: &str,
     base: &str,
     api: &str,
@@ -510,13 +564,6 @@ pub(crate) fn discover_endpoint(
         || base.contains(['?', '#', '\\'])
     {
         return Err(Invalid);
-    }
-    if parser == "openrouter" && !key.is_empty() {
-        // Its model list is public, so only this address tells whether the key works.
-        let (status, _) = fetch_endpoint(&format!("{base}/key"), &headers, cancel).map_err(|_| Unreachable)?;
-        if status == 401 {
-            return Err(Http(status));
-        }
     }
     let known = chat_group(parser)
         .map(|g| g.summaries.iter().map(|s| s.0).collect())

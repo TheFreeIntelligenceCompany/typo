@@ -33,10 +33,11 @@ Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal
   /login free-pi              Sign in or connect an existing guest session
   /login claude|codex|chatgpt  Start browser sign-in. Tab copies the full link.
-  /provider, /setup           Manage providers, accounts and API keys
+  /provider, /setup           Your providers: models, keys, add or remove
   /provider custom            Paste an endpoint or name, then pick a model
   /provider key [ID]          Add or replace a masked API key
   /provider models [ID]       Load a saved endpoint's model list
+  /provider remove [ID]       Forget a provider's key, address and models
   /model                      Search every connected provider. Left/right filters by one.
   /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
                               Drag a model or rotate with --left, --right, --up,

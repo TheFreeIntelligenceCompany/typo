@@ -67,7 +67,7 @@ def check_live_command(exe, mode):
         os.write(term.master, b"/session\r")
         # A short fullscreen viewport scrolls the heading off the top. The
         # session fields demonstrate that the command ran while the turn was held.
-        assert wait(term, lambda: visible("File: In-memory") and visible("Tools: 0 calls, 0 results")), term.screen.snapshot()
+        assert wait(term, lambda: visible("ID: ") and visible("Tools: 0 calls, 0 results")), term.screen.snapshot()
         assert server.release.is_set() is False
 
         os.write(term.master, b"/name live-turn\r")

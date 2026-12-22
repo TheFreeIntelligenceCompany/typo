@@ -71,13 +71,11 @@ pub(super) fn prompt_field_validated(
 
 pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>, Error> {
     let subtitle = if allow_blank {
-        "Leave blank if no key is needed."
+        "Paste your key, or leave this blank if the server needs none."
     } else {
         "Paste your key."
     };
-    prompt_field_validated(title, subtitle, "API key", true, allow_blank, |s| {
-        endpoint::api_key(s).map(|_| ())
-    })?
+    prompt_field_validated(title, subtitle, "API key", true, allow_blank, setup::valid_key)?
     .map(|s| endpoint::api_key(&s).map_err(Into::into))
     .transpose()
 }
@@ -106,7 +104,7 @@ pub(super) fn read_checked_key(
             action: "save",
             options: false,
         };
-        let answer = field.read_with_note(&mut raw, |s| endpoint::api_key(s).map(|_| ()), issue)?;
+        let answer = field.read_with_note(&mut raw, setup::valid_key, issue)?;
         if !matches!(answer, Answer::Submit) {
             return Ok(None);
         }
@@ -183,13 +181,12 @@ impl Field<'_> {
                 Some(note) => modal.rows.extend(modal::text(note, width, error)),
                 None => modal.rows.push(String::new()),
             }
-            let options = if self.options { "   Tab options" } else { "" };
-            let action = match self.action {
-                "list models" if width < 44 => "list",
-                "check and save" if width < 35 => "save",
-                action => action,
+            let options = match self.options {
+                true if width >= 50 => "   Tab address, name and format",
+                true => "   Tab options",
+                false => "",
             };
-            modal.hint = format!("Enter {action}{options}   Esc cancel");
+            modal.hint = format!("Enter {}{options}   Esc cancel", self.action);
             modal.draw(&mut term)?;
             match term.key()? {
                 Key::Cancel | Key::Interrupt | Key::Eof => return Ok(Answer::Cancel),
@@ -419,9 +416,14 @@ fn manage(
             disk["providers"][id.as_str()]["baseUrl"].is_string()
                 || (auth[id.as_str()]["type"] == "api_key" && endpoint::builtin(id).is_some())
         });
+    } else if resolve_provider_reference(&entries, reference).is_none()
+        && entries.iter().any(|(id, _)| auth[id.as_str()]["type"] == "api_key")
+    {
+        // Replacing a key is about providers that have one.
+        entries.retain(|(id, _)| auth[id.as_str()]["type"] == "api_key");
     }
     if entries.is_empty() {
-        return add_custom_provider(agent, args, sink, None);
+        return add_custom_provider(agent, args, sink, None, "");
     }
     entries.sort_by_key(|(id, name)| {
         (
@@ -451,9 +453,9 @@ fn manage(
         })
         .collect();
     let title = if action == setup::Action::Models {
-        "Load provider models"
+        "Reload which model list?"
     } else {
-        "Add or replace an API key"
+        "Replace which API key?"
     };
     let resolved = resolve_provider_reference(&entries, reference);
     let index = if let Some(index) = resolved {
@@ -463,7 +465,7 @@ fn manage(
     } else {
         return Ok(false);
     };
-    setup::run(agent, args, sink, Some(&entries[index].0), action)
+    setup::run(agent, args, sink, Some(&entries[index].0), action, "")
 }
 
 /// Providers with bespoke transports keep their setup and refresh paths.
@@ -477,11 +479,11 @@ fn save_key(
     saved.can_edit()?;
     let name = crate::provider_names::display_name(id);
     let verb = if saved.auth["key"].is_string() {
-        "Replace"
+        "Replace API key"
     } else {
-        "Add"
+        "API key"
     };
-    let Some(key) = read_checked_key(&format!("{verb} API key · {name}"), id, args.offline)? else {
+    let Some(key) = read_checked_key(&format!("{verb} · {name}"), id, args.offline)? else {
         return Ok(false);
     };
     saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;
@@ -510,8 +512,9 @@ pub(super) fn add_custom_provider(
     args: &Args,
     sink: &Events,
     id: Option<&str>,
+    typed: &str,
 ) -> Result<bool, Error> {
-    setup::run(agent, args, sink, id, setup::Action::Add)
+    setup::run(agent, args, sink, id, setup::Action::Add, typed)
 }
 
 pub(super) fn login_key(
@@ -520,7 +523,7 @@ pub(super) fn login_key(
     sink: &Events,
     id: &str,
 ) -> Result<bool, Error> {
-    setup::run(agent, args, sink, Some(id), setup::Action::Key)
+    setup::run(agent, args, sink, Some(id), setup::Action::Key, "")
 }
 
 /// Add a new model ID to an existing built-in or custom provider in models.json.
@@ -912,7 +915,22 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         "models" | "refresh" => {
             return manage(agent, args, sink, rest.trim(), setup::Action::Models);
         }
-        "custom" | "add" | "new" => return add_custom_provider(agent, args, sink, None),
+        "custom" | "add" | "new" => return add_custom_provider(agent, args, sink, None, rest.trim()),
+        "remove" | "delete" | "rm" => {
+            let mut saved = saved_providers(agent)?;
+            saved.retain(|p| p.stored);
+            let entries: Vec<_> = saved.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            if saved.is_empty() {
+                super::emit_notice(agent.settings.fullscreen, "You have no saved providers to remove.");
+                return Ok(true);
+            }
+            let labels: Vec<_> = saved.iter().map(|p| format!("{}\t{}", p.name, p.id)).collect();
+            let index = match resolve_provider_reference(&entries, rest.trim()) {
+                Some(index) => Some(index),
+                None => select_provider("Remove which provider?", &labels, rest.trim())?,
+            };
+            return index.map_or(Ok(false), |index| remove_provider(agent, &saved[index]));
+        }
         "model" | "add-model" => return add_model(agent, sink),
         "harnesses" | "harness" | "subscriptions" | "subscription" => {
             return manage_harnesses(agent);
@@ -930,39 +948,203 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             return Ok(true);
         }
     }
-    let options = [
-        "Connect a provider".to_owned(),
-        "Add a local or custom server by URL".to_owned(),
-        "Replace an API key".to_owned(),
-        "Models and external CLI tools".to_owned(),
-    ];
-    let more = [
-        "Load models from a provider".to_owned(),
-        "Add a model ID manually".to_owned(),
-        "Manage external CLI tools".to_owned(),
-    ];
     loop {
-        let done = match select_provider("Provider setup", &options, "")? {
-            Some(0) => {
-                let before = resources::auth_config(&resources::agent_dir()?)?;
-                super::auth::login(agent, args, "", sink)?;
-                agent.update_footer_providers()?;
-                before != resources::auth_config(&resources::agent_dir()?)?
-            }
-            Some(1) => add_custom_provider(agent, args, sink, None)?,
-            Some(2) => manage(agent, args, sink, "", setup::Action::Key)?,
-            Some(3) => match select_provider("Models and external CLI tools", &more, "")? {
-                Some(0) => manage(agent, args, sink, "", setup::Action::Models)?,
-                Some(1) => add_model(agent, sink)?,
-                Some(2) => manage_harnesses(agent)?,
-                _ => false,
+        let saved = saved_providers(agent)?;
+        let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
+        let mut options: Vec<_> = saved
+            .iter()
+            .map(|p| {
+                let name = crate::session_picker::clipped_ellipsis(&p.name, width);
+                let pad = " ".repeat(width - crate::width::visible_width(&name));
+                format!("{name}{pad}  {}\t{}", p.status, p.id)
+            })
+            .collect();
+        options.push("+ Connect a provider\tadd new login sign in key url address local".into());
+        options.push("+ Add a model by its ID\tmanual custom".into());
+        options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
+        let title = if saved.is_empty() { "Providers" } else { "Your providers" };
+        let done = match select_provider(title, &options, "")? {
+            None => return Ok(false),
+            Some(index) if index < saved.len() => provider_menu(agent, args, sink, &saved[index])?,
+            Some(index) => match index - saved.len() {
+                0 => {
+                    let dir = resources::agent_dir()?;
+                    let state = || -> Result<_, Error> {
+                        Ok((resources::auth_config(&dir)?, resources::config(&dir, "models.json")?))
+                    };
+                    let before = state()?;
+                    super::auth::login(agent, args, "", sink)?;
+                    agent.update_footer_providers()?;
+                    before != state()?
+                }
+                1 => add_model(agent, sink)?,
+                _ => {
+                    manage_harnesses(agent)?;
+                    false
+                }
             },
-            _ => return Ok(false),
         };
         if done {
             return Ok(true);
         }
     }
+}
+
+struct SavedProvider {
+    id: String,
+    name: String,
+    status: &'static str,
+    /// Typo saved something for it; otherwise an environment variable connects it.
+    stored: bool,
+    /// Signed in with an account instead of a key.
+    account: bool,
+}
+
+/// Providers the user connected or added, the one in use first.
+fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
+    let dir = resources::agent_dir()?;
+    let auth = resources::auth_config(&dir)?;
+    let disk = resources::config(&dir, "models.json")?;
+    let active = agent.connection.as_ref().map(|c| c.provider.as_str());
+    let mut ids: Vec<&str> = auth
+        .entries()
+        .filter(|(_, record)| matches!(record["type"].as_str(), Some("api_key" | "oauth")))
+        .map(|(id, _)| id)
+        .collect();
+    for (id, provider) in disk["providers"].entries() {
+        if !ids.contains(&id) && provider["baseUrl"].is_string() {
+            ids.push(id);
+        }
+    }
+    let from_env = |id: &str| {
+        catalog::env_name(id).is_some_and(|name| std::env::var(name).is_ok_and(|key| !key.is_empty()))
+    };
+    let known = ids.len();
+    for &(id, _, _) in PROVIDERS {
+        if !ids.contains(&id) && !crate::freepi::is_freepi_provider(id) && from_env(id) {
+            ids.push(id);
+        }
+    }
+    let environment: Vec<&str> = ids[known..].to_vec();
+    let mut saved: Vec<_> = ids
+        .into_iter()
+        .map(|id| SavedProvider {
+            id: id.to_owned(),
+            name: super::printable(
+                disk["providers"][id]["name"]
+                    .as_str()
+                    .unwrap_or_else(|| crate::provider_names::display_name(id)),
+            ),
+            status: match (active == Some(id), auth[id].is_object()) {
+                (true, _) => "✓ in use",
+                _ if environment.contains(&id) => "✓ key from your environment",
+                (false, true) => "✓ connected",
+                (false, false) => "added, no key",
+            },
+            stored: !environment.contains(&id),
+            account: auth[id]["type"] == "oauth" || crate::freepi::is_freepi_provider(id),
+        })
+        .collect();
+    saved.sort_by_cached_key(|p| (active != Some(p.id.as_str()), p.name.to_lowercase()));
+    Ok(saved)
+}
+
+fn provider_menu(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+    provider: &SavedProvider,
+) -> Result<bool, Error> {
+    #[derive(Clone, Copy)]
+    enum Do {
+        Models,
+        Reload,
+        Key,
+        Account,
+        Remove,
+    }
+    let id = provider.id.as_str();
+    let has_models = catalog::available(&agent.prompt_resources.providers)?
+        .iter()
+        .any(|m| m["provider"] == id);
+    let mut choices = Vec::new();
+    if has_models {
+        choices.push(("Choose a model", Do::Models));
+    }
+    if provider.account {
+        choices.push(("Sign in again", Do::Account));
+    } else {
+        if setup::can_list(id)? {
+            choices.push((if has_models { "Reload its model list" } else { "Load its models" }, Do::Reload));
+        }
+        choices.push((if !provider.stored || provider.status == "added, no key" { "Add a key" } else { "Replace the key" }, Do::Key));
+    }
+    if provider.stored {
+        choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));
+    }
+    let labels: Vec<_> = choices.iter().map(|(label, _)| (*label).to_owned()).collect();
+    let Some(index) = select_provider(&provider.name, &labels, "")? else {
+        return Ok(false);
+    };
+    match choices[index].1 {
+        Do::Models => {
+            super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
+            Ok(true)
+        }
+        Do::Reload => setup::run(agent, args, sink, Some(id), setup::Action::Models, ""),
+        Do::Key => setup::run(agent, args, sink, Some(id), setup::Action::Key, ""),
+        Do::Account => {
+            super::auth::login_account(agent, args, id, sink)?;
+            Ok(true)
+        }
+        // Back to the list, which shows that it is gone.
+        Do::Remove => remove_provider(agent, provider).map(|_| false),
+    }
+}
+
+/// Forget a provider: its key or sign-in, and the address and models Typo saved for it.
+fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, Error> {
+    let id = provider.id.as_str();
+    let name = &provider.name;
+    let dir = resources::agent_dir()?;
+    if crate::freepi::is_freepi_provider(id) {
+        let message = crate::freepi::auth::run_logout(&dir)?;
+        super::auth::refresh_current(agent, id)?;
+        super::emit_notice(agent.settings.fullscreen, message);
+        return Ok(true);
+    }
+    if !crate::session_picker::confirm(&format!(
+        "Remove {name}? Typo forgets its {}. You can connect it again at any time.",
+        if provider.account { "sign-in" } else { "key, address and saved models" }
+    ))? {
+        return Ok(false);
+    }
+    resources::update_json(&dir, "auth.json", |doc| {
+        doc.remove(id);
+        Ok(())
+    })?;
+    resources::update_json(&dir, "models.json", |doc| {
+        if doc["providers"].has_key(id) {
+            doc["providers"].remove(id);
+        }
+        Ok(())
+    })?;
+    let mut message = format!("Removed {name}.");
+    if agent.connection.as_ref().is_some_and(|c| c.provider == id) {
+        // An environment variable can still connect a built-in provider.
+        let usable = catalog::available(&agent.prompt_resources.providers)?
+            .iter()
+            .any(|m| m["provider"] == id);
+        if usable {
+            refresh_current_provider(agent, id)?;
+        } else {
+            agent.connection = None;
+            message.push_str(" Choose another model with /model.");
+        }
+    }
+    agent.update_footer_providers()?;
+    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&message));
+    Ok(true)
 }
 
 #[cfg(test)]

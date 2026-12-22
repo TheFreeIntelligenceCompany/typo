@@ -47,8 +47,7 @@ fn config_help_and_errors_follow_the_subcommand_parser() {
 fn config_toggles_package_and_discovered_resources_across_scopes() {
     let status = Command::new("python3")
         .args([
-            "-c",
-            include_str!("fixtures/package_config.py"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/package_config.py"),
             env!("CARGO_BIN_EXE_typo"),
         ])
         .status()

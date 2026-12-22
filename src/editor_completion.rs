@@ -10,8 +10,8 @@ use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
-    ("provider", "Add a provider, replace a key, sign in or load models"),
-    ("setup", "Manage providers, keys and models"),
+    ("provider", "Your providers: models, keys, add or remove"),
+    ("setup", "Your providers: models, keys, add or remove"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
@@ -331,9 +331,10 @@ impl Catalog {
                 ),
                 "provider" | "setup" if !prefix.contains(' ') => ranked(
                     [
-                        ("custom", "Add a provider by endpoint or name"),
+                        ("custom", "Add a provider by address or name"),
                         ("key", "Add or replace an API key"),
-                        ("models", "Load a provider's models"),
+                        ("models", "Reload a provider's models"),
+                        ("remove", "Remove a provider"),
                         ("account", "Sign in with an account"),
                         ("model", "Add a model ID manually"),
                         ("harnesses", "Manage external CLI harnesses"),
@@ -864,6 +865,11 @@ impl Menu {
         if catalog.limit == 0 && self.provider.is_none() {
             return Ok(());
         }
+        // Tab on an empty prompt would otherwise insert whatever file sorts first.
+        if explicit && before.trim().is_empty() && after.trim().is_empty() {
+            self.cancel();
+            return Ok(());
+        }
         let generation = data["completionGeneration"].as_u64();
         if self.generation != generation {
             self.cancel();
@@ -1153,6 +1159,23 @@ mod tests {
     use json::object;
     use std::path::Path;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn tab_on_an_empty_prompt_inserts_nothing_and_git_needs_typing() {
+        let dir = std::env::temp_dir().join(format!("typo-tab-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let mut catalog = Catalog::default();
+        catalog.cwd = dir.clone();
+        catalog.limit = 5;
+        let mut menu = Menu::default();
+        menu.update(&catalog, "", "", true, &Value::Null, None).unwrap();
+        assert!(!menu.visible(), "{}", menu.result);
+        for typed in ["ls ", "./", "."] {
+            assert!(!suite_suggestions(&dir, &[typed], 0, typed.len(), true).to_string().contains(".git"));
+        }
+        assert!(suite_suggestions(&dir, &[".g"], 0, 2, true).to_string().contains(".git/"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn utf16_prefix(text: &str, columns: usize) -> String {
         let mut units = 0;

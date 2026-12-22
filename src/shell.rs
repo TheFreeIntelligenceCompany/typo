@@ -300,6 +300,8 @@ pub struct Settings {
     prefix: Option<String>,
     tool_timeout: Option<f64>,
     pub(crate) shared_session: bool,
+    /// Deny rules that `grep` applies to each file it finds.
+    pub(crate) deny: Vec<crate::permissions::PermissionRule>,
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
@@ -316,6 +318,7 @@ pub(crate) fn test_settings(
         prefix,
         tool_timeout: None,
         shared_session: false,
+        deny: Vec::new(),
         session_env: session_env
             .into_iter()
             .map(|(key, value)| {
@@ -379,6 +382,7 @@ impl Settings {
             prefix,
             tool_timeout: resources.setting("shellToolTimeoutSeconds").as_f64(),
             shared_session: false,
+        deny: Vec::new(),
             cwd: resources.cwd.clone(),
             session_env: Vec::new(),
         }

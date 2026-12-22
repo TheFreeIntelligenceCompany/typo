@@ -114,16 +114,18 @@ with tempfile.TemporaryDirectory() as tmp:
         # /provider -> custom server -> offline model setup (ollama / qwen3:32b)
         buf.clear()
         os.write(m, b"/provider\r")
-        wait_for(b"Provider setup")
+        wait_for(b"External coding agents")
         buf.clear()
-        os.write(m, b"\x1b[1;1:1B\x1b[13;1:1u")
+        os.write(m, b"\x1b[27;1:1u")
+        wait_for(b"no-model")
+        os.write(m, b"/provider custom\r")
         wait_for(b"Add a provider")
         os.write(m, b"ollama\r")  # a local server is not asked for a key
         wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")
         wait_for(b"Model ID")
         os.write(m, b"qwen3:32b\r")
-        wait_for(b"Saved ollama.")
+        wait_for(b"Saved Ollama.")
 
         # /settings open + Kitty Down + Esc
         buf.clear()
@@ -286,7 +288,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/provider custom\r")
         wait_for(b"Add a provider")
         os.write(m, b"ftp://my-proxy:9999/v1\r")
-        wait_for(b"That is not an address or a provider Typo knows.")
+        wait_for(b"Addresses start with https:// or http://.")
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
         os.write(m, b"http://my-proxy:9999/v1\r")
         wait_for(b"API key")

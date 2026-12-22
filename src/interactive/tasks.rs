@@ -1235,7 +1235,7 @@ pub(crate) fn render_live_panel(batch: &[SubagentRecord], width: usize, idle: bo
     } else if idle {
         "/tasks to watch or stop"
     } else {
-        "/tasks to watch or stop · Esc stops"
+        "/tasks to watch or stop · Esc twice stops all"
     };
     let hint = if UnicodeWidthStr::width(hint) > box_w.saturating_sub(5) { "/tasks" } else { hint };
     rows.push(edge("╰", hint, &crate::canvas::muted(hint), "╯"));

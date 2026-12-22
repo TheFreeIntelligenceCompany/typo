@@ -55,7 +55,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         send("openrouter")
         expect(b"Use an API key")
         send("\x1b[B")
-        expect(b"OpenRouter API key")
+        expect(b"API key \xc2\xb7 OpenRouter")
         send("alpha-fixture-key")
         expect(b"Saved API key for OpenRouter. Selected")
         expect(b"\x1b[7m \x1b[0m")
@@ -70,7 +70,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         send("/login OPENROUTER\x01")
         expect(b"Use an API key")
         send("\x1b[B")
-        expect(b"OpenRouter API key")
+        expect(b"API key \xc2\xb7 OpenRouter")
         send("rotated-fixture-key")
         expect(b"Saved API key for OpenRouter.")
         assert stat.S_IMODE(auth.stat().st_mode) == 0o660
@@ -119,8 +119,8 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         assert drain_wait(proc, 10, master) == 0
         assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"rotated-fixture-key"}}
         # Each key is used for its own check and its own request, never a later one.
-    calls = (root / "calls").read_text().splitlines()
-    assert list(dict.fromkeys(calls)) == ["alpha", "rotated", "custom"] and calls == sorted(calls, key=["alpha", "rotated", "custom"].index), calls
+        calls = (root / "calls").read_text().splitlines()
+        assert list(dict.fromkeys(calls)) == ["alpha", "rotated", "custom"] and calls == sorted(calls, key=["alpha", "rotated", "custom"].index), calls
         assert all(key not in output for key in (b"alpha-fixture-key", b"rotated-fixture-key", b"custom-fixture-key"))
     finally:
         if proc.poll() is None:

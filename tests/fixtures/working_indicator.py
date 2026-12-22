@@ -136,7 +136,8 @@ for mode in ["regular", "fullscreen"]:
             expect("⠋ Working".encode())
             (root/"stream").touch()
             expect(b"DeltaOne")
-            quiet(b"Working")
+            # The turn is still running, so the line stays under the half-written reply.
+            expect(b"Working")
             (root/"finish").touch()
             expect(b"DeltaTwo")
             deadline = time.monotonic() + 10

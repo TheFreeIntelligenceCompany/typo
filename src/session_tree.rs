@@ -21,6 +21,11 @@ pub fn forest(entries: &[Value]) -> Forest {
     for entry in entries {
         let id = entry.has_key("id").then(|| entry["id"].dump());
         let node = ids[&id];
+        // A repeated id means its latest record. An earlier one that disagrees
+        // about the parent would let a walk from a root go round for ever.
+        if entries[node]["parentId"] != entry["parentId"] {
+            continue;
+        }
         let parent = entry.has_key("parentId").then(|| entry["parentId"].dump());
         if entry["parentId"].is_null() || parent == id {
             roots.push(node);
@@ -103,6 +108,24 @@ pub fn write(entries: &[Value], out: &mut impl Write) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_repeated_entry_id_cannot_make_the_tree_loop() {
+        let entry = |id: &str, parent: json::JsonValue| json::object! {id:id, parentId:parent};
+        let entries = [
+            entry("a", json::Null),
+            entry("b", "a".into()),
+            entry("a", "b".into()),
+            entry("z", json::Null),
+        ];
+        let forest = super::forest(&entries);
+        let mut seen = std::collections::HashSet::new();
+        let mut open = forest.roots.clone();
+        while let Some(node) = open.pop() {
+            assert!(seen.insert(node), "node {node} reached twice");
+            open.extend(&forest.children[node]);
+        }
+    }
+
     use super::*;
     use json::object;
 

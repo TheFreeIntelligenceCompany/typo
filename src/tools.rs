@@ -198,12 +198,12 @@ pub(crate) fn execute_prepared(
         return crate::read_tool::read(&shell.cwd, args, model, resize, cancel);
     }
     if shell.shared_session && matches!(name, "ls" | "grep" | "find") {
-        return crate::search::room_search(name, &shell.cwd, args, cancel);
+        return crate::search::room_search(name, &shell.cwd, args, cancel, &shell.deny);
     }
     let text = match name {
         "ls" => return crate::search::ls(&shell.cwd, args, cancel),
         "find" => return crate::search::find(&shell.cwd, args, cancel),
-        "grep" => return crate::search::grep(&shell.cwd, args, cancel),
+        "grep" => return crate::search::grep(&shell.cwd, args, cancel, &shell.deny),
         "bash" | "powershell" => {
             if args["background"] == true {
                 if cancel.aborted() {

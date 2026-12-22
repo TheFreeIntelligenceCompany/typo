@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as directory:
     def send(s):os.write(master,s.encode()+b"\r")
     def login():
         send("/login github-copilot\t");expect("Sign in with an account");send("")
-        expect("Enterprise URL/domain");send("https://company.test/path")
+        expect("GitHub address");send("https://company.test/path")
     try:
         expect("\x1b[7m \x1b[0m")
         (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("\x1b[7m \x1b[0m")

@@ -30,6 +30,8 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     let mut names = vec![
         "system".to_owned(),
         "obsidian".to_owned(),
+        "freepi".to_owned(),
+        "freepi-day".to_owned(),
         "ember".to_owned(),
         "nord".to_owned(),
         "paper".to_owned(),
@@ -42,7 +44,7 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     // Pi only lists themes that load successfully. Built-ins always do.
     names.retain(|name| crate::export::theme_vars(Some(name), colorfgbg.as_deref(), files).is_ok());
     // Put curated Typo themes first (with `system` at top for Pi compatibility).
-    for pinned in ["paper", "nord", "ember", "obsidian", "system"] {
+    for pinned in ["freepi-day", "freepi", "paper", "nord", "ember", "obsidian", "system"] {
         if let Some(index) = names.iter().position(|name| name == pinned) {
             let item = names.remove(index);
             names.insert(0, item);
@@ -54,6 +56,8 @@ fn available_themes(agent: &Agent) -> Vec<String> {
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {
         "obsidian" => Some("Black, off-white text, cyan accents"),
+        "freepi" => Some("Night, blue accents, a bot for each agent"),
+        "freepi-day" => Some("White, blue accents, a bot for each agent"),
         "ember" => Some("Espresso, cream text, amber accents"),
         "nord" => Some("Slate, frost text, ice-blue accents"),
         "paper" => Some("Warm white, charcoal, cobalt accents"),

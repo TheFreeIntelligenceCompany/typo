@@ -44,6 +44,7 @@ mod idle_compaction;
 mod idle_handoff;
 mod cache_warmer;
 mod canvas;
+mod crew;
 mod catalog;
 mod chat_reasoning;
 mod chatgpt_oauth;

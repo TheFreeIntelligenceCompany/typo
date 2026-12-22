@@ -1701,6 +1701,11 @@ fn command(
         "/agent" | "/mode" => {
             agent_command(agent, arg, args, fullscreen, sink)?;
         }
+        "/card" => {
+            if !crate::crew::show_next()? {
+                emit_notice(fullscreen, "The card needs a larger window, about 80 by 24.");
+            }
+        }
         "/tutorial" => {
             let trimmed = arg.trim();
             if matches!(
@@ -3502,7 +3507,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/provider, /setup", "Your providers: models, keys, add or remove");
     row(&mut out, "/login, /logout", "Connect a provider, or sign out");
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
-    row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
+    row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
     section(&mut out, "Sessions, Agents & Peers");
     row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
@@ -3555,6 +3560,43 @@ fn slash_help_text() -> String {
     out.trim_end().to_owned()
 }
 
+/// The home screen of the Freepi themes: quiet text and the crew.
+fn crew_header(agent: &Agent, cols: usize) -> String {
+    use crate::canvas::{accent, muted, warning};
+    let home = crate::path_input::home_dir();
+    let model = match agent.connection.as_ref() {
+        Some(c) => muted(&printable(&format!("{}/{}", c.provider, c.model))),
+        None if has_models(agent) => warning("No model chosen. Type /model."),
+        None => warning("Not connected. Type /login."),
+    };
+    let mut rows = vec![
+        String::new(),
+        format!(" \x1b[1mTypo\x1b[22m {}", muted(env!("CARGO_PKG_VERSION"))),
+        " Code, plan and run agents from your terminal.".to_owned(),
+        String::new(),
+        format!(" {}", muted(&printable(&crate::footer::format_cwd(&agent.settings.shell.cwd, home.as_deref())))),
+        format!(" {model}"),
+        String::new(),
+    ];
+    // Still bots look broken once the conversation starts, so they leave.
+    if !agent.has_conversation_turns() {
+        rows.extend(crate::crew::home(cols - 2, terminal_dimensions().1, crate::crew::now()));
+        rows.push(String::new());
+    }
+    let mut hints = String::new();
+    let mut used = 0;
+    for (name, label) in [("/plan", "plan first"), ("/tasks", "agents"), ("/model", "switch"), ("/help", "commands"), ("/theme", "colors")] {
+        used += name.len() + label.len() + 4;
+        if used > cols {
+            break;
+        }
+        hints.push_str(&format!(" {} {}  ", accent(name), muted(label)));
+    }
+    rows.push(hints);
+    rows.push(String::new());
+    rows.join("\n")
+}
+
 fn builtin_header(agent: &Agent) -> String {
     let md = markdown::Markdown::for_agent(agent);
     let cols = terminal_width();
@@ -3567,6 +3609,13 @@ fn builtin_header(agent: &Agent) -> String {
                 |c| crate::canvas::success(&printable(&format!("{}/{}", c.provider, c.model)))
             )
         );
+    }
+    crate::crew::HOME.store(
+        crate::crew::enabled() && !agent.has_conversation_turns(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    if crate::crew::enabled() {
+        return crew_header(agent, cols);
     }
     // Inset 1 cell on both sides so the welcome card aligns with the transcript
     // gutter and the scrollbar at col W-1 never overwrites the right border.
@@ -4075,6 +4124,12 @@ pub fn run(
         );
         editor.set_search_styles(refreshed.search_styles());
         editor.set_border_color(crate::canvas::border_pair());
+    }
+    #[cfg(any(unix, windows))]
+    if fullscreen && prompts.is_empty() && !agent.has_conversation_turns() {
+        // Loads the theme colours the card asks about.
+        markdown::Markdown::for_agent(&agent);
+        crate::crew::show_release()?;
     }
     #[cfg(any(unix, windows))]
     populate_history(&mut editor, &agent);
@@ -4825,6 +4880,7 @@ pub fn run(
                                         | "/agent"
                                         | "/mode"
                                         | "/tutorial"
+                                    | "/card"
                                         | "/fork"
                                         | "/clone"
                                         | "/import"
@@ -4930,6 +4986,7 @@ pub fn run(
                                     | "/agent"
                                     | "/mode"
                                     | "/tutorial"
+                                    | "/card"
                                     | "/fork"
                                     | "/import"
                                     | "/trust"

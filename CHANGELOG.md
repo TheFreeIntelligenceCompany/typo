@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **New: the Freepi look.** `/theme freepi` (night) and `/theme freepi-day` (white) give each subagent its own bot, which moves while it works and sleeps while it waits. The crew greets you on the home screen, and each release opens with one full-colour card. `/card` shows the cards again.
+
 ## 0.1.25
 
 - **New: `/plan <what to build>`** plans with you first. Typo looks at the project, replies with a short plan, and builds it with subagents once you agree.

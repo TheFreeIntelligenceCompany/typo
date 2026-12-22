@@ -56,7 +56,7 @@ On your first interactive fullscreen launch, Typo displays a live-preview **Colo
 - **Paper** — Clean warm off-white daylight canvas with charcoal ink & cobalt accents
 - **System** — Inherit your terminal's native background and color palette
 
-Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme system`).
+Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme system`).
 
 ### Adding or repairing a provider
 

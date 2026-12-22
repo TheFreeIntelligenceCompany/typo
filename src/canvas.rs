@@ -1,6 +1,6 @@
 //! Active terminal color theme and fullscreen canvas painting.
 //!
-//! Typo's curated color modes (`obsidian`, `ember`, `nord`, `paper`) paint a
+//! Typo's curated color modes (`obsidian`, `freepi`, `freepi-day`, `ember`, `nord`, `paper`) paint a
 //! consistent full-screen background and foreground canvas (defaulting to
 //! `obsidian`: pure black `#000000` with crisp warm off-white `#eceae4` text)
 //! while preserving terminal-native rendering for `system`, `dark`, and `light`.
@@ -24,6 +24,8 @@ pub(crate) struct CanvasTheme {
     pub(crate) selected_bg: String,
     /// Built-in canvas background RGB for the active theme, if known.
     pub(crate) canvas_rgb: Option<[u8; 3]>,
+    /// The Freepi themes draw their bots; see `crate::crew`.
+    pub(crate) crew: bool,
 }
 
 impl Default for CanvasTheme {
@@ -43,6 +45,7 @@ impl Default for CanvasTheme {
             error: String::new(),
             selected_bg: String::new(),
             canvas_rgb: None,
+            crew: false,
         }
     }
 }
@@ -100,12 +103,24 @@ pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
         "System",
         "Inherit your terminal's native background and color palette",
     ),
+    (
+        "freepi",
+        "Freepi",
+        "Night canvas, blue accents, and a bot for each agent",
+    ),
+    (
+        "freepi-day",
+        "Freepi Day",
+        "White canvas, blue accents, and a bot for each agent",
+    ),
 ];
 
 /// Built-in canvas background/foreground RGB pairs for Typo's full-screen themes.
 pub(crate) fn builtin_canvas_rgb(name: &str) -> Option<([u8; 3], [u8; 3])> {
     match name {
         "obsidian" => Some(([0, 0, 0], [236, 234, 228])),
+        "freepi" => Some(([9, 9, 12], [245, 245, 243])),
+        "freepi-day" => Some(([255, 255, 255], [5, 5, 5])),
         "ember" => Some(([11, 9, 8], [243, 236, 226])),
         "nord" => Some(([20, 25, 35], [236, 239, 244])),
         "paper" => Some(([248, 246, 241], [26, 28, 32])),
@@ -116,7 +131,7 @@ pub(crate) fn builtin_canvas_rgb(name: &str) -> Option<([u8; 3], [u8; 3])> {
 pub(crate) fn is_builtin_theme(name: &str) -> bool {
     matches!(
         name,
-        "obsidian" | "ember" | "nord" | "paper" | "dark" | "light" | "system"
+        "obsidian" | "freepi" | "freepi-day" | "ember" | "nord" | "paper" | "dark" | "light" | "system"
     )
 }
 
@@ -174,6 +189,7 @@ pub(crate) fn sync_from_markdown(
             error: md.token_fg("error"),
             selected_bg: md.token_bg("selectedBg"),
             canvas_rgb: resolved_name.and_then(builtin_canvas_rgb).map(|(bg, _)| bg),
+            crew: matches!(resolved_name, Some("freepi" | "freepi-day")),
         }
     } else {
         CanvasTheme::default()

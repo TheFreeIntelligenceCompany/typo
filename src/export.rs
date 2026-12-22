@@ -365,6 +365,8 @@ pub(crate) fn theme_vars(
         Some("obsidian") => {
             std::borrow::Cow::Borrowed(include_str!("../assets/export/obsidian.css"))
         }
+        Some("freepi") => std::borrow::Cow::Borrowed(include_str!("../assets/export/freepi.css")),
+        Some("freepi-day") => std::borrow::Cow::Borrowed(include_str!("../assets/export/freepi-day.css")),
         Some("ember") => std::borrow::Cow::Borrowed(include_str!("../assets/export/ember.css")),
         Some("nord") => std::borrow::Cow::Borrowed(include_str!("../assets/export/nord.css")),
         Some("paper") => std::borrow::Cow::Borrowed(include_str!("../assets/export/paper.css")),

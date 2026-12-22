@@ -341,13 +341,37 @@ fn batch_elapsed_ms(batch: &[SubagentRecord]) -> u64 {
     end.saturating_duration_since(start).as_millis() as u64
 }
 
+fn crew_number(r: &SubagentRecord) -> u64 {
+    start_order(&r.id).iter().sum()
+}
+
+fn mood(status: SubagentStatus) -> crate::crew::Mood {
+    match status {
+        SubagentStatus::Running => crate::crew::Mood::Working,
+        SubagentStatus::Completed => crate::crew::Mood::Done,
+        _ => crate::crew::Mood::Asleep,
+    }
+}
+
 /// One agent on one line. `marker` is the two-column selection cursor.
 fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width: usize, tick: usize, plain: bool) -> String {
     let style = |s: &str, f: fn(&str) -> String| if plain { s.to_owned() } else { f(s) };
     let time = clock(r.elapsed_ms());
+    let theme = crate::canvas::current();
+    let glyph = if theme.crew {
+        // A selected row is one colour, so the bot hands that colour back.
+        let restore = if plain {
+            format!("{}{}\x1b[1m{}", theme.reset_to_base(), theme.selected_bg, theme.accent)
+        } else {
+            theme.reset_to_base()
+        };
+        crate::crew::mini(crew_number(r), mood(r.status), crate::crew::step(tick), &restore)
+    } else {
+        style(glyph(r.status, tick), paint(r.status))
+    };
     let number = pad_or_clip(number(&r.id), 2);
     // marker, glyph, number, name, state, activity, time
-    let fixed = 2 + 2 + 3 + 9 + time.len() + 1;
+    let fixed = 2 + crate::width::visible_width(&glyph) + 1 + 3 + 9 + time.len() + 1;
     let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
     let room = width.saturating_sub(fixed + name_w);
     let doing = if room >= 12 {
@@ -358,8 +382,7 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     let paint = paint(r.status);
     pad_or_clip_styled(
         format!(
-            "{marker}{} {number} {} {} {}{time} ",
-            style(glyph(r.status, tick), paint),
+            "{marker}{glyph} {number} {} {} {}{time} ",
             pad_or_clip(name, name_w),
             style(&pad_or_clip(state_word(r.status), 8), paint),
             style(&doing, crate::canvas::muted),
@@ -1210,6 +1233,18 @@ fn render_screen(
             let right = inner - left - 3;
             let list = list_lines(snap, &entries, state, left, room, tick);
             let mut side = vec![detail_title(right)];
+            if crate::crew::enabled()
+                && room >= 18
+                && right >= 44
+                && let Some(BrowserEntry::Subagent(r)) = selected
+            {
+                // The title stands beside the bot.
+                let title = side.remove(0);
+                side = crate::crew::portrait(crew_number(r), mood(r.status), crate::crew::step(tick));
+                let w = right - crate::crew::PORTRAIT.0 - 3;
+                side[3].push_str(&format!("   {}", crate::footer::truncate(&title, w, "…")));
+                side.push(String::new());
+            }
             side.extend(notice.clone());
             side.extend(boxed(detail(right), room.saturating_sub(side.len()), &mut max_scroll));
             let bar = crate::canvas::muted("│");

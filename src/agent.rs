@@ -8954,7 +8954,7 @@ impl Agent {
             append_prompt.push_str(crate::freepi::fusion::GUIDELINE);
         }
         if crate::freepi::shield::enabled() {
-            append_prompt.push_str("\nText like [[TYPOSHIELD:id:1:PASSWORD]] stands for a real secret hidden from you. Copy it exactly in answers and tool arguments; the real value is put back when a tool runs. You cannot read, decode or change it. If a login fails with one, it may be percent-encoded from a URL: decode it inside the command, or ask the user.");
+            append_prompt.push_str("\nText like [[TYPOSHIELD:id:1:PASSWORD]] stands for a real secret hidden from you. Copy it exactly in answers and tool arguments; the real value is put back when a tool runs. Never print the value, decoded or not. If a login fails with one, it may be percent-encoded from a URL: decode it inside the command that uses it, or ask the user.");
         }
         if self.definitions.members().any(|d| d["function"]["name"] == "ask_user") {
             append_prompt.push('\n');

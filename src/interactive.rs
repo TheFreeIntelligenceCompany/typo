@@ -5171,7 +5171,12 @@ pub fn run(
                     );
                 }
                 let unsent = agent.connection.is_none().then(|| line.clone());
+                let expanded = agent.settings.transcript_display.lock().unwrap().expanded;
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                // Ctrl+O during the turn changed only later calls. Apply it to the earlier ones.
+                if agent.settings.transcript_display.lock().unwrap().expanded != expanded {
+                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                }
                 // With no model the message went nowhere: put it back in the editor.
                 if let Some(line) = unsent
                     && turn.as_ref().is_ok_and(|turn| turn.result.is_err())

@@ -10,7 +10,7 @@
 - **Subagent groups accept `timeout_secs` and `max_turns`** for each agent. Shortened group results keep every agent and say how to read each full report.
 - **`/tasks` scrolls the selected agent** with **PgUp**, **PgDn**, **Home**, **End** and the mouse wheel.
 - **Fixed:** the prompt and footer no longer disappear after **Enter** when FreePi asks about credits.
-- **Fixed:** Anthropic-format models of a provider saved with an OpenAI-format `/v1` address, such as Fireworks, no longer fail with `404 /v1/v1/messages`.
+- **Fixed:** a provider address that already ends in `/v1`, or in the full route, works with every API format. Before, requests could go to `/v1/v1/messages` and fail with a 404.
 
 ## 0.1.20
 

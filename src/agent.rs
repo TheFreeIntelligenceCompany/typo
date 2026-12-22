@@ -4280,7 +4280,12 @@ impl Agent {
                     let subagents = self.subagents.clone();
                     let parent_tools = self.active_parent_tool_names();
                     let inherited = self.inherited_provider()?;
-                    let mut args = args.clone();
+                    let mut args = if name == "subagent" {
+                        // Before an agent mode fills in the fields the model left empty.
+                        crate::subagent::tidy_arguments(args)
+                    } else {
+                        args.clone()
+                    };
                     if name == "subagent"
                         && let Some(agent_name) = args["agent"]
                             .as_str()

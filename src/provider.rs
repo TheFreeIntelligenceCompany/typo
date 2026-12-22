@@ -989,6 +989,8 @@ fn complete_inner(
 ) -> Result<(json::JsonValue, String), Error> {
     stream.freepi_skill_profile = None;
     let model = &connection.descriptor;
+    // Before every transport, including custom hosts and pi-messages.
+    let messages = &*crate::tool_history::repair(messages, model);
     crate::freepi::private::require_route(
         &connection.provider, &connection.model, model, &connection.url,
     )?;

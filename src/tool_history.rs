@@ -1,6 +1,9 @@
 //! Pi 1.0 tool-call ID conversion and repair for provider request histories.
 use json::{JsonValue as Value, object};
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 fn base36(mut value: u32) -> String {
     let mut digits = Vec::new();
@@ -97,6 +100,129 @@ fn normalize(id: &str, model: &Value, source: &Value) -> String {
     id.to_owned()
 }
 
+fn tool_name(name: &Value, model: &Value) -> String {
+    // Google also accepts '.' and ':' in names; the other APIs do not.
+    let google = crate::google::uses_api(model);
+    let name: String = name
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') || google && matches!(c, '.' | ':')
+            {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(if google { 128 } else { 64 })
+        .collect();
+    if name.is_empty() {
+        "invalid_tool".into()
+    } else {
+        name
+    }
+}
+
+/// A model can stream a call no provider accepts back (empty name, empty or
+/// repeated id, broken arguments), and it stays in the session for good. Every
+/// request is repaired here, so such a session keeps working and resumes.
+pub fn repair<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
+    let mut changed = false;
+    let mut seen = HashSet::new();
+    // Calls still waiting for a result: (recorded id, sent id, sent name).
+    let mut open: Vec<(String, String, String)> = Vec::new();
+    let mut output = Vec::with_capacity(history.len());
+    for message in history.members() {
+        let mut wire = message.clone();
+        match message["role"].as_str() {
+            Some("assistant") => {
+                open.clear();
+                for (index, call) in message["tool_calls"].members().enumerate() {
+                    let recorded = call["id"].as_str().unwrap_or("");
+                    // Responses IDs are "call|item"; the call half must be unique.
+                    let (head, item) = recorded
+                        .find('|')
+                        .map_or((recorded, ""), |at| recorded.split_at(at));
+                    let base = if head.is_empty() { "call_repair" } else { head };
+                    let mut unique = base.to_owned();
+                    let mut copy = 1;
+                    while !seen.insert(unique.clone()) {
+                        copy += 1;
+                        unique = format!("{base}_{copy}");
+                    }
+                    let id = format!("{unique}{item}");
+                    let name = tool_name(&call["function"]["name"], model);
+                    let arguments = call["function"]["arguments"].as_str();
+                    let object =
+                        arguments.is_some_and(|a| json::parse(a).is_ok_and(|v| v.is_object()));
+                    if call["id"] != id.as_str() {
+                        wire["tool_calls"][index]["id"] = id.as_str().into();
+                        changed = true;
+                    }
+                    if call["function"]["name"] != name.as_str() {
+                        wire["tool_calls"][index]["function"]["name"] = name.as_str().into();
+                        changed = true;
+                    }
+                    if !object {
+                        wire["tool_calls"][index]["function"]["arguments"] = "{}".into();
+                        changed = true;
+                    }
+                    open.push((recorded.to_owned(), id, name));
+                }
+                if wire["_sourceBlocks"]["blocks"].is_array() {
+                    let mut calls = open.iter();
+                    for block in wire["_sourceBlocks"]["blocks"].members_mut() {
+                        if block["type"] != "toolCall" {
+                            continue;
+                        }
+                        let Some((_, id, name)) = calls.next() else {
+                            break;
+                        };
+                        if block["id"] != id.as_str() || block["name"] != name.as_str() {
+                            block["id"] = id.as_str().into();
+                            block["name"] = name.as_str().into();
+                            changed = true;
+                        }
+                        if !block["arguments"].is_object() {
+                            block["arguments"] = Value::new_object();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            Some("tool") => {
+                let recorded = message["tool_call_id"].as_str().unwrap_or("");
+                let Some(at) = open
+                    .iter()
+                    .position(|(wanted, ..)| recorded.is_empty() || wanted == recorded)
+                else {
+                    // A result without its call is rejected by every provider.
+                    changed = true;
+                    continue;
+                };
+                let (_, id, name) = open.remove(at);
+                if message["tool_call_id"] != id.as_str() {
+                    wire["tool_call_id"] = id.into();
+                    changed = true;
+                }
+                if message.has_key("name") && message["name"] != name.as_str() {
+                    wire["name"] = name.into();
+                    changed = true;
+                }
+            }
+            Some("user") => open.clear(),
+            _ => {}
+        }
+        output.push(wire);
+    }
+    if changed {
+        Cow::Owned(output.into())
+    } else {
+        Cow::Borrowed(history)
+    }
+}
+
 #[derive(Default)]
 struct Pending<'a> {
     active: bool,
@@ -115,6 +241,13 @@ impl Pending<'_> {
 }
 
 pub fn prepare<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
+    match repair(history, model) {
+        Cow::Borrowed(history) => convert(history, model),
+        Cow::Owned(history) => Cow::Owned(convert(&history, model).into_owned()),
+    }
+}
+
+fn convert<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
     if !history.members().any(|m| !m["tool_calls"].is_empty()) {
         return Cow::Borrowed(history);
     }
@@ -192,6 +325,53 @@ pub fn prepare<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_calls_are_never_replayed_in_a_rejectable_form() {
+        let model = object! {id:"m",api:"openai-completions",provider:"openrouter"};
+        let call = |id: &str, name: &str, args: &str| object! {id:id,"type":"function",function:object!{name:name,arguments:args}};
+        let result = |id: &str| object! {role:"tool",tool_call_id:id,name:"",content:"r"};
+        // Empty name, empty id, duplicate id, broken arguments, orphan result, aborted call.
+        let history = json::array![
+            object! {role:"user",content:"go"},
+            result("nobody"),
+            object! {role:"assistant",content:"",_sourceBlocks:{api:"openai-completions",provider:"openrouter",model:"m",blocks:json::array![
+                object!{"type":"toolCall",id:"a",name:"",arguments:"oops"}]},
+                tool_calls:json::array![call("a","","{not json")]},
+            result("a"),
+            object! {role:"assistant",content:"",tool_calls:json::array![call("a","read","{}"),call("","bash","[1]")]},
+            result("a"),
+            result(""),
+            object! {role:"assistant",content:"",tool_calls:json::array![call("z","ls","{}")]},
+            object! {role:"user",content:"continue"},
+        ];
+        let out = prepare(&history, &model);
+        let mut ids = std::collections::HashSet::new();
+        let mut open = Vec::new();
+        for message in out.members() {
+            if message["role"] == "tool" {
+                let id = message["tool_call_id"].as_str().unwrap().to_owned();
+                let at = open.iter().position(|c| *c == id).expect("result without its call");
+                open.remove(at);
+                assert_ne!(message["name"], "");
+                continue;
+            }
+            assert!(open.is_empty(), "call without result: {open:?}");
+            for call in message["tool_calls"].members() {
+                let id = call["id"].as_str().unwrap();
+                assert!(!id.is_empty() && ids.insert(id.to_owned()), "bad id {id:?}");
+                assert!(!call["function"]["name"].as_str().unwrap().is_empty());
+                assert!(json::parse(call["function"]["arguments"].as_str().unwrap()).unwrap().is_object());
+                open.push(id.to_owned());
+            }
+            for block in message["_sourceBlocks"]["blocks"].members() {
+                assert!(!block["name"].as_str().unwrap().is_empty());
+                assert!(block["arguments"].is_object());
+                assert_eq!(block["id"], message["tool_calls"][0]["id"]);
+            }
+        }
+        assert!(open.is_empty());
+    }
 
     #[test]
     fn same_model_ids_survive_and_system_updates_follow_all_results() {

@@ -86,7 +86,7 @@ For a planner-led review, send the goal as the only property inside `workflow`.
 {"workflow":{"goal":"Check how the parser handles invalid input and identify any missing tests."}}
 ```
 
-Use one mode per call. A grouped task or goal can contain up to 16 KiB of text. Typo limits each returned reply to 16 KiB and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. Each member has a three-minute limit or the parent's shorter time allowance. The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
+Use one mode per call. Empty fields (`null`, `""`, `[]`) are ignored, as are keys that cannot change what a child may do, such as `handle` or `background`. Anything that sets scope or runtime (`mode: "read_only"`, `read_only`, `tools`, `cwd`, `model`, `agent`) is refused on a group, and the error says what to send. A grouped task or goal can contain up to 16 KiB of text. Typo limits each returned reply to 16 KiB and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. Each member has a three-minute limit or the parent's shorter time allowance. The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
 
 ### Workflows and connected tools
 

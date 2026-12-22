@@ -188,6 +188,8 @@ pub struct InheritedProvider {
 // Tool JSON schemas
 // ---------------------------------------------------------------------------
 
+pub(crate) use workflow::tidy as tidy_arguments;
+
 pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
     let mut defs = Vec::new();
     if include_spawn {
@@ -222,7 +224,7 @@ fn subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer). Groups accept only their mode field. For one task, background returns a handle immediately for wait_subagent and send_message.",
+            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2467,6 +2469,7 @@ impl SubagentManager {
         if cancel.aborted() {
             return Err("Operation aborted".into());
         }
+        let args = &tidy_arguments(args);
         match workflow::parse(args)? {
             workflow::Request::Single => {
                 let args = group::single_arguments(args)?;

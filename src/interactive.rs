@@ -5355,8 +5355,7 @@ pub fn run(
     // Upstream signal shutdown exits after terminal restore without the
     // resume hint or exit transcript printed by an interactive quit.
     let signalled = crate::terminal::process_signal() != 0;
-    let transcript = fullscreen && agent.settings.exit_transcript;
-    if !signalled && !transcript && io::IsTerminal::is_terminal(&io::stdout()) {
+    if !signalled && !agent.settings.exit_transcript && io::IsTerminal::is_terminal(&io::stdout()) {
         // Scroll what is on screen into the scrollback, then start clean: earlier shell
         // output stays reachable.
         let rows = terminal_dimensions().1;
@@ -5366,7 +5365,7 @@ pub fn run(
         // The regular-screen copy is a fresh component tree in Pi, so it gets
         // fresh image IDs after the alternate screen's images are deleted.
         crate::terminal_image::reset_image_lifecycle();
-        if transcript && !signalled {
+        if agent.settings.exit_transcript && !signalled {
             show_history(&agent, fullscreen);
         }
     }

@@ -190,9 +190,13 @@ pub(crate) fn choice(label: &str, selected: bool, width: usize) -> String {
 
 /// The search row of a filterable list.
 pub(crate) fn search(query: &str, width: usize) -> String {
+    search_with(query, "type to filter", width)
+}
+
+pub(crate) fn search_with(query: &str, hint: &str, width: usize) -> String {
     let room = width.saturating_sub("Search:  ".len()).max(1);
     let shown = tail_ellipsis(&crate::session_list::clean(query), room);
-    let ghost = if query.is_empty() { canvas::dim("type to filter") } else { String::new() };
+    let ghost = if query.is_empty() { canvas::dim(hint) } else { String::new() };
     format!("{}{shown}\x1b[7m \x1b[27m{ghost}", canvas::muted("Search: "))
 }
 

@@ -1583,7 +1583,8 @@ fn select_preference(
         }
         // A handful of choices needs no search box, but typing still filters them.
         if labels.len() > 8 || !query.is_empty() {
-            modal.rows.push(modal::search(query, w));
+            let hint = if new { "type a name or paste an address" } else { "type to filter" };
+            modal.rows.push(modal::search_with(query, hint, w));
         }
         if has_scope {
             modal.rows.push(crate::canvas::muted(&format!(

@@ -182,7 +182,7 @@ impl Field<'_> {
                 None => modal.rows.push(String::new()),
             }
             let options = match self.options {
-                true if width >= 50 => "   Tab address, name and format",
+                true if width >= 54 => "   Tab address, name and format",
                 true => "   Tab options",
                 false => "",
             };
@@ -239,6 +239,10 @@ pub(super) fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
         .position(|&popular| popular == id)
         .unwrap_or(POPULAR_PROVIDERS.len());
     (rank, name.to_lowercase())
+}
+
+pub(super) fn is_popular(id: &str) -> bool {
+    POPULAR_PROVIDERS.contains(&id)
 }
 
 fn resolve_provider_reference(entries: &[(String, String)], reference: &str) -> Option<usize> {

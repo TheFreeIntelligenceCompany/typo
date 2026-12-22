@@ -783,8 +783,13 @@ fn login_with_method(
     let allow_custom = !direct && !account_only;
     // Local servers run on this computer and need no account.
     const LOCAL: [(&str, &str); 2] = [("ollama", "Ollama"), ("lmstudio", "LM Studio")];
+    // They follow the popular providers, where they are seen without scrolling.
+    let local_at = choices
+        .iter()
+        .take_while(|p| super::provider_setup::is_popular(&p.id))
+        .count();
     if allow_custom {
-        labels.extend(LOCAL.iter().map(|(_, name)| {
+        labels.splice(local_at..local_at, LOCAL.iter().map(|(_, name)| {
             format!("{name:<name_width$}  {:<14}  \tlocal server free offline", "this computer")
         }));
         labels.push("+ Another provider, by URL or name\tcustom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
@@ -809,8 +814,10 @@ fn login_with_method(
                 return Ok(());
             };
             picked = Some(index);
-            if allow_custom && index >= choices.len() {
-                let local = LOCAL.get(index - choices.len()).map(|(id, _)| *id);
+            let local = index.checked_sub(local_at).and_then(|i| LOCAL.get(i)).filter(|_| allow_custom);
+            let index = if allow_custom && index >= local_at + LOCAL.len() { index - LOCAL.len() } else { index };
+            if local.is_some() || index >= choices.len() {
+                let local = local.map(|(id, _)| *id);
                 let typed = if local.is_none() { typed.as_str() } else { "" };
                 if super::provider_setup::add_custom_provider(agent, args, sink, local, typed)? {
                     return Ok(());

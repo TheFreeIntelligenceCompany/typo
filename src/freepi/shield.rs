@@ -544,7 +544,21 @@ impl SecretShield {
         self.scrub_checked(text)
             .expect("test Secret Shield input should be within scan limits")
     }
+    /// Mask secrets by pattern, then every secret this session already knows. History
+    /// holds the real value a tool ran with, which may match no pattern on its own
+    /// (`redis-cli -a PASSWORD`).
     fn scrub_checked(&mut self, text: &str) -> Result<String, crate::Error> {
+        let mut out = self.scrub_patterns(text)?;
+        if self.enabled {
+            for (token, raw) in &self.secrets {
+                if stands_alone(token, raw) && out.contains(raw) {
+                    out = out.replace(raw, token);
+                }
+            }
+        }
+        Ok(out)
+    }
+    fn scrub_patterns(&mut self, text: &str) -> Result<String, crate::Error> {
         if !self.enabled || text.is_empty() {
             return Ok(text.to_owned());
         }
@@ -1045,6 +1059,23 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_password_is_masked_again_in_the_next_request() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let masked = shield.scrub("redis://app:Xk29vQ7pLm@cache/0");
+        let token = &masked["redis://app:".len()..masked.find("@cache").unwrap()];
+        let ran = shield.restore(&format!("redis-cli -h cache -a {token} ping"));
+        assert!(ran.contains("Xk29vQ7pLm"));
+        let args = json::object! {command: ran.as_str()}.dump();
+        let mut request = json::object! {messages: [
+            {role: "assistant", tool_calls: [{function: {name: "bash", arguments: args.as_str()}}]},
+            {role: "tool", content: "AUTH failed for Xk29vQ7pLm"},
+        ]};
+        shield.scrub_request(&mut request).unwrap();
+        assert!(!request.dump().contains("Xk29vQ7pLm"), "{request}");
+        assert_eq!(request.dump().matches(token).count(), 2);
+    }
+
+    #[test]
     fn an_ordinary_word_used_as_a_password_stays_readable_elsewhere() {
         let mut shield = SecretShield::new(true).unwrap();
         shield.scrub("postgres://postgres:postgres@localhost/x postgres://a:hunter2hunter2@h");
@@ -1273,7 +1304,9 @@ mod tests {
         assert!(masked.contains("ordinary words remain."));
         assert_eq!(s.restore(&masked), raw);
         let ordinary = format!("{phrase} appears in documentation.");
-        assert_eq!(s.scrub(&ordinary), ordinary);
+        assert_eq!(SecretShield::new(true).unwrap().scrub(&ordinary), ordinary);
+        // Once this session knows the phrase is a secret, it stays hidden.
+        assert!(!s.scrub(&ordinary).contains(phrase));
     }
     #[test]
     fn placeholder_like_user_text_is_not_resolved() {

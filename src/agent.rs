@@ -4288,7 +4288,7 @@ impl Agent {
                         args.clone()
                     };
                     if name == "subagent" {
-                        self.prompt_resources.agents.restrict_group(&mut args);
+                        self.subagents.set_role_limits(self.prompt_resources.agents.role_limits());
                     }
                     if name == "subagent"
                         && let Some(agent_name) = args["agent"]

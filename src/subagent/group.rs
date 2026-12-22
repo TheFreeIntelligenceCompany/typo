@@ -292,6 +292,24 @@ impl Group<'_> {
         let mut args = object! {
             role: role, task: task, read_only: read_only,
         };
+        if let Some((limited, tools)) = self.manager.role_limits.lock().unwrap().get(role) {
+            let read_only = read_only || *limited;
+            args["read_only"] = read_only.into();
+            if let Some(tools) = tools {
+                // Drop what the parent or a read-only child may not use anyway.
+                args["tools"] = tools
+                    .iter()
+                    .filter(|t| {
+                        self.parent_tools.contains(*t)
+                            && (!read_only
+                                || super::is_subagent_tool(t)
+                                || super::READ_ONLY_BUILTINS.contains(&t.as_str()))
+                    })
+                    .map(|t| Value::from(t.as_str()))
+                    .collect::<Vec<_>>()
+                    .into();
+            }
+        }
         for key in workflow::LIMIT_KEYS {
             if self.limits.has_key(key) {
                 args[key] = self.limits[key].clone();

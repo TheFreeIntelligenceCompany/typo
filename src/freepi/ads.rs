@@ -55,6 +55,29 @@ fn local_timezone() -> Option<String> {
     })
 }
 
+/// This computer in the names Node uses, as the FreePi CLI reports it: `process.platform`, `os.arch()`.
+fn node_platform() -> (&'static str, &'static str) {
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    (platform, arch)
+}
+
+fn local_language() -> String {
+    std::env::var("LANG")
+        .ok()
+        .and_then(|lang| lang.split('.').next().map(|l| l.replace('_', "-")))
+        .filter(|lang| !matches!(lang.as_str(), "" | "C" | "POSIX"))
+        .unwrap_or_else(|| "en".into())
+}
+
 /// `x-gravity-context`: the device description Gravity's terminal SDK sends
 /// (`gravityContext()` in `@gravity-ai/api`), with the hashed FreePi user id.
 fn gravity_context(jwt: &str) -> Option<String> {
@@ -66,16 +89,10 @@ fn gravity_context(jwt: &str) -> Option<String> {
         .to_owned();
     let user: String = Sha256::digest(subject.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let (os, platform) = match std::env::consts::OS {
-        "macos" => ("macos", "darwin"),
-        "windows" => ("windows", "win32"),
-        other => (other, other),
-    };
-    let language = env("LANG")
-        .and_then(|lang| lang.split('.').next().map(|l| l.replace('_', "-")))
-        .unwrap_or_else(|| "en".into());
+    let (platform, arch) = node_platform();
+    let language = local_language();
     let mut device = object! {
-        os: os, platform: platform, arch: std::env::consts::ARCH,
+        os: std::env::consts::OS, platform: platform, arch: arch,
         browser: "cli", device_type: "desktop",
         language: language.as_str(), locale: language.as_str(),
         is_ci: env("CI").is_some(),
@@ -175,19 +192,25 @@ pub fn fetch_ad_next(
         .then(|| gravity_context(jwt))
         .flatten();
     let ver = freepi::client_version();
+    let (platform, arch) = node_platform();
+    let (language, zone) = (local_language(), local_timezone());
     let mut headers = vec![
         ("x-session-id", session_id.as_str()),
         ("x-turn-id", turn_id.as_str()),
         ("x-client-name", freepi::CLIENT_NAME),
         ("x-typo-version", freepi::typo_version()),
         ("x-client-version", ver),
-        ("x-client-os", std::env::consts::OS),
-        ("x-client-arch", std::env::consts::ARCH),
+        ("x-client-os", platform),
+        ("x-client-arch", arch),
+        ("x-client-locale", language.as_str()),
         ("x-ad-layout", "2"),
         ("x-ad-placement", AD_PLACEMENT_ID),
         ("x-ad-context", ad_ctx.as_str()),
         ("x-ad-trigger", trigger),
     ];
+    if let Some(zone) = &zone {
+        headers.push(("x-client-timezone", zone.as_str()));
+    }
     if let Some(context) = &gravity {
         headers.push(("x-gravity-context", context.as_str()));
     }

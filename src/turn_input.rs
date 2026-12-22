@@ -76,6 +76,12 @@ impl Hooks {
     }
     pub(crate) fn stop_from_remote(&self) {
         self.cancel.abort();
+        // A remote stop cannot press Esc twice, so it takes background agents too.
+        if let Some(subagents) = self.subagents.clone() {
+            let _ = std::thread::Builder::new()
+                .name("typo-abort-subagents".into())
+                .spawn(move || subagents.abort_all());
+        }
     }
     /// An extension dialog is drawing and reading the console itself.
     pub(crate) fn blocked(&self) -> bool {

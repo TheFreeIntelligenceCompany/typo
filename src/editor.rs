@@ -841,6 +841,33 @@ fn inline_notice(event: EditorEvent, live: bool, viewing: bool) -> bool {
         || (live && matches!(event, EditorEvent::ToggleThinking | EditorEvent::ExpandTools)))
 }
 
+const ESC_OFFER: &str = "Press Esc again to stop";
+const ESC_CONFIRM: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentEsc {
+    /// Nothing to protect: Esc does what it always did.
+    NoAgents,
+    Offer,
+    Stop,
+}
+
+fn agent_esc(
+    offered: &mut Option<std::time::Instant>,
+    running: usize,
+    now: std::time::Instant,
+) -> AgentEsc {
+    let asked = offered.take();
+    if running == 0 {
+        AgentEsc::NoAgents
+    } else if asked.is_some_and(|at| now.duration_since(at) < ESC_CONFIRM) {
+        AgentEsc::Stop
+    } else {
+        *offered = Some(now);
+        AgentEsc::Offer
+    }
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -858,6 +885,8 @@ pub struct Editor {
     pub(crate) submitted_follow_up: bool,
     term: Terminal,
     pub commands: crate::editor_completion::Catalog,
+    /// Title, description and single-line flag while this editor is a dialog box (`read_dialog`).
+    dialog: Option<(String, String, bool)>,
     widget_host: Option<std::sync::Arc<crate::extensions::Host>>,
     widget_revision: u64,
     completion_pending: bool,
@@ -888,6 +917,8 @@ pub struct Editor {
     kills: Vec<String>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
+    /// When Esc last offered to stop the background agents.
+    stop_agents_offered: Option<std::time::Instant>,
     /// First visible layout row. Pi keeps this offset while the cursor stays in
     /// view and only moves it when the cursor leaves the visible page.
     scroll: usize,
@@ -919,6 +950,9 @@ impl Editor {
         frame: &crate::editor_layout::Frame,
         source: &str,
     ) -> std::io::Result<()> {
+        if self.dialog.is_some() {
+            return Ok(());
+        }
         if self.turn.is_some() {
             // A live turn renders the queued message in its own rows. Printing
             // the prompt here would duplicate the injected user message.
@@ -974,9 +1008,78 @@ impl Editor {
         frame.finish(&mut self.term.output)
     }
 
+    /// `read_dialog`'s draft, in the shared modal box.
+    fn draw_dialog(
+        &mut self,
+        (title, description, single): &(String, String, bool),
+        text: &str,
+        cursor: usize,
+        pastes: &Pastes,
+    ) -> std::io::Result<()> {
+        use crate::modal::{self, Layout, Modal};
+        let layout = Layout::of(&self.term);
+        let w = layout.width;
+        let single = *single;
+        let draft = crate::editor_layout::Layout::new(text, cursor, w.saturating_sub(3).max(1), pastes);
+        let ranges = draft.row_ranges();
+        let current = ranges.partition_point(|row| row.start <= cursor).saturating_sub(1);
+        let mut rows = Vec::new();
+        if crate::width::visible_width(title) + 2 > w {
+            rows = modal::text(title, w, crate::session_picker::plain);
+        }
+        rows.extend(modal::text(description, w, crate::canvas::muted));
+        // A multi-line editor keeps a few rows, so the box does not grow with every line.
+        // They give way to the description, down to two.
+        let reserved = if single { 1 } else { layout.rows.saturating_sub(rows.len() + 1).clamp(2, 6) };
+        let room = layout.rows.saturating_sub(reserved + 1);
+        if rows.len() > room {
+            rows.truncate(room.saturating_sub(1));
+            if room > 0 {
+                rows.push(crate::canvas::muted("…"));
+            }
+        }
+        if !rows.is_empty() {
+            rows.push(String::new());
+        }
+        let above = rows.len();
+        let height = layout.rows.saturating_sub(above).max(1);
+        let start = (current + 1).saturating_sub(height);
+        for (i, range) in ranges.iter().enumerate().skip(start).take(height) {
+            let mut line = text[range.clone()].to_owned();
+            if i == current {
+                let at = cursor.saturating_sub(range.start).min(line.len());
+                let mut end = (at + pastes.motion(&text[cursor..], false, false)).min(line.len());
+                if end == at {
+                    line.insert(at, ' ');
+                    end = at + 1;
+                }
+                line.insert_str(end, "\x1b[27m");
+                line.insert_str(at, "\x1b[7m");
+            }
+            let prompt = if i == 0 { crate::canvas::accent("> ") } else { "  ".to_owned() };
+            rows.push(format!("{prompt}{line}"));
+        }
+        let mut hint = self.term.selection_hint("submit", false);
+        if !single {
+            let longer = format!("Shift+Enter new line   {hint}");
+            if crate::width::visible_width(&longer) <= w {
+                hint = longer;
+            }
+        }
+        Modal {
+            title: title.clone(),
+            min_rows: above + reserved,
+            rows,
+            hint,
+            ..Modal::default()
+        }
+        .draw(&mut self.term)
+    }
+
     pub fn open(mode: crate::terminal::Mode) -> Result<Self, Error> {
         Ok(Self {
             term: Terminal::open(mode)?,
+            dialog: None,
             commands: Default::default(),
             markdown: None,
             turn: None,
@@ -1015,6 +1118,7 @@ impl Editor {
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
+            stop_agents_offered: None,
             scroll: 0,
             border_color: None,
             autocomplete_provider: None,
@@ -1044,6 +1148,7 @@ impl Editor {
     fn for_suite(term: Terminal) -> Self {
         Self {
             term,
+            dialog: None,
             commands: Default::default(),
             markdown: None,
             turn: None,
@@ -1082,6 +1187,7 @@ impl Editor {
             kills: Vec::new(),
             last_interrupt: None,
             last_empty_escape: None,
+            stop_agents_offered: None,
             scroll: 0,
             border_color: None,
             autocomplete_provider: None,
@@ -1156,7 +1262,8 @@ impl Editor {
     /// Attach (or detach) the live-turn hooks that let a running model turn
     /// keep the prompt interactive.
     pub(crate) fn set_turn(&mut self, turn: Option<crate::turn_input::Hooks>) {
-        self.term.live_reader = turn.is_some();
+        // Also at the idle prompt: a background agent's approval takes the keys there.
+        self.term.live_reader = true;
         self.turn = turn;
         self.submitted_follow_up = false;
     }
@@ -1225,6 +1332,11 @@ impl Editor {
         }
         if self.paint.len() <= SYNC_BEGIN.len() {
             return self.term.output.flush();
+        }
+        if crate::modal::take_stale() {
+            // A dialog is still on screen: clear it inside this frame, not before it.
+            let clear = crate::canvas::clear_screen_seq();
+            self.paint.splice(SYNC_BEGIN.len()..SYNC_BEGIN.len(), clear.bytes());
         }
         self.paint.extend_from_slice(SYNC_END);
         let result = self
@@ -1319,6 +1431,41 @@ impl Editor {
                 self.flush_erase();
                 eprintln!("{error}");
             }
+        }
+    }
+
+    /// Esc never stops running agents at once: the first press says what a second
+    /// one would do, and leaves the turn running.
+    pub(crate) fn escape_agents(&mut self) -> AgentEsc {
+        let Some(subagents) = self.subagents.clone() else {
+            return AgentEsc::NoAgents;
+        };
+        let running = subagents.running_agents();
+        let answer = agent_esc(&mut self.stop_agents_offered, running, std::time::Instant::now());
+        let agents = if running == 1 { "agent" } else { "agents" };
+        match answer {
+            AgentEsc::NoAgents => {}
+            AgentEsc::Offer => self.show_status_replacing(
+                ESC_OFFER,
+                &format!("{ESC_OFFER} {running} {agents}"),
+            ),
+            AgentEsc::Stop => {
+                let _ = std::thread::Builder::new()
+                    .name("typo-abort-subagents".into())
+                    .spawn(move || subagents.abort_all());
+                self.show_status_replacing(ESC_OFFER, &format!("Stopped {running} {agents}"));
+            }
+        }
+        answer
+    }
+
+    /// The offer must not outlive the time in which a second Esc would act on it.
+    fn withdraw_stop_offer(&mut self) {
+        if self.stop_agents_offered.take().is_some()
+            && let Some(viewport) = &mut self.viewport
+        {
+            viewport.drop_status(ESC_OFFER);
+            self.viewport_pending = true;
         }
     }
 
@@ -1482,14 +1629,12 @@ impl Editor {
             return rows;
         }
         if let Some(subagents) = &self.subagents {
-            let (records, msgs) = subagents.live_panel_records(true);
-            if !records.is_empty() {
-                rows.extend(
-                    crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
-                        .into_iter()
-                        .map(|row| crate::editor_layout::status_line(&row, width)),
-                );
-            }
+            let records = subagents.live_panel_records();
+            rows.extend(
+                crate::interactive::tasks::render_live_panel(&records, width, true)
+                    .into_iter()
+                    .map(|row| crate::editor_layout::status_line(&row, width)),
+            );
         }
         rows
     }
@@ -1505,6 +1650,11 @@ impl Editor {
         frame: &mut crate::editor_layout::Frame,
         widgets: Option<&crate::editor_layout::Widgets>,
     ) -> std::io::Result<()> {
+        if let Some(dialog) = self.dialog.take() {
+            let drawn = self.draw_dialog(&dialog, text, cursor, pastes);
+            self.dialog = Some(dialog);
+            return drawn;
+        }
         let width = self.layout_width();
         if self.absorb_turn_output(frame)? {
             let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
@@ -2148,6 +2298,15 @@ impl Editor {
                 if shutdown_requested() {
                     return Ok(Key::Eof);
                 }
+                // A background agent's approval owns the screen: draw nothing over it,
+                // then repaint once.
+                if editor.turn.is_none() && crate::working_indicator::open_dialogs() > 0 {
+                    while crate::working_indicator::open_dialogs() > 0 && !shutdown_requested() {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    editor.mark_viewport_dirty();
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 if let Some(turn) = editor.turn.clone() {
                     if turn.finished() {
                         return Ok(Key::Eof);
@@ -2167,6 +2326,10 @@ impl Editor {
                     // its way until it closes, then repaint once.
                     if turn.blocked() {
                         std::thread::sleep(std::time::Duration::from_millis(20));
+                        if !turn.blocked() {
+                            editor.mark_viewport_dirty();
+                            return Ok(Key::Edit(EditKey::RefreshWidgets));
+                        }
                         continue;
                     }
                     if turn.needs_redraw() {
@@ -2240,6 +2403,8 @@ impl Editor {
                     idle_subagent_active = fp.0 > 0 || fp.1 > 0;
                     if changed {
                         editor.last_subagent_fp = fp;
+                        // The footer counts agents too: rebuild it so it matches the panel.
+                        editor.rebuild_widgets();
                         editor.next_subagent_frame =
                             Instant::now() + Duration::from_millis(120);
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -2253,6 +2418,28 @@ impl Editor {
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
+                }
+                if editor.stop_agents_offered.is_some_and(|at| at.elapsed() >= ESC_CONFIRM) {
+                    editor.withdraw_stop_offer();
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                if editor.turn.is_none()
+                    && let Some(notice) = editor
+                        .subagents
+                        .as_ref()
+                        .and_then(|subagents| subagents.take_finished_notice())
+                {
+                    editor.show_status(&notice);
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                if editor.turn.is_none()
+                    && let Some(notice) =
+                        crate::background_shells::manager().take_finished_notice()
+                {
+                    // The footer still counts it until it is rebuilt.
+                    editor.rebuild_widgets();
+                    editor.show_status(&notice);
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 // The live handler cannot rebuild from the agent until it settles.
                 if editor.turn.is_none() && let Some(host) = &editor.widget_host {
@@ -2413,21 +2600,16 @@ impl Editor {
             .replace('\r', "\n")
             .replace('\t', "    ");
         prefill.retain(|c| c == '\n' || !c.is_control());
-        let draw_header = |term: &mut Terminal| -> std::io::Result<()> {
-            let hint = term.selection_hint("submit", false);
-            write!(term.output, "\x1b[H\x1b[2J{title}\r\n")?;
-            if let Some(description) = request["description"].as_str() {
-                term.description(description)?;
-            }
-            write!(term.output, "{hint}\r\n> ")
-        };
-        draw_header(&mut editor.term)?;
+        let description = request["description"].as_str().unwrap_or("").to_owned();
+        editor.dialog = Some((title, description, input));
         editor.read_with(
             vec![EditorChange::Set(prefill)],
             request["externalEditor"].as_str().unwrap_or("nano"),
             input,
             |editor, _, _, _| {
-                draw_header(&mut editor.term)?;
+                // An external editor may have left its own screen behind.
+                write!(editor.term.output, "\x1b[H\x1b[2J")?;
+                crate::modal::forget();
                 Ok(Vec::new())
             },
             |editor| loop {
@@ -2456,6 +2638,7 @@ impl Editor {
         ) -> Result<Vec<EditorChange>, Error>,
         mut next_key: impl FnMut(&mut Self) -> Result<Key, Error>,
     ) -> Result<Option<String>, Error> {
+        crate::terminal::ParentTerminal::capture().publish();
         let EditingState {
             mut before,
             mut after,
@@ -2481,7 +2664,7 @@ impl Editor {
         }
         let mut frame = crate::editor_layout::Frame::default();
         let mut synced_editor_text: Option<String> = None;
-        self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+        self.widgets.suggestions = menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
         if changes
             .iter()
             .any(|change| matches!(change, EditorChange::Set(_)))
@@ -2585,7 +2768,7 @@ impl Editor {
                             menu.dismiss();
                         }
                         self.widgets.suggestions =
-                            menu.rows(&self.commands, self.term.width, self.term.height);
+                            menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
                         Key::Ignore
                     }
                     SuiteCommand::History(text) => {
@@ -2769,6 +2952,14 @@ impl Editor {
                     &self.widget_data,
                     self.widget_host.as_ref(),
                 )?;
+                key = Key::Edit(EditKey::RefreshWidgets);
+            }
+            // Dialogs read their own keys, so an Esc that closed one never gets
+            // here. Any other key withdraws the offer.
+            if !matches!(key, Key::Cancel | Key::Release | Key::Resize | Key::Edit(_)) {
+                self.withdraw_stop_offer();
+            }
+            if key == Key::Cancel && self.turn.is_none() && self.escape_agents() != AgentEsc::NoAgents {
                 key = Key::Edit(EditKey::RefreshWidgets);
             }
             if key == Key::Cancel && before.trim().is_empty() && after.trim().is_empty() {
@@ -3442,7 +3633,7 @@ impl Editor {
                 }
             }
             let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
-            self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+            self.widgets.suggestions = menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
             // Turn output and the transcript join the prompt's frame below:
             // `draw_draft` presents them in one synchronized write.
             self.absorb_turn_output(&mut frame)?;
@@ -4069,4 +4260,25 @@ fn editor_suite_adapter() {
         eprintln!("MISMATCH {failure}");
     }
     assert!(failures.is_empty(), "{} mismatches", failures.len());
+}
+
+#[cfg(test)]
+mod agent_esc_tests {
+    use super::{AgentEsc, agent_esc};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn running_agents_need_two_presses_within_five_seconds() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut offered = None;
+        assert_eq!(agent_esc(&mut offered, 0, at(0)), AgentEsc::NoAgents);
+        assert_eq!(agent_esc(&mut offered, 3, at(0)), AgentEsc::Offer);
+        assert_eq!(agent_esc(&mut offered, 3, at(4)), AgentEsc::Stop);
+        assert_eq!(agent_esc(&mut offered, 3, at(5)), AgentEsc::Offer);
+        assert_eq!(agent_esc(&mut offered, 3, at(10)), AgentEsc::Offer, "the offer expired");
+        // The agents finished in between: the next Esc is an ordinary one.
+        assert_eq!(agent_esc(&mut offered, 0, at(11)), AgentEsc::NoAgents);
+        assert_eq!(agent_esc(&mut offered, 1, at(12)), AgentEsc::Offer);
+    }
 }

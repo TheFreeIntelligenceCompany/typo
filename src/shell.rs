@@ -300,6 +300,8 @@ pub struct Settings {
     prefix: Option<String>,
     tool_timeout: Option<f64>,
     pub(crate) shared_session: bool,
+    /// Deny rules that `grep` applies to each file it finds.
+    pub(crate) deny: Vec<crate::permissions::PermissionRule>,
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
@@ -316,6 +318,7 @@ pub(crate) fn test_settings(
         prefix,
         tool_timeout: None,
         shared_session: false,
+        deny: Vec::new(),
         session_env: session_env
             .into_iter()
             .map(|(key, value)| {
@@ -379,6 +382,7 @@ impl Settings {
             prefix,
             tool_timeout: resources.setting("shellToolTimeoutSeconds").as_f64(),
             shared_session: false,
+        deny: Vec::new(),
             cwd: resources.cwd.clone(),
             session_env: Vec::new(),
         }
@@ -570,6 +574,7 @@ pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
     cmd.env_remove(crate::bus::ENV_BUS_SOCKET)
         .env_remove(crate::bus::ENV_BUS_TOKEN)
         .env_remove(crate::subagent::ENV_SUBAGENT_API_KEY)
+        .env_remove(crate::subagent::ask::ENV_SUBAGENT_ASK)
         .env_remove("TYPO_SUBAGENT_DETACHED")
         .env_remove("TYPO_SUBAGENT_RESULT_FILE");
 }

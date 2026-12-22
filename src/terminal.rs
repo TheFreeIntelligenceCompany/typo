@@ -126,12 +126,81 @@ fn dialog_focus(open: bool) -> io::Result<()> {
     crate::working_indicator::dialog(open)
 }
 
+/// Who may read the keyboard. Dialogs can open on several threads at once (a turn's
+/// question over a background agent's approval); only the newest, the one on
+/// screen, takes keys, so an answer never reaches a dialog hidden under it.
+struct Keyboard {
+    dialogs: Vec<u64>,
+    last_id: u64,
+    /// A program such as `$EDITOR` has the terminal: no dialog opens over it.
+    foreground: bool,
+}
+static KEYBOARD: Mutex<Keyboard> = Mutex::new(Keyboard { dialogs: Vec::new(), last_id: 0, foreground: false });
+
+fn keyboard() -> std::sync::MutexGuard<'static, Keyboard> {
+    KEYBOARD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Keyboard {
+    fn open(&mut self) -> u64 {
+        self.last_id += 1;
+        self.dialogs.push(self.last_id);
+        self.last_id
+    }
+    fn close(&mut self, id: u64) {
+        self.dialogs.retain(|&open| open != id);
+    }
+    fn covers(&self, id: u64) -> bool {
+        self.foreground || self.dialogs.last() != Some(&id)
+    }
+}
+
+/// The terminal belongs to another program until this is dropped.
+struct Foreground;
+impl Foreground {
+    fn begin() -> io::Result<Self> {
+        keyboard().foreground = true;
+        let held = Self;
+        dialog_focus(true)?;
+        Ok(held)
+    }
+}
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        keyboard().foreground = false;
+        let _ = dialog_focus(false);
+    }
+}
+
+/// The console the prompt editor owns, for dialogs opened by threads that did not
+/// start as a turn (a subagent's approval).
+static EDITOR_CONSOLE: Mutex<Option<ParentTerminal>> = Mutex::new(None);
+
+#[derive(Clone)]
 pub(crate) struct ParentTerminal {
     mode: Option<Mode>,
     original: Option<InputMode>,
 }
 
 impl ParentTerminal {
+    /// Nest this thread's dialogs under the editor, so closing one leaves the
+    /// editor's screen and input modes as they were.
+    pub(crate) fn adopt_editor() {
+        if MODES.with_borrow(Vec::is_empty)
+            && let Some(editor) = EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        {
+            editor.enter_turn_thread();
+        }
+    }
+
+    /// Remember the calling thread's console as the editor's.
+    pub(crate) fn publish(&self) {
+        if !matches!(self.mode, Some(Mode::InlineEditor | Mode::FullscreenEditor)) {
+            return;
+        }
+        *EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.clone());
+    }
+
     pub(crate) fn capture() -> Self {
         Self {
             mode: MODES.with_borrow(|modes| modes.last().copied()),
@@ -309,6 +378,10 @@ impl TerminalInput {
 }
 
 pub(crate) struct Terminal {
+    /// This dialog's place in `KEYBOARD`; `None` for the prompt editor.
+    dialog: Option<u64>,
+    /// Another dialog was on top at the last read, so this one must be redrawn.
+    covered: bool,
     pub(crate) live_reader: bool,
     bindings: crate::keybindings::Bindings,
     pub menu_visible: bool,
@@ -511,6 +584,11 @@ impl Terminal {
 
     #[cfg(unix)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
+        if !matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            while keyboard().foreground && process_signal() == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let (file, output) = if !mode.is_selector() {
             (
                 File::from(io::stdin().as_fd().try_clone_to_owned()?),
@@ -542,6 +620,11 @@ impl Terminal {
     }
     #[cfg(windows)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
+        if !matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            while keyboard().foreground && process_signal() == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         if !io::stdin().is_terminal() {
             return Err("Interactive mode requires a terminal".into());
         }
@@ -569,6 +652,8 @@ impl Terminal {
             .dimensions()
             .unwrap_or_else(crate::interactive::fallback_terminal_dimensions);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
@@ -594,6 +679,8 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
@@ -634,6 +721,8 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::builtin(Mode::InlineEditor),
             menu_visible: false,
@@ -655,30 +744,21 @@ impl Terminal {
             width,
         }
     }
-    pub fn description(&mut self, text: &str) -> io::Result<()> {
-        for line in text.lines() {
-            let plain: String = line
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            for row in
-                crate::display_rows::display_rows(&plain, self.width.saturating_sub(1).max(1))
-            {
-                writeln!(self.output, "{}\r", row.text(&plain))?;
-            }
-        }
-        Ok(())
-    }
     pub fn branch_summary() -> Result<Self, Error> {
         let mut terminal = Self::open(Mode::Selector)?;
         terminal.summary_status(Self::SUMMARIZING)?;
         Ok(terminal)
     }
-    pub const SUMMARIZING: &str = "Summarizing branch…   Esc cancel";
-    /// Replace the summary screen's single status line.
+    pub const SUMMARIZING: &str = "Summarizing branch…";
+    /// Redraw the summary box with a new status.
     pub fn summary_status(&mut self, status: &str) -> Result<(), Error> {
-        writeln!(self.output, "\x1b[H\x1b[2J{status}")?;
-        self.output.flush()?;
+        use crate::modal::{self, Layout, Modal};
+        Modal {
+            rows: modal::text(status, Layout::of(self).width, crate::session_picker::plain),
+            hint: format!("{} cancel", self.key_label(Key::Cancel, "Esc")),
+            ..Modal::new("Branch summary")
+        }
+        .draw(self)?;
         Ok(())
     }
     pub fn summary_cancelled(&mut self) -> Result<bool, Error> {
@@ -686,6 +766,10 @@ impl Terminal {
             self.poll_key()?,
             Some(Key::Cancel | Key::Interrupt | Key::Eof)
         ))
+    }
+    /// Whether another dialog is on top of this one.
+    pub(crate) fn is_covered(&self) -> bool {
+        self.dialog.is_some_and(|id| keyboard().covers(id))
     }
     pub fn enter(&mut self) -> Result<(), Error> {
         #[cfg(unix)]
@@ -723,9 +807,11 @@ impl Terminal {
             ORIGINAL_INPUT.with_borrow_mut(|slot| *slot = Some(original));
         }
         if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            self.dialog = Some(keyboard().open());
             dialog_focus(true)?;
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
+            crate::modal::forget();
             write!(self.output, "\x1b[?1049h")?;
         }
         if self.mode == Mode::FullscreenEditor {
@@ -762,6 +848,7 @@ impl Terminal {
     }
 
     pub(crate) fn foreground<T>(&mut self, run: impl FnOnce() -> T) -> Result<T, Error> {
+        let held = Foreground::begin()?;
         self.leave()?;
         #[cfg(windows)]
         let foreground_input = crate::windows_console::RawInput::foreground()?;
@@ -809,40 +896,26 @@ impl Terminal {
         };
         #[cfg(windows)]
         drop(foreground_input);
+        drop(held);
         let entered = self.enter();
         let result = result?;
         restored?;
         entered?;
         Ok(result)
     }
-    /// Run `run` with this dialog's output on the terminal's normal screen,
-    /// mouse reporting off and autowrap on, so printed text such as a sign-in
-    /// URL wraps and can be selected and copied natively. Input stays raw, so
-    /// `run` can still poll for Esc and Ctrl+C (including kitty-encoded keys).
-    pub(crate) fn on_main_screen<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
-        let (alternate, fullscreen) = MODES.with_borrow(|modes| {
-            (
-                modes.iter().any(|&mode| mode != Mode::InlineEditor),
-                modes.contains(&Mode::FullscreenEditor),
-            )
-        });
-        let mut leave = String::new();
-        let mut back = String::new();
+    /// Run `run` with mouse reporting off, so a sign-in link or code can be selected and
+    /// copied natively. Input stays raw, so `run` can still poll for Esc and Ctrl+C.
+    pub(crate) fn with_text_selection<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
+        let fullscreen = MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor));
         if fullscreen {
-            leave.push_str(MOUSE_DISABLE);
-            leave.push_str("\x1b[?7h");
-            back.push_str("\x1b[?7l");
-            back.push_str(mouse_enable_sequence());
+            self.output.write_all(MOUSE_DISABLE.as_bytes())?;
+            self.output.flush()?;
         }
-        if alternate {
-            leave.push_str("\x1b[?1049l");
-            back.insert_str(0, "\x1b[?1049h");
-        }
-        self.output.write_all(leave.as_bytes())?;
-        self.output.flush()?;
         let result = run(self);
-        self.output.write_all(back.as_bytes())?;
-        self.output.flush()?;
+        if fullscreen {
+            self.output.write_all(mouse_enable_sequence().as_bytes())?;
+            self.output.flush()?;
+        }
         Ok(result)
     }
     pub fn key(&mut self) -> Result<Key, Error> {
@@ -1027,14 +1100,19 @@ impl Terminal {
             let up = self.bindings.label(Key::Up, "↑");
             let down = self.bindings.label(Key::Down, "↓");
             if up == "↑" && down == "↓" {
-                hint.push_str("↑↓ select   ");
+                hint.push_str("↑↓ move   ");
             } else {
-                hint.push_str(&format!("{up}/{down} select   "));
+                hint.push_str(&format!("{up}/{down} move   "));
             }
         }
         let confirm = self.bindings.label(Key::Enter, "Enter");
         let cancel = self.bindings.label(Key::Cancel, "Esc");
-        hint.push_str(&format!("{confirm} {verb}   {cancel} cancel"));
+        hint.push_str(&format!("{confirm} {verb}   "));
+        if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
+            hint.push_str(&format!("{} set default   ", self.bindings.label(Key::Sort, "Ctrl+S")));
+        }
+        hint.push_str(&format!("{cancel} cancel"));
+        let mut hint = fit_hint(&hint, crate::modal::Layout::of(self).width + 1);
         if self.mode == Mode::TreeSelector {
             let fold = self.bindings.label(Key::TreeFold(true), "Ctrl+←");
             let unfold = self.bindings.label(Key::TreeFold(false), "Ctrl+→");
@@ -1046,13 +1124,7 @@ impl Terminal {
                 "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time   {cycle} filter"
             ));
         }
-        if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
-            hint.push_str(&format!(
-                "   {} set default",
-                self.bindings.label(Key::Sort, "Ctrl+S")
-            ));
-        }
-        fit_hint(&hint, self.width)
+        hint
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {
@@ -1144,6 +1216,19 @@ impl Terminal {
                 (self.width, self.height) = (width, height);
                 return Ok(NextInput::Resize);
             }
+            if let Some(id) = self.dialog {
+                if keyboard().covers(id) {
+                    self.covered = true;
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        return Ok(NextInput::Idle);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                if std::mem::take(&mut self.covered) {
+                    return Ok(NextInput::Resize);
+                }
+            }
             // A buffered reply prefix that never completed is ordinary input.
             let timed_out = {
                 let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
@@ -1220,6 +1305,11 @@ impl Terminal {
                 let focus = generation.map(|_| FOCUS_GENERATION.lock().unwrap());
                 if focus.as_deref().copied() != generation {
                     return Ok(NextInput::Idle);
+                }
+                // Held while reading, so no dialog can open in between.
+                let board = keyboard();
+                if self.dialog.is_some_and(|id| board.covers(id)) {
+                    continue;
                 }
                 self.read_transport(Self::now_micros())?;
             } else if expired {
@@ -1801,6 +1891,9 @@ impl Terminal {
     pub fn leave(&mut self) -> Result<(), Error> {
         if self.entered {
             self.entered = false;
+            if let Some(id) = self.dialog.take() {
+                keyboard().close(id);
+            }
             let parent = MODES.with_borrow_mut(|modes| {
                 modes.pop();
                 modes.last().copied()
@@ -1814,7 +1907,15 @@ impl Terminal {
                 (Some(Mode::InlineEditor), mode) if mode != Mode::InlineEditor => {
                     "\x1b[?1049l\x1b[?2004h"
                 }
-                _ => "\x1b[2J\x1b[H\x1b[?2004h",
+                (Some(Mode::FullscreenEditor), _) => {
+                    crate::modal::closed();
+                    "\x1b[?2004h"
+                }
+                (Some(Mode::TreeSelector), _) => {
+                    crate::modal::forget();
+                    "\x1b[2J\x1b[H\x1b[?2004h"
+                }
+                _ => "\x1b[?2004h",
             };
             if self.mode == Mode::FullscreenEditor {
                 write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
@@ -1996,6 +2097,19 @@ impl Mouse {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_dialog_reads_keys() {
+        let mut board = Keyboard { dialogs: Vec::new(), last_id: 0, foreground: false };
+        let approval = board.open();
+        assert!(!board.covers(approval));
+        let question = board.open();
+        assert!(board.covers(approval) && !board.covers(question));
+        board.close(question);
+        assert!(!board.covers(approval));
+        board.foreground = true;
+        assert!(board.covers(approval), "an external editor has the keyboard");
+    }
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};
 
@@ -2177,9 +2291,9 @@ mod tests {
     }
 
     #[test]
-    fn main_screen_dialog_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
+    fn text_selection_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
         let directory = std::env::temp_dir().join(format!(
-            "pi-main-screen-mouse-{}",
+            "pi-text-selection-mouse-{}",
             crate::session::uuid().unwrap()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -2190,8 +2304,8 @@ mod tests {
         let (mut dialog, _dialog_master) =
             pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
         let during = dialog
-            .on_main_screen(|_| std::fs::read(&dialog_path).unwrap().len())
-            .expect("main screen");
+            .with_text_selection(|_| std::fs::read(&dialog_path).unwrap().len())
+            .expect("text selection");
         let written = std::fs::read(&dialog_path).unwrap();
         drop(dialog);
         std::fs::remove_dir_all(&directory).ok();
@@ -2200,12 +2314,10 @@ mod tests {
             String::from_utf8_lossy(before),
             String::from_utf8_lossy(after),
         );
-        let disabled = before.rfind(MOUSE_DISABLE).expect("mouse disabled");
-        assert!(before[disabled..].contains("\x1b[?7h"), "{before:?}");
-        assert!(before[disabled..].contains("\x1b[?1049l"), "{before:?}");
-        assert!(after.contains("\x1b[?1049h"), "{after:?}");
+        assert!(before.contains(MOUSE_DISABLE), "{before:?}");
+        // The dialog stays where it is instead of leaving the interface.
+        assert!(!before.contains("\x1b[?1049l"), "{before:?}");
         assert!(after.contains(mouse_enable_sequence()), "{after:?}");
-        assert!(after.contains("\x1b[?7l"), "{after:?}");
     }
 
     #[test]
@@ -2446,7 +2558,7 @@ fn fit_hint(hint: &str, width: usize) -> String {
                 return line.to_owned();
             }
             let mut line = line.to_owned();
-            if let Some((_, rest)) = line.split_once(" select   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
+            if let Some((_, rest)) = line.split_once(" move   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
                 line = rest.to_owned();
             }
             if !fits(&line) {
@@ -2463,7 +2575,7 @@ fn fit_hint(hint: &str, width: usize) -> String {
 mod fit_hint_tests {
     #[test]
     fn narrow_hints_keep_confirm_and_cancel() {
-        let hint = "↑↓ select   Enter confirm   Esc cancel";
+        let hint = "↑↓ move   Enter confirm   Esc cancel";
         assert_eq!(super::fit_hint(hint, 80), hint);
         assert_eq!(super::fit_hint(hint, 30), "Enter confirm   Esc cancel");
         assert_eq!(super::fit_hint(hint, 26), "Enter confirm  Esc cancel");

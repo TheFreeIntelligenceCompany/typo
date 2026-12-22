@@ -1,4 +1,5 @@
 """Drive the real terminal with no provider keys, network or model requests."""
+import re
 import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
@@ -30,8 +31,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
         def wait_for(needle):
             end = time.monotonic() + 6
-            while needle not in buf:
-                assert time.monotonic() < end, (needle, bytes(buf[-750:]))
+            # Column padding counts as one space, so settings rows match at any width.
+            while needle not in re.sub(rb" {2,}", b" ", bytes(buf)):
+                assert time.monotonic() < end, (needle, option, expected, personal, re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]|\xe2\x94\x80| {2,}", b" ", bytes(buf))[-1200:])
                 if select.select([m], [], [], 0.1)[0]:
                     chunk = os.read(m, 32768)
                     assert chunk
@@ -40,8 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
         try:
             if option:
                 wait_for(title)
-                wait_for(b"Use my own account")
-                assert b"Free Mode" in buf and b"training" in buf
+                wait_for(b"My own account or API key")
+                assert b"Free models with FreePi" in buf and b"training" in buf
                 os.write(m, option)
                 buf.clear()
             wait_for(b"Welcome to Typo!")
@@ -56,8 +58,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 wait_for(b"Session Info")
                 assert b"FreePi credits" not in buf and b"/login free-pi" not in buf
             elif expected:
-                wait_for(b"/login free-pi")
-                if option:
+                if option:  # choosing free models goes straight to connecting FreePi
+                    wait_for(b"Connect FreePi")
+                    buf.clear()
+                    os.write(m, b"\x1b")
+                    wait_for(b"no-model")
                     buf.clear()
                     os.write(m, b"/settings\r")
                     wait_for(b"Free Mode at startup")
@@ -66,7 +71,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     for value in (False, True):
                         buf.clear()
                         os.write(m, b"\r")
-                        wait_for(b"Free Mode at startup    " + str(value).lower().encode())
+                        wait_for(b"Free Mode at startup " + str(value).lower().encode())
                         assert json.loads(settings.read_text())["freeModeAtStartup"] is value
                     buf.clear()
                     os.write(m, b"\x1b")
@@ -74,15 +79,22 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 wait_for(b"/provider")
                 assert b"/login free-pi" not in buf
+                if option:  # choosing your own account goes straight to connecting one
+                    wait_for(b"Connect a provider")
+                    buf.clear()
+                    os.write(m, b"\x1b")
+                    wait_for(b"Welcome to Typo!")
+            buf.clear()
             os.write(m, b"/exit\r")
             end = time.monotonic() + 5
             while process.poll() is None and time.monotonic() < end:
                 if select.select([m], [], [], 0.1)[0]:
                     try:
-                        os.read(m, 32768)
+                        buf.extend(os.read(m, 32768))
                     except OSError:
                         break
-            assert process.wait(timeout=2) == 0
+            assert process.poll() is not None, (option, expected, personal, bytes(buf[-1500:]))
+            assert process.returncode == 0
         finally:
             if process.poll() is None:
                 process.kill()

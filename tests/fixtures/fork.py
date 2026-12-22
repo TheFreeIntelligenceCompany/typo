@@ -105,11 +105,11 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             first = until(hint)
             # The cursor is accent and the selected text bold (Pi's look); compare the text.
             plain_first = re.sub(rb"\x1b\[[0-9;]*m", b"", first)
-            assert "› active question".encode() in plain_first and b"Message 3 of 3" in plain_first
+            assert "→ 3. active question".encode() in plain_first and b"(3/3)" in plain_first
             if custom:
                 assert b"k/" in first and b"f6 fork" in first
                 os.write(master, b"\x03\r")
-                assert b"Message 3 of 3" in until(hint)
+                assert b"(3/3)" in until(hint)
             os.write(master, b"q" if custom else b"\x1b")
             until(b"draft\x1b[7m \x1b[0m" if custom else b"\x1b[7m \x1b[0m")
             os.write(master, b"\x1bOR" if custom else b"/fork\r")
@@ -120,7 +120,7 @@ module.exports = pi=>pi.on("session_before_fork",event=>{
             os.write(master, b"\x1bOR" if custom else b"/fork\r")
             until(hint)
             os.write(master, b"k" if custom else b"\x1b[A")
-            assert "› sibling question second line".encode() in re.sub(rb"\x1b\[[0-9;]*m", b"", until(hint))
+            assert "→ 2. sibling question second line".encode() in re.sub(rb"\x1b\[[0-9;]*m", b"", until(hint))
             os.write(master, b"\x1b[17~" if custom else b"\r")
             until(b"second line")
             assert not (root / "request").exists()

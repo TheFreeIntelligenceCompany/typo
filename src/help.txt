@@ -33,11 +33,12 @@ Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal
   /login free-pi              Sign in or connect an existing guest session
   /login claude|codex|chatgpt  Start browser sign-in. Tab copies the full link.
-  /provider, /setup           Manage providers, accounts and API keys
+  /provider, /setup           Your providers: models, keys, add or remove
   /provider custom            Paste an endpoint or name, then pick a model
   /provider key [ID]          Add or replace a masked API key
   /provider models [ID]       Load a saved endpoint's model list
-  /model                      Search the current provider. Left/right switch tabs.
+  /provider remove [ID]       Forget a provider's key, address and models
+  /model                      Search every connected provider. Left/right filters by one.
   /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
                               Drag a model or rotate with --left, --right, --up,
                               --down. Use --open for the original file.
@@ -110,8 +111,11 @@ Subagents & peer messaging
                               Try "Ask two scouts to check this in parallel."
                               Use a chain for ordered steps or a workflow
                               for planning, parallel work and review.
-                              See /tasks for progress. Press Esc to stop the
-                              current turn and its group.
+                              /tasks shows every agent. In it: Enter output,
+                              M message, X stop one, Shift+X (or S) stop all,
+                              i details, Tab filter, Esc back one step.
+                              In the chat, press Esc twice to stop the current
+                              turn and its agents.
                               Enables subagent, wait_subagent, send_message
                               and list_peers. On by default in the terminal.
                               In -p, JSON or RPC mode, pass --subagents

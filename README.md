@@ -57,7 +57,7 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 
 ## Quick Start
 
-Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free Mode with FreePi** (ad-supported, conversations may be used for training) or **Use my own account**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi ads, hosted tools and background refreshes out of that session. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
+Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free models with FreePi** (ad-supported, conversations may be used for training) or **My own account or API key**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi ads, hosted tools and background refreshes out of that session. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
 
 ### Install (Prebuilt Binary)
 
@@ -127,7 +127,7 @@ You can also use `OPENAI_API_KEY` (`--model openai/gpt-5.5`), `ANTHROPIC_API_KEY
 
 ## Native Subagents & Secure Inter-Agent Messaging
 
-Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and a Kimi-inspired 3-pane `TASK BROWSER` (`/tasks` / `/subagents`).
+Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and the `/tasks` view (alias `/subagents`) for watching and controlling agents.
 
 - **Built-in orchestration tools** (enabled by default in interactive TUI; opt-in via `--subagents` / `--peer-bus` in headless `--mode rpc`, `--mode json`, `-p`, or `AgentBuilder::with_subagents(...)` in the Rust SDK):
   - `subagent` — spawn focused child agents concurrently in parallel (`parallel_tool_batch`) or asynchronously (`background: true`), with real-time `tool_execution_update` & `subagent_update` streaming.
@@ -136,7 +136,7 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - `list_peers` — inspect active/completed subagents in the tree plus discovered same-folder peer sessions.
   - `wait_subagent` — await, inspect, or abort background subagents.
 - **Dual transports (`SubagentTransportKind`)**:
-  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. Pressing `Esc` during an active turn (or `X` inside `/tasks` for idle background subagents, or sending RPC `abort`) immediately reaps child processes with zero orphans.
+  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. While agents are running, in the turn or in the background, one `Esc` only asks: Typo shows `Press Esc again to stop 3 agents` and the turn goes on. A second `Esc` within five seconds stops the turn and the agents; after that the offer is withdrawn. With no agents running, one `Esc` stops the turn. `X` inside `/tasks` stops one, and RPC `abort` stops them all at once. When the last background agent finishes, Typo says so; the main agent reads results when it calls `wait_subagent`.
   - `InProcess`: runs child agents directly in-process over `InProcessBus` via `typo::sdk::AgentBuilder` for ultra-low-latency Rust embedding.
 - **Recursion depth & monotonic safety budgets**:
   - Enforces `--max-subagent-depth` (default `3`), max concurrency (`6`), and tree-wide spawn caps (`24`) to prevent fork bombs.
@@ -145,10 +145,10 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - **Tree Bus**: ephemeral `0600` UDS + 256-bit random capability token + RFC 2104 HMAC-SHA256 envelopes + `ReplayGuard` + `RateLimiter` + 256 KiB payload cap + sender-identity binding.
   - **Same-Folder Workspace Peer Bus** (`--peer-bus` or `/peers on`): scoped to `ws-<sha256(canonical_cwd)>` with atomic `0600` `workspace.key` and `flock`-locked, stale-PID-pruned `peers.json`. Incoming peer-session messages are forcefully tagged `trust_tier = "workspace_peer"` and wrapped in untrusted-peer framing before LLM injection.
 - **Kimi-inspired Visual TUI**:
-  - `/tasks` (alias `/subagents`): 3-pane `TASK BROWSER` (`Tasks [all]`, `Detail`, `Preview Output` with `Tab` filters, `Enter/O` full transcript viewer, `M` live bus messaging, `X` abort, and automatic vertical stacking on narrow `<80`-col terminals).
-  - Graphical rounded Kimi Subagent Updates Panel above the prompt box — active during foreground turns **and** persistently ticking while idle whenever background subagents are running or have just finished, plus rounded inline subagent cards in the transcript (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
+  - `/tasks` (alias `/subagents`): one row per agent in start order (number, short task name, `working` / `done` / `stopped` / `failed`, current step or first line of the answer, time) and the selected agent's task, your messages (`waiting, read after this step` or `read`), recent steps and answer. `Enter` shows everything, `M` messages, `X` stops one and `Shift+X` (or `S`) stops all working agents, both after a confirmation; `i` shows internals, `Tab` filters and `Esc` goes back one step. Side by side from 100 columns, stacked below that.
+  - A live panel above the prompt with one row per agent (five, then `+N more · /tasks`, working ones first), using the same counts as the footer. Press `Esc` twice to stop all agents. Rows lead with the agent's given name or role. Asking to start agents shows one line per task, and a finished group shows one line per agent. It stays for a few seconds after the last agent ends. Inline agent cards remain in the transcript (`Ctrl+O` expand).
   - `/peers [on|off|ui]` to inspect or toggle same-folder peer session discovery.
-  - `/shells [start <cmd>|stop <id|all>]` — live bottom-anchored background shell inspector drawer (`Status`, live `Runtime`, wrapped `Command`, bordered scrollable `Output` tail, `←` back to list, `x` stop process group, `Enter`/`Space`/`Esc` close). Models can also launch background shell jobs directly via `bash`/`powershell` with `background: true` and optional `label`; running shells surface as `· N shell(s) still running` in turn summaries and in the footer.
+  - `/shells [start <cmd>|stop <id|all>]` — live bottom-anchored background shell inspector drawer (`Status`, live `Runtime`, wrapped `Command`, bordered scrollable `Output` tail, `←` back to list, `x` stop process group, `Enter`/`Space`/`Esc` close). Models can also launch background shell jobs directly via `bash`/`powershell` with `background: true` and optional `label`; running shells surface as `· N shell(s) still running` in turn summaries and in the footer. When one ends while you are at the prompt, the footer updates and Typo prints its status and last line of output. A subagent cannot leave a shell behind: shells still running when it finishes are ended, and its answer lists them.
 - **Provider Fast & Ultrafast Modes (`/fast`, `--fast`, `--service-tier`)**:
   - **OpenAI & Codex (`openai-responses` / `openai-codex-responses`)**: supports `service_tier` values `fast`, `ultrafast`, `priority`, and `flex`, plus `/fast spark` to quick-switch to `gpt-5.3-codex-spark`.
   - **Anthropic (`anthropic-messages`)**: enables Fast Mode (`"speed": "fast"` + `anthropic-beta: fast-mode-2026-02-01`) when set to `fast`/`priority`/`ultrafast`.

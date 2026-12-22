@@ -36,12 +36,17 @@ pub(crate) fn model_tier(model: &Value) -> ModelTier {
 
 pub(crate) fn model_badge(model: &Value) -> String {
     let mut badge = match model_tier(model) {
-        ModelTier::Unlimited => return " · Free Unlimited (ads)".to_owned(),
+        ModelTier::Unlimited => " · Free Unlimited (ads)",
         ModelTier::Daily => " · Free Daily Allowance",
         ModelTier::Credits => " · Credit-only",
         ModelTier::Unspecified => "",
     }
     .to_owned();
+    let no_route = if model["freepiHealthy"] == false { " · no route" } else { "" };
+    if model_tier(model) == ModelTier::Unlimited {
+        badge.push_str(no_route);
+        return badge;
+    }
     let usage = &model["freepiUsageX"];
     if let Some(x) = usage
         .as_str()
@@ -55,6 +60,7 @@ pub(crate) fn model_badge(model: &Value) -> String {
         let estimate = if x.starts_with('<') { "" } else { "~" };
         badge.push_str(&format!(" · {estimate}{x}x"));
     }
+    badge.push_str(no_route);
     badge
 }
 
@@ -180,8 +186,34 @@ pub fn format_limit_notice(fields: &LimitNoticeFields) -> String {
     }
 }
 
+/// The active streak (two days or more) of a signed-in user.
+fn streak(me: &MeResponse) -> Option<&Value> {
+    let streak = &me.raw["streak"];
+    (streak["eligible"] == true && streak["days"].as_f64().is_some_and(|d| d >= 2.0))
+        .then_some(streak)
+}
+
+/// Startup line, as `formatStreakGreeting` in free-pi-cli.
+pub(crate) fn streak_greeting(me: &MeResponse) -> Option<String> {
+    let streak = streak(me).filter(|_| !me.guest)?;
+    safe_line(&streak["message"], 512)
+        .or_else(|| safe_line(&streak["status_label"], 128))
+        .or_else(|| {
+            let badge = safe_line(&streak["badge"], 64).map(|b| format!(" ({b})")).unwrap_or_default();
+            Some(format!("{}-day streak{badge}.", streak["days"].as_f64()?.floor()))
+        })
+}
+
 /// Format the concise footer credits status string for `Footer`.
 pub fn format_meter_status(me: &MeResponse) -> Option<String> {
+    let status = meter_status(me)?;
+    Some(match streak(me).and_then(|s| safe_line(&s["status_label"], 128)) {
+        Some(label) if me.earn_reward_model.is_none() => format!("{status} · {label}"),
+        _ => status,
+    })
+}
+
+fn meter_status(me: &MeResponse) -> Option<String> {
     if let Some(ref model) = me.earn_reward_model {
         let rem = me
             .earn_reward_remaining
@@ -684,6 +716,23 @@ mod tests {
             format_meter_status(&me).as_deref(),
             Some("★ REWARD MODE · claude-opus-4-6 · 25,000")
         );
+    }
+
+    #[test]
+    fn an_unhealthy_model_is_badged_in_the_picker() {
+        let model = json::object! {freepiAccess:"free_unlimited", freepiHealthy:false};
+        assert_eq!(model_badge(&model), " · Free Unlimited (ads) · no route");
+    }
+
+    #[test]
+    fn a_streak_greets_and_labels_the_meter_from_two_days() {
+        let mut me = MeResponse { remaining_credits_today: Some(5), ..Default::default() };
+        me.raw = json::parse(r#"{"streak":{"eligible":true,"days":3,"status_label":"3-day streak"}}"#).unwrap();
+        assert_eq!(streak_greeting(&me).as_deref(), Some("3-day streak"));
+        assert_eq!(format_meter_status(&me).as_deref(), Some("5 credits left today · 3-day streak"));
+        me.raw["streak"]["days"] = 1.into();
+        assert_eq!(streak_greeting(&me), None);
+        assert_eq!(format_meter_status(&me).as_deref(), Some("5 credits left today"));
     }
 
     #[test]

@@ -43,9 +43,25 @@ Typo shows which balance the render will use, how many credits it costs and how 
 
 To collect an existing job after an interruption, ask Typo to use `resume_video` with its ID. This reads the existing job without submitting a second render. When it finishes, Typo saves the MP4 under `videos/` and shows the preview. If the service refunds a charge, the refund goes to premium credits even when the original charge used purchased credits. A timeout or cancellation of local polling does not cancel an already submitted job.
 
+## Privacy boundaries
+
+- A session on another provider cannot start a subagent on FreePi. Switch the session to FreePi with `/model` first.
+- **Use an existing FreePi token** in `/login free-pi` asks for the token and checks it with FreePi before saving it.
+- `--api-key` is used for FreePi only when the model is named with `--model free-pi/<id>` or the key is a FreePi token.
+- After you switch providers, FreePi requests send `x-ad-context: none` while the latest exchange came from another provider. Switching away stops pending FreePi account and banner requests.
+
+## Ads
+
+Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. The first turn reuses the ad fetched at launch. The ad context includes your latest message and the latest reply, with recognized secrets redacted. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once when the ad is drawn.
+
+## Errors, outages and bug reports
+
+FreePi errors are shown as plain text with a next step. A model that no route can serve is marked `no route` in `/model`. When such a request fails and FreePi suggests a free model, Typo offers to switch and resend. In FreePi mode `/bug <what happened>` sends the text to FreePi. Other providers keep the Pi bug report flow.
+
 ## Account and session controls
 
 - Use `/login guest` to start a trial where available. `/login free-pi` signs in or connects a guest account. Choosing Free Mode at startup leaves account consent to the sign-in flow. A returning guest gets a sign-in reminder. Signing in again refreshes the active FreePi model, including Defense and private routes, and clears the previous account’s credit decisions and secret mappings.
+- `--redeem CODE` before you sign in keeps the code and redeems it once sign-in completes. An active streak of two days or more is shown at startup and in the footer.
 - `/usage` shows available credits, plan and refill information. `/spend-bonus-credits ask` and `/spend-bonus-credits auto` set the saved-credit preference. When Typo is using a cached list, a model previously offered against the daily allowance may now use premium credits. In Ask mode, Typo requests separate approval for this. If the balance or access tier is unknown, Typo offers to send once or go back to editing. If a premium model lacks rates for an estimate, Typo stops the request. Typo checks the expanded message, including templates, and rechecks queued messages before sending them. A declined follow-up returns to the editor after the turn ends. Large requests may offer editing, compaction with an available free model or a fresh session. A suggested model change leaves the resend decision with you.
 - `/dashboard`, `/buy-credits`, `/invite`, `/referrals`, `/redeem`, `/close-other-session`, `/tos`, `/privacy-policy`, `/feedback` and `/bug` cover account and support actions. Only an owner account can use `/gift`. `/d` dismisses a yearly recap when one is available.
 - `/secret-shield on` masks recognized secret patterns before sending text to FreePi. Local operations can use the original text. Typo masks it again before forwarding arguments to hosted tools. The reversible mapping lives in memory for the session. If an individual text field exceeds 2 MiB or the scanner reaches a limit, Typo stops the request. Shorten or split the text and try again. `/secret-shield status`, `clear` and `off` inspect or reset it. `FREEPI_NO_GRAVITY_PIXEL=1` separately opts out of ad context.
@@ -86,7 +102,9 @@ For a planner-led review, send the goal as the only property inside `workflow`.
 {"workflow":{"goal":"Check how the parser handles invalid input and identify any missing tests."}}
 ```
 
-Use one mode per call. A grouped task or goal can contain up to 16 KiB of text. Typo limits each returned reply to 16 KiB and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. Each member has a three-minute limit or the parent's shorter time allowance. The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
+On FreePi, subagent requests are filed under the parent session, so parallel children are not refused as concurrent sessions.
+
+Use one mode per call. Empty fields (`null`, `""`, `[]`) are ignored, as are keys that cannot change what a child may do, such as `handle` or `background`. Anything that sets scope or runtime (`mode: "read_only"`, `read_only`, `tools`, `cwd`, `model`, `agent`) is refused on a group, and the error says what to send. A grouped task or goal can contain up to 16 KiB of text. Typo limits each returned reply to 16 KiB and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. Each member has a three-minute limit or the parent's shorter time allowance. The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
 
 ### Workflows and connected tools
 
@@ -142,7 +160,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 
 ## Update Channel (Coexisting with `free-pi-cli`)
 
-- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.42`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
+- Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.43`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
 - `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
 - Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release managed update) and prompts `/reload-app` to hot-reload in place.
 

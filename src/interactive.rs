@@ -205,6 +205,11 @@ pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
     }
 }
 
+/// Whether a provider is connected, even if no model is chosen yet.
+fn has_models(agent: &Agent) -> bool {
+    crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
+}
+
 /// Give command output the transcript's one-column margin and wrap long plain lines
 /// (paths, ids) instead of letting the terminal edge cut them off. Lines that are
 /// already indented keep their indent; continuation rows hang two columns deeper.
@@ -899,10 +904,14 @@ fn toggle_free_mode(
             .connection
             .as_ref()
             .map(|c| format!("{}/{}", c.provider, c.model))
-            .unwrap_or_else(|| "none".into());
+            .unwrap_or_default();
         emit_notice(
             fullscreen,
-            format!("Already in Normal Mode ({active}). Run /free on to switch to FreePi Mode."),
+            if active.is_empty() {
+                "FreePi is off and no model is chosen. Run /login to connect a provider.".to_owned()
+            } else {
+                format!("Already using your own provider ({active}). Run /free on to switch to FreePi.")
+            },
         );
         return Ok(());
     }
@@ -1077,7 +1086,7 @@ fn select_model(
     let query = arg.trim();
     #[cfg(any(unix, windows))]
     if query.eq_ignore_ascii_case("add") {
-        let _ = provider_setup::add_model(agent, sink)?;
+        let _ = provider_setup::add_model(agent, args, sink)?;
         if fullscreen {
             show_document(agent);
         }
@@ -1149,7 +1158,12 @@ fn select_model(
         if std::io::IsTerminal::is_terminal(&std::io::stdin())
             && std::io::IsTerminal::is_terminal(&std::io::stdout())
         {
-            if provider_setup::run(agent, args, "", sink)? {
+            let connected = if provider_setup::has_saved(agent)? {
+                provider_setup::run(agent, args, "", sink)?
+            } else {
+                provider_setup::connect(agent, args, sink)?
+            };
+            if connected {
                 if fullscreen {
                     show_document(agent);
                 }
@@ -1158,7 +1172,7 @@ fn select_model(
             if fullscreen {
                 show_document(agent);
             }
-            return Err("No models available. Run /setup or /provider to add an API key or custom provider.".into());
+            return Err("No models available. Run /login to connect a provider.".into());
         }
         return Err("No models available".into());
     }
@@ -1252,7 +1266,7 @@ fn select_model(
             Some(crate::session_picker::ModelPick::AddProvider) => {
                 #[cfg(any(unix, windows))]
                 {
-                    let _ = provider_setup::run(agent, args, "", sink)?;
+                    let _ = provider_setup::connect(agent, args, sink)?;
                     let _ = agent.update_footer_providers();
                 }
                 return Ok(());
@@ -1261,6 +1275,11 @@ fn select_model(
         }
     };
     if let Some((model, persist)) = model {
+        // The first model someone chooses is the one Typo opens with next time.
+        let first = !persist
+            // Unreadable settings must not stop someone from switching models.
+            && crate::resources::config(&crate::resources::agent_dir()?, "settings.json")
+                .is_ok_and(|settings| !settings["defaultProvider"].is_string());
         let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));
         let target_is_freepi = model["provider"]
             .as_str()
@@ -1274,6 +1293,9 @@ fn select_model(
                 agent.session_event(event, sink)?;
             }
             crate::freepi::bump_ui_revision();
+        }
+        if first {
+            persist_model_default(agent, model, false)?;
         }
         if persist {
             persist_model_default(agent, model, extend_scope)?;
@@ -1382,6 +1404,15 @@ fn command(
             llama::run()?
         }
         #[cfg(any(unix, windows))]
+        // FreePi takes text reports at its own endpoint, as free-pi-cli does.
+        "/bug" if freepi::active(agent) => {
+            if crate::resources::offline(args.offline) {
+                return Err("Sending a bug report requires online mode.".into());
+            }
+            let model = agent.connection.as_ref().map(|c| c.model.as_str());
+            emit_notice(fullscreen, crate::freepi::commands::bug_report(arg, model)?);
+        }
+        #[cfg(any(unix, windows))]
         "/bug" => bug::run(agent, arg, args.offline)?,
         #[cfg(any(unix, windows))]
         "/remote" | "/hive" => freepi::room_command(agent, name, arg, args.offline, fullscreen)?,
@@ -1409,7 +1440,10 @@ fn command(
             let registry = crate::harness::HarnessRegistry::load(
                 &agent.settings.shell.cwd, &crate::resources::agent_dir()?, agent.prompt_resources.trusted,
             );
-            emit_notice(fullscreen, strip_ansi_and_controls(&crate::freepi::external::list(&registry), true));
+            emit_notice(fullscreen, format!(
+                "{}\nLooking for agents working now? Run /tasks.",
+                strip_ansi_and_controls(&crate::freepi::external::list(&registry), true),
+            ));
         }
         #[cfg(any(unix, windows))]
         "/undo" | "/secret-shield" | "/spend-bonus-credits" => {
@@ -1454,8 +1488,8 @@ fn command(
             let bare = name.strip_prefix('/').unwrap_or(name);
             let free = agent.connection.as_ref()
                 .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
-            if !free && !matches!(bare, "update" | "tools") {
-                emit_notice(fullscreen, "This command requires FreePi. Use /free to switch accounts.");
+            if !free && !matches!(bare, "update" | "tools" | "tos" | "privacy-policy") {
+                emit_notice(fullscreen, "This command is for FreePi. Run /free on to switch to it.");
             } else if let Some(output) = crate::freepi::commands::handle_for_mode(bare, arg, free)? {
                 emit_notice(fullscreen, output);
             }
@@ -1601,17 +1635,7 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tasks" | "/subagents" => {
             if let Some(filter) = tasks::TaskFilter::from_arg(arg) {
-                let snap = agent.subagents.snapshot();
-                // With the peer bus on, the browser shows peers live, so open it even when empty.
-                if snap.records.is_empty() && snap.peers.is_empty() && !agent.subagents.peer_bus_enabled() {
-                    // Three empty framed panes said less than one line.
-                    emit_notice(
-                        fullscreen,
-                        "No subagent tasks yet. They appear here when the agent starts subagents.",
-                    );
-                } else {
-                    tasks::run(agent, filter)?;
-                }
+                tasks::run(agent, filter)?;
             } else {
                 emit_notice(
                     fullscreen,
@@ -1761,9 +1785,9 @@ fn command(
                         } else {
                             "  "
                         };
-                        let badge = if level == default { " · default" } else { "" };
+                        let badge = if level == default { " default" } else { "" };
                         format!(
-                            "{check}{level}  {}{badge}",
+                            "{check}{level:<7}  {}{badge}",
                             crate::thinking::description(level)
                         )
                     })
@@ -1993,7 +2017,36 @@ fn command(
             }
         }
         "/permissions" => {
-            let trimmed = arg.trim();
+            let mut trimmed = arg.trim();
+            #[cfg(any(unix, windows))]
+            if trimmed.is_empty() {
+                // `status` keeps the rules and the manual as text.
+                use crate::permissions::PermissionMode;
+                let modes = [
+                    (PermissionMode::Unrestricted, "Run everything without asking"),
+                    (PermissionMode::Ask, "Ask before edits and commands"),
+                    (PermissionMode::Auto, "Ask only when it looks risky"),
+                    (PermissionMode::ReadOnly, "Look only: no edits, no commands"),
+                ];
+                let labels: Vec<_> = modes
+                    .iter()
+                    .map(|(mode, what)| {
+                        let mark = if *mode == agent.permissions.mode { "✓" } else { " " };
+                        format!("{mark} {:<13} {what}", mode.as_str())
+                    })
+                    .collect();
+                let current = modes.iter().position(|(mode, _)| *mode == agent.permissions.mode);
+                let Some(index) = crate::session_picker::select_provider_at(
+                    "What may Typo do without asking?",
+                    &labels,
+                    "",
+                    current,
+                )?
+                else {
+                    return Ok(true);
+                };
+                trimmed = modes[index].0.as_str();
+            }
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
                 emit_notice(
                     fullscreen,
@@ -2047,7 +2100,7 @@ fn command(
                 agent.permissions.mode = mode;
                 emit_notice(
                     fullscreen,
-                    format!("Permission mode set to `{}` until typo exits.", mode.as_str()),
+                    format!("Permission mode: {}. Lasts until you exit; /permissions save keeps it.", mode.as_str()),
                 );
             } else {
                 return Err(format!(
@@ -2404,6 +2457,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     let warning_at = agent.anthropic_warning_at.unwrap_or(entry_count).min(entry_count);
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
+    let mut last_block = None;
     for (index, entry) in entries.into_iter().enumerate() {
         if index == warning_at
             && let Some(warning) = &warning
@@ -2435,7 +2489,8 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }
-        if let Some(item) = transcript::saved(
+        let blocks = transcript::saved_blocks(message);
+        if let Some(mut item) = transcript::saved(
             message,
             agent.settings.hide_thinking,
             &display,
@@ -2445,6 +2500,13 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             fullscreen,
             Some(&subagent_snap.records),
         ) {
+            if let Some((first, after)) = blocks {
+                // A user prompt brings its own leading row.
+                if last_block.is_some_and(|last| last != first) && first != transcript::Block::Prompt {
+                    item.1.insert(0, '\n');
+                }
+                last_block = Some(after);
+            }
             output.push(item);
             if agent.settings.show_response_stats
                 && let Some(stats) = transcript::response_stats_line(message, &markdown)
@@ -3375,12 +3437,12 @@ fn slash_help_text() -> String {
         }
     };
     section(&mut out, "Quick Start & Appearance");
-    row(&mut out, "/provider, /setup", "Guided setup: API key, OAuth, custom provider, or model");
-    row(&mut out, "/login, /logout", "Sign in, try /login guest or remove credentials");
+    row(&mut out, "/provider, /setup", "Your providers: models, keys, add or remove");
+    row(&mut out, "/login, /logout", "Connect a provider, or sign out");
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
     row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
-    section(&mut out, "Sessions, Subagents & Peers");
+    section(&mut out, "Sessions, Agents & Peers");
     row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
     row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
@@ -3396,7 +3458,7 @@ fn slash_help_text() -> String {
     if freepi::byo_enabled() {
         row(&mut out, "/connect, /disconnect", "Add or remove a personal provider key");
     }
-    row(&mut out, "/tasks, /workflow", "3-pane subagent browser (/subagents) or savable workflows (/wf)");
+    row(&mut out, "/tasks, /workflow", "Watch and control agents (/subagents) or savable workflows (/wf)");
     row(&mut out, "/shells, /jobs", "Inspect, tail or stop background shell tasks");
     row(&mut out, "/drive", "Set up Agent Drive or list files and manage recovery");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
@@ -3470,17 +3532,16 @@ fn builtin_header(agent: &Agent) -> String {
         });
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
-    } else if agent.settings.free_mode_at_startup {
-        "/login free-pi for Free Mode, /login guest for a trial or /provider for your account."
     } else {
-        "Run /provider or /login to get started."
+        "Type /login to connect a provider."
     };
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
             "● {}",
             printable(&format!("{}/{}", c.provider, c.model))
         )),
-        None => crate::canvas::warning("not set — run /provider or /login"),
+        None if has_models(agent) => crate::canvas::warning("none chosen, run /model"),
+        None => crate::canvas::warning("not connected, run /login"),
     };
     let theme_value = format!(
         "{}  {}",
@@ -3496,53 +3557,26 @@ fn builtin_header(agent: &Agent) -> String {
     );
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
-    let hint_bar = if width >= 96 {
-        format!(
-            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/tutorial"),
-            md.paint("dim", "tour"),
-            crate::canvas::accent("/provider"),
-            md.paint("dim", "setup"),
-            crate::canvas::accent("/model"),
-            md.paint("dim", "switch/add"),
-            crate::canvas::accent("/theme"),
-            md.paint("dim", "colors"),
-            crate::canvas::accent("/help"),
-            md.paint("dim", "commands"),
-            crate::canvas::accent("@"),
-            md.paint("dim", "files"),
-            crate::canvas::accent("!"),
-            md.paint("dim", "shell"),
-        )
-    } else if width >= 82 {
-        format!(
-            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/tutorial"),
-            md.paint("dim", "tour"),
-            crate::canvas::accent("/provider"),
-            md.paint("dim", "setup"),
-            crate::canvas::accent("/model"),
-            md.paint("dim", "switch"),
-            crate::canvas::accent("/help"),
-            md.paint("dim", "cmds"),
-            crate::canvas::accent("@"),
-            md.paint("dim", "files"),
-            crate::canvas::accent("!"),
-            md.paint("dim", "shell"),
-        )
-    } else {
-        format!(
-            " {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/tutorial"),
-            md.paint("dim", "tour"),
-            crate::canvas::accent("/model"),
-            md.paint("dim", "models"),
-            crate::canvas::accent("/help"),
-            md.paint("dim", "cmds"),
-            crate::canvas::accent("@/!"),
-            md.paint("dim", "files/sh"),
-        )
-    };
+    // Most useful first: whole hints drop off the end on a narrow terminal.
+    let first = if agent.connection.is_some() { ("/model", "switch") } else { ("/login", "connect") };
+    let mut hint_bar = String::new();
+    let mut used = 0;
+    for (name, label) in [
+        first,
+        ("/help", "commands"),
+        ("/tutorial", "tour"),
+        ("@", "files"),
+        ("!", "shell"),
+        ("/tasks", "agents"),
+        ("/provider", "manage"),
+        ("/theme", "colors"),
+    ] {
+        used += name.len() + label.len() + 3;
+        if used > width {
+            break;
+        }
+        hint_bar.push_str(&format!(" {} {} ", crate::canvas::accent(name), md.paint("dim", label)));
+    }
 
     let mut rows = vec![
         top,
@@ -3990,9 +4024,8 @@ pub fn run(
     }
     #[cfg(not(any(unix, windows)))]
     show_history(&agent, fullscreen);
-    // Upstream mounts the TUI, then fetches fd and rg in parallel before the
-    // editor accepts input. Without this, search silently depends on the
-    // user's PATH even though Pi provisions its own copies.
+    // Fetch fd and rg if needed. Without this, search silently depends on the user's
+    // PATH even though Pi provisions its own copies.
     crate::tools_manager::ensure_interactive();
     // SIGTERM/SIGHUP: upstream disposes the session (session_shutdown) before
     // restoring the terminal and exits 0. Keep the handle alive until the
@@ -4033,6 +4066,12 @@ pub fn run(
     if let Some(cont) = handoff_continue {
         pending_commands.push_back(cont);
     }
+    // The first-run choice leads straight to connecting that provider.
+    if agent.connection.is_none()
+        && let Some(provider) = crate::startup_session::FIRST_RUN.get()
+    {
+        pending_commands.push_back(format!("/login {provider}").trim_end().to_owned());
+    }
     if pending_commands.is_empty()
         && initial.len() == 0
         && !agent.has_conversation_turns()
@@ -4064,7 +4103,7 @@ pub fn run(
                     "{} {}",
                     crate::canvas::accent("First time in Typo?"),
                     crate::canvas::muted(
-                        "Type /tutorial for a quick 4-track hands-on tour (or just start typing)."
+                        "Type /tutorial for a hands-on tour."
                     )
                 );
                 #[cfg(any(unix, windows))]
@@ -5061,7 +5100,14 @@ pub fn run(
                         &crate::freepi::ads::redact_secrets(&line),
                     );
                 }
+                let unsent = agent.connection.is_none().then(|| line.clone());
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                // With no model the message went nowhere: put it back in the editor.
+                if let Some(line) = unsent
+                    && turn.as_ref().is_ok_and(|turn| turn.result.is_err())
+                {
+                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                }
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
                     |turn| {
@@ -5105,16 +5151,31 @@ pub fn run(
             sink.set_terminal_progress(false)?;
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;
-            let error = e.to_string();
-            let auth_hint = {
-                let lower = error.to_ascii_lowercase();
-                (lower.contains("401")
+            // Without a model there is no key to look for, so say what to do instead.
+            let error = if agent.connection.is_none() && has_models(&agent) {
+                "Choose a model with /model, then press Enter to send your message.".to_owned()
+            } else if agent.connection.is_none() && e.to_string().starts_with("No API key found") {
+                "No model is connected yet. Run /login to connect a provider, then press Enter to send your message.".to_owned()
+            } else {
+                e.to_string()
+            };
+            let lower = error.to_ascii_lowercase();
+            let next_step = if [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
+                None
+            } else if lower.contains("401")
                     || lower.contains("unauthorized")
                     || lower.contains("invalid_api_key")
                     || lower.contains("authentication_error")
-                    || lower.contains("user not found"))
-                    && !lower.contains("/provider")
-                    && !lower.contains("/login")
+                    || lower.contains("user not found")
+            {
+                Some("The provider refused your key. Run /login to replace it.")
+            } else if lower.contains("404") && lower.contains("model")
+                || lower.contains("model_not_found")
+                || lower.contains("no longer available")
+            {
+                Some("This model is not available. Run /model to choose another.")
+            } else {
+                None
             };
             if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
                 #[cfg(any(unix, windows))]
@@ -5122,10 +5183,14 @@ pub fn run(
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{}", printable(&error));
             }
-            if crate::terminal::process_signal() == 0 && auth_hint {
-                let tip = crate::canvas::warning(
-                    "Tip: Authentication failed — check or update your API key with /provider or /login.",
-                );
+            if crate::terminal::process_signal() == 0
+                && let Some(next_step) = next_step
+            {
+                let tip = notice_block(next_step)
+                    .lines()
+                    .map(crate::canvas::warning)
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 #[cfg(any(unix, windows))]
                 if fullscreen {
                     editor.show_status(&tip);

@@ -6,7 +6,7 @@
 --error: #f87171;
 --warning: #f5b971;
 --muted: #8b95a5;
---dim: #606a7a;
+--dim: #6b7688;
 --text: #eceae4;
 --thinkingText: #9aa3b2;
 --selectedBg: #152536;
@@ -37,7 +37,7 @@
 --toolDiffAdded: #5eead4;
 --toolDiffRemoved: #f87171;
 --toolDiffContext: #8b95a5;
---syntaxComment: #6b7280;
+--syntaxComment: #7b8291;
 --syntaxKeyword: #60a5fa;
 --syntaxFunction: #f5b971;
 --syntaxVariable: #5ce1e6;
@@ -46,8 +46,8 @@
 --syntaxType: #c084fc;
 --syntaxOperator: #9aa3b2;
 --syntaxPunctuation: #8b95a5;
---thinkingOff: #606a7a;
---thinkingMinimal: #64748b;
+--thinkingOff: #6b7688;
+--thinkingMinimal: #67778f;
 --thinkingLow: #38bdf8;
 --thinkingMedium: #5ce1e6;
 --thinkingHigh: #a78bfa;

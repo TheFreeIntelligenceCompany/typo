@@ -533,7 +533,7 @@ impl Footer {
             String::new()
         };
         let mut left = if context_styled.is_empty() {
-            stats.push(context);
+            stats.push(context.clone());
             theme.paint("dim", &stats.join(" "))
         } else if stats.is_empty() {
             context_styled
@@ -552,6 +552,17 @@ impl Footer {
             left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
         }
         let mut left_width = crate::width::visible_width(&left);
+        // When both do not fit, which model answers matters more than token counts.
+        let model_width = self.model.as_ref().map_or(0, |m| crate::width::visible_width(&m.id));
+        if left_width + 2 + model_width > width {
+            let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
+            let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
+            let short = format!("{}{}", mode.unwrap_or_default(), theme.paint(tone, &context));
+            let short_width = crate::width::visible_width(&short);
+            if short_width + 2 + model_width <= width {
+                (left, left_width) = (short, short_width);
+            }
+        }
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
             left_width = crate::width::visible_width(&left);
@@ -610,8 +621,10 @@ impl Footer {
             format!("{left}{}{right}", " ".repeat(padding))
         } else {
             let available = width.saturating_sub(left_width + 2);
-            if available > 0 {
-                let truncated = truncate(&right, available, "");
+            // Whole parts go first; a few letters of a model name say nothing.
+            if available >= 8 {
+                let id = self.model.as_ref().map_or("no-model", |model| model.id.as_str());
+                let truncated = truncate(id, available, "…");
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",
@@ -667,7 +680,7 @@ impl Footer {
         let running_subagents = self
             .subagents
             .as_ref()
-            .map_or(0, |mgr| mgr.running_count());
+            .map_or(0, |mgr| mgr.working_count());
 
         if running_shells.is_empty() && running_subagents == 0 {
             return None;
@@ -700,12 +713,8 @@ impl Footer {
             }
         }
         if running_subagents > 0 {
-            let noun = if running_subagents == 1 {
-                "subagent"
-            } else {
-                "subagents"
-            };
-            parts.push(format!("{running_subagents} {noun} running · /tasks"));
+            let noun = if running_subagents == 1 { "agent" } else { "agents" };
+            parts.push(format!("{running_subagents} {noun} working · /tasks"));
         }
 
         let dot = theme.paint("accent", "●");

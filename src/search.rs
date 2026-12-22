@@ -300,18 +300,24 @@ fn find_filtered(
     Ok(output(&lines, details, notices))
 }
 
-pub fn grep(cwd: &Path, args: &Value, cancel: &Cancellation) -> Result<Value, Error> {
+pub(crate) fn grep(
+    cwd: &Path,
+    args: &Value,
+    cancel: &Cancellation,
+    deny: &[crate::permissions::PermissionRule],
+) -> Result<Value, Error> {
     let agent_dir = crate::resources::agent_dir().ok();
-    grep_with(cwd, args, cancel, agent_dir.as_deref())
+    grep_filtered(cwd, args, cancel, agent_dir.as_deref(), None, deny)
 }
 
 /// Room-scoped search. Search roots are constrained to the project and every
 /// candidate is filtered before its path or contents are formatted for output.
-pub fn room_search(
+pub(crate) fn room_search(
     name: &str,
     cwd: &Path,
     args: &Value,
     cancel: &Cancellation,
+    deny: &[crate::permissions::PermissionRule],
 ) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -326,7 +332,7 @@ pub fn room_search(
     match name.as_str() {
         "ls" => ls_filtered(cwd, args, cancel, Some(&policy)),
         "find" => find_filtered(cwd, args, cancel, Some(&policy)),
-        "grep" => grep_filtered(cwd, args, cancel, agent_dir.as_deref(), Some(&policy)),
+        "grep" => grep_filtered(cwd, args, cancel, agent_dir.as_deref(), Some(&policy), deny),
         _ => unreachable!(),
     }
 }
@@ -346,8 +352,9 @@ fn room_candidate_allowed(
 
 /// `grep` that drops every result from the credential files in `agent_dir`, so a search rooted
 /// above the agent folder (or with no `path`) cannot return their contents, in any mode.
+#[cfg(test)]
 fn grep_with(cwd: &Path, args: &Value, cancel: &Cancellation, agent_dir: Option<&Path>) -> Result<Value, Error> {
-    grep_filtered(cwd, args, cancel, agent_dir, None)
+    grep_filtered(cwd, args, cancel, agent_dir, None, &[])
 }
 
 fn grep_filtered(
@@ -356,6 +363,7 @@ fn grep_filtered(
     cancel: &Cancellation,
     agent_dir: Option<&Path>,
     policy: Option<&crate::freepi::room_policy::SearchPathPolicy>,
+    deny: &[crate::permissions::PermissionRule],
 ) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -423,7 +431,9 @@ fn grep_filtered(
                     continue;
                 }
                 let hidden = *credential_cache.entry(file.to_owned()).or_insert_with(|| {
-                    crate::permissions::is_credential_file(&path.join(file), agent_dir)
+                    let file = path.join(file);
+                    crate::permissions::is_credential_file(&file, agent_dir)
+                        || crate::permissions::hidden_from_search(deny, &file, cwd)
                 });
                 if hidden {
                     continue;
@@ -663,6 +673,22 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
     }
 
     #[test]
+    fn grep_leaves_out_files_a_deny_rule_protects() {
+        let root = std::env::temp_dir().join(format!("typo-grep-deny-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(root.join("private")).unwrap();
+        fs::write(root.join("private/notes.txt"), "needle\n").unwrap();
+        fs::write(root.join("open.txt"), "needle\n").unwrap();
+        let cancel = Cancellation::default();
+        for rule in [object! {tool: "read", path: "private/**"}, object! {tool: "*", path: root.join("private/notes.txt").to_str().unwrap()}] {
+            let deny = [crate::permissions::PermissionRule::from_json(&rule).unwrap()];
+            let result = grep(&root, &object! {pattern: "needle"}, &cancel, &deny).unwrap();
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("open.txt") && !text.contains("notes.txt"), "{rule}: {text}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn room_grep_filters_protected_matches_and_explicit_globs() {
         let root = std::env::temp_dir().join(format!(
             "typo-room-search-{}-{}",
@@ -677,13 +703,15 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
             &root,
             &object! {pattern:"ROOM_SEARCH_SENTINEL",glob:".env"},
             &Cancellation::default(),
+            &[],
         );
-        let listed = room_search("ls", &root, &object! {}, &Cancellation::default());
+        let listed = room_search("ls", &root, &object! {}, &Cancellation::default(), &[]);
         let found = room_search(
             "find",
             &root,
             &object! {pattern:"*"},
             &Cancellation::default(),
+            &[],
         );
         let _ = fs::remove_dir_all(&root);
         let text = result.unwrap()["content"][0]["text"]

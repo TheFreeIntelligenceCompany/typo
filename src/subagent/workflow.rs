@@ -22,8 +22,41 @@ pub(super) struct Task {
 
 const ROLES: [&str; 4] = ["scout", "planner", "worker", "reviewer"];
 
-fn invalid(message: &'static str) -> Error {
-    std::io::Error::other(message).into()
+fn invalid(message: impl Into<String>) -> Error {
+    std::io::Error::other(message.into()).into()
+}
+
+const EXAMPLE: &str = r#"{"tasks":[{"agent":"scout","task":"..."}]}"#;
+
+fn blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(items) => items.is_empty(),
+        Value::Object(_) => value.entries().all(|(_, value)| blank(value)),
+        _ => value.as_str() == Some(""),
+    }
+}
+
+/// Cheap models fill unused parameters with null, "" or []. Drop those before
+/// anything reads the arguments. `tools: []` stays: it is an empty allowlist.
+pub(crate) fn tidy(args: &Value) -> Value {
+    let mut tidy = args.clone();
+    for (key, value) in args.entries() {
+        if blank(value) && (key != "tools" || value.is_null()) {
+            tidy.remove(key);
+        }
+    }
+    tidy
+}
+
+/// Extra keys that cannot change what a subagent may do.
+fn harmless(key: &str, value: &Value) -> bool {
+    match key {
+        "handle" | "role" | "label" | "name" | "description" | "background" => true,
+        "read_only" | "persistent" => *value == false,
+        "mode" => *value == "coding",
+        _ => blank(value) && key != "tools",
+    }
 }
 
 fn bounded_text(value: &Value, field: &'static str) -> Result<String, Error> {
@@ -51,13 +84,15 @@ fn parse_tasks(value: &Value) -> Result<Vec<Task>, Error> {
         .members()
         .map(|item| {
             if !item.is_object()
-                || item.entries().count() != 2
                 || !item.has_key("agent")
                 || !item.has_key("task")
+                || item
+                    .entries()
+                    .any(|(key, value)| !matches!(key, "agent" | "task") && !harmless(key, value))
             {
-                return Err(invalid(
-                    "Each subagent task must contain only agent and task.",
-                ));
+                return Err(invalid(format!(
+                    "Each subagent task must contain only agent and task. Send {EXAMPLE}."
+                )));
             }
             let Some(agent) = item["agent"].as_str() else {
                 return Err(invalid("Subagent task agent must be a string."));
@@ -79,16 +114,24 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
         return Err(invalid("Subagent arguments must be an object."));
     }
 
+    let args = &tidy(args);
     let modes = ["tasks", "chain", "workflow"]
         .into_iter()
         .filter(|key| args.has_key(key))
         .collect::<Vec<_>>();
 
     if !modes.is_empty() {
-        if modes.len() != 1 || args.entries().count() != 1 {
-            return Err(invalid(
-                "Use exactly one subagent mode and no extra properties for grouped requests.",
-            ));
+        let extra = args
+            .entries()
+            .filter(|(key, value)| *key != modes[0] && !harmless(key, value))
+            .map(|(key, _)| format!("`{key}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !extra.is_empty() {
+            return Err(invalid(format!(
+                "A grouped request takes one of `tasks`, `chain` or `workflow`. Remove {extra} and send {EXAMPLE}, or drop `{}` and send {{\"task\":\"...\"}} for one agent.",
+                modes[0]
+            )));
         }
         return match modes[0] {
             "tasks" => Ok(Request::Parallel(parse_tasks(&args["tasks"])?)),
@@ -96,10 +139,12 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
             "workflow" => {
                 let workflow = &args["workflow"];
                 if !workflow.is_object()
-                    || workflow.entries().count() != 1
                     || !workflow.has_key("goal")
+                    || workflow
+                        .entries()
+                        .any(|(key, value)| key != "goal" && !harmless(key, value))
                 {
-                    return Err(invalid("Workflow must contain only a goal."));
+                    return Err(invalid(r#"Send {"workflow":{"goal":"..."}} with nothing else."#));
                 }
                 Ok(Request::Workflow(bounded_text(
                     &workflow["goal"],
@@ -111,7 +156,9 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
     }
 
     let Some(task) = args["task"].as_str() else {
-        return Err(invalid("Single subagent request needs a task."));
+        return Err(invalid(format!(
+            r#"Send {{"task":"..."}} for one agent, or {EXAMPLE} for several."#
+        )));
     };
     if task.trim().is_empty() {
         return Err(invalid("Single subagent task must be nonempty."));
@@ -195,6 +242,32 @@ mod tests {
     }
 
     #[test]
+    fn grouped_requests_ignore_what_is_unambiguous_and_keep_scope_strict() {
+        let tasks = r#""tasks":[{"agent":"scout","task":"map","role":"Mapper"}]"#;
+        for extra in [
+            r#""task":null"#,
+            r#""task":"","chain":[],"workflow":{"goal":""},"cwd":"","model":null"#,
+            r#""background":true,"description":"x","handle":"h","read_only":false,"mode":"coding""#,
+        ] {
+            let parsed = parse(&args(&format!("{{{tasks},{extra}}}")));
+            assert!(matches!(parsed, Ok(Request::Parallel(_))), "{extra}: {parsed:?}");
+        }
+        for extra in [
+            r#""read_only":true"#,
+            r#""mode":"read_only""#,
+            r#""tools":["read"]"#,
+            r#""tools":[]"#,
+            r#""cwd":"sub""#,
+            r#""agent":"scout""#,
+            r#""task":"also this""#,
+        ] {
+            let error = parse(&args(&format!("{{{tasks},{extra}}}"))).unwrap_err().to_string();
+            assert!(error.contains(r#"{"tasks":[{"agent""#), "{error}");
+        }
+        assert!(matches!(parse(&args(r#"{"task":"go","tasks":[],"chain":null}"#)), Ok(Request::Single)));
+    }
+
+    #[test]
     fn accepts_legacy_single_request_with_custom_agent() {
         let parsed = parse(&args(
             r#"{"agent":"custom-mode","task":"  inspect this  "}"#,
@@ -247,7 +320,6 @@ mod tests {
     fn rejects_mixed_unknown_and_malformed_modes() {
         for raw in [
             r#"{"task":"single","tasks":[{"agent":"worker","task":"parallel"}]}"#,
-            r#"{"tasks":[{"agent":"worker","task":"work"}],"background":true}"#,
             r#"{"tasks":null}"#,
             r#"{"chain":[]}"#,
             r#"{"tasks":[{"agent":"unknown","task":"work"}]}"#,

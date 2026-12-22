@@ -5,13 +5,11 @@ use crate::{agent::Agent, fuzzy::score_word};
 use json::{JsonValue as Value, object};
 use std::sync::Arc;
 use std::time::Instant;
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
-    ("provider", "Add a provider, replace a key, sign in or load models"),
-    ("setup", "Manage providers, keys and models"),
+    ("provider", "Your providers: models, keys, add or remove"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
@@ -62,8 +60,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
-    ("tasks", "Open 3-pane subagent & peer task browser"),
-    ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
+    ("tasks", "Watch, message and stop agents"),
+    ("subagents", "Alias for /tasks"),
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
     ("wf", "Alias for /workflow"),
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
@@ -331,9 +329,10 @@ impl Catalog {
                 ),
                 "provider" | "setup" if !prefix.contains(' ') => ranked(
                     [
-                        ("custom", "Add a provider by endpoint or name"),
+                        ("custom", "Add a provider by address or name"),
                         ("key", "Add or replace an API key"),
-                        ("models", "Load a provider's models"),
+                        ("models", "Reload a provider's models"),
+                        ("remove", "Remove a provider"),
                         ("account", "Sign in with an account"),
                         ("model", "Add a model ID manually"),
                         ("harnesses", "Manage external CLI harnesses"),
@@ -371,7 +370,7 @@ impl Catalog {
                 ),
                 "tasks" | "subagents" if !prefix.is_empty() => ranked(
                     [
-                        ("all", "Show all subagents and peers"),
+                        ("all", "Show all agents and peers"),
                         ("running", "Show only active/running subagents"),
                         ("done", "Show completed/failed/aborted subagents"),
                         ("peers", "Show workspace peers"),
@@ -864,6 +863,11 @@ impl Menu {
         if catalog.limit == 0 && self.provider.is_none() {
             return Ok(());
         }
+        // Tab on an empty prompt would otherwise insert whatever file sorts first.
+        if explicit && before.trim().is_empty() && after.trim().is_empty() {
+            self.cancel();
+            return Ok(());
+        }
         let generation = data["completionGeneration"].as_u64();
         if self.generation != generation {
             self.cancel();
@@ -1122,14 +1126,11 @@ impl Menu {
                 } else {
                     format!("{pointer}{label:<16}  {description}")
                 };
-                let mut cells = 0;
-                let clipped: String = raw
-                    .graphemes(true)
-                    .take_while(|g| {
-                        cells += UnicodeWidthStr::width(*g);
-                        cells < width
-                    })
-                    .collect();
+                let mut clipped = crate::session_picker::clipped_ellipsis(&raw, width.saturating_sub(1));
+                if selected {
+                    let used = UnicodeWidthStr::width(clipped.as_str());
+                    clipped.push_str(&" ".repeat(width.saturating_sub(1 + used)));
+                }
                 if selected {
                     crate::canvas::selected_row(&clipped)
                 } else if !description.is_empty() {
@@ -1153,6 +1154,23 @@ mod tests {
     use json::object;
     use std::path::Path;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn tab_on_an_empty_prompt_inserts_nothing_and_git_needs_typing() {
+        let dir = std::env::temp_dir().join(format!("typo-tab-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let mut catalog = Catalog::default();
+        catalog.cwd = dir.clone();
+        catalog.limit = 5;
+        let mut menu = Menu::default();
+        menu.update(&catalog, "", "", true, &Value::Null, None).unwrap();
+        assert!(!menu.visible(), "{}", menu.result);
+        for typed in ["ls ", "./", "."] {
+            assert!(!suite_suggestions(&dir, &[typed], 0, typed.len(), true).to_string().contains(".git"));
+        }
+        assert!(suite_suggestions(&dir, &[".g"], 0, 2, true).to_string().contains(".git/"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn utf16_prefix(text: &str, columns: usize) -> String {
         let mut units = 0;

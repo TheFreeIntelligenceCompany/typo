@@ -69,10 +69,10 @@ with tempfile.TemporaryDirectory() as d:
         if expect_ready:
             expect(b"\x1b[7m \x1b[0m")
         send("/login openai\t")
-        expect(b"Select authentication method")
+        expect(b"Sign in with ChatGPT")
         send("")
-        screen=expect(b"Tab copies the full URL")
-        uri=re.search(rb"https://auth.openai.com/api/accounts/authorize[^\r\n]+",screen).group().decode()
+        screen=expect(b"Tab copy link")
+        uri=re.search(rb"https://auth.openai.com/api/accounts/authorize[^\r\n\x1b]+",screen).group().decode()
         parsed = urlsplit(uri)
         query = parse_qs(parsed.query)
         redirect_uri = query.get("redirect_uri", [""])[0]

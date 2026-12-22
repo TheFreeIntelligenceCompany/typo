@@ -659,19 +659,13 @@ with tempfile.TemporaryDirectory(prefix="typo-tasks-pty-") as tmp:
         # 2. Check /peers status summary (trailing space closes autocomplete)
         buf.clear(); os.write(m, b"/peers \r")
         wait_for(b"Peers & Messaging Bus")
-        # 3. Open Kimi-style 3-pane TASK BROWSER via /tasks
+        # 3. Open the agents view via /tasks
         buf.clear(); os.write(m, b"/tasks \r")
-        wait_for(b"TASK BROWSER")
-        wait_for(b"Tasks [all]")
-        wait_for(b"Detail")
-        wait_for(b"Preview Output")
-        # 4. Cycle filter with Tab (ALL -> RUNNING -> DONE -> PEERS)
+        wait_for(b"No agents yet.")
+        wait_for(b"Esc back")
+        # 4. Tab moves to the peers tab, the only other one with no agents
         buf.clear(); os.write(m, b"\t")
-        wait_for(b"filter=RUNNING")
-        buf.clear(); os.write(m, b"\t")
-        wait_for(b"filter=DONE")
-        buf.clear(); os.write(m, b"\t")
-        wait_for(b"filter=PEERS")
+        wait_for(b"Peers 0]")
         # 5. Close with q and verify /exit cleanly restores terminal
         buf.clear(); os.write(m, b"q")
         wait_for(b"Welcome to Typo!")

@@ -491,6 +491,7 @@ fn interactive_pty_newer_slash_commands_and_controls() {
     let script = r#"
 import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
+import re
 
 exe = sys.argv[1]
 
@@ -537,9 +538,14 @@ with tempfile.TemporaryDirectory() as tmp:
                     break
                 buf.extend(chunk)
 
+    # Match what is on screen: no escape codes, and column padding counts as one space.
+    def plain():
+        text = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07", b"", bytes(buf))
+        return re.sub(rb" +", b" ", text)
+
     def wait_for(needle, timeout=10.0):
         end = time.monotonic() + timeout
-        while needle not in buf:
+        while needle not in plain():
             assert time.monotonic() < end, (needle, p.poll(), bytes(buf[-1600:]))
             if select.select([m], [], [], 0.05)[0]:
                 try:
@@ -560,11 +566,11 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/settings\r")
         wait_for(b"Idle compaction")
         os.write(m, b"idle compaction")
-        wait_for(b"Idle compaction    true")
+        wait_for(b"Idle compaction true")
         for value in (False, True):
             buf.clear()
             os.write(m, b"\r")
-            wait_for(b"Idle compaction    " + str(value).lower().encode())
+            wait_for(b"Idle compaction " + str(value).lower().encode())
             saved = json.loads((agent / "settings.json").read_text())
             assert saved["idleCompaction"] is value
             assert saved.get("compaction", {}).get("enabled", True) is True
@@ -629,16 +635,14 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/workflow list\r")
         wait_for(b"No saved workflows yet.")
 
-        # 7. /login picker shows Type to search, typing filters to custom provider, Esc cancels cleanly
+        # 7. /login picker shows Type to search, typing filters to the add-your-own-provider row, Esc cancels cleanly
         buf.clear()
         os.write(m, b"/login\r")
-        wait_for(b"Select authentication method:")
-        os.write(m, b"\x1b[B\r")  # Down -> Sign in with an API key
-        wait_for(b"Select provider to log in:")
-        wait_for(b"Type to search")
+        wait_for(b"Connect a provider")
+        wait_for(b"paste an address")
         buf.clear()
-        os.write(m, b"custom")
-        wait_for(b"Add custom provider")
+        os.write(m, b"url")
+        wait_for(b"by URL or name")
         os.write(m, b"\x1b")  # Esc cancel
         drain(0.3)
 

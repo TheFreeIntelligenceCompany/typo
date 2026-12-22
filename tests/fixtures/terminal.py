@@ -319,7 +319,10 @@ module.exports = pi => {
                 os.write(master, missing_cwd_keys)
             return read_prompt(expected)
 
-        assert b"Usage: /import" in send("/import")
+        # Bare /import imports another harness's history, which needs saved sessions;
+        # an empty path still explains the usage.
+        assert b"History import needs session storage" in send("/import")
+        assert b"Usage: /import" in send('/import ""')
         original = root / "snapshots/full conversation.jsonl"
         before_import = original.read_bytes()
         (root / "cancel-switch").touch()
@@ -405,11 +408,12 @@ module.exports = pi => {
         assert [r["event"]["reason"] for r in records[::2]] == [
             "startup", "fork", "new", "reload", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
         ]
-        for start, end in zip(records[::2], records[1::2], strict=True):
+        assert len(records) % 2 == 0, "every session_start needs its shutdown"
+        for start, end in zip(records[::2], records[1::2]):
             assert start["id"] == end["id"]
             assert start["event"]["type"] == "session_start"
             assert end["event"]["type"] == "session_shutdown"
-        for end, start in zip(records[1:-1:2], records[2::2], strict=True):
+        for end, start in zip(records[1:-1:2], records[2::2]):
             assert end["event"]["reason"] == start["event"]["reason"]
             if start["event"]["reason"] != "reload":
                 assert start["event"].get("previousSessionFile") == end.get("file")

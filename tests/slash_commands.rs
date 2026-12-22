@@ -111,21 +111,21 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/theme obsidian\r")
         wait_for(b"\x1b[48;2;0;0;0m")
 
-        # /provider -> Add provider -> offline model setup (ollama / qwen3:32b)
+        # /provider -> custom server -> offline model setup (ollama / qwen3:32b)
         buf.clear()
         os.write(m, b"/provider\r")
-        wait_for(b"Provider setup")
+        wait_for(b"External coding agents")
         buf.clear()
-        os.write(m, b"\x1b[13;1:1u")
-        wait_for(b"Add provider")
-        os.write(m, b"ollama\r")
-        wait_for(b"API key")
-        os.write(m, b"\r")
-        wait_for("Offline · Model lookup skipped".encode())
+        os.write(m, b"\x1b[27;1:1u")
+        wait_for(b"no-model")
+        os.write(m, b"/provider custom\r")
+        wait_for(b"Add a provider")
+        os.write(m, b"ollama\r")  # a local server is not asked for a key
+        wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")
         wait_for(b"Model ID")
         os.write(m, b"qwen3:32b\r")
-        wait_for(b"Saved ollama.")
+        wait_for(b"Saved Ollama.")
 
         # /settings open + Kitty Down + Esc
         buf.clear()
@@ -286,14 +286,14 @@ with tempfile.TemporaryDirectory() as tmp:
         # /provider custom: invalid endpoint retry, then offline manual model save
         buf.clear()
         os.write(m, b"/provider custom\r")
-        wait_for(b"Add provider")
+        wait_for(b"Add a provider")
         os.write(m, b"ftp://my-proxy:9999/v1\r")
-        wait_for(b"Enter a valid HTTP or HTTPS provider endpoint.")
+        wait_for(b"Addresses start with https:// or http://.")
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
         os.write(m, b"http://my-proxy:9999/v1\r")
         wait_for(b"API key")
         os.write(m, b"\r")  # blank key is valid for offline setup
-        wait_for("Offline · Model lookup skipped".encode())
+        wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")  # enter a model ID manually
         wait_for(b"Model ID")
         os.write(m, b"proxy-m1\r")
@@ -302,20 +302,18 @@ with tempfile.TemporaryDirectory() as tmp:
         # /model add is NOT hijacked by fuzzy model autocomplete + inline context window validation
         buf.clear()
         os.write(m, b"/model add\r")
-        wait_for(b"Add model")
+        wait_for(b"Add a model to which provider?")
         os.write(m, b"\x1b[13;1:1u")  # select active provider my-proxy
-        wait_for(b"Model ID")
+        wait_for(b"Type the model ID")
         os.write(m, b"proxy-m2\r")
-        wait_for(b"Display name")
-        os.write(m, b"\x1b[13;1:1u")
         wait_for(b"Context window")
         buf.clear()
         os.write(m, b"1M\r")  # invalid -> inline error, does NOT abort
-        wait_for(b"Context window must be a positive integer")
+        wait_for(b"Enter a number of tokens")
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
         buf.clear()
         os.write(m, b"128000\r")
-        wait_for(b'Added model "proxy-m2"')
+        wait_for(b"Added proxy-m2")
 
         # /model picker shows "Enter select" and Ctrl+U clears Search:
         buf.clear()
@@ -323,7 +321,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Select model")
         wait_for(b"select")
         os.write(m, b"zzzzzz")
-        wait_for(b"No matches")
+        wait_for(b"No matching models")
         buf.clear()
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clears search
         wait_for(b"proxy-m2")  # the [ my-proxy ] tab drops the provider prefix

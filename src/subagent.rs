@@ -11,6 +11,7 @@
 //!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
 //!   embedded Rust SDK usage and deterministic tests.
 
+pub(crate) mod ask;
 mod group;
 mod group_result;
 mod workflow;
@@ -188,6 +189,21 @@ pub struct InheritedProvider {
 // Tool JSON schemas
 // ---------------------------------------------------------------------------
 
+pub(crate) use workflow::tidy as tidy_arguments;
+
+fn finished_notice(done: usize, failed: usize) -> Option<String> {
+    let failed = if failed > 0 {
+        format!(" ({failed} failed)")
+    } else {
+        String::new()
+    };
+    match done {
+        0 => None,
+        1 => Some(format!("Agent finished{failed} · /tasks to read its work")),
+        _ => Some(format!("All {done} agents finished{failed} · /tasks to read their work")),
+    }
+}
+
 pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
     let mut defs = Vec::new();
     if include_spawn {
@@ -222,7 +238,7 @@ fn subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer). Groups accept only their mode field. For one task, background returns a handle immediately for wait_subagent and send_message.",
+            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -479,6 +495,8 @@ pub struct BusMessageRecord {
     pub to_label: String,
     pub topic: Option<String>,
     pub text: String,
+    /// The recipient reported taking it in (direct typo children do).
+    pub read: bool,
 }
 
 impl BusMessageRecord {
@@ -497,6 +515,7 @@ impl BusMessageRecord {
             to_label: env.to.display_label(),
             topic: env.topic.clone(),
             text: env.payload_text(),
+            read: false,
         }
     }
 
@@ -700,6 +719,8 @@ pub type SubagentEventHook = Arc<dyn Fn(Value) + Send + Sync>;
 struct ParentPolicy {
     mode: Option<crate::permissions::PermissionMode>,
     no_context_files: bool,
+    /// The parent has a user who can answer a child's approval requests.
+    can_ask: bool,
 }
 
 impl ParentPolicy {
@@ -710,6 +731,11 @@ impl ParentPolicy {
         }
         if self.no_context_files {
             cmd.arg("--no-context-files");
+        }
+        if self.can_ask {
+            cmd.env(ask::ENV_SUBAGENT_ASK, "1");
+        } else {
+            cmd.env_remove(ask::ENV_SUBAGENT_ASK);
         }
     }
 }
@@ -734,6 +760,8 @@ pub struct SubagentManager {
     running: Mutex<HashMap<String, Arc<RunningChild>>>,
     group_slots: group::Slots,
     abort_generation: AtomicU64,
+    /// Finished background agents the user has already been told about.
+    reported_finished: Mutex<std::collections::HashSet<String>>,
     active_count: AtomicUsize,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
@@ -785,6 +813,7 @@ impl SubagentManager {
             parent_policy: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
+            reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -864,6 +893,7 @@ impl SubagentManager {
             parent_policy: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
+            reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -1256,44 +1286,15 @@ impl SubagentManager {
             .collect()
     }
 
-    /// Records and recent bus messages for the live Kimi graphical subagent panel.
-    /// When `include_recently_finished` is true, completed/failed subagents remain
-    /// visible for 12 seconds after finishing so background completions never vanish silently.
-    pub fn live_panel_records(
-        &self,
-        include_recently_finished: bool,
-    ) -> (Vec<SubagentRecord>, Vec<BusMessageRecord>) {
-        const RECENT_WINDOW: Duration = Duration::from_secs(12);
-        let now = Instant::now();
-        let records: Vec<SubagentRecord> = self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| {
-                matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued)
-                    || (include_recently_finished
-                        && r.finished_at
-                            .is_some_and(|fin| now.saturating_duration_since(fin) < RECENT_WINDOW))
-            })
-            .cloned()
-            .collect();
-        if records.is_empty() {
-            return (records, Vec::new());
-        }
-        let msgs: Vec<BusMessageRecord> = self
-            .bus_messages
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .take(3)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        (records, msgs)
+    /// Agents for the live panel: the latest batch, until shortly after it ends.
+    pub fn live_panel_records(&self) -> Vec<SubagentRecord> {
+        let batch = crate::interactive::tasks::latest_batch(&self.records.lock().unwrap());
+        if crate::interactive::tasks::batch_is_current(&batch) { batch } else { Vec::new() }
+    }
+
+    /// Agents working now, as the panel and `/tasks` count them.
+    pub fn working_count(&self) -> usize {
+        crate::interactive::tasks::Counts::of(&self.records.lock().unwrap()).working
     }
 
     /// Lightweight fingerprint `(running, recently_finished, tool_calls, total_tokens)`
@@ -1429,10 +1430,12 @@ impl SubagentManager {
         &self,
         mode: crate::permissions::PermissionMode,
         no_context_files: bool,
+        can_ask: bool,
     ) {
         *self.parent_policy.lock().unwrap() = ParentPolicy {
             mode: Some(mode),
             no_context_files,
+            can_ask,
         };
     }
 
@@ -1459,6 +1462,32 @@ impl SubagentManager {
 
     pub fn has_running(&self) -> bool {
         self.active_count.load(Ordering::Relaxed) > 0
+    }
+
+    /// Background agents still working. Foreground ones stop with their turn.
+    /// Foreground and background alike: what a second Esc would stop.
+    pub(crate) fn running_agents(&self) -> usize {
+        let records = self.records.lock().unwrap();
+        records.iter().filter(|r| !r.status.is_terminal()).count()
+    }
+
+    /// Once, after the last background agent finishes.
+    pub(crate) fn take_finished_notice(&self) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let background = || records.iter().filter(|r| r.background);
+        if background().any(|r| !r.status.is_terminal()) {
+            return None;
+        }
+        let mut reported = self.reported_finished.lock().unwrap();
+        let (mut done, mut failed) = (0, 0);
+        for record in background() {
+            // The user stopped an aborted agent; there is nothing to announce.
+            if reported.insert(record.id.clone()) && record.status != SubagentStatus::Aborted {
+                done += 1;
+                failed += usize::from(record.status == SubagentStatus::Failed);
+            }
+        }
+        finished_notice(done, failed)
     }
 
     pub fn note_stopped_for_session_reset(&self) {
@@ -2467,6 +2496,7 @@ impl SubagentManager {
         if cancel.aborted() {
             return Err("Operation aborted".into());
         }
+        let args = &tidy_arguments(args);
         match workflow::parse(args)? {
             workflow::Request::Single => {
                 let args = group::single_arguments(args)?;
@@ -2693,6 +2723,20 @@ impl SubagentManager {
                 inherited_provider.model.clone(),
             ),
         };
+        if crate::freepi::subagent_would_leak(
+            &inherited_provider.provider,
+            &child_provider,
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        ) {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return Err(format!(
+                "Refusing to start this subagent on FreePi: this session uses {}, and FreePi would receive the task. Omit `provider` and `model`, or switch the session to FreePi with /model first.",
+                inherited_provider.provider
+            )
+            .into());
+        }
         let child_thinking = args["thinking"]
             .as_str()
             .map(str::to_owned)
@@ -3534,6 +3578,11 @@ impl SubagentManager {
                 spec.remaining_tree_budget.to_string(),
             );
 
+        cmd.env(
+            crate::freepi::ENV_SUBAGENT_SESSION,
+            crate::freepi::subagent_session_id(&spec.id),
+        );
+
         // Explicitly scrub inherited provider credential & custom-endpoint env vars
         // BEFORE conditionally setting them for same-provider delegation so a nested
         // provider switch can NEVER inherit an ancestor's key or base URL.
@@ -3631,7 +3680,10 @@ impl SubagentManager {
         }
 
         // Companion watchdog for timeout & cancellation reaping.
-        let deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        let mut deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        // Waiting for the user does not use up the agent's time.
+        let asking = Arc::new(AtomicBool::new(false));
+        let wd_asking = asking.clone();
         let done_flag = Arc::new(AtomicBool::new(false));
         let timed_out = Arc::new(AtomicBool::new(false));
         let wd_done = done_flag.clone();
@@ -3641,8 +3693,14 @@ impl SubagentManager {
         let watchdog = std::thread::Builder::new()
             .name(format!("typo-sa-wd-{}", spec.id))
             .spawn(move || {
+                let mut last = Instant::now();
                 while !wd_done.load(Ordering::Relaxed) {
-                    let expired = Instant::now() >= deadline;
+                    let now = Instant::now();
+                    if wd_asking.load(Ordering::Relaxed) {
+                        deadline += now - last;
+                    }
+                    last = now;
+                    let expired = now >= deadline;
                     if wd_cancel.aborted() || expired {
                         if expired {
                             wd_timed_out.store(true, Ordering::Relaxed);
@@ -3679,6 +3737,7 @@ impl SubagentManager {
         let mut turns_seen = 0usize;
         let mut ended = false;
         let mut settled = false;
+        let mut shells_ended: Vec<String> = Vec::new();
 
         loop {
             line.clear();
@@ -3707,6 +3766,68 @@ impl SubagentManager {
                             "type": "subagent_update",
                             "subagent": updated,
                         });
+                    }
+                }
+                Some("shells_ended") => {
+                    shells_ended.extend(
+                        event["commands"]
+                            .members()
+                            .filter_map(|c| c.as_str())
+                            .map(|c| format!("`{}`", crate::interactive::strip_ansi_and_controls(c, false))),
+                    );
+                }
+                Some("permission_request") => {
+                    let tool = event["toolName"].as_str().unwrap_or("tool");
+                    // Named as its row is: the given name, else the role.
+                    let mut who = format!("Agent {}", spec.id.strip_prefix("sa-").unwrap_or(&spec.id));
+                    if !spec.handle.starts_with("sa-") && spec.handle.replace('-', " ") != who.to_lowercase() {
+                        who = format!("{who} · {}", spec.handle.replace('-', " "));
+                    } else if !spec.role.starts_with("sa-") && !spec.role.starts_with("agent") {
+                        who = format!("{who} · {}", spec.role);
+                    }
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
+                        on_update,
+                    );
+                    asking.store(true, Ordering::Relaxed);
+                    let choice = if spec.policy.can_ask && !cancel.aborted() {
+                        crate::permissions::prompt_child_approval(
+                            &crate::interactive::strip_ansi_and_controls(&who, false),
+                            tool,
+                            &event["args"],
+                            event["reason"].as_str().unwrap_or(""),
+                            &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
+                        )
+                        .unwrap_or(crate::permissions::PromptChoice::Deny)
+                    } else {
+                        crate::permissions::PromptChoice::Deny
+                    };
+                    asking.store(false, Ordering::Relaxed);
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.active_tool = Some(tool.to_owned()),
+                        on_update,
+                    );
+                    let reply = object! {
+                        "type": "permission_response",
+                        id: event["id"].clone(),
+                        choice: ask::choice_word(choice),
+                    };
+                    if let Ok(mut guard) = child_stdin.lock()
+                        && let Some(stdin) = guard.as_mut()
+                    {
+                        // A child that is gone needs no answer.
+                        let _ = writeln!(stdin, "{}", reply.dump()).and_then(|()| stdin.flush());
+                    }
+                }
+                // The child took a message in: `/tasks` shows it as read.
+                Some("agent_message") => {
+                    let id = event["message"]["id"].as_str().unwrap_or("");
+                    if let Some(m) = self.bus_messages.lock().unwrap().iter_mut().find(|m| m.id == id) {
+                        m.read = true;
                     }
                 }
                 Some("message_start") if event["message"]["role"] == "assistant" => {
@@ -3906,6 +4027,12 @@ impl SubagentManager {
                 return Err(err_out.into());
             }
         }
+        if !shells_ended.is_empty() {
+            final_text.push_str(&format!(
+                "\n\nBackground shells ended with this agent, which cannot leave one running: {}",
+                shells_ended.join(", ")
+            ));
+        }
         Ok(final_text)
     }
 
@@ -3953,9 +4080,12 @@ impl SubagentManager {
             .working_dir(&spec.cwd)
             .append_system_prompt(Self::build_child_system_prompt(spec))
             .max_subagent_depth(spec.max_depth);
-        if let Some(sid) = &spec.persistent_session_id {
-            builder = builder.session_id(sid);
-        }
+        let session_id = match &spec.persistent_session_id {
+            Some(sid) => sid.clone(),
+            None => crate::session::uuid_v4()?,
+        };
+        crate::freepi::register_subagent(&session_id, &spec.id);
+        builder = builder.session_id(&session_id);
 
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
@@ -4212,6 +4342,19 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finished_background_agents_are_announced_in_plain_words() {
+        assert_eq!(super::finished_notice(0, 0), None);
+        assert_eq!(
+            super::finished_notice(4, 0).unwrap(),
+            "All 4 agents finished · /tasks to read their work"
+        );
+        assert_eq!(
+            super::finished_notice(1, 1).unwrap(),
+            "Agent finished (1 failed) · /tasks to read its work"
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -76,6 +76,12 @@ impl Hooks {
     }
     pub(crate) fn stop_from_remote(&self) {
         self.cancel.abort();
+        // A remote stop cannot press Esc twice, so it takes background agents too.
+        if let Some(subagents) = self.subagents.clone() {
+            let _ = std::thread::Builder::new()
+                .name("typo-abort-subagents".into())
+                .spawn(move || subagents.abort_all());
+        }
     }
     /// An extension dialog is drawing and reading the console itself.
     pub(crate) fn blocked(&self) -> bool {
@@ -115,18 +121,18 @@ impl Hooks {
         } else {
             Vec::new()
         };
+        crate::working_indicator::agents_running(
+            self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
+        );
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
         }
         // Kimi-style graphical rounded subagent Updates Panel drawn above the prompt
         // whenever subagents are actively running or recently completed during this turn.
         if let Some(subagents) = &self.subagents {
-            let (records, msgs) = subagents.live_panel_records(false);
-            if !records.is_empty() {
-                for row in crate::interactive::tasks::render_live_panel(&records, &msgs, width, false)
-                {
-                    rows.push(crate::editor_layout::status_line(&row, width));
-                }
+            let records = subagents.live_panel_records();
+            for row in crate::interactive::tasks::render_live_panel(&records, width, false) {
+                rows.push(crate::editor_layout::status_line(&row, width));
             }
         }
         let (steering, follow_up) = self
@@ -152,7 +158,12 @@ impl Hooks {
         }
         if queued > 0 {
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("↳ {} to edit all queued messages", self.hint)),
+                // Says when a steering message is read; it can be minutes away.
+                &dim(format!(
+                    "↳ {}{} to edit all queued messages",
+                    if steering.is_empty() { "" } else { "Steering is read after this step · " },
+                    self.hint
+                )),
                 width,
             ));
         }
@@ -733,6 +744,9 @@ pub(crate) fn run(
     };
     let pending = crate::working_indicator::framed(true);
     hooks.stream().extend(pending);
+    // Working from the moment the message is sent, not from the first event.
+    crate::working_indicator::stop_key(&sink.interrupt_key);
+    crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
     let active = Arc::new(Mutex::new(crate::agent::ActiveRun::begin(agent)));
@@ -759,6 +773,7 @@ pub(crate) fn run(
         let worker_sink = &mut *sink;
         let worker_agent = &mut *agent;
         let terminal = crate::terminal::ParentTerminal::capture();
+        terminal.publish();
         let worker = scope.spawn(move || {
             let _done = done;
             terminal.enter_turn_thread();
@@ -782,6 +797,8 @@ pub(crate) fn run(
     agent.finish_rpc_run();
     editor.set_turn(None);
     hooks.finish();
+    // A turn that failed before it started never reports `agent_end`.
+    crate::working_indicator::active(false)?;
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
     // A failed write must not bypass progress cleanup or lose queued commands.
@@ -833,13 +850,12 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         hooks.cancel.abort_retry();
                         return Vec::new();
                     }
+                    // With agents running, the first press only offers: the turn goes on.
+                    if editor.escape_agents() == crate::editor::AgentEsc::Offer {
+                        return Vec::new();
+                    }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
-                    if let Some(subagents) = hooks.subagents.clone() {
-                        let _ = std::thread::Builder::new()
-                            .name("typo-abort-subagents".into())
-                            .spawn(move || subagents.abort_all());
-                    }
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {

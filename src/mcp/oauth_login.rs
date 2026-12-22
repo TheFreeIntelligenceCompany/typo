@@ -157,13 +157,60 @@ pub(crate) fn browser_request_validated(
     Ok(url.filter(|_| accepted))
 }
 
+#[cfg(any(unix, windows))]
+fn draw_sign_in(
+    term: &mut crate::terminal::Terminal,
+    name: &str,
+    url: &Url,
+    input: &str,
+    status: &str,
+) -> Result<(), Error> {
+    use crate::modal::{self, Layout, Modal};
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let guidance = modal::text(
+        "Sign in in your browser. If it cannot reach this machine, paste the URL it was redirected to.",
+        w,
+        crate::canvas::muted,
+    );
+    let room = w.saturating_sub(8).max(1);
+    let shown = crate::session_picker::tail_ellipsis(&crate::session_list::clean(input), room);
+    let field = format!("{}{shown}\x1b[7m \x1b[27m", crate::canvas::accent("URL: "));
+    let mut link = modal::text(url.as_str(), w, crate::canvas::accent);
+    // The field stays on screen: the link is cut first, and Tab still copies all of it.
+    let spare = layout.rows.saturating_sub(3);
+    let explain = spare > guidance.len();
+    let spare = spare - if explain { guidance.len() } else { 0 };
+    if link.len() > spare {
+        link.truncate(spare.saturating_sub(1));
+        link.push(crate::canvas::muted("… Tab copies the whole link"));
+    }
+    let mut rows = if explain { guidance } else { Vec::new() };
+    rows.extend(link);
+    rows.push(String::new());
+    rows.push(field);
+    rows.push(crate::canvas::muted(status));
+    let cancel = term.key_label(crate::terminal::Key::Cancel, "Esc").to_owned();
+    let hint = [
+        format!("Enter submit   Tab copy link   {cancel} cancel"),
+        format!("Tab copy   {cancel} cancel"),
+    ]
+    .into_iter()
+    .find(|hint| crate::width::visible_width(hint) <= w)
+    .unwrap_or_else(|| format!("{cancel} cancel"));
+    Modal { rows, hint, ..Modal::new(format!("Sign in to MCP server {name}")) }.draw(term)?;
+    Ok(())
+}
+
 fn wait(
     listener: TcpListener,
     redirect: &Url,
     state: &str,
     timeout: Duration,
     cancel: Option<&crate::provider::Cancellation>,
-    announce: impl FnOnce() -> Result<(), Error>,
+    // The server and its sign-in page, shown in the box when the terminal is ours.
+    (name, sign_in_url): (&str, &Url),
+    announce: impl FnOnce(bool) -> Result<(), Error>,
 ) -> Result<(String, Option<String>), Error> {
     let (tx, rx) = mpsc::channel();
     if cancel.is_none() && io::stdin().is_terminal() {
@@ -182,16 +229,18 @@ fn wait(
     } else {
         None
     };
-    announce()?;
+    #[cfg(any(unix, windows))]
+    let boxed = terminal.is_some();
+    #[cfg(not(any(unix, windows)))]
+    let boxed = false;
+    announce(boxed)?;
     #[cfg(any(unix, windows))]
     let mut input = String::new();
     #[cfg(any(unix, windows))]
+    let mut status = "";
+    #[cfg(any(unix, windows))]
     if let Some(term) = &mut terminal {
-        writeln!(
-            term.output,
-            "Paste the browser redirect URL and press Enter, or press Escape to cancel.\r"
-        )?;
-        term.output.flush()?;
+        draw_sign_in(term, name, sign_in_url, &input, status)?;
     }
     let start = Instant::now();
     while start.elapsed() < timeout && !cancel.is_some_and(crate::provider::Cancellation::aborted) {
@@ -214,7 +263,18 @@ fn wait(
                 }
                 Some(Key::Clear) => input.clear(),
                 Some(Key::Paste) => input.push_str(term.paste()?.trim()),
+                // The link wraps inside the box, so it cannot be selected cleanly.
+                Some(Key::Scope) => {
+                    status = if crate::clipboard::copy(sign_in_url.as_str()).is_ok() {
+                        "Copy requested. Paste in your browser."
+                    } else {
+                        "Could not copy. Select the link above."
+                    }
+                }
                 _ => {}
+            }
+            if received {
+                draw_sign_in(term, name, sign_in_url, &input, status)?;
             }
             received
         } else {
@@ -305,9 +365,11 @@ pub(super) fn sign_in_with_cancel(
         &redirect,
         oauth_refresh::post,
         |url, state| {
-            wait(listener, &redirect, state, timeout, cancel, || {
-                println!("Sign in to MCP server \"{name}\" in your browser:\n{url}");
-                io::stdout().flush()?;
+            wait(listener, &redirect, state, timeout, cancel, (name, url), |boxed| {
+                if !boxed {
+                    println!("Sign in to MCP server \"{name}\" in your browser:\n{url}");
+                    io::stdout().flush()?;
+                }
                 open_browser(url);
                 Ok(())
             })

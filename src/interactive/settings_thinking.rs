@@ -4,10 +4,10 @@
 //! level applies it to the current session immediately when the edited model is
 //! active; clearing it restores the global default the same way.
 use super::{Agent, Error, Events};
+use crate::modal::{self, Layout, Modal};
 use crate::session_picker::filter_score;
 use crate::terminal::{Key, Terminal};
 use json::{JsonValue as Value, object};
-use std::io::Write;
 
 struct ModelChoice {
     key: String,
@@ -127,6 +127,12 @@ fn filtered_models<'a>(
         .collect()
 }
 
+/// Rows the model list shows: the box minus the step and search rows.
+fn list_height(term: &Terminal) -> usize {
+    let layout = Layout::of(term);
+    layout.rows.saturating_sub(2 + layout.gap).max(1)
+}
+
 fn draw_models(
     term: &mut Terminal,
     visible: &[(usize, &ModelChoice)],
@@ -135,66 +141,33 @@ fn draw_models(
     cursor: usize,
     empty_catalog: bool,
 ) -> Result<(), Error> {
-    let w = term.width.max(20);
-    let mut screen = crate::canvas::clear_screen_seq();
-    let mut push_line = |styled: String| {
-        screen.push_str(&crate::canvas::paint_line(&styled));
-        screen.push_str("\r\n");
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let mut modal = Modal {
+        title: "Per-Model Thinking Level".into(),
+        counter: if visible.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, visible.len()) },
+        rows: vec![crate::canvas::muted("Step 1 of 2: choose a model"), modal::search(query, w)],
+        min_rows: layout.rows,
+        hint: term.selection_hint("select", true).replace("cancel", "back"),
+        ..Modal::default()
     };
-    push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-        "Per-Model Thinking Level",
-        w,
-    )));
-    push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-        "Step 1/2 · Select a model to configure",
-        w,
-    )));
-    push_line(format!(
-        "{} {}",
-        crate::canvas::muted("Search:"),
-        crate::session_picker::clipped_ellipsis(query, w.saturating_sub(8))
-    ));
-    let height = term.height.saturating_sub(7).max(1);
+    modal.rows.resize(2 + layout.gap, String::new());
+    let height = list_height(term);
     let start = cursor.saturating_sub(height - 1);
     for (row, (_, choice)) in visible.iter().enumerate().skip(start).take(height) {
-        let marker = if row == cursor { ">" } else { " " };
-        let override_level = overrides[&choice.key].as_str();
-        let line = match override_level {
-            Some(level) => format!("{marker} {}  {level}", choice.label),
-            None => format!("{marker} {}", choice.label),
+        let line = match overrides[&choice.key].as_str() {
+            Some(level) => format!("{}  {level}", choice.label),
+            None => choice.label.clone(),
         };
-        let clipped_line = crate::session_picker::clipped_ellipsis(&line, w);
-        if row == cursor {
-            push_line(crate::canvas::selected_row(&clipped_line));
-        } else {
-            push_line(clipped_line);
-        }
+        modal.rows.push(modal::choice(&line, row == cursor, w));
     }
     if empty_catalog {
-        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-            "  No models available",
-            w,
-        )));
-        push_line(crate::canvas::dim(&crate::session_picker::clipped_ellipsis(
-            "  Log in to a provider or configure an API key first",
-            w,
-        )));
+        modal.rows.extend(modal::text("No models available", w, crate::canvas::muted));
+        modal.rows.extend(modal::text("Log in to a provider or configure an API key first", w, crate::canvas::muted));
     } else if visible.is_empty() {
-        push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-            "  No matching models",
-            w,
-        )));
+        modal.rows.push(crate::canvas::muted("No matching models"));
     }
-    let enter = term.key_label(Key::Enter, "Enter").to_owned();
-    let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-        &crate::session_picker::clipped_ellipsis(
-            &format!("Type to filter · {enter} to select · {cancel} to go back"),
-            w,
-        ),
-    )));
-    term.output.write_all(screen.as_bytes())?;
-    term.output.flush()?;
+    modal.draw(term)?;
     Ok(())
 }
 
@@ -206,62 +179,33 @@ fn draw_levels(
     global_default: &str,
 ) -> Result<(), Error> {
     let active = overrides[&choice.key].as_str();
-    let levels = crate::thinking::available(&choice.model);
-    let w = term.width.max(20);
-    let mut screen = crate::canvas::clear_screen_seq();
-    let mut push_line = |styled: String| {
-        screen.push_str(&crate::canvas::paint_line(&styled));
-        screen.push_str("\r\n");
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let mut options: Vec<String> = crate::thinking::available(&choice.model)
+        .iter()
+        .map(|level| {
+            let check = if active == Some(*level) { "✓" } else { " " };
+            format!("{check} {:<8} {}", level, crate::thinking::description(level))
+        })
+        .collect();
+    if overrides.has_key(&choice.key) {
+        options.push(format!("  Clear override (use global default: {global_default})"));
+    }
+    let mut modal = Modal {
+        title: format!("Thinking Level for {}", choice.label),
+        min_rows: layout.rows,
+        hint: term.selection_hint("select", true).replace("cancel", "back"),
+        ..Modal::default()
     };
-    push_line(crate::canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-        &format!("Thinking Level for {}", choice.label),
-        w,
-    )));
-    push_line(crate::canvas::muted(&crate::session_picker::clipped_ellipsis(
-        "Step 2/2 · Select default thinking level for this model",
-        w,
-    )));
-    for (row, level) in levels.iter().enumerate() {
-        let marker = if row == cursor { ">" } else { " " };
-        let check = if active == Some(*level) { "✓" } else { " " };
-        let raw = crate::session_picker::clipped_ellipsis(
-            &format!(
-                "{marker} {check} {:<10} {}",
-                level,
-                crate::thinking::description(level)
-            ),
-            w,
-        );
-        if row == cursor {
-            push_line(crate::canvas::selected_row(&raw));
-        } else {
-            push_line(raw);
-        }
+    if layout.rows > options.len() {
+        modal.rows.push(crate::canvas::muted("Step 2 of 2: default level for this model"));
     }
-    let has_override = overrides.has_key(&choice.key);
-    if has_override {
-        let row = levels.len();
-        let marker = if row == cursor { ">" } else { " " };
-        let raw = crate::session_picker::clipped_ellipsis(
-            &format!("{marker}   (clear override)  Revert to global default ({global_default})"),
-            w,
-        );
-        if row == cursor {
-            push_line(crate::canvas::selected_row(&raw));
-        } else {
-            push_line(raw);
-        }
+    let height = layout.rows - modal.rows.len();
+    let start = (cursor + 1).saturating_sub(height);
+    for (row, option) in options.iter().enumerate().skip(start).take(height) {
+        modal.rows.push(modal::choice(option, row == cursor, w));
     }
-    let enter = term.key_label(Key::Enter, "Enter").to_owned();
-    let cancel = term.key_label(Key::Cancel, "Esc").to_owned();
-    screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-        &crate::session_picker::clipped_ellipsis(
-            &format!("{enter} to select · {cancel} to go back"),
-            w,
-        ),
-    )));
-    term.output.write_all(screen.as_bytes())?;
-    term.output.flush()?;
+    modal.draw(term)?;
     Ok(())
 }
 
@@ -349,11 +293,11 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
                     cursor = (cursor + 1) % visible.len();
                 }
                 Key::PageUp if !visible.is_empty() => {
-                    let page = term.height.saturating_sub(7).max(1);
+                    let page = list_height(term);
                     cursor = cursor.saturating_sub(page);
                 }
                 Key::PageDown if !visible.is_empty() => {
-                    let page = term.height.saturating_sub(7).max(1);
+                    let page = list_height(term);
                     cursor = (cursor + page).min(visible.len().saturating_sub(1));
                 }
                 Key::Home if !visible.is_empty() => cursor = 0,

@@ -45,8 +45,8 @@ with tempfile.TemporaryDirectory() as tmp:
     master, slave = pty.openpty()
     def resize(height,width):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height,width,0,0))
-    # Three editor rows and two footer rows leave six rows for the transcript.
-    resize(11,40)
+    # Three editor rows and two footer rows leave eight rows for the transcript.
+    resize(13,40)
     proc = subprocess.Popen([sys.argv[1], "--session",str(path),"--tui-mode","fullscreen"],
         stdin=slave,stdout=slave,stderr=slave,cwd=root,env=dict(os.environ,HOME=tmp,PI_OFFLINE="1",
         PI_CODING_AGENT_DIR=tmp,WT_SESSION="fixture",SSH_CONNECTION="",SSH_CLIENT="",SSH_TTY=""))
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert b"Jump to latest message" not in rows,rows
     try:
         opening=until(b"row-17")
-        assert b"row-00" not in opening and b"row-12" in opening,opening
+        assert b"row-00" not in opening and b"row-13" in opening,opening
         os.write(master,b"abc\x02")
         until(b"ab\x1b[7mc\x1b[0m")
         frame(b"\x1b[5~",12,15)
@@ -111,9 +111,9 @@ with tempfile.TemporaryDirectory() as tmp:
         frame(b"\x1bOb",2,5)
         frame(b"\x1bOa",0,3)
         frame(b"\x1b[1;6B",2,5)
-        frame(b"\x1b[6~",3,6)
+        frame(b"\x1b[6~",4,7)
         frame(b"\x1b[F",14,17)
-        resize(9,32)
+        resize(11,32)
         frame(b"",15,17)
         os.write(master,b"!")
         until(b"ab!\x1b[7mc\x1b[0m")

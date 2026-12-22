@@ -2,13 +2,14 @@
 use crate::{
     Error,
     llama::{self, Client},
+    modal::{self, Layout, Modal},
     provider::Cancellation,
     resources,
     session_picker::ExtensionSelector,
     terminal::{Mode, Terminal},
 };
 use json::{JsonValue as Value, object};
-use std::{io::Write, thread, time::Duration};
+use std::{thread, time::Duration};
 
 fn choose(title: &str, description: &str, options: &[String]) -> Result<Option<usize>, Error> {
     let mut dialog = ExtensionSelector::open(
@@ -22,6 +23,15 @@ fn choose(title: &str, description: &str, options: &[String]) -> Result<Option<u
         }
         thread::sleep(Duration::from_millis(15));
     }
+}
+/// A wait the user can leave with the cancel key: what it is about and how far it is.
+fn progress_modal(term: &mut Terminal, title: &str, subject: &str, status: &str) -> Result<(), Error> {
+    let w = Layout::of(term).width;
+    let mut rows = modal::text(subject, w, crate::session_picker::plain);
+    rows.extend(modal::text(status, w, crate::canvas::muted));
+    let hint = format!("{} cancel", term.key_label(crate::terminal::Key::Cancel, "Esc"));
+    Modal { rows, hint, ..Modal::new(title) }.draw(term)?;
+    Ok(())
 }
 fn loaded(model: &Value) -> bool {
     matches!(
@@ -109,13 +119,7 @@ fn load_with_progress(client: &Client, id: &str) -> Result<bool, Error> {
             let mut redraw = true;
             loop {
                 if redraw {
-                    write!(
-                        term.output,
-                        "\x1b[H\x1b[2JLoading model\r\n{}\r\n{}\r\nEsc cancel",
-                        super::printable(id),
-                        super::printable(&message)
-                    )?;
-                    term.output.flush()?;
+                    progress_modal(&mut term, "Loading model", &super::printable(id), &super::printable(&message))?;
                     redraw = false;
                 }
                 if worker.is_finished() {

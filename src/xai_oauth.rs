@@ -80,10 +80,7 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
 #[cfg(any(unix, windows))]
 pub(crate) fn login() -> Result<Option<Value>, Error> {
     use crate::terminal::{Key, Mode, Terminal};
-    use std::{
-        io::Write,
-        time::{Duration, Instant},
-    };
+    use std::time::{Duration, Instant};
     fn verification(raw: &str) -> Result<Url, Error> {
         Url::parse(raw)
             .ok()
@@ -133,20 +130,11 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         let mut interval = interval_of(&device).unwrap_or(Duration::from_secs(5));
         let mut slowed = false;
         let start = Instant::now();
-        let modifier = if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        };
-        writeln!(
-            term.output,
-            "\r\n\x1b]8;;{uri}\x07{uri}\x1b]8;;\x07\r\n{modifier}+click to open\r\nEnter code: {code}\r\nWaiting for authentication...\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(&mut term, "xAI", &uri, &code)?;
         loop {
             oauth_http::wait(
                 interval.min(lifetime.saturating_sub(start.elapsed())),
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
                 return Err(oauth_http::device_timeout(slowed));
@@ -157,7 +145,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                     ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                     ("device_code", id),
                 ],
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
             )?;
             if (200..300).contains(&status) {
                 return credential(&body, None);

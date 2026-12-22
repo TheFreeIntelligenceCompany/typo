@@ -183,6 +183,8 @@ For a group, streamed tool updates include the child's usual details plus `group
 
 For a native RPC child to succeed, Typo must receive a final `agent_end` with no retry pending, then `agent_settled`, and the process must exit successfully. If a child exits mid-reply, the chain stops before the next step. Calling `SubagentManager::abort_all()` cancels running and queued members of active groups. Subsequent groups can run normally.
 
+A native RPC child of an interactive parent asks before a call that needs approval. It writes `{"type":"permission_request","id","toolName","args","reason"}` to its stdout and waits for `{"type":"permission_response","id","choice"}` on stdin, where `choice` is `allow`, `session` (that child only) or `deny`. Any other value, or a closed stdin, denies the call. The parent enables this with `TYPO_SUBAGENT_ASK`; ordinary RPC sessions do not send these requests.
+
 ## Background shell results
 
 A `bash` request with `background: true` returns `details.shellId`, `details.jobId` and `structuredContent.job_id` for the same command. Pass that ID as `job_id` to `bg_output` or `bg_stop`. `bg_list` lists jobs. A supplied timeout applies to the running process. The `/tools` setting affects the interactive transcript only. Clients continue to receive tool events and results.

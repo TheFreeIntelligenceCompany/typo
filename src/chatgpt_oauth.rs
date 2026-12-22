@@ -160,15 +160,15 @@ fn callback_setup(host: &str, preferred_port: u16) -> Result<CallbackSetup, Erro
     let (port, guidance) = if let Some(socket) = &listener {
         let port = socket.local_addr()?.port();
         let guidance = if preferred_port != 0 && port != preferred_port {
-            "Port busy. Waiting for your browser on another port."
+            "Approve access in your browser to finish. (Usual port busy, using another.)"
         } else {
-            "Waiting for your browser."
+            "Approve access in your browser to finish."
         };
         (port, guidance)
     } else {
         (
             preferred_port,
-            "Automatic callback unavailable. Finish sign-in in your browser.",
+            "Approve access in your browser, then paste the link it ends on.",
         )
     };
     Ok(CallbackSetup {
@@ -263,13 +263,13 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
         &nonce,
     )?;
     let mut term = Terminal::open(Mode::DialogInput)?;
-    term.on_main_screen(|term| {
+    term.with_text_selection(|term| {
         let mut prompt = sign_in::Prompt::new(
             term,
             "ChatGPT",
             auth.as_str(),
             setup.guidance,
-            "Paste the full callback URL, then press Enter.",
+            "Or paste the link your browser ended on",
         )?;
         crate::mcp::open_browser(&auth);
         let (code, client) = loop {
@@ -333,6 +333,7 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
                     }
                 }
             }
+            prompt.tick(term)?;
             if let Some(key) = term.wait_key(Duration::from_millis(30))? {
                 match prompt.key(term, key, |input| {
                     callback(input, &state, &setup.redirect, existing_client_id)

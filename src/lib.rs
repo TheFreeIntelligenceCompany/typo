@@ -107,6 +107,7 @@ mod llama;
 mod mcp;
 mod meta_oauth;
 mod mistral;
+mod modal;
 mod model_call;
 mod model_config;
 #[cfg(test)]
@@ -511,6 +512,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             args.signup_src.as_deref(),
         );
         if let Some(ref code) = args.redeem {
+            let after_sign_in = || {
+                freepi::redeem_after_sign_in(code);
+                println!("FreePi code {code} will be redeemed once you sign in with /login.");
+            };
             if let Some(cred) = freepi::credentials::load_credential(&agent_dir, &freepi::base_url()) {
                 match freepi::api::redeem_code(&freepi::base_url(), &cred.token, code) {
                     Ok(val) => {
@@ -520,8 +525,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                             .unwrap_or_else(|| "credits".into());
                         println!("Redeemed FreePi code {code}: +{added} credits added.");
                     }
+                    Err(e) if e.to_string().contains("(guest_login_required)") => after_sign_in(),
                     Err(e) => eprintln!("Failed to redeem FreePi code {code}: {e}"),
                 }
+            } else {
+                after_sign_in();
             }
         }
     }
@@ -538,7 +546,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         freepi::set_session_id(id);
     }
-    if agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider)) {
+    agent.publish_freepi_history();
+    let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
+    freepi::set_active(freepi_active);
+    freepi::set_interactive(interactive && args.mode.as_deref() != Some("rpc"));
+    if freepi_active {
         freepi::refresh_session_async(args.offline);
     }
     if args.mode.as_deref() == Some("rpc") {
@@ -1440,7 +1452,7 @@ pub fn describe_cli() -> JsonValue {
         ],
         "options": options,
         "providerSetup": {
-            "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider model"],
+            "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider remove [id]", "/provider model"],
             "accountShortcuts": ["/login claude", "/login codex", "/login chatgpt"],
             "apiFormats": ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"],
             "modelSearch": "active provider tab",

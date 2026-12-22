@@ -80,9 +80,9 @@ mod interactive {
     }
 
     pub(crate) fn login() -> Result<Option<Value>, Error> {
-        let labels = ["Browser login (default)", "Copy code login (headless)"].map(str::to_owned);
+        let labels = ["In this computer's browser", "On another device, then paste a code"].map(str::to_owned);
         let Some(method) =
-            crate::session_picker::select_provider("Select Anthropic login method:", &labels, "")?
+            crate::session_picker::select_provider("Sign in to Anthropic", &labels, "")?
         else {
             return Ok(None);
         };
@@ -119,21 +119,21 @@ mod interactive {
         let mut term = Terminal::open(Mode::DialogInput)?;
         let (guidance, manual_hint) = if method == 0 && listener.is_some() {
             (
-                "Waiting for your browser.",
-                "Paste the code or full callback URL, then press Enter.",
+                "Approve access in your browser to finish.",
+                "Or paste the code or link from your browser",
             )
         } else if method == 0 {
             (
-                "Automatic callback unavailable. Finish sign-in in your browser.",
-                "Paste the code or full callback URL, then press Enter.",
+                "Approve access in your browser, then paste the link it ends on.",
+                "Or paste the code or link from your browser",
             )
         } else {
             (
-                "Complete sign-in in your browser.",
-                "Paste the authorization code, then press Enter.",
+                "Approve access in your browser. It gives you a code.",
+                "Paste the code here",
             )
         };
-        term.on_main_screen(|term| {
+        term.with_text_selection(|term| {
             let mut prompt = crate::interactive::sign_in::Prompt::new(
                 term,
                 "Anthropic",
@@ -190,6 +190,7 @@ mod interactive {
                         )?,
                     }
                 }
+                prompt.tick(term)?;
                 if let Some(key) = term.wait_key(Duration::from_millis(25))? {
                     match prompt.key(term, key, |input| input_code(input, &state, &redirect))? {
                         crate::interactive::sign_in::Decision::Continue => {}

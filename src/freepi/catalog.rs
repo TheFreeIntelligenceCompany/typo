@@ -72,7 +72,9 @@ fn context_windows(id: &str) -> Option<u64> {
         | "🧨 fusion"
         | "gemini-4-hydrogen"
         | "gemini-4-argon"
-        | "gemini-4-argon-flex" => CONTEXT_WINDOW,
+        | "gemini-4-argon-flex"
+        | "claude-opus-5.6"
+        | "claude-sonnet-5.6" => CONTEXT_WINDOW,
         // Solar Mini 4 has a 524,288-token context window; 85% margin here.
         "solar-mini-4" => 445_000,
         "ling-3.0-tiny" | "ling-3.0-flash" | "qwen3.5-35b-darkbloom" => 262_144,
@@ -153,6 +155,9 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
         entry["freepiOutputCreditsPerMtok"] = output.into();
     }
     entry["freepiFree"] = m.free.into();
+    if m.healthy == Some(false) {
+        entry["freepiHealthy"] = false.into();
+    }
     if let Some(ref usage_x) = m.usage_x {
         entry["freepiUsageX"] = usage_x.as_str().into();
     }
@@ -179,6 +184,7 @@ pub fn fallback_model(base_url: &str, model_id: Option<&str>) -> Value {
         note: None,
         unavailable: false,
         vision: false,
+        healthy: None,
     };
     catalog_model_to_json(freepi::PROVIDER_ID, base_url, &m)
 }
@@ -458,6 +464,7 @@ mod tests {
                     note: None,
                     unavailable: false,
                     vision: false,
+                    healthy: None,
                 },
                 api::CatalogModel {
                     id: "defense/secure".into(),
@@ -473,6 +480,7 @@ mod tests {
                     note: None,
                     unavailable: false,
                     vision: false,
+                    healthy: None,
                 },
                 api::CatalogModel {
                     id: "private/enclave".into(),
@@ -488,6 +496,7 @@ mod tests {
                     note: None,
                     unavailable: false,
                     vision: false,
+                    healthy: None,
                 },
                 api::CatalogModel {
                     id: "offline/model".into(),
@@ -503,6 +512,7 @@ mod tests {
                     note: None,
                     unavailable: true,
                     vision: false,
+                    healthy: None,
                 },
             ],
             ..Default::default()
@@ -548,6 +558,13 @@ mod tests {
     }
 
     #[test]
+    fn claude_5_6_models_get_the_large_window() {
+        for id in ["anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6"] {
+            assert_eq!(context_window_for(id), CONTEXT_WINDOW, "{id}");
+        }
+    }
+
+    #[test]
     fn catalog_model_json_advertises_image_input_only_when_vision() {
         let model = |vision: bool| api::CatalogModel {
             id: "glm-5.3-flash".into(),
@@ -563,6 +580,7 @@ mod tests {
             note: None,
             unavailable: false,
             vision,
+            healthy: None,
         };
         let entry =
             catalog_model_to_json(freepi::PROVIDER_ID, "https://api.freepi.ai", &model(true));

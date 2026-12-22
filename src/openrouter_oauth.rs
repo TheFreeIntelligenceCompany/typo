@@ -178,13 +178,13 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
     let (url, redirect, verifier) = authorization(&host, listener.local_addr()?.port())?;
     let mut term = Terminal::open(Mode::DialogInput)?;
     let started = Instant::now();
-    let result = term.on_main_screen(|term| {
+    let result = term.with_text_selection(|term| {
         let mut prompt = crate::interactive::sign_in::Prompt::new(
             term,
             "OpenRouter",
             url.as_str(),
-            "Waiting for your browser.",
-            "Paste the code or full callback URL, then press Enter.",
+            "Approve access in your browser to finish.",
+            "Or paste the code or link from your browser",
         )?;
         crate::mcp::open_browser(&url);
         loop {
@@ -233,6 +233,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                     "Callback listener failed. Paste the code or URL, or retry.",
                 )?,
             }
+            prompt.tick(term)?;
             if let Some(key) = term.wait_key(Duration::from_millis(25))? {
                 match prompt.key(term, key, |input| code(input, &redirect))? {
                     crate::interactive::sign_in::Decision::Continue => {}

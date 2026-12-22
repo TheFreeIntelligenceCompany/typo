@@ -52,7 +52,7 @@ To collect an existing job after an interruption, ask Typo to use `resume_video`
 
 ## Ads
 
-Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. Each message you send to FreePi asks for one ad, including messages queued while Typo is working. The first message reuses the ad fetched at launch. When FreePi has no ad for a message, the card disappears. Private models and other providers show no ads, and Pro and Max plans are ad-free. The ad context includes your latest message and the latest reply, with recognized secrets redacted. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once when the ad is drawn.
+Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. Each message you send to FreePi asks for one ad, including messages queued while Typo is working. The first message reuses the ad fetched at launch. When FreePi has no ad for a message, the card disappears. Private models and other providers show no ads, and Pro and Max plans are ad-free. The ad context includes your latest message and the latest reply, with recognized secrets masked. Secret Shield can stay on: ads remain relevant to the conversation. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once when the ad is drawn.
 
 ## Errors, outages and bug reports
 

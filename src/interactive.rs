@@ -5066,7 +5066,14 @@ pub fn run(
                         &crate::freepi::ads::redact_secrets(&line),
                     );
                 }
+                let unsent = agent.connection.is_none().then(|| line.clone());
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                // With no model the message went nowhere: put it back in the editor.
+                if let Some(line) = unsent
+                    && turn.as_ref().is_ok_and(|turn| turn.result.is_err())
+                {
+                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                }
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
                     |turn| {

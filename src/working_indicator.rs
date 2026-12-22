@@ -55,6 +55,8 @@ struct State {
     /// Streamed bytes waiting for the frame owner to place them above itself.
     queued: Vec<u8>,
     since: Instant,
+    /// The key that stops the turn, for the frame owner's working line.
+    stop_key: String,
 }
 impl Default for State {
     fn default() -> Self {
@@ -77,6 +79,7 @@ impl Default for State {
             framed: false,
             queued: Vec::new(),
             since: Instant::now(),
+            stop_key: String::new(),
         }
     }
 }
@@ -90,7 +93,9 @@ fn clear(state: &mut State, out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 fn eligible(s: &State) -> bool {
-    s.active && (s.visible || s.retry.is_some()) && s.dialogs == 0 && !s.partial_line
+    // A frame owner only writes whole lines above itself, so a half-streamed
+    // reply or thought never shares the working line's row.
+    s.active && (s.visible || s.retry.is_some()) && s.dialogs == 0 && (s.framed || !s.partial_line)
 }
 /// Upstream `RetryStatusIndicator` constructs its own `Loader` without the
 /// working-indicator options, so retry always uses the default frames and
@@ -125,10 +130,14 @@ fn turn_line(s: &State) -> Option<String> {
     .unwrap_or("");
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
     let default_style = !retry && s.style.0 == "\x1b[90m" && s.style.1 == "\x1b[39m";
-    let message_text = s
+    let mut message_text = s
         .retry
         .as_ref()
         .map_or_else(|| s.message.clone(), Retry::message);
+    if s.framed && !retry && !s.stop_key.is_empty() {
+        let elapsed = s.since.elapsed().as_secs();
+        message_text = format!("{message_text} · {elapsed}s · {} to stop", s.stop_key);
+    }
     let text = if no_color {
         if frame.is_empty() {
             format!(" {message_text}")
@@ -387,6 +396,9 @@ pub(crate) fn turn_line_frame() -> Option<String> {
     let s = lock.lock().unwrap();
     s.framed.then(|| turn_line(&s)).flatten()
 }
+pub(crate) fn stop_key(key: &str) {
+    INDICATOR.0.lock().unwrap().stop_key = key.to_owned();
+}
 pub(crate) fn turn_interval() -> Duration {
     let (lock, _) = &*INDICATOR;
     interval(&lock.lock().unwrap())
@@ -404,15 +416,6 @@ pub(crate) fn open_dialogs() -> usize {
     let (lock, _) = &*INDICATOR;
     lock.lock().unwrap().dialogs
 }
-pub(crate) fn clear_partial_if_framed() {
-    let (lock, wake) = &*INDICATOR;
-    let mut s = lock.lock().unwrap();
-    if s.framed && s.partial_line {
-        s.partial_line = false;
-        wake.notify_all();
-    }
-}
-
 pub(crate) fn output(bytes: &[u8]) -> io::Result<()> {
     if bytes.is_empty() {
         return Ok(());

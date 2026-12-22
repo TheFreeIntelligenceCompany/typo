@@ -190,6 +190,19 @@ pub struct InheritedProvider {
 
 pub(crate) use workflow::tidy as tidy_arguments;
 
+fn finished_notice(done: usize, failed: usize) -> Option<String> {
+    let failed = if failed > 0 {
+        format!(" ({failed} failed)")
+    } else {
+        String::new()
+    };
+    match done {
+        0 => None,
+        1 => Some(format!("Agent finished{failed} · /tasks to read its work")),
+        _ => Some(format!("All {done} agents finished{failed} · /tasks to read their work")),
+    }
+}
+
 pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
     let mut defs = Vec::new();
     if include_spawn {
@@ -736,6 +749,8 @@ pub struct SubagentManager {
     running: Mutex<HashMap<String, Arc<RunningChild>>>,
     group_slots: group::Slots,
     abort_generation: AtomicU64,
+    /// Finished background agents the user has already been told about.
+    reported_finished: Mutex<std::collections::HashSet<String>>,
     active_count: AtomicUsize,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
@@ -787,6 +802,7 @@ impl SubagentManager {
             parent_policy: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
+            reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -866,6 +882,7 @@ impl SubagentManager {
             parent_policy: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
+            reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -1461,6 +1478,31 @@ impl SubagentManager {
 
     pub fn has_running(&self) -> bool {
         self.active_count.load(Ordering::Relaxed) > 0
+    }
+
+    /// Background agents still working. Foreground ones stop with their turn.
+    pub(crate) fn running_background(&self) -> usize {
+        let records = self.records.lock().unwrap();
+        records.iter().filter(|r| r.background && !r.status.is_terminal()).count()
+    }
+
+    /// Once, after the last background agent finishes.
+    pub(crate) fn take_finished_notice(&self) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let background = || records.iter().filter(|r| r.background);
+        if background().any(|r| !r.status.is_terminal()) {
+            return None;
+        }
+        let mut reported = self.reported_finished.lock().unwrap();
+        let (mut done, mut failed) = (0, 0);
+        for record in background() {
+            // The user stopped an aborted agent; there is nothing to announce.
+            if reported.insert(record.id.clone()) && record.status != SubagentStatus::Aborted {
+                done += 1;
+                failed += usize::from(record.status == SubagentStatus::Failed);
+            }
+        }
+        finished_notice(done, failed)
     }
 
     pub fn note_stopped_for_session_reset(&self) {
@@ -4215,6 +4257,19 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finished_background_agents_are_announced_in_plain_words() {
+        assert_eq!(super::finished_notice(0, 0), None);
+        assert_eq!(
+            super::finished_notice(4, 0).unwrap(),
+            "All 4 agents finished · /tasks to read their work"
+        );
+        assert_eq!(
+            super::finished_notice(1, 1).unwrap(),
+            "Agent finished (1 failed) · /tasks to read its work"
+        );
+    }
+
     use super::*;
 
     #[test]

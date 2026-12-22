@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as folder:
 
         before = len(output)
         send("")
-        expect(b"Waiting for sign-in.", before)
+        expect(b"Waiting for your browser", before)
         assert proc.poll() is None, "blank callback input closed the sign-in prompt"
 
         before = len(output)

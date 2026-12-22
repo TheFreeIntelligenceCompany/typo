@@ -119,18 +119,18 @@ mod interactive {
         let mut term = Terminal::open(Mode::DialogInput)?;
         let (guidance, manual_hint) = if method == 0 && listener.is_some() {
             (
-                "Waiting for your browser.",
-                "Paste the code or full callback URL, then press Enter.",
+                "Approve access in your browser to finish.",
+                "Or paste the code or link from your browser",
             )
         } else if method == 0 {
             (
-                "Automatic callback unavailable. Finish sign-in in your browser.",
-                "Paste the code or full callback URL, then press Enter.",
+                "Approve access in your browser, then paste the link it ends on.",
+                "Or paste the code or link from your browser",
             )
         } else {
             (
-                "Complete sign-in in your browser.",
-                "Paste the authorization code, then press Enter.",
+                "Approve access in your browser. It gives you a code.",
+                "Paste the code here",
             )
         };
         term.with_text_selection(|term| {
@@ -190,6 +190,7 @@ mod interactive {
                         )?,
                     }
                 }
+                prompt.tick(term)?;
                 if let Some(key) = term.wait_key(Duration::from_millis(25))? {
                     match prompt.key(term, key, |input| input_code(input, &state, &redirect))? {
                         crate::interactive::sign_in::Decision::Continue => {}

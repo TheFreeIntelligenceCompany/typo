@@ -201,7 +201,7 @@ mod interactive {
             "Radius",
             authorize.as_str(),
             "",
-            "Continue in your browser. Typo continues by itself.",
+            "Approve access in your browser to finish.",
         );
         prompt.tick(term)?;
         crate::mcp::open_browser(&authorize);

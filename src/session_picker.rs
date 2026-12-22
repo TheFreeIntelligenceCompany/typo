@@ -1557,11 +1557,16 @@ fn select_preference(
         let mut title_lines = title.lines();
         let mut modal = Modal {
             title: title_lines.next().unwrap_or("Choose").trim_end_matches(':').to_owned(),
-            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            // A short list is all on screen; counting it is noise.
+            counter: if rows.is_empty() || labels.len() <= 8 { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
             hint: term.selection_hint("select", true),
             ..Modal::default()
         };
-        modal.rows.extend(title_lines.map(|line| crate::canvas::muted(&clipped_ellipsis(line, w))));
+        // Notes wrap whole, and give way to the choices on a short terminal.
+        let notes: Vec<_> = title_lines.flat_map(|line| modal::text(line, w, crate::canvas::muted)).collect();
+        if notes.len() + layout.gap + labels.len().min(3) <= layout.rows {
+            modal.rows.extend(notes);
+        }
         // A handful of choices needs no search box, but typing still filters them.
         if labels.len() > 8 || !query.is_empty() {
             modal.rows.push(modal::search(&query, w));

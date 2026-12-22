@@ -638,9 +638,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # 7. /login picker shows Type to search, typing filters to the add-your-own-provider row, Esc cancels cleanly
         buf.clear()
         os.write(m, b"/login\r")
-        wait_for(b"Select authentication method")
-        os.write(m, b"\x1b[B\r")  # Down -> Sign in with an API key
-        wait_for(b"Select provider to log in")
+        wait_for(b"Connect a provider")
         wait_for(b"type to filter")
         buf.clear()
         os.write(m, b"url")

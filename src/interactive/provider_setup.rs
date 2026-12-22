@@ -73,7 +73,7 @@ pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>,
     let subtitle = if allow_blank {
         "Leave blank if no key is needed."
     } else {
-        "Paste your key. Typo checks it before saving."
+        "Paste your key."
     };
     prompt_field_validated(title, subtitle, "API key", true, allow_blank, |s| {
         endpoint::api_key(s).map(|_| ())
@@ -95,7 +95,11 @@ pub(super) fn read_checked_key(
     loop {
         let field = Field {
             title,
-            subtitle: "Paste your key. Typo checks it before saving.",
+            subtitle: if endpoint.is_some() {
+                "Paste your key. Typo checks it before saving."
+            } else {
+                "Paste your key."
+            },
             placeholder: "API key",
             secret: true,
             allow_blank: false,
@@ -417,7 +421,7 @@ fn manage(
         });
     }
     if entries.is_empty() {
-        return add_custom_provider(agent, args, sink);
+        return add_custom_provider(agent, args, sink, None);
     }
     entries.sort_by_key(|(id, name)| {
         (
@@ -477,7 +481,7 @@ fn save_key(
     } else {
         "Add"
     };
-    let Some(key) = read_key(&format!("{verb} API key · {name}"), false)? else {
+    let Some(key) = read_checked_key(&format!("{verb} API key · {name}"), id, args.offline)? else {
         return Ok(false);
     };
     saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;
@@ -505,8 +509,9 @@ pub(super) fn add_custom_provider(
     agent: &mut Agent,
     args: &Args,
     sink: &Events,
+    id: Option<&str>,
 ) -> Result<bool, Error> {
-    setup::run(agent, args, sink, None, setup::Action::Add)
+    setup::run(agent, args, sink, id, setup::Action::Add)
 }
 
 pub(super) fn login_key(
@@ -907,7 +912,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         "models" | "refresh" => {
             return manage(agent, args, sink, rest.trim(), setup::Action::Models);
         }
-        "custom" | "add" | "new" => return add_custom_provider(agent, args, sink),
+        "custom" | "add" | "new" => return add_custom_provider(agent, args, sink, None),
         "model" | "add-model" => return add_model(agent, sink),
         "harnesses" | "harness" | "subscriptions" | "subscription" => {
             return manage_harnesses(agent);
@@ -944,7 +949,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
                 agent.update_footer_providers()?;
                 before != resources::auth_config(&resources::agent_dir()?)?
             }
-            Some(1) => add_custom_provider(agent, args, sink)?,
+            Some(1) => add_custom_provider(agent, args, sink, None)?,
             Some(2) => manage(agent, args, sink, "", setup::Action::Key)?,
             Some(3) => match select_provider("Models and external CLI tools", &more, "")? {
                 Some(0) => manage(agent, args, sink, "", setup::Action::Models)?,

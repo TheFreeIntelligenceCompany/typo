@@ -42,8 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
         try:
             if option:
                 wait_for(title)
-                wait_for(b"Use my own account")
-                assert b"Free Mode" in buf and b"training" in buf
+                wait_for(b"My own account or API key")
+                assert b"Free models with FreePi" in buf and b"training" in buf
                 os.write(m, option)
                 buf.clear()
             wait_for(b"Welcome to Typo!")
@@ -76,6 +76,11 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 wait_for(b"/provider")
                 assert b"/login free-pi" not in buf
+                if option:  # choosing your own account goes straight to connecting one
+                    wait_for(b"Connect a provider")
+                    buf.clear()
+                    os.write(m, b"\x1b")
+                    wait_for(b"\x1b[7m ")
             os.write(m, b"/exit\r")
             end = time.monotonic() + 5
             while process.poll() is None and time.monotonic() < end:

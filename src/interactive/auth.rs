@@ -777,8 +777,13 @@ fn login_with_method(
         })
         .collect();
     let allow_custom = !direct && !account_only;
+    // Local servers run on this computer and need no account.
+    const LOCAL: [(&str, &str); 2] = [("ollama", "Ollama"), ("lmstudio", "LM Studio")];
     if allow_custom {
-        labels.push("+ Another provider, by URL or name\tcustom local ollama lm studio vllm openai compatible".to_owned());
+        labels.extend(LOCAL.iter().map(|(_, name)| {
+            format!("{name:<name_width$}  {:<14}  \tlocal server free offline", "this computer")
+        }));
+        labels.push("+ Another provider, by URL or name\tcustom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
     }
     let mut picked = None;
     let mut guest_result = None;
@@ -797,8 +802,9 @@ fn login_with_method(
                 return Ok(());
             };
             picked = Some(index);
-            if allow_custom && index == choices.len() {
-                if super::provider_setup::add_custom_provider(agent, args, sink)? {
+            if allow_custom && index >= choices.len() {
+                let local = LOCAL.get(index - choices.len()).map(|(id, _)| *id);
+                if super::provider_setup::add_custom_provider(agent, args, sink, local)? {
                     return Ok(());
                 }
                 continue;
@@ -887,8 +893,10 @@ fn login_with_method(
                     .flatten();
                 crate::chatgpt_oauth::login(client)?
             } else if p.id == "github-copilot" {
-                match read_field(
-                    "GitHub Enterprise URL/domain (blank for github.com)",
+                match super::provider_setup::prompt_field(
+                    "Connect GitHub Copilot",
+                    "Press Enter to use github.com, or type your company's GitHub address.",
+                    "github.com",
                     false,
                     true,
                 )? {

@@ -511,6 +511,13 @@ pub(crate) fn discover_endpoint(
     {
         return Err(Invalid);
     }
+    if parser == "openrouter" && !key.is_empty() {
+        // Its model list is public, so only this address tells whether the key works.
+        let (status, _) = fetch_endpoint(&format!("{base}/key"), &headers, cancel).map_err(|_| Unreachable)?;
+        if status == 401 {
+            return Err(Http(status));
+        }
+    }
     let known = chat_group(parser)
         .map(|g| g.summaries.iter().map(|s| s.0).collect())
         .unwrap_or_default();

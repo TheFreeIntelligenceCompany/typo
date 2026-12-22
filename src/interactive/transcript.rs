@@ -721,11 +721,11 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .map(|s| super::strip_ansi_and_controls(s, false));
             let label = match (action, target.as_deref()) {
                 ("abort", Some(t)) => format!(" ● Stop agent · {t}"),
-                ("abort", None) => " ● Abort all subagents".to_owned(),
+                ("abort", None) => " ● Stop all agents".to_owned(),
                 ("status", Some(t)) => format!(" ● Agent status · {t}"),
                 ("status", None) => " ● Agent status".to_owned(),
                 (_, Some(t)) => format!(" ● Wait · {t}"),
-                (_, None) => " ● Wait · awaiting subagents".to_owned(),
+                (_, None) => " ● Wait for agents".to_owned(),
             };
             Some(crate::canvas::bold_accent(
                 &crate::session_picker::clipped_ellipsis(&label, max_w),
@@ -1056,7 +1056,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 return Some(format!(
                     "   {} {}",
                     crate::canvas::warning("⊘"),
-                    crate::canvas::muted("Aborted all running subagents")
+                    crate::canvas::muted("Stopped all agents")
                 ));
             }
             if details.has_key("aborted") {

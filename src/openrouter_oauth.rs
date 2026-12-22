@@ -183,8 +183,8 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
             term,
             "OpenRouter",
             url.as_str(),
-            "Waiting for your browser.",
-            "Paste the code or full callback URL, then press Enter.",
+            "Approve access in your browser to finish.",
+            "Or paste the code or link from your browser",
         )?;
         crate::mcp::open_browser(&url);
         loop {
@@ -233,6 +233,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                     "Callback listener failed. Paste the code or URL, or retry.",
                 )?,
             }
+            prompt.tick(term)?;
             if let Some(key) = term.wait_key(Duration::from_millis(25))? {
                 match prompt.key(term, key, |input| code(input, &redirect))? {
                     crate::interactive::sign_in::Decision::Continue => {}

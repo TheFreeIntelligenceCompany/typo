@@ -117,11 +117,9 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Provider setup")
         buf.clear()
         os.write(m, b"\x1b[1;1:1B\x1b[13;1:1u")
-        wait_for(b"Add provider")
-        os.write(m, b"ollama\r")
-        wait_for(b"API key")
-        os.write(m, b"\r")
-        wait_for("Offline · Model lookup skipped".encode())
+        wait_for(b"Add a provider")
+        os.write(m, b"ollama\r")  # a local server is not asked for a key
+        wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")
         wait_for(b"Model ID")
         os.write(m, b"qwen3:32b\r")
@@ -286,14 +284,14 @@ with tempfile.TemporaryDirectory() as tmp:
         # /provider custom: invalid endpoint retry, then offline manual model save
         buf.clear()
         os.write(m, b"/provider custom\r")
-        wait_for(b"Add provider")
+        wait_for(b"Add a provider")
         os.write(m, b"ftp://my-proxy:9999/v1\r")
-        wait_for(b"Enter a valid HTTP or HTTPS provider endpoint.")
+        wait_for(b"That is not an address or a provider Typo knows.")
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
         os.write(m, b"http://my-proxy:9999/v1\r")
         wait_for(b"API key")
         os.write(m, b"\r")  # blank key is valid for offline setup
-        wait_for("Offline · Model lookup skipped".encode())
+        wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")  # enter a model ID manually
         wait_for(b"Model ID")
         os.write(m, b"proxy-m1\r")

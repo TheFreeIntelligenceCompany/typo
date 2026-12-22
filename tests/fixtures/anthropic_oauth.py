@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         expect("\x1b[7m \x1b[0m")
         for mode in ("invalid","browser","copy"):
-            send("/login anthropic\t");expect("Sign in with an account");send("");expect("Sign in to Anthropic")
+            send("/login anthropic\t");expect("Sign in with Claude");send("");expect("Sign in to Anthropic")
             if mode=="copy":os.write(master,b"\x1b[B")
             send("");screen=expect("Tab copy link")
             raw=re.search(rb"https://claude\.ai/oauth/authorize\?[^\s\x1b]+",screen)[0].decode()

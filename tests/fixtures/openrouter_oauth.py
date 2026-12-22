@@ -66,7 +66,11 @@ with tempfile.TemporaryDirectory() as tmp:
                             # Browsers may open a connection before sending the request.
                             conn.connect()
                             time.sleep(0.08)
-                        conn.request("GET",path);res=conn.getresponse();assert res.status==status;res.read();conn.close()
+                        conn.request("GET",path)
+                        # Keep reading the terminal, as a real one does, or a full pty stalls the reply.
+                        while not select.select([conn.sock],[],[],0)[0]:
+                            if select.select([master],[],[],0.05)[0]:buf.extend(os.read(master,32768))
+                        res=conn.getresponse();assert res.status==status;res.read();conn.close()
                 else:send(params["callback_url"][0]+"?code=grant-fixture")
                 expect("Logged in to OpenRouter");expect("\x1b[7m \x1b[0m")
                 assert json.loads(auth.read_text())["openrouter"]==record

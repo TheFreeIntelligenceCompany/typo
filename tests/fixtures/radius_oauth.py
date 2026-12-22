@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as folder:
             except PermissionError:
                 loopback = False
         if loopback:
-            screen = expect(b"Continue in your browser")
+            screen = expect(b"Tab copy link")
             browser = re.search(rb"https://auth.example.invalid/login[^\r\n\x1b]+", screen).group().decode()
             query = parse_qs(urlsplit(browser).query)
             assert query["handoff"] == ["url"] and query["client_id"] == ["pi-gateway"]

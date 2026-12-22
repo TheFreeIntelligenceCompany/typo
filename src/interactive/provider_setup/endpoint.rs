@@ -12,7 +12,7 @@ const OPENAI: &str = "openai-completions";
 const RESPONSES: &str = "openai-responses";
 const ANTHROPIC: &str = "anthropic-messages";
 const GOOGLE: &str = "google-generative-ai";
-const BAD_ENDPOINT: &str = "Enter a valid HTTP or HTTPS provider endpoint.";
+const BAD_ENDPOINT: &str = "That is not an address or a provider Typo knows. Try https://api.example.com/v1.";
 const BAD_KEY: &str = "Enter a valid API key value.";
 const BUILTINS: &[(&str, &str, &str)] = &[
     ("anthropic", "https://api.anthropic.com", ANTHROPIC),
@@ -181,6 +181,10 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
             .path()
             .to_owned();
         url.set_path(&canonical_path);
+    }
+    // Gateways name the format in the path: `/anthropic`, `/api/anthropic`.
+    if api == OPENAI && canonical_host(&host).is_none() && url.path().split('/').any(|part| part == "anthropic") {
+        api = ANTHROPIC;
     }
     if url.path() == "/" && is_local_host(&host) {
         url.set_path("/v1");
@@ -369,8 +373,48 @@ fn identify_host(host: &str, port: Option<u16>) -> (String, &'static str) {
             None => ("local".into(), OPENAI),
         };
     }
-    let id = slug(host);
-    (id, OPENAI)
+    (host_name(host), OPENAI)
+}
+
+/// A provider name people recognize: `api.example.com` is `example`.
+fn host_name(host: &str) -> String {
+    if host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
+        return slug(host);
+    }
+    let mut parts: Vec<&str> = host.split('.').collect();
+    parts.pop();
+    if parts.len() > 1 && matches!(parts[0], "api" | "www") {
+        parts.remove(0);
+    }
+    slug(&parts.join("-"))
+}
+
+/// A server on this computer or network, which usually needs no key.
+pub(super) fn is_local(ep: &Endpoint) -> bool {
+    Url::parse(&ep.base).is_ok_and(|url| {
+        url.host_str().is_some_and(|host| is_local_host(host.trim_matches(['[', ']'])))
+    })
+}
+
+/// Other readings of an address whose model list was not where it should be.
+/// Most providers document the address without the `/v1` that clients need.
+pub(super) fn alternatives(ep: &Endpoint) -> Vec<Endpoint> {
+    if ep.api != OPENAI || canonical_host_of(ep) {
+        return Vec::new();
+    }
+    let versioned = ep.base.rsplit('/').next().is_some_and(|last| {
+        last.strip_prefix('v').is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+    });
+    let mut found = Vec::new();
+    if !versioned {
+        found.push(Endpoint { base: format!("{}/v1", ep.base), ..ep.clone() });
+    }
+    found.push(with_api(ep, ANTHROPIC));
+    found
+}
+
+fn canonical_host_of(ep: &Endpoint) -> bool {
+    Url::parse(&ep.base).is_ok_and(|url| url.host_str().is_some_and(|h| canonical_host(h).is_some()))
 }
 
 fn canonical_host(host: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -656,6 +700,20 @@ mod tests {
         assert_eq!(anthropic.api, "anthropic-messages");
         let openai = with_api(&anthropic, "openai-completions");
         assert_eq!(openai.base, "https://example.test/proxy/v1");
+    }
+
+    #[test]
+    fn documented_addresses_become_working_ones() {
+        let gateway = parse("https://api.example.com/anthropic").unwrap();
+        assert_eq!((gateway.id.as_str(), gateway.api), ("example", "anthropic-messages"));
+        assert_eq!(parse("https://api.example.com/anthropic/v1/messages").unwrap(), gateway);
+        let bare = parse("https://api.example.com/openai").unwrap();
+        let tried: Vec<_> = super::alternatives(&bare).into_iter().map(|e| (e.base, e.api)).collect();
+        assert_eq!(tried[0], ("https://api.example.com/openai/v1".into(), "openai-completions"));
+        assert_eq!(tried[1], ("https://api.example.com/openai".into(), "anthropic-messages"));
+        assert_eq!(super::alternatives(&parse("https://api.example.com/v1").unwrap()).len(), 1);
+        assert!(super::alternatives(&builtin("openai").unwrap()).is_empty());
+        assert!(super::is_local(&parse("localhost:8080").unwrap()) && !super::is_local(&bare));
     }
 
     #[test]

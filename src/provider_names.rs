@@ -98,5 +98,9 @@ pub(crate) fn display_name(id: &str) -> &str {
     PROVIDERS
         .iter()
         .find_map(|&(key, name, _)| (key == id).then_some(name))
-        .unwrap_or(id)
+        .unwrap_or(match id {
+            "ollama" => "Ollama",
+            "lmstudio" => "LM Studio",
+            _ => id,
+        })
 }

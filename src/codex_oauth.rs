@@ -153,9 +153,9 @@ mod interactive {
             .filter(|listener| listener.set_nonblocking(true).is_ok());
         let redirect = Url::parse(REDIRECT)?;
         let guidance = if listener.is_some() {
-            "Waiting for your browser."
+            "Approve access in your browser to finish."
         } else {
-            "Automatic callback unavailable. Finish sign-in in your browser."
+            "Approve access in your browser, then paste the link it ends on."
         };
         term.with_text_selection(|term| {
             let mut prompt = crate::interactive::sign_in::Prompt::new(
@@ -163,7 +163,7 @@ mod interactive {
                 "OpenAI Codex",
                 url.as_str(),
                 guidance,
-                "Paste the code or full callback URL, then press Enter.",
+                "Or paste the code or link from your browser",
             )?;
             crate::mcp::open_browser(&url);
             let code = loop {
@@ -205,6 +205,7 @@ mod interactive {
                         Err(_) => prompt.notice(term, "Listener failed. Paste code or URL.")?,
                     }
                 }
+                prompt.tick(term)?;
                 if let Some(key) = term.wait_key(Duration::from_millis(20))? {
                     match prompt.key(term, key, |input| manual(input, &state, &redirect))? {
                         crate::interactive::sign_in::Decision::Continue => {}

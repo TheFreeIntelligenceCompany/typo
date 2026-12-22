@@ -128,6 +128,28 @@ fn name(r: &SubagentRecord) -> String {
     if text.trim().is_empty() { "unnamed task".to_owned() } else { text.trim().to_owned() }
 }
 
+/// Row names. Tasks sent out together often open with the same words, so each of those
+/// starts where it differs from the others.
+fn names(records: &[SubagentRecord]) -> std::collections::HashMap<String, String> {
+    let tasks: Vec<(&str, Vec<&str>)> = records
+        .iter()
+        .filter(|r| name(r) == first_line(&r.task).trim())
+        .map(|r| (r.id.as_str(), r.task.split_whitespace().collect()))
+        .collect();
+    let mut names: std::collections::HashMap<_, _> = records.iter().map(|r| (r.id.clone(), name(r))).collect();
+    let Some((_, first)) = tasks.first() else { return names };
+    let same = (0..first.len())
+        .take_while(|&i| tasks.iter().all(|(_, words)| words.get(i) == first.get(i)))
+        .count();
+    // A short shared opening still reads well; identical tasks have nothing to tell apart.
+    if tasks.len() > 1 && same >= 3 && tasks.iter().all(|(_, words)| words.len() > same) {
+        for (id, words) in &tasks {
+            names.insert((*id).to_owned(), clean(&format!("…{}", words[same..].join(" "))));
+        }
+    }
+    names
+}
+
 pub(crate) fn state_word(status: SubagentStatus) -> &'static str {
     match status {
         SubagentStatus::Running => "working",
@@ -280,7 +302,7 @@ fn batch_elapsed_ms(batch: &[SubagentRecord]) -> u64 {
 }
 
 /// One agent on one line. `marker` is the two-column selection cursor.
-fn agent_row(r: &SubagentRecord, marker: &str, name_w: usize, width: usize, tick: usize, plain: bool) -> String {
+fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width: usize, tick: usize, plain: bool) -> String {
     let style = |s: &str, f: fn(&str) -> String| if plain { s.to_owned() } else { f(s) };
     let time = clock(r.elapsed_ms());
     let number = pad_or_clip(number(&r.id), 2);
@@ -298,7 +320,7 @@ fn agent_row(r: &SubagentRecord, marker: &str, name_w: usize, width: usize, tick
         format!(
             "{marker}{} {number} {} {} {}{time} ",
             style(glyph(r.status, tick), paint),
-            pad_or_clip(&name(r), name_w),
+            pad_or_clip(name, name_w),
             style(&pad_or_clip(state_word(r.status), 8), paint),
             style(&doing, crate::canvas::muted),
         ),
@@ -315,10 +337,10 @@ fn pad_or_clip_styled(text: String, width: usize) -> String {
     }
 }
 
-fn name_column(records: &[SubagentRecord], width: usize) -> usize {
-    records
-        .iter()
-        .map(|r| UnicodeWidthStr::width(name(r).as_str()))
+fn name_column(names: &std::collections::HashMap<String, String>, width: usize) -> usize {
+    names
+        .values()
+        .map(|name| UnicodeWidthStr::width(name.as_str()))
         .max()
         .unwrap_or(0)
         .min((width / 3).clamp(12, 30))
@@ -951,10 +973,10 @@ fn detail_lines(
     out
 }
 
-fn entry_line(entry: &BrowserEntry, is_sel: bool, name_w: usize, width: usize, tick: usize) -> String {
+fn entry_line(entry: &BrowserEntry, names: &std::collections::HashMap<String, String>, is_sel: bool, name_w: usize, width: usize, tick: usize) -> String {
     let marker = if is_sel { "› " } else { "  " };
     let line = match entry {
-        BrowserEntry::Subagent(r) => agent_row(r, marker, name_w, width, tick, is_sel),
+        BrowserEntry::Subagent(r) => agent_row(r, &names[&r.id], marker, name_w, width, tick, is_sel),
         BrowserEntry::Peer(p) => pad_or_clip(
             &format!("{marker}● {}  {}", entry.title(), p.model.as_deref().unwrap_or("")),
             width,
@@ -980,7 +1002,8 @@ fn list_lines(
         };
         return wrap(none, "  ", width);
     }
-    let name_w = name_column(&snap.records, width);
+    let names = names(&snap.records);
+    let name_w = name_column(&names, width);
     let mut start = state.selected.saturating_sub(rows / 2).min(entries.len().saturating_sub(rows));
     let mut shown = rows.min(entries.len() - start);
     // Say what is off screen rather than letting the list look complete.
@@ -990,7 +1013,7 @@ fn list_lines(
         start = state.selected.saturating_sub(shown / 2).min(entries.len() - shown);
     }
     let mut lines: Vec<String> = (start..start + shown)
-        .map(|i| entry_line(&entries[i], i == state.selected, name_w, width, tick))
+        .map(|i| entry_line(&entries[i], &names, i == state.selected, name_w, width, tick))
         .collect();
     if overflow {
         lines.push(crate::canvas::muted(&format!("    {} more (↑↓)", entries.len() - shown)));
@@ -1193,14 +1216,15 @@ pub(crate) fn render_live_panel(batch: &[SubagentRecord], width: usize, idle: bo
     let (plain, styled) = heading(batch);
     let mut rows = vec![edge("╭", &plain, &styled, "╮")];
     let bar = border("│");
-    let name_w = name_column(batch, inner_w);
+    let names = names(batch);
+    let name_w = name_column(&names, inner_w);
     // Too many for the panel: the working ones matter most. Order stays start order.
     let mut shown: Vec<usize> = (0..batch.len()).collect();
     shown.sort_by_key(|&i| !is_working(batch[i].status));
     shown.truncate(PANEL_ROWS);
     shown.sort_unstable();
     for r in shown.iter().map(|&i| &batch[i]) {
-        rows.push(format!(" {bar}{}{bar} ", agent_row(r, " ", name_w, inner_w, tick, false)));
+        rows.push(format!(" {bar}{}{bar} ", agent_row(r, &names[&r.id], " ", name_w, inner_w, tick, false)));
     }
     if batch.len() > PANEL_ROWS {
         let more = format!(" +{} more · /tasks", batch.len() - PANEL_ROWS);
@@ -1351,6 +1375,22 @@ mod tests {
         let entries = visible_entries(&snap, TaskFilter::All);
         let titles: Vec<String> = entries.iter().map(BrowserEntry::title).collect();
         assert_eq!(titles, ["1 · researcher 1", "1.1 · leaf grep", "2 · blue haiku", "10 · Write a haiku about red"]);
+    }
+
+    #[test]
+    fn agents_with_the_same_opening_are_named_by_what_differs() {
+        let mut records = sample_snapshot().records;
+        records.truncate(1);
+        for (i, colour) in ["red", "blue"].iter().enumerate() {
+            let mut r = records[0].clone();
+            r.id = format!("sa-{}", i + 7);
+            (r.handle, r.role) = (r.id.clone(), r.id.clone());
+            r.task = format!("Write a one-line haiku about {colour} and return it");
+            records.push(r);
+        }
+        let names = names(&records);
+        assert_eq!((names["sa-7"].as_str(), names["sa-8"].as_str()), ("…red and return it", "…blue and return it"));
+        assert_eq!(names[&records[0].id], name(&records[0]));
     }
 
     #[test]

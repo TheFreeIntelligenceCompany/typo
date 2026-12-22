@@ -34,20 +34,47 @@ pub(super) enum Action {
     Models,
 }
 
+/// A hosted provider Typo already supports, by name or by its own address.
+fn known_provider(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let named = crate::provider_names::PROVIDERS
+        .iter()
+        .find(|(id, name, _)| id.eq_ignore_ascii_case(text) || name.eq_ignore_ascii_case(text));
+    if let Some((id, _, _)) = named {
+        return Some(id);
+    }
+    let ep = endpoint::parse(text).ok()?;
+    if endpoint::builtin(&ep.id).is_some() {
+        return None;
+    }
+    let plain = |url: &str| url.trim_end_matches('/').trim_end_matches("/v1").to_owned();
+    crate::provider_names::PROVIDERS.iter().map(|(id, _, _)| *id).find(|id| {
+        catalog::provider(id).and_then(|models| models.values().next()).is_some_and(|m| {
+            m["api"] == ep.api && m["baseUrl"].as_str().is_some_and(|url| plain(url) == plain(&ep.base))
+        })
+    })
+}
+
 fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
     let field = Field {
-        title: "Add provider",
-        subtitle: "Paste an API URL or type a provider name.\nFireworks, Boundless, Ollama, LM Studio",
+        title: "Add a provider",
+        subtitle: "Paste its API address, or type a name like Groq, Ollama or LM Studio.",
         placeholder: "localhost:11434 or https://…/v1",
         action: "next",
         allow_blank: false,
         secret: false,
         options: false,
     };
-    if let Answer::Submit = field.read(value, |s| endpoint::parse(s).map(|_| ()))? {
-        return Ok(Some(endpoint::parse(value)?));
+    let valid = |s: &str| {
+        if known_provider(s).is_some() { Ok(()) } else { endpoint::parse(s).map(|_| ()) }
+    };
+    if !matches!(field.read(value, valid)?, Answer::Submit) {
+        return Ok(None);
     }
-    Ok(None)
+    Ok(Some(match known_provider(value) {
+        Some(id) => endpoint::builtin(id).unwrap_or(Endpoint { id: id.into(), base: String::new(), api: "" }),
+        None => endpoint::parse(value)?,
+    }))
 }
 
 fn edit_id(ep: &mut Endpoint, reason: &str) -> Result<bool, Error> {
@@ -75,9 +102,9 @@ fn options(ep: &mut Endpoint) -> Result<(), Error> {
     let choices = [
         format!("API format · {}", format_name(ep.api)),
         format!("Provider name · {}", ep.id),
-        "Edit endpoint".into(),
+        format!("Address · {}", ep.base),
     ];
-    match select_provider("Provider options", &choices, "")? {
+    match select_provider("Options", &choices, "")? {
         Some(0) => {
             let items: Vec<_> = FORMATS.iter().map(|(_, n)| n.to_string()).collect();
             if let Some(index) = select_provider("API format", &items, "")? {
@@ -88,7 +115,7 @@ fn options(ep: &mut Endpoint) -> Result<(), Error> {
             edit_id(ep, "Used by /model and --provider")?;
         }
         Some(2) => {
-            if let Some(next) = endpoint_field(&mut ep.base.clone())? {
+            if let Some(next) = endpoint_field(&mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
                 *ep = next;
             }
         }
@@ -160,6 +187,11 @@ pub(super) fn rejects_key(ep: &Endpoint, result: &Result<Vec<DiscoveredModel>, D
         Err(DiscoveryError::Http(400)) => ep.api == "google-generative-ai",
         _ => false,
     }
+}
+
+/// The server answered, but not with a model list.
+fn not_here(result: &Result<Vec<DiscoveredModel>, DiscoveryError>) -> bool {
+    matches!(result, Err(DiscoveryError::Http(300..=399 | 404 | 405) | DiscoveryError::Invalid))
 }
 
 fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
@@ -265,33 +297,42 @@ fn choose(
                 options.push(title);
                 actions.push(Model(i));
             }
-            format!(
-                "{} · Pick a model to save",
-                crate::provider_names::display_name(&ep.id)
-            )
+            format!("Choose a model · {}", crate::provider_names::display_name(&ep.id))
         }
-        Err(_) if offline => "Offline · Model lookup skipped".to_owned(),
-        Err(DiscoveryError::Http(status)) => format!("Model list unavailable (HTTP {status})"),
-        Err(DiscoveryError::Unreachable) => "Could not reach the endpoint".into(),
-        Err(DiscoveryError::Empty) => "The endpoint returned no models".into(),
-        Err(DiscoveryError::Invalid) => "Could not read the model list".into(),
+        Err(_) if offline => "You are offline\nTypo could not look up the models.".to_owned(),
+        Err(DiscoveryError::Unreachable) => match ep.id.as_str() {
+            "ollama" => format!("Ollama is not running\nNothing answered at {}. Open Ollama, or run `ollama serve`, then try again.", ep.base),
+            "lmstudio" => format!("LM Studio is not running\nNothing answered at {}. Start its server in LM Studio, or run `lms server start`, then try again.", ep.base),
+            _ => format!("Nothing answered\nTypo could not reach {}. Check that it is running and that the address is right.", ep.base),
+        },
+        Err(DiscoveryError::Empty) if ep.id == "ollama" => "Ollama has no models yet\nDownload one with `ollama pull qwen3`, then try again.".into(),
+        Err(DiscoveryError::Empty) if ep.id == "lmstudio" => "LM Studio has no models yet\nDownload one in LM Studio, then try again.".into(),
+        Err(DiscoveryError::Empty) => format!("No models there yet\n{} answered with an empty model list.", ep.base),
+        Err(DiscoveryError::Http(404 | 405) | DiscoveryError::Invalid) => format!("This provider does not list its models\n{} answered. Type the model ID from its documentation.", ep.base),
+        Err(DiscoveryError::Http(status)) => format!("The provider returned an error (HTTP {status})\n{} could not list its models.", ep.base),
     };
     let mut add = |name: &str, value| {
         options.push(name.to_owned());
         actions.push(value);
     };
+    let unlisted = not_here(listing);
+    if unlisted {
+        add("Type a model ID", Manual(String::new()));
+    }
     if listing.is_err() && !offline {
-        add("Retry model lookup", Retry);
-        add("Edit API key", Key);
+        add("Try again", Retry);
+        add("Change the key", Key);
         if action == Action::Add {
-            add("Edit endpoint or format", Edit);
+            add("Change the address or format", Edit);
         }
     }
-    add("Enter a model ID manually", Manual(String::new()));
+    if !unlisted {
+        add("Type a model ID", Manual(String::new()));
+    }
     if listing.is_ok() {
-        add("Save without switching models", Save);
+        add("Save all, keep my current model", Save);
     } else if action != Action::Models {
-        add("Save without checking models", Save);
+        add("Save without a model", Save);
     }
     loop {
         let Some(index) = select_provider(&title, &options, "")? else {
@@ -356,12 +397,18 @@ pub(super) fn run(
         let Some(ep) = endpoint_field(&mut String::new())? else {
             return Ok(false);
         };
+        if ep.base.is_empty() {
+            // Typo knows this one: use its own sign-in.
+            super::super::auth::login(agent, args, &ep.id, sink)?;
+            return Ok(true);
+        }
         let saved = Saved::read(&dir, &ep.id)?;
         (ep, saved)
     };
     let mut raw = String::new();
     let mut issue = "";
-    let mut ask = action != Action::Models;
+    // Servers on this computer rarely need a key. Ask only if this one does.
+    let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
     loop {
         if action == Action::Add {
             let expected = configured(&ep.id, &saved)?;
@@ -392,12 +439,19 @@ pub(super) fn run(
                         .describe_provider(&dir, &ep.id)?
                         .1)
             {
-                if !edit_id(
-                    &mut ep,
-                    "That name is in use. Choose another to keep both providers.",
-                )? {
-                    return Ok(false);
-                }
+                // Keep both, under a name of its own. Tab on the next step renames it.
+                let root = match ep.api {
+                    "anthropic-messages" if !ep.id.ends_with("-anthropic") => format!("{}-anthropic", ep.id),
+                    _ => ep.id.clone(),
+                };
+                ep.id = if root != ep.id {
+                    root
+                } else {
+                    match ep.id.rsplit_once('-').and_then(|(head, n)| Some((head, n.parse::<u32>().ok()?))) {
+                        Some((head, n)) => format!("{head}-{}", n + 1),
+                        None => format!("{}-2", ep.id),
+                    }
+                };
                 saved = Saved::read(&dir, &ep.id)?;
                 continue;
             }
@@ -422,14 +476,29 @@ pub(super) fn run(
         let listing = if offline {
             Err(DiscoveryError::Unreachable)
         } else {
-            let Some(result) = fetch(&ep, key)? else {
+            let Some(mut result) = fetch(&ep, key)? else {
                 return Ok(false);
             };
+            if action == Action::Add && not_here(&result) {
+                for other in endpoint::alternatives(&ep) {
+                    let Some(next) = fetch(&other, key)? else {
+                        return Ok(false);
+                    };
+                    if !not_here(&next) && !matches!(next, Err(DiscoveryError::Unreachable)) {
+                        (ep, result) = (other, next);
+                        break;
+                    }
+                }
+            }
             result
         };
         if let Err(DiscoveryError::Http(status @ (401 | 403))) = listing {
             issue = if status == 401 {
-                "Key missing or rejected (401). Paste a new key to retry."
+                if key.is_empty() {
+                    "This provider needs a key. Paste it to continue."
+                } else {
+                    "The provider rejected this key. Paste another one, or press Esc."
+                }
             } else {
                 "Access denied (403). Check the key and its model permissions."
             };
@@ -466,7 +535,7 @@ pub(super) fn run(
             }
             Choice::Edit => {
                 edit_options(&dir, &mut ep, &mut saved, &mut raw)?;
-                ask = true;
+                ask = !endpoint::is_local(&ep);
                 continue;
             }
         };

@@ -1915,7 +1915,9 @@ impl Editor {
             let over_ad = row >= ad_start && row < ad_end;
             if over_ad && mouse.left_press() {
                 if let Some(url) = crate::freepi::ads::active_banner_url() {
-                    let _ = crate::freepi::auth::open_browser(&url);
+                    if crate::freepi::auth::open_browser(&url) {
+                        crate::freepi::ads::banner_clicked();
+                    }
                 }
                 if self.freepi_ad_hovered {
                     self.freepi_ad_hovered = false;

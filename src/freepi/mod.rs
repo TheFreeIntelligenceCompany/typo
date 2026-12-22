@@ -351,7 +351,11 @@ pub fn keep_env_providers() -> bool {
 /// Whether ads are off, or `FREEPI_NO_GRAVITY_PIXEL=1` is set. Also keeps sponsored
 /// results out of web search.
 pub fn ad_context_opted_out() -> bool {
-    !ADS_ON || std::env::var("FREEPI_NO_GRAVITY_PIXEL")
+    !ADS_ON || user_opted_out_of_ad_context()
+}
+
+pub(crate) fn user_opted_out_of_ad_context() -> bool {
+    std::env::var("FREEPI_NO_GRAVITY_PIXEL")
         .ok()
         .is_some_and(|v| v.trim() == "1")
 }

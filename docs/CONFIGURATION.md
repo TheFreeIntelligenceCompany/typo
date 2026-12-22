@@ -313,7 +313,9 @@ The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unr
 
 `typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `settings`, `tools`, `mcp`, `skills`, `secrets`, `subagents`, `hooks`, `schedule`, `statusline`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.
 
-## The built-in `typo` skill and `/dream`
+## The built-in `typo` skill, `/plan` and `/dream`
+
+`/plan <what to build>` asks the agent for a short plan first and builds it once you agree.
 
 Typo keeps a `typo` skill in the skill list of every session. It teaches the agent to change settings (which key, which file, `/reload` afterwards), to pick the smallest mechanism for a new capability (setting, MCP server, skill, hook, schedule, extension) and to follow the secrets rule. Its guide topics are written beside it as files, so the agent reads text that matches the running version and does not depend on the `typo` found on the PATH.
 
@@ -355,7 +357,7 @@ Configure hot-reload permissions in `settings.json` (or `/settings`):
 
 ## Official External CLI Harnesses (`harnesses.json`)
 
-Orchestrate official first-party CLIs—**Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, **OpenCode (`opencode`)**, **Gemini CLI (`gemini`)**, and custom ACP/CLI agents—inside Typo without ever scraping OAuth tokens or spoofing vendor headers. External subagents automatically connect to Typo's Tree Bus via `typo mcp bus-bridge`, enabling multi-model adversarial reviews and peer messaging across harnesses.
+Orchestrate official first-party CLIs—**Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, **OpenCode (`opencode`)**, **Gemini CLI (`gemini`)**, and custom ACP/CLI agents—inside Typo without ever scraping OAuth tokens or spoofing vendor headers. External subagents automatically connect to Typo's Tree Bus via `typo mcp bus-bridge`, enabling multi-model adversarial reviews and peer messaging across harnesses. When your session asks for approval, OpenCode, Gemini and other ACP agents may read and edit files, and Typo asks you before they run a command, delete a file or fetch a web page. Limits in your own OpenCode settings still apply, and MCP tools you added to OpenCode follow those settings. The `opencode-run` harness cannot show questions, so its commands are refused in such a session; use `opencode`.
 
 > **Terms of Service note:** Typo intentionally omits Google Antigravity (`agy acp`) because Section 6 of Google Antigravity's Additional Terms of Service prohibits accessing Antigravity via third-party software/harnesses. For automated or commercial multi-agent orchestration on any provider (including Gemini CLI, Claude Code, and Codex), review each vendor's terms and prefer API-key / commercial authentication (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, Vertex/Bedrock, OpenRouter, or OpenCode with your own keys/local models).
 

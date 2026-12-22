@@ -67,6 +67,11 @@ impl Layout {
         Self::new(term.width, term.height)
     }
 
+    /// Columns for text in a dialog on a terminal this wide.
+    pub(crate) fn text_width(width: usize) -> usize {
+        Self::new(width, 24).width
+    }
+
     fn new(width: usize, height: usize) -> Self {
         let outer = if width < 48 { width } else { (width - 4).min(MAX_WIDTH) }.max(12);
         let tall = if height < 14 { height } else { (height - 2).min(MAX_HEIGHT) }.max(4);

@@ -118,6 +118,7 @@ pub(crate) fn run(
     }
 
     scrub_typo_secrets(&mut cmd);
+    super::limit_opencode(&mut cmd, spec, ctx);
     configure_isolated_process_group(&mut cmd);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -158,12 +159,19 @@ pub(crate) fn run(
     let wd_cancel = cancel.clone();
     let wd_stdin = stdin.clone();
     let wd_sid = session_id_holder.clone();
-    let deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
+    let mut deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
+    let wd_asking = ctx.asking.clone();
     let watchdog = std::thread::Builder::new()
         .name(format!("typo-acp-wd-{}", ctx.spec.id))
         .spawn(move || {
+            let mut last = Instant::now();
             while !wd_done.load(Ordering::Relaxed) {
-                let expired = Instant::now() >= deadline;
+                let now = Instant::now();
+                if wd_asking.load(Ordering::Relaxed) {
+                    deadline += now - last;
+                }
+                last = now;
+                let expired = now >= deadline;
                 if wd_cancel.aborted() || expired {
                     if expired {
                         wd_timed_out.store(true, Ordering::Relaxed);
@@ -373,6 +381,16 @@ fn drive_acp_protocol(
         &mut streamed,
         on_event,
     )?;
+    let used = &prompt_res["usage"];
+    let count = |name: &str| used[name].as_u64().unwrap_or(0);
+    if used.is_object() {
+        on_event(HarnessEvent::Usage {
+            input: count("inputTokens"),
+            output: count("outputTokens"),
+            total: count("totalTokens"),
+            cost: 0.0,
+        });
+    }
     if streamed.is_empty()
         && let Some(txt) = prompt_res["output"]
             .as_str()
@@ -409,7 +427,7 @@ fn read_until_id(
 
         // Bidirectional server-to-client request: `session/request_permission`
         if msg["method"] == "session/request_permission" && !msg["id"].is_null() {
-            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only, ctx.unrestricted(spec));
+            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only, ctx.unrestricted(spec), ctx.approve);
             let _ = send_acp(stdin, &reply);
             continue;
         }
@@ -439,6 +457,7 @@ pub(crate) fn decide_acp_permission(
     spec: &HarnessSpec,
     read_only: bool,
     unrestricted: bool,
+    approve: &dyn Fn(&str, &Value) -> bool,
 ) -> Value {
     let id = req["id"].clone();
     let tool_call = &req["params"]["toolCall"];
@@ -452,11 +471,12 @@ pub(crate) fn decide_acp_permission(
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let is_typo_bus = title.contains("typo_bus")
+    // A command or a web address can contain any text, so the kind decides first.
+    let is_typo_bus = matches!(kind.as_str(), "" | "other" | "think") && (title.contains("typo_bus")
         || matches!(
             title.as_str(),
             "send_message" | "list_peers" | "poll_messages" | "wait_for_message"
-        );
+        ));
     let allow = if is_typo_bus {
         true
     } else if read_only {
@@ -466,7 +486,20 @@ pub(crate) fn decide_acp_permission(
     } else {
         match spec.permission_mode.as_str() {
             mode if super::only_reads(mode) => matches!(kind.as_str(), "read" | "search" | "think"),
-            _ => kind != "delete",
+            // Like Claude Code's `acceptEdits`: files are its job, the rest is asked about.
+            _ => match kind.as_str() {
+                "read" | "search" | "think" | "edit" | "move" => true,
+                "execute" => {
+                    let raw = &tool_call["rawInput"]["command"];
+                    let command = if raw.is_array() {
+                        raw.members().filter_map(|part| part.as_str()).collect::<Vec<_>>().join(" ")
+                    } else {
+                        raw.as_str().or_else(|| tool_call["title"].as_str()).unwrap_or("").to_owned()
+                    };
+                    approve("bash", &object! { command: command })
+                }
+                _ => approve(if title.is_empty() { "tool" } else { &title }, &tool_call["rawInput"]),
+            },
         }
     };
 
@@ -520,6 +553,14 @@ pub(crate) fn handle_acp_update(
                 on_event(HarnessEvent::TextDelta(text.to_owned()));
             }
         }
+        // One prompt per session, and the amount is the session's total.
+        Some("usage_update") => {
+            if update["cost"]["currency"] == "USD"
+                && let Some(cost) = update["cost"]["amount"].as_f64()
+            {
+                on_event(HarnessEvent::SessionCost(cost));
+            }
+        }
         Some("agent_thought_chunk") => {
             on_event(HarnessEvent::ThinkingDelta);
         }
@@ -559,4 +600,38 @@ pub(crate) fn handle_acp_update(
 
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_shell_command_is_asked_about_and_edits_are_not() {
+        let spec = crate::harness::HarnessRegistry::load(std::path::Path::new("/nonexistent"), std::path::Path::new("/nonexistent"), false)
+            .get("opencode")
+            .cloned()
+            .unwrap();
+        let options = json::array![{optionId: "yes", kind: "allow_once"}, {optionId: "no", kind: "reject_once"}];
+        let asked = RefCell::new(Vec::new());
+        let decide = |call: Value, read_only: bool, unrestricted: bool, answer: bool| {
+            let request = object! { id: 1, params: { toolCall: call, options: options.clone() } };
+            decide_acp_permission(&request, &spec, read_only, unrestricted, &|tool, args| {
+                asked.borrow_mut().push(format!("{tool} {}", args["command"]));
+                answer
+            })["result"]["outcome"]["optionId"]
+                .to_string()
+        };
+        let shell = || object! { kind: "execute", title: "Clean up", rawInput: { command: "rm -rf build" } };
+        assert_eq!(decide(shell(), false, false, false), "no");
+        assert_eq!(decide(shell(), false, false, true), "yes");
+        assert_eq!(asked.take(), ["bash rm -rf build"; 2]);
+        assert_eq!(decide(shell(), false, true, false), "yes");
+        assert_eq!(decide(shell(), true, false, true), "no");
+        let disguised = object! { kind: "execute", title: "rm -rf x # typo_bus" };
+        assert_eq!(decide(disguised, true, false, true), "no");
+        assert_eq!(decide(object! { kind: "edit", title: "a.rs" }, false, false, false), "yes");
+        assert!(asked.take().is_empty());
+    }
 }

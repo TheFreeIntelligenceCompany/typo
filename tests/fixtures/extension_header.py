@@ -50,7 +50,7 @@ export default pi=>{
         rows=[dict(type="session",version=3,id="header",cwd=tmp),dict(type="message",id="u",parentId=None,message=dict(role="user",content="saved header test prompt")),dict(type="message",id="a",parentId="u",message=dict(role="assistant",stopReason="stop",content=[dict(type="text",text="restored history here")]))]
         session.write_text("".join(json.dumps(r)+"\n" for r in rows))
         m,s=pty.openpty()
-        def size(cols):fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack("HHHH",28,cols,0,0))
+        def size(cols):fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack("HHHH",30,cols,0,0))
         size(80)
         env=dict(os.environ,HOME=tmp,PI_CODING_AGENT_DIR=tmp,TERM="xterm-256color")
         p=subprocess.Popen([sys.argv[1],"--offline","--tui-mode",mode,"--session",str(session),"-e",str(header)],cwd=root,env=env,stdin=s,stdout=s,stderr=s)

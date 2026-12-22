@@ -747,6 +747,7 @@ impl PromptResources {
             }
             if !args.no_prompt_templates {
                 templates.add_builtin(&builtin.dream);
+                templates.add_builtin(&builtin.plan);
             }
         }
         let agents = crate::agents_mode::AgentModes::load(resources);
@@ -1373,7 +1374,6 @@ impl Agent {
             session_id,
             active_model_label,
         )?;
-        subagents.set_project_trusted(prompt_resources.trusted);
         subagents.set_project_files_trusted(prompt_resources.project_files_trusted);
         Self::attach_runtime_tools(
             &subagent_cfg,
@@ -2429,7 +2429,6 @@ impl Agent {
             &definitions,
         );
         self.messages[0]["content"] = next.system.as_str().into();
-        self.subagents.set_project_trusted(next.trusted);
         self.subagents.set_project_files_trusted(next.project_files_trusted);
         self.prompt_resources = next.into();
         self.definitions = definitions;
@@ -5832,7 +5831,7 @@ impl Agent {
                 return Err("External agents require a trusted project and a local interactive session.".into());
             }
             let registry = crate::harness::HarnessRegistry::load(
-                &self.settings.shell.cwd, &crate::resources::agent_dir()?, true,
+                &self.settings.shell.cwd, &crate::resources::agent_dir()?, self.prompt_resources.project_files_trusted,
             );
             let input = crate::freepi::external::prepare(&arguments, &self.settings.shell.cwd, &registry)?;
             if let Some(reason) = self.check_tool_permission("subagent", &input, &sink.cancel, None, false)? {
@@ -7209,8 +7208,16 @@ impl Agent {
                 entries.push(session.transcript.last().unwrap().clone());
             }
         }
+        // An agent that finished in the background has no tool result to put its cost on.
+        if let Some(session) = self.session.as_mut()
+            && let Some(usage) = self.subagents.uncounted_usage(true)
+            && session.append_entry(object! {"type":"usage",kind:"subagents",provider:"typo",model:"subagents",usage:usage}).is_ok()
+        {
+            entries.push(session.transcript.last().unwrap().clone());
+        }
         entries
     }
+    /// Save spending that no message carries: cache warming and background agents.
     pub(crate) fn publish_cache_warms(&mut self, sink: &Events) -> Result<(), Error> {
         for entry in self.drain_cache_warms() {
             Self::publish_appended_entry(entry, sink)?;
@@ -10873,6 +10880,13 @@ impl Agent {
                     if let Some(usage) = usage {
                         result["usage"] = crate::nested_calls::combine_usage(&result["usage"], &usage);
                     }
+                }
+                // What agents spent since the last result counts toward the session's cost.
+                if let Some(usage) = self.subagents.uncounted_usage(true) {
+                    result["usage"] = match &result["usage"] {
+                        own if own.is_object() => crate::nested_calls::combine_usage(own, &usage),
+                        _ => usage,
+                    };
                 }
                 self.start_message(&result, sink)?;
                 self.end_message(&mut result, sink)?;

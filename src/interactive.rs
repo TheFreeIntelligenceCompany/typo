@@ -1438,7 +1438,7 @@ fn command(
         "/jobs" => emit_notice(fullscreen, crate::freepi::jobs::command(arg)?),
         "/agents" if arg.is_empty() => {
             let registry = crate::harness::HarnessRegistry::load(
-                &agent.settings.shell.cwd, &crate::resources::agent_dir()?, agent.prompt_resources.trusted,
+                &agent.settings.shell.cwd, &crate::resources::agent_dir()?, agent.prompt_resources.project_files_trusted,
             );
             emit_notice(fullscreen, format!(
                 "{}\nLooking for agents working now? Run /tasks.",
@@ -2281,6 +2281,8 @@ fn command(
             emit_notice(fullscreen, format!("Session name set: {}", printable(&name)));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
+            // Save what a background agent spent since the last turn, so it is counted here.
+            agent.drain_cache_warms();
             if name == "/usage"
                 && agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
             {
@@ -3534,6 +3536,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
     row(&mut out, "/journal [now|off]", "Periodic/on-demand cheap-model session journal (/journal html)");
     row(&mut out, "/sound [on|off|max]", "Toggle subtle interface sounds (off, on, or max)");
+    row(&mut out, "/plan <what>", "Plan a change with you first; nothing is built until you say so");
     row(&mut out, "/dream", "Review past sessions. On FreePi use status, apply, discard, --dry-run or --reset");
     row(&mut out, "/tools", "Choose compact, full or hidden tool output in FreePi sessions");
     row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
@@ -4870,6 +4873,7 @@ pub fn run(
                                 .clone()
                                 .unwrap_or(std::env::current_exe()?);
                             let session_path = agent.session.as_ref().map(|s| s.path.clone());
+                            agent.drain_cache_warms();
                             let subagent_state_path = agent.subagents.detach_for_reload()?;
                             let handoff = crate::hot_reload::HandoffState {
                                 version: crate::hot_reload::HANDOFF_VERSION,
@@ -5286,6 +5290,7 @@ pub fn run(
             match crate::hot_reload::verify_binary(&target_bin) {
                 Ok(_) => {
                     let session_path = agent.session.as_ref().map(|s| s.path.clone());
+                    agent.drain_cache_warms();
                     let subagent_state_path = agent.subagents.detach_for_reload()?;
                     let handoff = crate::hot_reload::HandoffState {
                         version: crate::hot_reload::HANDOFF_VERSION,
@@ -5326,6 +5331,7 @@ pub fn run(
             }
         }
     }
+    agent.drain_cache_warms();
     agent.session_event(
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,

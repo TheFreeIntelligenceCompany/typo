@@ -2627,6 +2627,13 @@ mod trust_tests {
         assert_eq!(lines.last().map(String::as_str), Some("· settings (a, b, c, d)"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
+        // Skills shared from a folder above are why an empty folder asks, so they are named.
+        let shared = dir.join(".agents/skills");
+        std::fs::create_dir_all(shared.join("deploy")).unwrap();
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        let lines = trust_summary_lines(&dir.join("app"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lines, [format!("· 1 skill from {}", shared.display())]);
     }
 }
 

@@ -37,7 +37,8 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_MAX_DEPTH: u32 = 3;
 pub const DEFAULT_MAX_CONCURRENT: usize = 6;
 pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
-pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
+/// Long enough to write code and run its tests; the person can stop an agent at any time.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
 
 pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
     "subagent",
@@ -281,11 +282,11 @@ fn subagent_definition() -> Value {
                     "mode": {
                         "type": "string",
                         "enum": ["read_only", "coding"],
-                        "description": "Leave it out: a child has the same tools and permissions as you. Set 'read_only' only to restrict it to read/grep/find/ls and git_inspect (+ messaging). 'coding' is the default. Cannot widen a read_only parent."
+                        "description": "Leave it out: a child has the same tools and permissions as you. Set 'read_only' only to restrict it to read/grep/find/ls and git_inspect (+ messaging); it then has no shell and cannot run commands. 'coding' is the default. Cannot widen a read_only parent."
                     },
                     "read_only": {
                         "type": "boolean",
-                        "description": "Shorthand for mode='read_only'."
+                        "description": "Shorthand for mode='read_only': no shell, no edits."
                     },
                     "tools": {
                         "type": "array",
@@ -328,7 +329,7 @@ fn subagent_definition() -> Value {
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum execution time in seconds (default 180, clamped to 900 or the parent remaining budget). With tasks, chain or workflow it applies to each child."
+                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks, chain or workflow it applies to each child."
                     },
                     "max_turns": {
                         "type": "integer",
@@ -488,6 +489,17 @@ impl SubagentUsage {
             .as_f64()
             .or_else(|| usage["cost"].as_f64())
             .unwrap_or(0.0);
+    }
+
+    /// Reads both spellings: live updates say `input`, saved records say `inputTokens`.
+    fn from_json(usage: &Value) -> Self {
+        let read = |short: &str, long: &str| usage[short].as_u64().or_else(|| usage[long].as_u64()).unwrap_or(0);
+        Self {
+            input_tokens: read("input", "inputTokens"),
+            output_tokens: read("output", "outputTokens"),
+            total_tokens: read("totalTokens", "totalTokens"),
+            cost: usage["cost"].as_f64().unwrap_or(0.0),
+        }
     }
 
     pub fn to_json(&self) -> Value {
@@ -756,6 +768,20 @@ fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (
     (full, read_only)
 }
 
+impl ChildLaunchSpec {
+    /// Named as its row is: the given name, else the role.
+    fn shown_name(&self) -> String {
+        let who = format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id));
+        if !self.handle.starts_with("sa-") && self.handle.replace('-', " ") != who.to_lowercase() {
+            format!("{who} · {}", self.handle.replace('-', " "))
+        } else if !self.role.starts_with("sa-") && !self.role.starts_with("agent") {
+            format!("{who} · {}", self.role)
+        } else {
+            who
+        }
+    }
+}
+
 impl ParentPolicy {
     #[cfg(unix)]
     fn apply_rpc(self, cmd: &mut Command) {
@@ -783,6 +809,8 @@ pub struct SubagentManager {
     parent_policy: Mutex<ParentPolicy>,
     /// Limits from the user's agent files, applied to group and workflow roles.
     role_limits: Mutex<crate::agents_mode::RoleLimits>,
+    /// What each agent spent that a saved tool result already counts.
+    billed: Mutex<HashMap<String, SubagentUsage>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
@@ -811,7 +839,6 @@ pub struct SubagentManager {
     shutdown_flag: AtomicBool,
     detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
-    project_trusted: AtomicBool,
     project_files_trusted: AtomicBool,
     typo_exe_override: Mutex<Option<PathBuf>>,
     /// How each native child was launched, so a finished one can be continued in the same scope.
@@ -859,6 +886,7 @@ impl SubagentManager {
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
             role_limits: Mutex::default(),
+            billed: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -870,7 +898,6 @@ impl SubagentManager {
             shutdown_flag: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
-            project_trusted: AtomicBool::new(false),
             project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
@@ -944,6 +971,7 @@ impl SubagentManager {
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
             role_limits: Mutex::default(),
+            billed: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -955,7 +983,6 @@ impl SubagentManager {
             shutdown_flag: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
-            project_trusted: AtomicBool::new(false),
             project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
@@ -1232,12 +1259,7 @@ impl SubagentManager {
                 .as_usize()
                 .unwrap_or(existing.messages_count);
             if d["usage"].is_object() {
-                existing.usage = SubagentUsage {
-                    input_tokens: d["usage"]["inputTokens"].as_u64().unwrap_or(0),
-                    output_tokens: d["usage"]["outputTokens"].as_u64().unwrap_or(0),
-                    total_tokens: d["usage"]["totalTokens"].as_u64().unwrap_or(0),
-                    cost: d["usage"]["cost"].as_f64().unwrap_or(0.0),
-                };
+                existing.usage = SubagentUsage::from_json(&d["usage"]);
             }
             if d["toolCalls"].is_array() {
                 existing.tool_calls = d["toolCalls"]
@@ -1282,7 +1304,7 @@ impl SubagentManager {
                 tool_calls: Vec::new(),
                 transcript,
                 messages_count: d["messagesCount"].as_usize().unwrap_or(0),
-                usage: SubagentUsage::default(),
+                usage: SubagentUsage::from_json(&d["usage"]),
                 final_output: d["finalOutput"].as_str().map(str::to_owned),
                 error: d["error"].as_str().map(str::to_owned),
                 pid: None,
@@ -1508,11 +1530,7 @@ impl SubagentManager {
         *self.parent_scope.lock().unwrap() = Some((provider, tools));
     }
 
-    pub fn set_project_trusted(&self, trusted: bool) {
-        self.project_trusted.store(trusted, Ordering::Relaxed);
-    }
-
-    pub(crate) fn set_project_files_trusted(&self, trusted: bool) {
+    pub fn set_project_files_trusted(&self, trusted: bool) {
         self.project_files_trusted.store(trusted, Ordering::Relaxed);
     }
 
@@ -1996,12 +2014,7 @@ impl SubagentManager {
                 tool_calls: Vec::new(),
                 transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
                 messages_count: item["messagesCount"].as_usize().unwrap_or(0),
-                usage: SubagentUsage {
-                    input_tokens: item["usage"]["inputTokens"].as_u64().unwrap_or(0),
-                    output_tokens: item["usage"]["outputTokens"].as_u64().unwrap_or(0),
-                    total_tokens: item["usage"]["totalTokens"].as_u64().unwrap_or(0),
-                    cost: item["usage"]["cost"].as_f64().unwrap_or(0.0),
-                },
+                usage: SubagentUsage::from_json(&item["usage"]),
                 final_output: item["finalOutput"].as_str().map(str::to_owned),
                 error: item["error"].as_str().map(str::to_owned),
                 pid,
@@ -2011,6 +2024,8 @@ impl SubagentManager {
             if !status.is_terminal() {
                 to_watch.push((id, pid, result_file));
             }
+            // Spent before this session was opened again.
+            self.billed.lock().unwrap().insert(rec.id.clone(), rec.usage.clone());
             restored_records.push(rec);
         }
         *self.records.lock().unwrap() = restored_records;
@@ -2509,6 +2524,31 @@ impl SubagentManager {
             "isError": false,
             "content": content,
             "details": body,
+        })
+    }
+
+    /// What the agents spent that no saved tool result counts yet, in the shape of a
+    /// message's `usage`. `take` marks it as counted: put the result on the session.
+    pub(crate) fn uncounted_usage(&self, take: bool) -> Option<Value> {
+        let records = self.records.lock().unwrap();
+        let mut billed = self.billed.lock().unwrap();
+        let mut sum = SubagentUsage::default();
+        for r in records.iter() {
+            let before = billed.get(&r.id).cloned().unwrap_or_default();
+            sum.input_tokens += r.usage.input_tokens.saturating_sub(before.input_tokens);
+            sum.output_tokens += r.usage.output_tokens.saturating_sub(before.output_tokens);
+            sum.total_tokens += r.usage.total_tokens.saturating_sub(before.total_tokens);
+            sum.cost += (r.usage.cost - before.cost).max(0.0);
+            if take {
+                billed.insert(r.id.clone(), r.usage.clone());
+            }
+        }
+        (sum.total_tokens > 0 || sum.cost > 0.0).then(|| {
+            object! {
+                input: sum.input_tokens, output: sum.output_tokens,
+                cacheRead: sum.total_tokens.saturating_sub(sum.input_tokens + sum.output_tokens),
+                cacheWrite: 0, totalTokens: sum.total_tokens, cost: { total: sum.cost },
+            }
         })
     }
 
@@ -3525,7 +3565,7 @@ impl SubagentManager {
         F: Fn(Value),
     {
         let agent_dir = crate::resources::agent_dir()?;
-        let trusted = self.project_trusted.load(Ordering::Relaxed);
+        let trusted = self.project_files_trusted.load(Ordering::Relaxed);
         let registry = crate::harness::HarnessRegistry::load(&self.cwd, &agent_dir, trusted);
         let Some(harness_spec) = registry.get(&spec.harness).cloned() else {
             let names: Vec<&str> = registry.all().into_iter().map(|h| h.id.as_str()).collect();
@@ -3597,6 +3637,38 @@ impl SubagentManager {
         child.read_only = read_only;
         let orchestration_prompt =
             crate::harness::build_orchestration_prompt(&child, &harness_spec.id);
+        let asking = Arc::new(AtomicBool::new(false));
+        // Tools the user allowed for this agent until it ends.
+        let always = Mutex::new(std::collections::HashSet::new());
+        let approve = |tool: &str, args: &Value| {
+            let tool = &*crate::interactive::strip_ansi_and_controls(tool, false);
+            if always.lock().unwrap().contains(tool) {
+                return true;
+            }
+            if !spec.policy.can_ask || cancel.aborted() {
+                return false;
+            }
+            self.update_record_and_emit(
+                &spec.id,
+                None,
+                |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
+                on_update,
+            );
+            asking.store(true, Ordering::Relaxed);
+            let choice = crate::permissions::prompt_child_approval(
+                &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+                tool,
+                args,
+                "",
+                &|| cancel.aborted(),
+            );
+            asking.store(false, Ordering::Relaxed);
+            self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
+            if matches!(choice, Ok(crate::permissions::PromptChoice::AllowSession)) {
+                always.lock().unwrap().insert(tool.to_owned());
+            }
+            choice.is_ok_and(|c| c != crate::permissions::PromptChoice::Deny)
+        };
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
             full_access,
@@ -3607,6 +3679,8 @@ impl SubagentManager {
             session_id: self.session_id.clone(),
             typo_exe,
             orchestration_prompt,
+            approve: &approve,
+            asking: asking.clone(),
         };
 
         let tool_starts: Mutex<HashMap<String, Instant>> = Mutex::new(HashMap::new());
@@ -3721,6 +3795,9 @@ impl SubagentManager {
                         },
                         on_update,
                     );
+                }
+                HarnessEvent::SessionCost(cost) => {
+                    self.update_record_and_emit(&spec.id, None, |r| r.usage.cost = cost, on_update);
                 }
                 HarnessEvent::Diagnostic(msg) => {
                     self.update_record_and_emit(
@@ -4046,13 +4123,7 @@ impl SubagentManager {
                 }
                 Some("permission_request") => {
                     let tool = event["toolName"].as_str().unwrap_or("tool");
-                    // Named as its row is: the given name, else the role.
-                    let mut who = format!("Agent {}", spec.id.strip_prefix("sa-").unwrap_or(&spec.id));
-                    if !spec.handle.starts_with("sa-") && spec.handle.replace('-', " ") != who.to_lowercase() {
-                        who = format!("{who} · {}", spec.handle.replace('-', " "));
-                    } else if !spec.role.starts_with("sa-") && !spec.role.starts_with("agent") {
-                        who = format!("{who} · {}", spec.role);
-                    }
+                    let who = spec.shown_name();
                     self.update_record_and_emit(
                         &spec.id,
                         None,
@@ -4716,6 +4787,25 @@ mod tests {
         assert_eq!(tools, names(&["read", "git_inspect", "send_message"]));
         assert!(!fit_parent_scope("free-pi", &mut tools, "ollama", &names(&["read"])));
         assert!(fit_parent_scope("free-pi", &mut tools, "free-pi", &names(&["read"])));
+    }
+
+    #[test]
+    fn agent_spending_is_counted_once_and_nested_agents_are_included() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-cost".into(), None).unwrap();
+        let spent = |id: &str, tokens: u64, cost: f64| {
+            mgr.upsert_descendant_from_details(&object! {
+                subagentId: id, status: "running",
+                usage: SubagentUsage { input_tokens: tokens, output_tokens: 10, total_tokens: tokens + 15, cost }.to_json(),
+            });
+        };
+        assert!(mgr.uncounted_usage(true).is_none());
+        spent("sa-1.1", 100, 0.5);
+        let seen = mgr.uncounted_usage(false).expect("a nested agent spent something");
+        assert_eq!((seen["input"].as_u64(), seen["cacheRead"].as_u64(), seen["cost"]["total"].as_f64()), (Some(100), Some(5), Some(0.5)));
+        assert_eq!(mgr.uncounted_usage(true), Some(seen));
+        assert!(mgr.uncounted_usage(true).is_none(), "counted twice");
+        spent("sa-1.1", 140, 0.75);
+        assert_eq!(mgr.uncounted_usage(true).unwrap()["cost"]["total"].as_f64(), Some(0.25));
     }
 
     #[test]

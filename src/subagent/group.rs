@@ -284,13 +284,13 @@ impl Group<'_> {
         }
     }
 
-    fn run(&self, role: &str, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
+    fn run(&self, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
         let _permit = match self.acquire() {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
         };
         let mut args = object! {
-            role: role, task: task, read_only: read_only,
+            role: title.unwrap_or(role), task: task, read_only: read_only,
         };
         if let Some((limited, tools)) = self.manager.role_limits.lock().unwrap().get(role) {
             let read_only = read_only || *limited;
@@ -360,7 +360,7 @@ impl Group<'_> {
                         if self.cancel.aborted() {
                             return Err("Operation aborted");
                         }
-                        Ok(self.run(&task.agent, &task.task, task.read_only, None))
+                        Ok(self.run(&task.agent, task.title.as_deref(), &task.task, task.read_only, None))
                     })?);
                 }
                 for job in jobs {
@@ -390,7 +390,7 @@ impl Group<'_> {
                     break;
                 }
             };
-            let result = self.run(&task.agent, &text, task.read_only, None);
+            let result = self.run(&task.agent, task.title.as_deref(), &text, task.read_only, None);
             let completed = result["status"] == "completed";
             previous = result["preview"].as_str().unwrap_or_default().to_owned();
             rows.push(result);
@@ -403,7 +403,7 @@ impl Group<'_> {
 
     fn workflow(&self, goal: &str, read_only: bool) -> Result<Vec<Value>, Error> {
         let capture = PlanCapture::default();
-        let mut planner = self.run("planner", &format!(
+        let mut planner = self.run("planner", None, &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
         ), true, Some(capture.clone()));
         self.check_cancel()?;
@@ -428,6 +428,7 @@ impl Group<'_> {
             .iter()
             .map(|item| Task {
                 agent: "worker".into(),
+                title: Some(item.title.clone()),
                 task: format!(
                     "Context for this task (the coordinator already planned the work): {goal}\n\nYour assignment ({}):\n{}\n\nReturn your result directly.",
                     item.title, item.task
@@ -449,7 +450,7 @@ impl Group<'_> {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        let review = self.run("reviewer", &format!(
+        let review = self.run("reviewer", None, &format!(
             "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
         ), read_only, None);
         let mut runs = vec![planner];

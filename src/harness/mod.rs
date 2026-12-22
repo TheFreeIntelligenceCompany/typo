@@ -19,6 +19,7 @@ use crate::subagent::{Cancellation, ChildLaunchSpec};
 use json::{JsonValue as Value, object};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::AtomicBool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessProtocol {
@@ -173,10 +174,12 @@ pub enum HarnessEvent {
         total: u64,
         cost: f64,
     },
+    /// What the agent has spent so far, in dollars.
+    SessionCost(f64),
     Diagnostic(String),
 }
 
-pub(crate) struct HarnessLaunchContext {
+pub(crate) struct HarnessLaunchContext<'a> {
     pub harness_id: String,
     pub spec: ChildLaunchSpec,
     /// The parent session is unrestricted, so the child is too.
@@ -187,9 +190,29 @@ pub(crate) struct HarnessLaunchContext {
     pub session_id: String,
     pub typo_exe: PathBuf,
     pub orchestration_prompt: String,
+    /// Ask the user about a call the child may not make on its own: the tool and its
+    /// arguments. False when they decline or nobody can answer.
+    pub approve: &'a dyn Fn(&str, &Value) -> bool,
+    /// Set while that question is open: waiting for the user does not use up the agent's time.
+    pub asking: Arc<AtomicBool>,
 }
 
-impl HarnessLaunchContext {
+/// OpenCode runs commands without asking unless told otherwise. Laid over the user's own
+/// settings when the session is not unrestricted, so it only ever adds questions: an
+/// "allow" here would undo a limit they set.
+pub(crate) fn limit_opencode(cmd: &mut std::process::Command, spec: &HarnessSpec, ctx: &HarnessLaunchContext) {
+    if ctx.unrestricted(spec) {
+        return;
+    }
+    let ask = || object! { "*": "ask" };
+    let mut rules = object! { bash: ask(), task: ask(), webfetch: "ask", websearch: "ask", external_directory: ask() };
+    if ctx.spec.read_only || only_reads(&spec.permission_mode) {
+        rules["edit"] = "deny".into();
+    }
+    cmd.env("OPENCODE_PERMISSION", rules.dump());
+}
+
+impl HarnessLaunchContext<'_> {
     /// Whether the child runs without permission checks. A harness with its own
     /// `permissionMode` keeps that limit.
     pub fn unrestricted(&self, spec: &HarnessSpec) -> bool {

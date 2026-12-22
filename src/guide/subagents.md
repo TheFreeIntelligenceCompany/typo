@@ -20,11 +20,11 @@ Claude Code, Codex and ACP agents cannot apply Typo's rules, tool list or hooks,
 
 `permissionMode` for a harness in `harnesses.json` replaces the default, `"inherit"`. For example, `"plan"` or `"read-only"` keeps it read-only and `"acceptEdits"` keeps it at the second level. If a group task names a role for which you have an agent file that cannot change files, that limit applies.
 
-`/tasks` shows running and finished subagents. An agent persona from `agents/*.md` can be chosen per subagent.
+`/tasks` shows running and finished subagents. Enter opens one at its newest output. What subagents spend is included in the cost in the footer and `/session`. An agent persona from `agents/*.md` can be chosen per subagent.
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 180 seconds each). Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
 
 For example, this chain passes the scout's reply into the reviewer's instructions.
 

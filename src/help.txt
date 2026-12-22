@@ -56,6 +56,7 @@ Terminal media and FreePi commands
   /drive                      Manage your FreePi Agent Drive
   /hive [take|kick USER|end]  Host or manage a shared FreePi session
   /remote [off]               Link or disconnect Telegram
+  /plan <what to build>       Plan with you first; nothing is built until you say so
   /dream [status|apply|discard]  Review past sessions in the background on FreePi
   /dream --dry-run            Preview changes. Use --reset to include older sessions.
   /tools [compact|full|hidden]  Set FreePi tool output detail

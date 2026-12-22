@@ -66,7 +66,7 @@ fn make_manager(workdir: &Path) -> Arc<SubagentManager> {
         Some("mock/coord".to_owned()),
     )
     .expect("SubagentManager::new");
-    mgr.set_project_trusted(true);
+    mgr.set_project_files_trusted(true);
     mgr.set_typo_exe_override(PathBuf::from(env!("CARGO_BIN_EXE_typo")));
     mgr
 }

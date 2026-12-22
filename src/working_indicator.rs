@@ -8,6 +8,8 @@ use std::{
 
 const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const INTERVAL: Duration = Duration::from_millis(80);
+/// Most commands finish sooner; after this the working line names the command.
+const SLOW_COMMAND: Duration = Duration::from_secs(10);
 static DEFAULT_FRAMES: LazyLock<Vec<String>> = LazyLock::new(|| FRAMES.map(str::to_owned).into());
 /// Mirrors upstream `CountdownTimer`: the first tick reports the full delay.
 struct Retry {
@@ -61,6 +63,8 @@ struct State {
     stop_key: String,
     /// Agents are running, so one press only offers to stop them.
     agents: bool,
+    /// The shell commands the turn is waiting for, oldest first, and since when.
+    commands: Vec<(String, Instant)>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -86,6 +90,7 @@ impl Default for State {
             since: Instant::now(),
             stop_key: String::new(),
             agents: false,
+            commands: Vec::new(),
         }
     }
 }
@@ -144,9 +149,14 @@ fn turn_line(s: &State) -> Option<String> {
             Retry::message,
         );
     if s.framed && !retry && !s.stop_key.is_empty() {
-        let elapsed = s.since.elapsed().as_secs();
         let stop = if s.agents { " twice to stop all" } else { " to stop" };
-        message_text = format!("{message_text} · {elapsed}s · {}{stop}", s.stop_key);
+        // A command that hangs looks the same as a thinking model unless this says so.
+        message_text = match s.commands.first().map(|(_, since)| since.elapsed()) {
+            Some(running) if running >= SLOW_COMMAND && s.message == "Working" => {
+                format!("Running a command for {} · {}{stop}", duration(running), s.stop_key)
+            }
+            _ => format!("{message_text} · {} · {}{stop}", duration(s.since.elapsed()), s.stop_key),
+        };
     }
     let text = if no_color {
         if frame.is_empty() {
@@ -373,6 +383,30 @@ pub(crate) fn configure(change: &JsonValue) -> io::Result<()> {
 pub(crate) fn swap_message(message: &str) -> String {
     let (lock, _) = &*INDICATOR;
     std::mem::replace(&mut lock.lock().unwrap().message, message.to_owned())
+}
+/// A tool call started or ended; only shell commands can keep a turn waiting silently.
+pub(crate) fn tool(event: &JsonValue) {
+    let mut s = INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner());
+    let id = event["toolCallId"].as_str().unwrap_or_default();
+    match event["type"].as_str() {
+        Some("tool_execution_start") if event["toolName"] == "bash" => s.commands.push((id.to_owned(), Instant::now())),
+        Some("tool_execution_end") => s.commands.retain(|(running, _)| running != id),
+        Some("agent_start" | "agent_end") => s.commands.clear(),
+        _ => {}
+    }
+}
+/// The key that stops the turn, once a command has run so long that a person wonders
+/// whether it is stuck.
+pub(crate) fn slow_command() -> Option<String> {
+    let s = INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner());
+    s.commands.first().is_some_and(|(_, since)| since.elapsed() >= SLOW_COMMAND).then(|| s.stop_key.clone())
+}
+/// `45s`, `3m 05s`.
+fn duration(time: Duration) -> String {
+    match time.as_secs() {
+        s @ 0..60 => format!("{s}s"),
+        s => format!("{}m {:02}s", s / 60, s % 60),
+    }
 }
 /// Whether the model is reasoning right now.
 pub(crate) fn thinking(thinking: bool) {

@@ -225,7 +225,9 @@
 					format(error),
 			);
 		}
-		const schema = inputs.type === "object" ? inputs : { type: "object", properties: inputs };
+		const schema = inputs.type === "object" || typeof inputs.properties === "object" && typeof inputs.properties?.type !== "string"
+			? { ...inputs, type: "object" }
+			: { type: "object", properties: inputs };
 		saves.push({ name, description, inputs: schema, source, scope });
 		return result;
 	}

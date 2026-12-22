@@ -225,10 +225,10 @@ A Code Mode script can save a function for later with `await saveTool({name, des
 
 | Scope | Folder | When it is saved |
 |---|---|---|
-| `project` (default) | `<project>/.pi/codemode/` | Without asking. Saving and loading need a trusted project |
-| `global` | `~/.typo/agent/codemode/` | After you approve it. If you decline, or no one can answer, it is saved in the project |
+| `project` (default) | `<project>/.pi/codemode/` | Without asking, unless your permissions or hooks ask about writes. Saving and loading need a trusted project |
+| `global` | `~/.typo/agent/codemode/` | After you approve it. If you decline, it is not saved. With no one to ask, as in `-p`, it is saved in the project |
 
-Each tool is one `.js` file: a `// @tool` line with the description and input schema, then the function. Commit the project folder to share its tools. A project tool hides a global one with the same name, and built-in, MCP and extension tools always keep their names. Replacing a tool keeps the version before it as `<name>.previous`.
+Each tool is one `.js` file: a `// @tool` line with the description and input schema, then the function. Commit the project folder to share its tools. A project tool hides a global one with the same name, and the built-in, MCP and extension tools in a session always keep their names. A project that contains saved tools or workflows asks for trust when you open it, so a cloned repository cannot add any silently. Replacing a tool keeps the version before it as `<name>.previous`.
 
 A saved tool runs inside the calling script, so every tool it uses follows your permissions as usual. Sessions without the `write` tool and shared sessions cannot save.
 

@@ -1075,6 +1075,15 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     if extensions > 0 {
         out.push((true, format!("{} that {} code", plural(extensions, "extension", "extensions"), if extensions == 1 { "runs" } else { "run" })));
     }
+    let scripts = fs::read_dir(project.join("codemode"))
+        .map_or(0, |d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "js")).count());
+    if scripts > 0 {
+        out.push((true, format!("{} the agent can run", plural(scripts, "saved Code Mode tool", "saved Code Mode tools"))));
+    }
+    let workflows = count_dir("workflows");
+    if workflows > 0 {
+        out.push((true, format!("{} the agent can run", plural(workflows, "saved workflow", "saved workflows"))));
+    }
     if let Some(harnesses) = read("harnesses.json") {
         let n = harnesses.len();
         if n > 0 {
@@ -1348,6 +1357,8 @@ impl Resources {
             "harnesses.json",
             "permissions.json",
             "extensions",
+            "codemode",
+            "workflows",
             "skills",
             "agents",
             "prompts",
@@ -1575,6 +1586,21 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn a_project_with_only_saved_scripts_or_workflows_still_needs_trust() {
+        for (folder, file) in [("codemode", "run_tests.js"), ("workflows", "build.json")] {
+            let root = std::env::temp_dir().join(format!("typo-trust-{folder}-{}-{}", std::process::id(), crate::session::millis()));
+            let (agent, cwd) = (root.join("agent"), root.join("project"));
+            fs::create_dir_all(&agent).unwrap();
+            fs::create_dir_all(cwd.join(".pi").join(folder)).unwrap();
+            fs::write(cwd.join(".pi").join(folder).join(file), "x").unwrap();
+            let resources = Resources::load_in(&cwd, &agent, &root, None).unwrap();
+            assert!(!resources.trusted, "{folder}");
+            assert!(project_summary(&cwd)[0].0, "{folder} is listed as running code");
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
 
     #[test]
     fn frontmatter_matches_upstream_fields_newlines_and_body_boundaries() {

@@ -1805,7 +1805,6 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     let field = match tool_name {
         "bash" | "powershell" | "background_shell" => arguments["command"].as_str(),
         "write" => arguments["content"].as_str(),
-        "saveTool" => arguments["source"].as_str(),
         _ => None,
     };
     // An edit reads as the change it makes, not as JSON with escaped newlines.
@@ -1839,7 +1838,12 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     let delegated = (tool_name == "subagent")
         .then(|| delegation(arguments))
         .flatten()
-        .map(|(_, lines)| lines.join("\n"));
+        .map(|(_, lines)| lines.join("\n"))
+        // Everything that is saved, since later sessions read all of it.
+        .or_else(|| (tool_name == "saveTool").then(|| format!(
+            "{}\ninputs: {}\n\n{}",
+            arguments["description"].as_str().unwrap_or(""), arguments["inputs"].dump(), arguments["source"].as_str().unwrap_or(""),
+        )));
     let text = match (field, edit_diff.or(delegated)) {
         (Some(text), _) => text.to_owned(),
         (None, Some(diff)) => diff,

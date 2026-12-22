@@ -100,7 +100,7 @@ pub(crate) fn check(request: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-fn file_text(tool: &Value) -> String {
+pub(crate) fn file_text(tool: &Value) -> String {
     let header = object! {description: tool["description"].as_str().unwrap_or("").trim(), inputs: tool["inputs"].clone()};
     format!("{HEADER}{}\n{}\n", header.dump(), tool["source"].as_str().unwrap_or("").trim())
 }
@@ -171,8 +171,11 @@ pub(crate) fn command(words: &[String], agent_dir: &Path, cwd: &Path, trusted: b
         "global" if tool.scope == "global" => return format!("{name} already works in every project."),
         // The project's copy goes only after the global one is written.
         "global" => save(&tool.request(), "global", agent_dir, cwd)
-            .and_then(|(path, _)| Ok(std::fs::remove_file(&tool.path).map(|()| path)?))
-            .map(|path| format!("{name} now works in every project ({}).", path.display())),
+            .and_then(|saved| Ok(std::fs::remove_file(&tool.path).map(|()| saved)?))
+            .map(|(path, replaced)| {
+                let old = if replaced { " It replaced the global tool with that name, kept as .previous." } else { "" };
+                format!("{name} now works in every project ({}).{old}", path.display())
+            }),
         _ => std::fs::remove_file(&tool.path)
             .map(|()| format!("Deleted {name} ({}).", tool.path.display()))
             .map_err(Into::into),

@@ -534,49 +534,27 @@ impl SettingsHandler for Handler<'_> {
 }
 
 fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
-    use crate::session_picker::clipped;
+    use crate::modal::{self, Layout, Modal};
     use crate::terminal::Key;
-    use std::io::Write;
 
     // The open submenu holds its own value. Reopening it reloads the effective settings.
     let mut enabled = agent.settings.warn_anthropic_extra_usage;
     loop {
-        let rule = "─".repeat(term.width);
-        let mut screen = crate::canvas::clear_screen_seq();
-        let push_row = |buf: &mut String, row: &str| {
-            buf.push_str(&crate::canvas::paint_line(row));
-            buf.push_str("\r\n");
+        let w = Layout::of(term).width;
+        let state = if enabled { "on" } else { "off" };
+        // The value must stay visible on a narrow terminal.
+        let name = if w >= 29 { "Anthropic extra usage" } else { "Extra usage" };
+        let mut modal = Modal {
+            rows: vec![modal::choice(&format!("{name}  {state}"), true, w), String::new()],
+            hint: term.selection_hint("change", false),
+            ..Modal::new("Warnings")
         };
-        push_row(&mut screen, &crate::canvas::bold_accent("Warnings"));
-        push_row(&mut screen, &crate::canvas::border_accent(&rule));
-        push_row(
-            &mut screen,
-            &crate::canvas::selected_row(&clipped(
-                &format!("→ Anthropic extra usage  {enabled}"),
-                term.width,
-            )),
-        );
-        push_row(&mut screen, "");
-        push_row(
-            &mut screen,
-            &crate::canvas::muted(&clipped(
-                "  Warn when Anthropic subscription auth may use paid extra usage",
-                term.width,
-            )),
-        );
-        push_row(&mut screen, "");
-        push_row(
-            &mut screen,
-            &crate::canvas::dim(&clipped(
-                &format!("  {}", term.selection_hint("change", false)),
-                term.width,
-            )),
-        );
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::border_accent(
-            &rule,
-        )));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
+        modal.rows.extend(modal::text(
+            "Warn when Anthropic subscription auth may use paid extra usage",
+            w,
+            crate::canvas::muted,
+        ));
+        modal.draw(term)?;
         match term.key()? {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
             Key::Enter | Key::Text(' ') => {

@@ -201,6 +201,8 @@ typo mcp login docs
 typo mcp logout docs
 ```
 
+Signing in from inside Typo (`/mcp login docs`) opens the browser and shows the sign-in link in a box. **Tab** copies the whole link. If the browser cannot reach this machine, paste the address it was redirected to and press **Enter**. **Esc** cancels.
+
 Exposure modes:
 - `direct` — declared in the model tool list at startup
 - `deferred` — discovered dynamically via `tool_search`

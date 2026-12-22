@@ -55,8 +55,13 @@ pub(crate) fn capture(
     };
     #[cfg(unix)]
     if let Some(term) = terminal.as_mut() {
-        writeln!(term.output, "{message}   Esc cancel")?;
-        term.output.flush()?;
+        use crate::modal::{self, Layout, Modal};
+        Modal {
+            rows: modal::text(message, Layout::of(term).width, crate::session_picker::plain),
+            hint: format!("{} cancel", term.key_label(crate::terminal::Key::Cancel, "Esc")),
+            ..Modal::new("Sharing session")
+        }
+        .draw(term)?;
     } else {
         println!("{message}");
     }

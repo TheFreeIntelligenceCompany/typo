@@ -413,30 +413,22 @@ fn select_option(
 /// Returns the trimmed value or `None` on Esc.
 fn ask_free_text(question: &str, context: &str) -> Result<Option<String>, Error> {
     let mut term = Terminal::open(Mode::Selector)?;
-    let w = term.width.max(20).saturating_sub(1);
-    let mut head: Vec<session_picker::HeadRow> = vec![
-        (
-            crate::canvas::bold_accent,
-            format!(" {}", session_picker::clipped_ellipsis(question, w)),
-        ),
-        (session_picker::plain, String::new()),
-    ];
+    let w = crate::modal::Layout::of(&term).width;
+    // A question too long for the title is shown in full inside the box.
+    let mut head: Vec<session_picker::HeadRow> = if question.width() + 2 <= w {
+        vec![(crate::canvas::bold_accent, question.to_owned())]
+    } else {
+        vec![
+            (crate::canvas::bold_accent, "Question".to_owned()),
+            (session_picker::plain, question.to_owned()),
+        ]
+    };
     if !context.is_empty() {
-        head.insert(
-            1,
-            (
-                crate::canvas::muted,
-                format!(" {}", session_picker::clipped_ellipsis(context, w)),
-            ),
-        );
+        head.push((crate::canvas::muted, context.to_owned()));
     }
     let enter = term.key_label(Key::Enter, "Enter").to_owned();
     let esc = term.key_label(Key::Cancel, "Esc").to_owned();
-    let mut hint = format!(" {enter} to send · {esc} to skip");
-    if hint.width() > w {
-        hint = format!(" {enter} send · {esc} skip");
-    }
-    let hint = crate::canvas::muted(&session_picker::clipped_ellipsis(&hint, w));
+    let hint = format!("{enter} send   {esc} skip");
     session_picker::line_input(&mut term, &head, "> ", &hint, "", true)
 }
 

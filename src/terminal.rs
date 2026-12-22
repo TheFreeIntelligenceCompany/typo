@@ -655,30 +655,21 @@ impl Terminal {
             width,
         }
     }
-    pub fn description(&mut self, text: &str) -> io::Result<()> {
-        for line in text.lines() {
-            let plain: String = line
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            for row in
-                crate::display_rows::display_rows(&plain, self.width.saturating_sub(1).max(1))
-            {
-                writeln!(self.output, "{}\r", row.text(&plain))?;
-            }
-        }
-        Ok(())
-    }
     pub fn branch_summary() -> Result<Self, Error> {
         let mut terminal = Self::open(Mode::Selector)?;
         terminal.summary_status(Self::SUMMARIZING)?;
         Ok(terminal)
     }
-    pub const SUMMARIZING: &str = "Summarizing branch…   Esc cancel";
-    /// Replace the summary screen's single status line.
+    pub const SUMMARIZING: &str = "Summarizing branch…";
+    /// Redraw the summary box with a new status.
     pub fn summary_status(&mut self, status: &str) -> Result<(), Error> {
-        writeln!(self.output, "\x1b[H\x1b[2J{status}")?;
-        self.output.flush()?;
+        use crate::modal::{self, Layout, Modal};
+        Modal {
+            rows: modal::text(status, Layout::of(self).width, crate::session_picker::plain),
+            hint: format!("{} cancel", self.key_label(Key::Cancel, "Esc")),
+            ..Modal::new("Branch summary")
+        }
+        .draw(self)?;
         Ok(())
     }
     pub fn summary_cancelled(&mut self) -> Result<bool, Error> {

@@ -169,7 +169,7 @@ pub(crate) fn lookup_contains_secret(
         };
         if let Some(shield) = shield {
             let shield = shield.lock().unwrap_or_else(|error| error.into_inner());
-            if shield.secrets.iter().any(|(token, secret)| text.contains(token) || text.contains(secret)) {
+            if shield.secrets.iter().any(|(token, secret)| text.contains(token) || (stands_alone(token, secret) && text.contains(secret))) {
                 return Ok(true);
             }
         }
@@ -310,8 +310,112 @@ fn pem_spans(text: &str) -> Result<Vec<Span>, crate::Error> {
     }
     Ok(found)
 }
+/// Longest part of an address searched for its password.
+const MAX_ADDRESS_CHARS: usize = 4096;
+
+/// A variable or template stands in for the password, so there is nothing to hide.
+fn is_reference(value: &str) -> bool {
+    static R: OnceLock<regex::Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        regex::Regex::new(
+            r#"^(?:\$[A-Z_][A-Z0-9_]*|\$?\{\{?\s?[\w.\[\]()'"]*\s?\}?\}|\$\([\w ./-]*\)|<[\w -]*>|\*+|\[\[TYPOSHIELD:[^\]]*\]\])$"#,
+        )
+        .unwrap()
+    })
+    .is_match(value)
+}
+
+/// The password in `rest`, the text after `scheme://user:`. Passwords are often pasted
+/// without the percent-encoding a URL needs, so an odd one hides too much rather than too little.
+fn address_password_len(web: bool, rest: &str) -> Option<usize> {
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let after = rest[digits..].chars().next();
+    let port = (1..=5).contains(&digits)
+        && after.is_none_or(|c| c.is_whitespace() || "/?#,;)]}'\"`\\|&>".contains(c));
+    if web && port {
+        return None;
+    }
+    // The address normally ends at a quote. Only if that leaves no `@` is the quote part of the password.
+    for quotes in [true, false] {
+        let mut end = rest
+            .char_indices()
+            .take(MAX_ADDRESS_CHARS)
+            .find(|(_, c)| c.is_whitespace() || (quotes && matches!(c, '"' | '\'' | '`')))
+            .map_or_else(
+                || rest.char_indices().nth(MAX_ADDRESS_CHARS).map_or(rest.len(), |(i, _)| i),
+                |(i, _)| i,
+            );
+        if let Some(next) = rest[..end].find("://") {
+            end = next; // the next address in a list
+        }
+        let run = &rest[..end];
+        let host = run.find(['/', '?', '#']).unwrap_or(end);
+        // Web paths may hold their own `@` (`https://u:p@host/@name`); database addresses rarely do.
+        let mut at = if web { run[..host].rfind('@').or_else(|| run.find('@')) } else { run.rfind('@') };
+        while let Some(found) = at {
+            // `p@ss/w@host`: what follows this `@` is no host name, so the password goes on.
+            let host = run[found + 1..].split(['/', '?', '#']).next().unwrap_or_default();
+            match run[found + 1..].find('@') {
+                Some(next) if !host.contains(['.', ':']) && host != "localhost" => at = Some(found + 1 + next),
+                _ => return Some(found),
+            }
+        }
+        if port {
+            return None;
+        }
+    }
+    None
+}
+
+/// Passwords inside database and other addresses: `scheme://user:PASSWORD@host`, Go's
+/// `user:PASSWORD@tcp(host)`, and `Server=…;Password=…` or `host=… password=…` strings.
+fn address_spans(text: &str, found: &mut Vec<Span>) -> Result<(), crate::Error> {
+    static URL: OnceLock<regex::Regex> = OnceLock::new();
+    static KEYED: OnceLock<Vec<regex::Regex>> = OnceLock::new();
+    let url = URL.get_or_init(|| {
+        regex::Regex::new(r#"(?i)([a-z][a-z0-9+.-]{0,30})://[^\s/:?#"'`<>\\\[]{0,256}:"#).unwrap()
+    });
+    let keyed = KEYED.get_or_init(|| {
+        [
+            r#"[^\s:@/"'`]{1,128}:(\S{1,512}?)@(?:tcp[46]?|unix)\("#,
+            r#"(?i)(?:[;?&]\s?|\b(?:host|hostaddr|server|data source|user|username|user id|uid|dbname|database|port)\s?=\s?[^\s;=]+[;\s]\s?)(?:password|pwd|pass)\s?=\s?(\{[^}\r\n]*\}|"[^"\r\n]+"|'[^'\r\n]+'|[^\s;&"']+)"#,
+            r#"(?i)\b(?:password|pwd)\s?=\s?(\{[^}\r\n]*\}|[^\s;"']+);\s?(?:host|server|data source|user|uid|database|initial catalog|port)\b"#,
+        ]
+        .into_iter()
+        .map(|pattern| regex::Regex::new(pattern).unwrap())
+        .collect()
+    });
+    let mut ranges = Vec::new();
+    let mut addresses = url.captures_iter(text).peekable();
+    while let Some(m) = addresses.next() {
+        let limit = addresses.peek().map_or(text.len(), |next| next.get(0).unwrap().start());
+        let start = m.get(0).unwrap().end();
+        let web = ["http", "https", "ws", "wss", "ssh", "git", "ftp", "sftp"]
+            .contains(&m[1].to_ascii_lowercase().as_str());
+        if let Some(len) = address_password_len(web, &text[start..limit]) {
+            ranges.push((start, start + len));
+        }
+    }
+    for re in keyed {
+        ranges.extend(re.captures_iter(text).filter_map(|m| m.get(1)).map(|m| (m.start(), m.end())));
+    }
+    for (start, end) in ranges {
+        if start < end && !is_reference(&text[start..end]) {
+            push_span(found, Span { start, end, kind: "PASSWORD" })?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `raw` is worth looking for on its own. A database password can be an ordinary word
+/// (`postgres`), which must not be blanked out of unrelated text.
+fn stands_alone(token: &str, raw: &str) -> bool {
+    !token.ends_with(":PASSWORD]]") || (raw.len() >= 8 && raw.chars().any(|c| !c.is_alphabetic()))
+}
+
 fn spans(text: &str) -> Result<Vec<Span>, crate::Error> {
     let mut found = pem_spans(text)?;
+    address_spans(text, &mut found)?;
     for (re, kind) in patterns() {
         if *kind == "PRIVATE_KEY"
             && (re.as_str().contains("[0-9a-fA-F]{64}")
@@ -324,6 +428,12 @@ fn spans(text: &str) -> Result<Vec<Span>, crate::Error> {
         for m in re.find_iter(text) {
             if m.len() > MAX_SECRET_BYTES {
                 return Err("Secret Shield could not check an oversized sensitive value.".into());
+            }
+            // Text is checked again after request hooks. A label whose value is already masked stays.
+            if m.as_str().find(PLACEHOLDER_PREFIX)
+                .is_some_and(|at| is_reference(m.as_str()[at..].trim_end_matches(['"', '\''])))
+            {
+                continue;
             }
             let mut start = m.start();
             if re.as_str().contains("AIza")
@@ -459,7 +569,9 @@ impl SecretShield {
                 continue;
             }
             out.push_str(&text[cursor..s.start]);
-            let raw = &text[s.start..s.end];
+            // Never keep a placeholder inside a secret: restoring is a single pass.
+            let raw = self.restore(&text[s.start..s.end]);
+            let raw = raw.as_str();
             let token =
                 if let Some((token, _)) = self.secrets.iter().find(|(_, v)| v.as_str() == raw) {
                     token.clone()
@@ -546,7 +658,7 @@ impl SecretShield {
                         continue;
                     }
                     if matches!(k, "arguments" | "input") {
-                        self.scrub_data(v)?;
+                        self.scrub_arguments(v)?;
                     } else if content_key(k) {
                         self.scrub_value(v)?;
                     }
@@ -555,6 +667,41 @@ impl SecretShield {
             _ => (),
         }
         Ok(())
+    }
+    /// Tool arguments are JSON text. Masking the values inside it, not their escaped form, gives
+    /// each secret one placeholder and restores a quote or backslash in it correctly.
+    fn scrub_arguments(&mut self, value: &mut JsonValue) -> Result<(), crate::Error> {
+        if self.enabled
+            && let Some(text) = value.as_str()
+            && text.len() <= MAX_SCAN_BYTES
+            && let Ok(mut parsed) = json::parse(text)
+            && parsed.is_object()
+        {
+            let before = parsed.clone();
+            self.scrub_data(&mut parsed)?;
+            let clean = self.keys_are_clean(&parsed)?;
+            if parsed != before {
+                *value = parsed.dump().into();
+            }
+            // Scanning the JSON text itself could run past a closing quote and break it.
+            if clean {
+                return Ok(());
+            }
+        }
+        self.scrub_data(value)
+    }
+    fn keys_are_clean(&self, value: &JsonValue) -> Result<bool, crate::Error> {
+        for item in value.members() {
+            if !self.keys_are_clean(item)? {
+                return Ok(false);
+            }
+        }
+        for (key, item) in value.entries() {
+            if !spans(key)?.is_empty() || !self.keys_are_clean(item)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     fn scrub_data(&mut self, value: &mut JsonValue) -> Result<(), crate::Error> {
         match value {
@@ -594,7 +741,7 @@ impl SecretShield {
                     for (key, item) in fields.iter_mut() {
                         if key.len() > MAX_SCAN_BYTES
                             || shield.scrub_checked(key)? != key
-                            || shield.secrets.values().any(|raw| key.contains(raw))
+                            || shield.secrets.iter().any(|(token, raw)| stands_alone(token, raw) && key.contains(raw))
                         {
                             return Err(
                                 "Secret Shield blocked a sensitive tool argument name.".into()
@@ -610,7 +757,7 @@ impl SecretShield {
                         );
                     }
                     for (token, raw) in &shield.secrets {
-                        if text.contains(raw) {
+                        if stands_alone(token, raw) && text.contains(raw) {
                             *text = text.replace(raw, token);
                         }
                     }
@@ -650,11 +797,11 @@ impl SecretShield {
                 }
                 for call in msg["tool_calls"].members_mut() {
                     if call.has_key("function") && call["function"].has_key("arguments") {
-                        self.scrub_data(&mut call["function"]["arguments"])?;
+                        self.scrub_arguments(&mut call["function"]["arguments"])?;
                     }
                 }
                 if msg.has_key("function_call") && msg["function_call"].has_key("arguments") {
-                    self.scrub_data(&mut msg["function_call"]["arguments"])?;
+                    self.scrub_arguments(&mut msg["function_call"]["arguments"])?;
                 }
             }
         }
@@ -796,6 +943,115 @@ mod tests {
     #[test]
     fn all_builtin_secret_patterns_compile() {
         assert_eq!(patterns().len(), 19);
+    }
+
+    #[test]
+    fn address_passwords_are_masked_and_restored_exactly() {
+        for (text, password) in [
+            ("postgres://app:hunter2@db.local/main", "hunter2"),
+            ("DATABASE_URL=\"postgresql+asyncpg://app:p@ss/w#rd?1@db.local:5432/main\"", "p@ss/w#rd?1"),
+            ("postgres://admin@myserver:s3cret@myserver.postgres.database.azure.com/db", "s3cret"),
+            ("mongodb+srv://u:pa%40ss@a.example,b.example/db?w=majority", "pa%40ss"),
+            ("redis://:x@cache:6379/0", "x"),
+            ("{'url':'mysql://root:it's@db/x','n':1}", "it's"),
+            ("jdbc:postgresql://u:pä$$@db/x", "pä$$"),
+            ("amqp://guest:12345@mq:5672, amqp://guest:67890@mq2", "12345"),
+            ("https://bot:tok:en@github.com/@scope/pkg", "tok:en"),
+            ("root:pw@tcp(127.0.0.1:3306)/app", "pw"),
+            ("Server=db;User Id=sa;Password=Ab1;Encrypt=true", "Ab1"),
+            ("host=db user=app password=Ab1 dbname=x", "Ab1"),
+            ("jdbc:mysql://db/x?user=a&password=Ab1&ssl=true", "Ab1"),
+            ("Password=Ab1;Server=db", "Ab1"),
+            ("postgres://app:12#Secretpw@db/x", "12#Secretpw"),
+            ("redis://:1234&Secretpw@cache", "1234&Secretpw"),
+            ("mysql://root:2024/Secretpw@db/app", "2024/Secretpw"),
+            ("Driver=x;Pwd={abc;Secretpw};Server=y", "abc;Secretpw"),
+            ("https://u:p@ssSecret/w@host/x", "p@ssSecret/w"),
+        ] {
+            let mut shield = SecretShield::new(true).unwrap();
+            let masked = shield.scrub(text);
+            assert!(!masked.contains(password), "{text} -> {masked}");
+            assert!(shield.secrets.values().any(|v| v.contains(password)), "{text} -> {masked}");
+            assert_eq!(shield.restore(&masked), text);
+            assert_eq!(shield.scrub(text), masked, "the same password keeps its placeholder");
+            assert_eq!(shield.scrub(&masked), masked, "masking twice changes nothing");
+        }
+    }
+
+    #[test]
+    fn addresses_without_a_password_are_left_alone() {
+        for text in [
+            "http://localhost:3000/@user and https://mastodon.example:443/@user",
+            "http://[::1]:8080/@x redis://cache:6379/0?db=1",
+            "postgres://app:${DB_PASSWORD}@db/x postgres://app:$DB_PASS@db postgres://u:{pw}@h mysql://u:<password>@h",
+            "postgres://app:{os.environ['PW']}@db ssh://git@github.com:22/a/b.git git@github.com:a/b.git",
+            "postgres://app@db/x https://example.com/a:b@c mailto:a@b.c",
+            r#"{"redis":"redis://cache:6379","mail":"a@b.c"}"#,
+        ] {
+            assert_eq!(SecretShield::new(true).unwrap().scrub(text), text);
+        }
+    }
+
+    #[test]
+    fn an_awkward_address_password_survives_the_trip_through_tool_arguments() {
+        let shield = Arc::new(Mutex::new(SecretShield::new(true).unwrap()));
+        let address = r"postgres://app:a\b'c@db/x";
+        let args = json::object! {command: format!("psql {address}\nls")}.dump();
+        let mut request = json::object! {messages: [
+            {role: "user", content: address},
+            {role: "assistant", tool_calls: [{function: {arguments: args.as_str()}}]}
+        ]};
+        shield.lock().unwrap().scrub_request(&mut request).unwrap();
+        let sent = request["messages"][1]["tool_calls"][0]["function"]["arguments"].as_str().unwrap().to_owned();
+        assert!(!request.dump().contains("b'c"), "{}", request.dump());
+        assert_eq!(shield.lock().unwrap().count(), 1);
+        // The model repeats the placeholder in a new call, streamed one character at a time.
+        let mut stream = StreamRestorer::new(Arc::clone(&shield));
+        let mut out: String = sent.chars().map(|c| stream.push_fragment(&c.to_string(), true)).collect();
+        out.push_str(&stream.flush());
+        assert_eq!(json::parse(&out).unwrap(), json::parse(&args).unwrap());
+    }
+
+    #[test]
+    fn tool_arguments_stay_valid_json_with_the_same_fields() {
+        for args in [
+            json::object! {content: "url += \"&password=\" + pw", path: "a.js"},
+            json::object! {url: "http://localhost:{port}", pkg: "@scope/pkg"},
+            json::object! {q: "x password=hunter2hunter2", next: "y", list: ["redis://c:6379", "a@b.c"]},
+        ] {
+            let mut shield = SecretShield::new(true).unwrap();
+            let mut value: JsonValue = args.dump().into();
+            shield.scrub_arguments(&mut value).unwrap();
+            let sent = value.as_str().unwrap();
+            let parsed = json::parse(sent).unwrap_or_else(|e| panic!("{e}: {sent}"));
+            assert_eq!(parsed.len(), args.len(), "{sent}");
+            assert_eq!(json::parse(&shield.restore_fragment(sent, true)).unwrap(), args);
+        }
+    }
+
+    #[test]
+    fn a_placeholder_does_not_shelter_the_text_after_it() {
+        let mut shield = SecretShield::new(true).unwrap();
+        let masked = shield.scrub("password=[[TYPOSHIELD:x]]&client_secret=Secretpw-value-123");
+        assert!(!masked.contains("Secretpw"), "{masked}");
+    }
+
+    #[test]
+    fn many_addresses_are_checked_quickly() {
+        let started = std::time::Instant::now();
+        let text = "a://b:".repeat(MAX_SCAN_BYTES / 6);
+        assert_eq!(SecretShield::new(true).unwrap().scrub(&text), text);
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn an_ordinary_word_used_as_a_password_stays_readable_elsewhere() {
+        let mut shield = SecretShield::new(true).unwrap();
+        shield.scrub("postgres://postgres:postgres@localhost/x postgres://a:hunter2hunter2@h");
+        let mut args = json::object! {postgres: "postgres docs", q: "why hunter2hunter2"};
+        shield.scrub_hosted_args(&mut args).unwrap();
+        assert_eq!(args["postgres"], "postgres docs");
+        assert!(!args["q"].as_str().unwrap().contains("hunter2"));
     }
 
     #[test]

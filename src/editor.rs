@@ -1675,6 +1675,10 @@ impl Editor {
             }
         }
         let extra = self.turn_rows(self.term.width, self.term.height);
+        // An ad counts as seen only when at least half of its card fits on screen.
+        let ad_seen = widgets.is_none() && self.freepi_ad_rows.as_ref().is_some_and(|rows| {
+            extra.len() + rows.start + rows.len().div_ceil(2) <= self.term.height.saturating_sub(4)
+        });
         let widgets = widgets.unwrap_or(&self.widgets);
         let combined;
         let widgets = if extra.is_empty() {
@@ -1698,6 +1702,9 @@ impl Editor {
             frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.paint,
         )?;
+        if ad_seen {
+            crate::freepi::ads::banner_drawn();
+        }
         if let Some((row, column)) = self
             .viewport
             .as_ref()
@@ -1877,6 +1884,11 @@ impl Editor {
     /// Upstream `pendingSelectionAutoScroll`-free subset of the fullscreen mouse
     /// handling: wheel scrolling, search navigation and drag selection.
     fn handle_mouse(&mut self, mouse: crate::terminal::Mouse) -> Result<(), Error> {
+        let live_rows = if self.freepi_ad_rows.is_some() {
+            self.turn_rows(self.term.width, self.term.height).len()
+        } else {
+            0
+        };
         let Some(viewport) = &mut self.viewport else {
             return Ok(());
         };
@@ -1896,8 +1908,10 @@ impl Editor {
         let column = mouse.x;
         let vp_height = viewport.height();
         if let Some(ref rel) = self.freepi_ad_rows {
-            let ad_start = vp_height + rel.start;
-            let ad_end = vp_height + rel.end;
+            // A live turn draws its own rows between the transcript and the card.
+            let ad_start = vp_height + live_rows + rel.start;
+            // Rows that do not fit above the prompt are not drawn.
+            let ad_end = vp_height + (live_rows + rel.end).min(self.term.height.saturating_sub(4));
             let over_ad = row >= ad_start && row < ad_end;
             if over_ad && mouse.left_press() {
                 if let Some(url) = crate::freepi::ads::active_banner_url() {

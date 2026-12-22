@@ -15,7 +15,7 @@
 - **Keyboard path:** `/settings` `Enter` → type `editor` → `Enter` (cycles `Editor padding`) → `Ctrl+U` → type `quiet` → `Enter` (cycles `Quiet startup`) → `Ctrl+U` → type `double` → `Enter` (cycles `Double-escape action`) → `Ctrl+U` → type `hide` → `Enter` (cycles `Hide thinking`) → `Esc` → verify in-session behavior (`Esc` `Esc`, `Ctrl+T`) → `/quit` `Enter` → relaunch `typo`.
 - **Preconditions:**
   - `TYPO_AGENT_DIR` points to a fresh temporary directory with `TYPO_SKIP_ONBOARDING=1` and a valid provider credential (e.g., `OPENAI_API_KEY` or `auth.json`), plus at least one `AGENTS.md` context file so startup details are observable before `quietStartup` is changed.
-  - Default `settings.json` has no overrides (`editorPaddingX`: `0`, `quietStartup`: `false`, `doubleEscapeAction`: `tree`, `hideThinkingBlock`: `false`).
+  - Default `settings.json` has no overrides (`editorPaddingX`: `0`, `quietStartup`: `"header"`, `doubleEscapeAction`: `tree`, `hideThinkingBlock`: `false`).
 - **Steps:**
   1. Launch `typo` in a TTY (`>= 80x24`). Confirm the Welcome Card and `[Context]` startup details appear, and note the input editor's horizontal padding (`0`).
   2. Type `/settings` and press `Enter`. Confirm the searchable **Settings** menu opens with `Search: `, row highlight `>`, current values in accent color, the active row's description below the list, and the footer hint.

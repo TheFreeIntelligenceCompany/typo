@@ -199,32 +199,30 @@ pub(crate) fn portrait(number: u64, mood: Mood, step: usize) -> Vec<String> {
     px.rows(&[])
 }
 
-/// The home screen is showing, so its bots may move.
-pub(crate) static HOME: AtomicBool = AtomicBool::new(false);
+static LOGO: &[u8] = include_bytes!("../assets/crew/logo.png");
+pub(crate) const LOGO_WIDTH: usize = 12;
+/// The Freepi logo from its image file: a real image where the terminal can show one,
+/// blocks where it has full colour, and nothing otherwise (the header then uses `›π`).
+/// Block rows are `LOGO_WIDTH` columns; an image is one row and then blank ones.
+pub(crate) fn logo(fullscreen: bool) -> Vec<String> {
+    use crate::terminal_image::{ImageProtocol, effective_capabilities, render_tool_image};
+    let can = effective_capabilities(fullscreen);
+    if fullscreen && can.images == Some(ImageProtocol::Kitty) {
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(LOGO);
+        return render_tool_image("freepi-logo", &data, "image/png", LOGO_WIDTH + 2, Some(LOGO_WIDTH as f64), ImageProtocol::Kitty);
+    }
+    if can.true_color { logo_blocks() } else { Vec::new() }
+}
 
-/// The crew on the home screen: 9 rows, 5 in a window under 30 rows, none under 22.
-pub(crate) fn home(width: usize, height: usize, step: usize) -> Vec<String> {
-    if height < 22 {
-        return Vec::new();
-    }
-    if height < 30 {
-        let mut px = Pixels::new(width, 10, None);
-        let small = [(GHOST, PURPLE), (CLOUD, TEAL), (SQUIRCLE, BLUE), (STAR, PINK)];
-        for (i, (shape, color)) in small.into_iter().enumerate() {
-            px.bot((1 + i * 12, 2 - (step + i) % 2), 8, shape, color, Mood::Working, step + i);
-        }
-        return px.rows(&[]);
-    }
-    let mut px = Pixels::new(width, 18, None);
-    let bob = |i: usize| usize::from((step + i) % 2 == 1);
-    px.bot((1, 6 - bob(0)), 12, GHOST, PURPLE, Mood::Working, step);
-    px.bot((17, 10 - bob(1)), 8, CLOUD, TEAL, Mood::Working, step + 1);
-    px.bot((28, 6 - bob(0)), 12, HEART, RED, Mood::Working, step + 2);
-    if width >= 62 {
-        px.bot((width - 18, 2 - bob(1)), 16, SQUIRCLE, BLUE, Mood::Working, step + 2);
-        px.bot((width - 30, 10 - bob(0)), 8, STAR, PINK, Mood::Working, step + 3);
-    }
-    px.rows(&[])
+fn logo_blocks() -> Vec<String> {
+    let reset = crate::canvas::current().reset_to_base();
+    crate::image_render::decode_rgba(LOGO)
+        .map(|image| crate::image_render::render_half_block(&image, LOGO_WIDTH, 5, crate::canvas::image_backdrop_rgb()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row + &reset)
+        .collect()
 }
 
 struct Card {
@@ -327,12 +325,8 @@ mod tests {
     #[test]
     fn everything_fits_its_cells() {
         let width = |rows: &[String], w: usize| rows.iter().all(|r| crate::width::visible_width(r) == w);
-        for w in [52, 61, 62, 200] {
-            for (h, tall) in [(60, 9), (30, 9), (24, 5), (21, 0)] {
-                let rows = home(w, h, 3);
-                assert!(rows.len() == tall && width(&rows, w));
-            }
-        }
+        let rows = logo_blocks();
+        assert!(rows.len() == 5 && width(&rows, LOGO_WIDTH));
         for n in 0..30 {
             assert_eq!(crate::width::visible_width(&mini(n, Mood::Working, 1, "\x1b[0m")), 4);
             let rows = portrait(n, Mood::Done, 0);

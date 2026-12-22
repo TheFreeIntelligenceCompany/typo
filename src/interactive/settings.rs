@@ -247,7 +247,7 @@ const SETTINGS: &[Setting] = &[
         id: "quiet-startup",
         path: &["quietStartup"],
         label: "Quiet startup",
-        description: "Disable verbose printing at startup (header: keep only the startup header)",
+        description: "What to hide at startup (header: show only the header; false: also list context, skills and prompts)",
         choices: Choices::Static(&["true", "header", "false"]),
         kind: Kind::Quiet,
     },

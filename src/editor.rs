@@ -2100,13 +2100,6 @@ impl Editor {
         }
         changed
     }
-    /// The home screen's bots move until a minute passes without a key, and hold still
-    /// while text is selected.
-    fn home_moves(&self) -> bool {
-        crate::crew::HOME.load(std::sync::atomic::Ordering::Relaxed)
-            && self.last_input.elapsed() < std::time::Duration::from_secs(60)
-            && self.viewport.as_ref().is_some_and(|v| v.selection_text().is_none())
-    }
     pub fn sync_header(&mut self) -> bool {
         self.refresh_widgets();
         std::mem::take(&mut self.header_changed)
@@ -2318,8 +2311,6 @@ impl Editor {
         let branch_interval = Duration::from_secs(1);
         let mut next_branch_check = Instant::now() + branch_interval;
         let mut next_cron_check = Instant::now();
-        const HOME_FRAME: Duration = Duration::from_millis(480);
-        let mut next_home_frame = Instant::now();
         let mut next_binary_check = Instant::now();
         let mut next_update_check = Instant::now() + Duration::from_secs(1);
         let mut binary_settle = crate::hot_reload::BinarySettle::new();
@@ -2525,10 +2516,6 @@ impl Editor {
                     }
                 }
                 let widgets_changed = editor.refresh_widgets();
-                if editor.turn.is_none() && editor.home_moves() && Instant::now() >= next_home_frame {
-                    next_home_frame = Instant::now() + HOME_FRAME;
-                    editor.header_changed = true;
-                }
                 if editor.turn.is_none() && std::mem::take(&mut editor.header_changed) {
                     return Ok(Key::Edit(EditKey::App(EditorEvent::RefreshHeader)));
                 }
@@ -2578,7 +2565,6 @@ impl Editor {
                     Duration::from_millis(20)
                 } else if editor.turn.is_some()
                     || editor.widget_host.is_some()
-                    || editor.home_moves()
                     || warming
                     || idle_subagent_active
                     || crate::audio_card::running()

@@ -3560,44 +3560,37 @@ fn slash_help_text() -> String {
     out.trim_end().to_owned()
 }
 
-/// The home screen of the Freepi themes: quiet text and the crew.
-fn crew_header(agent: &Agent, cols: usize) -> String {
-    use crate::canvas::{accent, muted, warning};
-    let home = crate::path_input::home_dir();
-    let model = match agent.connection.as_ref() {
-        Some(c) => muted(&printable(&format!("{}/{}", c.provider, c.model))),
-        None if has_models(agent) => warning("No model chosen. Type /model."),
-        None => warning("Not connected. Type /login."),
+/// The top of the Freepi themes. It stays the same once the conversation starts, and leaves
+/// the folder and model to the footer.
+fn crew_header(agent: &Agent) -> String {
+    use crate::canvas::{accent, bold_accent, muted, warning};
+    let (cols, height) = terminal_dimensions();
+    let next = if agent.connection.is_some() {
+        let help = format!("{} {}", accent("/help"), muted("for commands"));
+        if cols < 50 { help } else { format!("{} {}   {help}", accent("/plan"), muted("to plan first")) }
+    } else if has_models(agent) {
+        warning("Type /model to choose a model.")
+    } else {
+        warning("Type /login to connect a provider.")
     };
-    let mut rows = vec![
-        String::new(),
-        format!(" \x1b[1mTypo\x1b[22m {}", muted(env!("CARGO_PKG_VERSION"))),
-        " Code, plan and run agents from your terminal.".to_owned(),
-        String::new(),
-        format!(" {}", muted(&printable(&crate::footer::format_cwd(&agent.settings.shell.cwd, home.as_deref())))),
-        format!(" {model}"),
-        String::new(),
-    ];
-    // Still bots look broken once the conversation starts, so they leave.
-    if !agent.has_conversation_turns() {
-        rows.extend(crate::crew::home(cols - 2, terminal_dimensions().1, crate::crew::now()));
-        rows.push(String::new());
+    let name = format!("\x1b[1mTypo\x1b[22m by {} {}", bold_accent("Freepi"), muted(env!("CARGO_PKG_VERSION")));
+    let mut rows = if cols < 62 || height < 18 { Vec::new() } else { crate::crew::logo(agent.settings.fullscreen) };
+    if rows.is_empty() {
+        return format!("\n  {}  {name}\n      {next}\n", bold_accent("›π"));
     }
-    let mut hints = String::new();
-    let mut used = 0;
-    for (name, label) in [("/plan", "plan first"), ("/tasks", "agents"), ("/model", "switch"), ("/help", "commands"), ("/theme", "colors")] {
-        used += name.len() + label.len() + 4;
-        if used > cols {
-            break;
-        }
-        hints.push_str(&format!(" {} {}  ", accent(name), muted(label)));
+    // The first row may hold an image, which cannot share it with text.
+    rows.resize(rows.len().max(4), String::new());
+    for (row, line) in rows[1..].iter_mut().zip([&name, &next]) {
+        let gap = crate::crew::LOGO_WIDTH + 3 - crate::width::visible_width(row).min(crate::crew::LOGO_WIDTH);
+        row.push_str(&format!("{}{line}", " ".repeat(gap)));
     }
-    rows.push(hints);
-    rows.push(String::new());
-    rows.join("\n")
+    format!("\n{}\n", rows.iter().map(|row| format!("  {row}")).collect::<Vec<_>>().join("\n"))
 }
 
 fn builtin_header(agent: &Agent) -> String {
+    if crate::crew::enabled() {
+        return crew_header(agent);
+    }
     let md = markdown::Markdown::for_agent(agent);
     let cols = terminal_width();
     if cols < 52 {
@@ -3609,13 +3602,6 @@ fn builtin_header(agent: &Agent) -> String {
                 |c| crate::canvas::success(&printable(&format!("{}/{}", c.provider, c.model)))
             )
         );
-    }
-    crate::crew::HOME.store(
-        crate::crew::enabled() && !agent.has_conversation_turns(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    if crate::crew::enabled() {
-        return crew_header(agent, cols);
     }
     // Inset 1 cell on both sides so the welcome card aligns with the transcript
     // gutter and the scrollbar at col W-1 never overwrites the right border.

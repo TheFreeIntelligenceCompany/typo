@@ -70,7 +70,6 @@ mod interactive {
     use crate::terminal::{Key, Mode, Terminal};
     use sha2::{Digest, Sha256};
     use std::{
-        io::Write,
         net::TcpListener,
         time::{Duration, Instant},
     };
@@ -248,36 +247,22 @@ mod interactive {
             if visible_code.is_empty() {
                 return Err("OpenAI Codex returned an invalid device code".into());
             }
-            writeln!(
-                term.output,
-                "\r\n{DEVICE_URL}\r\nDevice code: {visible_code}\r\nEnter this code in your browser.\r\nTab copies the URL · Esc cancels\r\nStatus: ready\r"
+            let mut prompt = crate::interactive::sign_in::Prompt::device(
+                term,
+                "OpenAI Codex",
+                &Url::parse(DEVICE_URL)?,
+                &visible_code,
             )?;
-            term.output.flush()?;
-            crate::mcp::open_browser(&Url::parse(DEVICE_URL)?);
             let body = object! {device_auth_id:id,user_code:code}.dump();
             // Honor the server's interval before the first poll, too. Keep
             // clipboard and cancellation available immediately.
             let mut next = (Instant::now() + interval).min(expires);
             loop {
                 while Instant::now() < next {
-                    match term.wait_key(Duration::from_millis(40))? {
-                        Some(Key::Cancel | Key::Interrupt | Key::Eof) => {
-                            return Err("Login cancelled".into());
-                        }
-                        Some(Key::Scope) => {
-                            let copied = crate::clipboard::copy(DEVICE_URL).is_ok();
-                            let message = if copied {
-                                "Copy requested. Paste URL in browser."
-                            } else {
-                                "Select URL above to copy it."
-                            };
-                            let available = term.width.saturating_sub(9).max(1);
-                            let message: String = message.chars().take(available).collect();
-                            write!(term.output, "\r\x1b[2KStatus: {message}\r")?;
-                            term.output.flush()?;
-                        }
-                        _ => {}
+                    if prompt.cancelled(term) {
+                        return Err("Login cancelled".into());
                     }
+                    std::thread::sleep(Duration::from_millis(40));
                 }
                 if Instant::now() >= expires {
                     return Err("OpenAI Codex device code expired".into());
@@ -289,8 +274,7 @@ mod interactive {
                     || aborted(term),
                 )?;
                 if (200..300).contains(&status) {
-                    writeln!(term.output, "\r\nDevice approved. Exchanging tokens...\r")?;
-                    term.output.flush()?;
+                    prompt.finish(term, "Approved. Signing in...")?;
                     return exchange(
                         required(&reply, "authorization_code")?,
                         required(&reply, "code_verifier")?,
@@ -317,9 +301,9 @@ mod interactive {
         })?
     }
     pub(crate) fn login() -> Result<Option<Value>, Error> {
-        let labels = ["Browser login (default)", "Device code login (headless)"].map(str::to_owned);
+        let labels = ["In this computer's browser", "On another device, with a code"].map(str::to_owned);
         let Some(method) = crate::session_picker::select_provider(
-            "Select OpenAI Codex login method:",
+            "Sign in to OpenAI Codex",
             &labels,
             "",
         )?

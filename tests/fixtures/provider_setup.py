@@ -70,9 +70,9 @@ with tempfile.TemporaryDirectory() as folder:
     try:
         expect(b"\x1b[7m \x1b[0m")
         send("/login chatgpt")
-        prompt = expect(b"Tab copies the full URL")
+        prompt = expect(b"Tab copy link")
         match = re.search(
-            rb"https://auth\.openai\.com/api/accounts/authorize[^\r\n]+", prompt
+            rb"https://auth\.openai\.com/api/accounts/authorize[^\r\n\x1b]+", prompt
         )
         assert match is not None, "authorization URL was missing or truncated"
         auth_url = match.group().decode("ascii")

@@ -1,4 +1,5 @@
 """Drive the real terminal with no provider keys, network or model requests."""
+import re
 import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
@@ -30,7 +31,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
         def wait_for(needle):
             end = time.monotonic() + 6
-            while needle not in buf:
+            # Column padding counts as one space, so settings rows match at any width.
+            while needle not in re.sub(rb" {2,}", b" ", bytes(buf)):
                 assert time.monotonic() < end, (needle, bytes(buf[-750:]))
                 if select.select([m], [], [], 0.1)[0]:
                     chunk = os.read(m, 32768)
@@ -66,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     for value in (False, True):
                         buf.clear()
                         os.write(m, b"\r")
-                        wait_for(b"Free Mode at startup    " + str(value).lower().encode())
+                        wait_for(b"Free Mode at startup " + str(value).lower().encode())
                         assert json.loads(settings.read_text())["freeModeAtStartup"] is value
                     buf.clear()
                     os.write(m, b"\x1b")

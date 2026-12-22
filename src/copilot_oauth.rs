@@ -268,7 +268,6 @@ pub(crate) fn refresh(record: &Value, cancel: &Cancellation) -> Result<Value, Er
 #[cfg(any(unix, windows))]
 pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
     use crate::terminal::{Key, Mode, Terminal};
-    use std::io::Write;
     let enterprise = domain(input);
     if !input.trim().is_empty() && enterprise.is_none() {
         return Err("Invalid GitHub Enterprise URL/domain".into());
@@ -328,17 +327,13 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
         } else {
             Duration::from_secs(5)
         };
-        writeln!(
-            term.output,
-            "\r\nOpen {verification} and enter code {user}\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(&mut term, "GitHub Copilot", &verification, &user)?;
         let start = Instant::now();
         let mut slowed = false;
         let github = loop {
             oauth_http::wait(
                 interval.min(lifetime.saturating_sub(start.elapsed())),
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
                 return Err(oauth_http::device_timeout(slowed));
@@ -377,20 +372,19 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
                 None => return Err("Invalid device token response".into()),
             }
         };
-        let mut next = exchange(&github, enterprise.as_deref(), &mut || cancelled(&mut term))?;
-        #[cfg(unix)]
-        let mut output = term.output.try_clone()?;
-        #[cfg(windows)]
-        let mut output = term.output.clone();
+        let mut next = exchange(&github, enterprise.as_deref(), &mut || prompt.cancelled(&mut term))?;
+        let screen = std::cell::RefCell::new((&mut prompt, &mut term));
         next["availableModelIds"] = discover(
             &next,
             true,
             || {
-                writeln!(output, "Enabling models...\r")?;
-                output.flush()?;
-                Ok(())
+                let (prompt, term) = &mut *screen.borrow_mut();
+                prompt.finish(term, "Enabling models...")
             },
-            &mut || cancelled(&mut term),
+            &mut || {
+                let (prompt, term) = &mut *screen.borrow_mut();
+                prompt.cancelled(term)
+            },
         )?
         .into();
         Ok(next)

@@ -95,19 +95,19 @@ with tempfile.TemporaryDirectory() as folder:
     try:
         expect(b"\x1b[7m \x1b[0m")
         send("/login openai-codex\t")
-        expect(b"Browser login (default)")
+        expect(b"In this computer's browser")
         send("")
-        expect(b"Tab copies the full URL")
+        expect(b"Tab copy link")
         send("bad#wrong-state")
         expect(b"Wrong login")
         os.write(master,b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
         send("/login openai-codex\t")
-        expect(b"Browser login (default)")
+        expect(b"In this computer's browser")
         send("")
-        screen=expect(b"Tab copies the full URL")
-        url=re.search(rb"https://auth.openai.com/oauth/authorize[^\r\n]+",screen).group().decode()
+        screen=expect(b"Tab copy link")
+        url=re.search(rb"https://auth.openai.com/oauth/authorize[^\r\n\x1b]+",screen).group().decode()
         (root/"browser-url").write_text(url)
         state=parse_qs(urlsplit(url).query)["state"][0]
         send("http://localhost:1455/auth/callback?code=browser-grant-code&state="+state)
@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert record["type"]=="oauth" and record["accountId"]=="account-browser"
         (root/"block-device").touch()
         send("/login openai-codex\t")
-        expect(b"Device code login (headless)")
+        expect(b"On another device, with a code")
         send("device")
         expect(b"ABCD-TEST")
         os.write(master,b"\x1b")
@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert json.loads(auth.read_text())["openai-codex"] == record
         (root/"block-device").unlink()
         send("/login openai-codex\t")
-        expect(b"Device code login (headless)")
+        expect(b"On another device, with a code")
         send("device")
         expect(b"ABCD-TEST")
         expect(b"Logged in to OpenAI Codex")

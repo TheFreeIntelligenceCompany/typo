@@ -1051,7 +1051,9 @@ pub fn select_model(
         let layout = Layout::of(&term);
         let inner_w = layout.width;
         let head = 2 + usize::from(has_scope);
-        let list_h = layout.rows.saturating_sub(head + 1).max(1);
+        // On a very short terminal the models matter more than the blank row and the tabs.
+        let spaced = layout.rows > head + 1;
+        let list_h = layout.rows.saturating_sub(head + usize::from(spaced)).max(1);
         let start = cursor
             .saturating_sub(list_h / 2)
             .min(rows.len().saturating_sub(list_h));
@@ -1107,7 +1109,11 @@ pub fn select_model(
                 term.scope_key_label()
             )));
         }
-        modal.rows.push(String::new());
+        if spaced {
+            modal.rows.push(String::new());
+        } else if modal.rows.len() >= layout.rows {
+            modal.rows.remove(0);
+        }
 
         if is_add_tab {
             modal.rows.extend(modal::text(
@@ -1870,6 +1876,25 @@ fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usi
     parts.join("  ")
 }
 
+/// Key hints on at most `max` lines of `width`, never cut in the middle of one.
+fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for (key, what) in keys {
+        let hint = format!("{key} {what}");
+        let last = lines.last_mut().expect("one line");
+        if last.is_empty() {
+            *last = hint;
+        } else if last.width() + 3 + hint.width() <= width {
+            last.push_str(&format!("   {hint}"));
+        } else if lines.len() < max {
+            lines.push(hint);
+        } else {
+            break;
+        }
+    }
+    lines
+}
+
 /// Pi's empty-state copy for the session selector.
 fn empty_message(all: bool, named: bool, named_key: &str) -> String {
     match (named, all) {
@@ -1896,7 +1921,19 @@ pub fn select(
         let list = rows(&items, &filter);
         selected = selected.min(list.len().saturating_sub(1));
         let layout = Layout::of(&term);
-        let hint_rows = 2;
+        let mut keys = vec![
+            ("Tab".to_owned(), "folders"),
+            (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "sort"),
+            (term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D").to_owned(), "delete"),
+            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "named"),
+            (term.key_label(Key::Path, "Ctrl+P").to_owned(), "path"),
+        ];
+        if active.is_some() {
+            keys.insert(2, (term.key_label(Key::Rename, "Ctrl+R").to_owned(), "rename"));
+        }
+        // Whole keys only: a second line when there is room, then the least used ones go.
+        let keys = key_lines(&keys, layout.width, 1 + layout.gap);
+        let hint_rows = 1 + keys.len();
         let count = layout.rows.saturating_sub(2 + layout.gap + hint_rows).max(1);
         let offset = selected.saturating_sub(count - 1);
         let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
@@ -1989,22 +2026,7 @@ pub fn select(
             modal.rows.push(String::new());
         }
         modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&status, w)));
-        let mut keys = vec![
-            ("Tab".to_owned(), "folders"),
-            (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "sort"),
-            (term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D").to_owned(), "delete"),
-            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "named"),
-            (term.key_label(Key::Path, "Ctrl+P").to_owned(), "path"),
-        ];
-        if active.is_some() {
-            keys.insert(2, (term.key_label(Key::Rename, "Ctrl+R").to_owned(), "rename"));
-        }
-        // Whole keys only: the least used ones go first on a narrow terminal.
-        while keys.iter().map(|(k, v)| k.width() + v.len() + 4).sum::<usize>() > w + 3 {
-            keys.pop();
-        }
-        let keys: Vec<_> = keys.iter().map(|(k, v)| format!("{k} {v}")).collect();
-        modal.rows.push(crate::canvas::dim(&keys.join("   ")));
+        modal.rows.extend(keys.iter().map(|line| crate::canvas::dim(line)));
         modal.draw(&mut term)?;
         let key = term.key()?;
         if matches!(key, Key::Resize) {
@@ -2443,6 +2465,14 @@ mod trust_tests {
         assert_eq!(tail_ellipsis("/a/b", 10), "/a/b");
         assert_eq!(tail_ellipsis("/private/var/folders/proj", 10), "…ders/proj");
         assert_eq!(tail_ellipsis("/private/var/folders/proj", 10).width(), 10);
+    }
+
+    #[test]
+    fn resume_keys_wrap_whole_before_they_drop() {
+        let keys = [("Tab".to_owned(), "folders"), ("Ctrl+S".to_owned(), "sort"), ("Ctrl+P".to_owned(), "path")];
+        assert_eq!(key_lines(&keys, 40, 1), ["Tab folders   Ctrl+S sort   Ctrl+P path"]);
+        assert_eq!(key_lines(&keys, 30, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path"]);
+        assert_eq!(key_lines(&keys, 30, 1), ["Tab folders   Ctrl+S sort"]);
     }
 
     #[test]

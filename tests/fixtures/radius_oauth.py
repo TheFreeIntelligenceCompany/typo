@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("/login "+provider+"\t")
         expect(b"Sign in with an account")
         send("")
-        expect(("Sign in to "+name+":").encode())
+        expect(("Sign in to "+name).encode())
         send(method)
 
     try:
@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as folder:
                 loopback = False
         if loopback:
             screen = expect(b"Continue in your browser")
-            browser = re.search(rb"https://auth.example.invalid/login[^\r\n]+", screen).group().decode()
+            browser = re.search(rb"https://auth.example.invalid/login[^\r\n\x1b]+", screen).group().decode()
             query = parse_qs(urlsplit(browser).query)
             assert query["handoff"] == ["url"] and query["client_id"] == ["pi-gateway"]
             assert query["scope"] == ["gateway offline_access"] and query["code_challenge_method"] == ["S256"]

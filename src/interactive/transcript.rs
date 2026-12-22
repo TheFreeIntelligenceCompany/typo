@@ -922,6 +922,7 @@ pub(crate) fn render_bus_tool_result_labeled(
     width: usize,
     label: Option<&str>,
 ) -> Option<String> {
+    let result_text = denial(result_text).unwrap_or(result_text);
     let tag = |summary: &str| match label {
         Some(l) if !l.is_empty() => format!("{l} · {summary}"),
         _ => summary.to_owned(),
@@ -1601,6 +1602,11 @@ fn raw_tool_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// What the user sees after denying a call; the stored result is worded for the model.
+fn denial(text: &str) -> Option<&'static str> {
+    text.starts_with("The user denied this ").then_some("You denied this, so it did not run.")
+}
+
 fn tool_text(result: &Value) -> String {
     if let Some(text) = result["content"].as_str() {
         return printable(text);
@@ -1615,11 +1621,7 @@ fn tool_text(result: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    // The rest of this message tells the model what not to do.
-    if text.starts_with("The user denied this ") {
-        return "You denied this, so it did not run.".to_owned();
-    }
-    text
+    denial(&text).map_or(text.clone(), str::to_owned)
 }
 
 /// The image settings and negotiated protocol a transcript render should use.

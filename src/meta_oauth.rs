@@ -72,10 +72,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         oauth_http,
         terminal::{Key, Mode, Terminal},
     };
-    use std::{
-        io::Write,
-        time::{Duration, Instant},
-    };
+    use std::time::{Duration, Instant};
     let mut term = Terminal::open(Mode::DialogInput)?;
     let cancelled = |term: &mut Terminal| {
         matches!(
@@ -103,11 +100,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         let uri = web_url(&device["verification_uri_complete"])
             .or_else(|| web_url(&device["verification_uri"]))
             .ok_or(invalid)?;
-        writeln!(
-            term.output,
-            "\r\nOpen {uri} and enter code {user}\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(&mut term, "Meta", &uri, &user)?;
         let seconds = |v: &Value| {
             v.as_f64()
                 .filter(|n| n.is_finite() && *n > 0.)
@@ -121,7 +114,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         let mut slowed = false;
         let identity = loop {
             oauth_http::wait(interval.min(ttl.saturating_sub(start.elapsed())), || {
-                cancelled(&mut term)
+                prompt.cancelled(&mut term)
             })?;
             if start.elapsed() >= ttl {
                 return Err(oauth_http::device_timeout(slowed));
@@ -133,7 +126,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                     ("device_code", code),
                     ("client_id", CLIENT),
                 ],
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
                 30,
             )?;
             if (200..300).contains(&status)
@@ -162,9 +155,8 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                 }
             }
         };
-        writeln!(term.output, "Enabling Meta Model API access...\r")?;
-        term.output.flush()?;
-        mint(&identity, || cancelled(&mut term))
+        prompt.finish(&mut term, "Enabling Meta Model API access...")?;
+        mint(&identity, || prompt.cancelled(&mut term))
     })();
     match result {
         Err(e) if e.to_string() == "Login cancelled" => Ok(None),

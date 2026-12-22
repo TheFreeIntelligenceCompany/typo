@@ -27,6 +27,15 @@ def appkit(script):
     )
 
 
+# A process outside the desktop login session (SSH, launchd background) has no
+# pasteboard server at all. This probe does not involve typo.
+try:
+    appkit("pb.clearContents; pb.setStringForType('probe', $.NSPasteboardTypeString)")
+except subprocess.CalledProcessError as error:
+    print("SKIPPED clipboard_image: the macOS pasteboard is unreachable from this session:",
+          error.stderr.decode(errors="replace").strip(), file=sys.stderr)
+    sys.exit(0)
+
 with tempfile.TemporaryDirectory(dir="/tmp", prefix="piclip-") as tmp:
     root = pathlib.Path(tmp)
     (root / "settings.json").write_text("{}")

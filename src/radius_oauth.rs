@@ -197,14 +197,16 @@ mod interactive {
             authorization_url(required(&discovery, "authorizationEndpoint")?)?;
         let listener = TcpListener::bind(("127.0.0.1", 1456))?;
         listener.set_nonblocking(true)?;
-        writeln!(
-            term.output,
-            "\r\nListening for OAuth callback on {REDIRECT}\r\n{authorize}\r\nContinue in your browser.\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::link(
+            "Radius",
+            authorize.as_str(),
+            "",
+            "Continue in your browser. Typo continues by itself.",
+        );
+        prompt.tick(term)?;
         crate::mcp::open_browser(&authorize);
         loop {
-            if cancelled(term) {
+            if prompt.cancelled(term) {
                 return Err("Login cancelled".into());
             }
             match listener.accept() {
@@ -334,11 +336,7 @@ mod interactive {
         let lifetime = Duration::from_secs(expires);
         let mut interval = Duration::from_secs(device["interval"].as_u64().unwrap_or(5).max(1));
         let mut slowed = false;
-        writeln!(
-            term.output,
-            "\r\nOpen {url} and enter code {code}\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(term, "Radius", &url, &code)?;
         while start.elapsed() < lifetime {
             let (status, reply) = request(
                 gateway,
@@ -348,7 +346,7 @@ mod interactive {
                     ("client_id", CLIENT),
                     ("device_code", id),
                 ],
-                || cancelled(term),
+                || prompt.cancelled(term),
             )?;
             if (200..300).contains(&status) {
                 return credential((status, reply));
@@ -365,7 +363,7 @@ mod interactive {
             }
             crate::oauth_http::wait(
                 interval.min(lifetime.saturating_sub(start.elapsed())),
-                || cancelled(term),
+                || prompt.cancelled(term),
             )?;
         }
         Err(crate::oauth_http::device_timeout(slowed))
@@ -373,12 +371,12 @@ mod interactive {
 
     pub(crate) fn login(name: &str, gateway: &str) -> Result<Option<Value>, Error> {
         let labels = [
-            "Sign in with browser (recommended)",
-            "Sign in with device code (when signing in from another device)",
+            "In this computer's browser",
+            "On another device, with a code",
         ]
         .map(str::to_owned);
         let Some(method) =
-            crate::session_picker::select_provider(&format!("Sign in to {name}:"), &labels, "")?
+            crate::session_picker::select_provider(&format!("Sign in to {name}"), &labels, "")?
         else {
             return Ok(None);
         };

@@ -34,19 +34,19 @@ def serve():
                          verification_uri_complete="https://example.invalid/device?code=KIMI-123")
             if (root/"bad-uri").exists():
                 reply["verification_uri_complete"] = "file:///etc/hosts"
-            (root/"started").write_text(str(time.monotonic()))
+            (root/"started").write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
         elif form.pop("grant_type") == ["refresh_token"]:
             assert form == {"refresh_token": ["fixture-refresh-device"]}
             flag = root/"refresh-attempt"
             if not flag.exists():
-                flag.write_text(str(time.monotonic()))
+                flag.write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
                 status, reply = 429, {"error": "busy"}
             else:
-                assert time.monotonic()-float(flag.read_text()) >= 1
+                assert time.clock_gettime(time.CLOCK_MONOTONIC)-float(flag.read_text()) >= 1
                 reply = dict(access_token="fixture-access-rotated", refresh_token="fixture-refresh-rotated", expires_in=7200)
         else:
             assert form == {"device_code": ["fixture-device"]}
-            assert time.monotonic()-float((root/"started").read_text()) >= 1
+            assert time.clock_gettime(time.CLOCK_MONOTONIC)-float((root/"started").read_text()) >= 1
             count = root/"poll-count"
             n = int(count.read_text()) if count.exists() else 0
             count.write_text(str(n+1))

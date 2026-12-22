@@ -80,9 +80,9 @@ mod interactive {
     }
 
     pub(crate) fn login() -> Result<Option<Value>, Error> {
-        let labels = ["Browser login (default)", "Copy code login (headless)"].map(str::to_owned);
+        let labels = ["In this computer's browser", "On another device, then paste a code"].map(str::to_owned);
         let Some(method) =
-            crate::session_picker::select_provider("Select Anthropic login method:", &labels, "")?
+            crate::session_picker::select_provider("Sign in to Anthropic", &labels, "")?
         else {
             return Ok(None);
         };

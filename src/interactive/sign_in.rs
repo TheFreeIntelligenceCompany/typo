@@ -55,6 +55,15 @@ impl Prompt {
         }
     }
 
+    /// Show a device code and open its page. The provider reports the approval.
+    pub(crate) fn device(term: &mut Terminal, provider: &str, url: &url::Url, code: &str) -> Result<Self, Error> {
+        let guidance = "Approve this code in your browser. Typo continues by itself.";
+        let mut prompt = Self::link(provider, url.as_str(), code, guidance);
+        prompt.render(term)?;
+        crate::mcp::open_browser(url);
+        Ok(prompt)
+    }
+
     /// Handle waiting keys and keep the elapsed time moving. Whether the user cancelled.
     pub(crate) fn cancelled(&mut self, term: &mut Terminal) -> bool {
         match term.poll_key() {

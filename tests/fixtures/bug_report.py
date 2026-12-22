@@ -45,7 +45,10 @@ print('{"ok":true,"bug_report":{"id":"server-report-id"}}\\n201')
 """)
     curl.chmod(0o700)
     env = dict(os.environ, HOME=name,PI_CODING_AGENT_DIR=name,OPENROUTER_API_KEY="fixture",
-               PI_RADIUS_GATEWAY="bugs.invalid",PATH=name+os.pathsep+os.environ["PATH"])
+               PI_RADIUS_GATEWAY="bugs.invalid",PATH=name+os.pathsep+os.environ["PATH"],
+               # The Python `curl` can outlive typo; Apple's python caches bytecode under HOME,
+               # which would race the temporary directory's removal.
+               PYTHONDONTWRITEBYTECODE="1")
     env.pop("PI_OFFLINE",None)
     env.pop("RADIUS_API_KEY",None)
     master,slave=pty.openpty()

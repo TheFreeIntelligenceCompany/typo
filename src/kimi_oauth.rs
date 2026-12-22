@@ -69,7 +69,7 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
 #[cfg(any(unix, windows))]
 pub(crate) fn login() -> Result<Option<Value>, Error> {
     use crate::terminal::{Key, Mode, Terminal};
-    use std::{io::Write, time::Instant};
+    use std::time::Instant;
     let mut term = Terminal::open(Mode::DialogInput)?;
     let cancelled = |term: &mut Terminal| {
         matches!(
@@ -115,16 +115,12 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         let lifetime = seconds("expires_in", 900.);
         let mut interval = seconds("interval", 5.).max(Duration::from_secs(1));
         let start = Instant::now();
-        writeln!(
-            term.output,
-            "\r\nOpen {uri} and enter code {user_code}\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(&mut term, "Kimi Code", &uri, &user_code)?;
         let mut slowed = false;
         loop {
             oauth_http::wait(
                 interval.min(lifetime.saturating_sub(start.elapsed())),
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
                 return Err(crate::oauth_http::device_timeout(slowed));
@@ -135,7 +131,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                     ("device_code", device_code),
                     ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ],
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
             )?;
             if (200..300).contains(&status) && body["access_token"].is_string() {
                 return token(&body);

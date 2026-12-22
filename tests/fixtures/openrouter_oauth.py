@@ -55,8 +55,8 @@ with tempfile.TemporaryDirectory() as tmp:
             expect("\x1b[7m \x1b[0m")
             for mode in ("callback","manual"):
                 send("/login openrouter\t");expect("Sign in with an account");send("")
-                screen=expect("Tab copies the full URL")
-                url=re.search(rb"https://openrouter\.ai/auth\?[^\r\n\s]+",screen)[0].decode()
+                screen=expect("Tab copy link")
+                url=re.search(rb"https://openrouter\.ai/auth\?[^\s\x1b]+",screen)[0].decode()
                 params=parse_qs(urlsplit(url).query);redirect=urlsplit(params["callback_url"][0])
                 (root/"challenge").write_text(params["code_challenge"][0])
                 if mode=="callback":

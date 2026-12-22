@@ -113,7 +113,7 @@ pub(crate) fn run(
     }
     let sandbox = if ctx.spec.read_only {
         "read-only"
-    } else if spec.unsafe_bypass_permissions {
+    } else if ctx.unrestricted(spec) {
         "danger-full-access"
     } else {
         "workspace-write"

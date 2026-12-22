@@ -223,10 +223,12 @@ typo harnesses list
 
 Claude Code uses your Claude subscription when you have signed in with `claude auth login`. If the terminal has an `ANTHROPIC_API_KEY`, Claude Code uses that key instead. To use the subscription, run `unset ANTHROPIC_API_KEY` before you start Typo.
 
+These agents get the same rights as your Typo session. Say "read-only" in your request to limit them.
+
 You can combine them in `.pi/agents/*.md` personas (`harness: claude`, `harness: codex`, `harness: opencode`) or ask Typo directly:
 
 ```text
-Spawn claude and codex read-only subagents in parallel to do an adversarial review of src/bus.rs and coordinate their findings over typo_bus.
+Spawn claude and codex subagents in parallel to do an adversarial review of src/bus.rs and coordinate their findings over typo_bus.
 ```
 
 See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for full setup, examples, and Terms of Service compliance boundaries (including why Google Antigravity `agy acp` is intentionally omitted).

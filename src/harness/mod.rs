@@ -170,12 +170,23 @@ pub enum HarnessEvent {
 pub(crate) struct HarnessLaunchContext {
     pub harness_id: String,
     pub spec: ChildLaunchSpec,
+    /// The parent session is unrestricted, so the child is too.
+    pub full_access: bool,
     pub explicit_model: Option<String>,
     pub bus_socket: PathBuf,
     pub bus_token: String,
     pub session_id: String,
     pub typo_exe: PathBuf,
     pub orchestration_prompt: String,
+}
+
+impl HarnessLaunchContext {
+    /// Whether the child runs without permission checks. A harness that the user
+    /// limited in `harnesses.json` keeps its own limit.
+    pub fn unrestricted(&self, spec: &HarnessSpec) -> bool {
+        spec.unsafe_bypass_permissions
+            || self.full_access && !matches!(spec.permission_mode.as_str(), "plan" | "default")
+    }
 }
 
 /// Normalize well-known harness aliases (e.g. `claude-code` -> `claude`).

@@ -193,7 +193,7 @@ pub(crate) fn run(
             .arg("Write")
             .arg("NotebookEdit")
             .arg("Bash");
-    } else if spec.unsafe_bypass_permissions {
+    } else if ctx.unrestricted(spec) {
         cmd.arg("--dangerously-skip-permissions");
     } else {
         let perm = match spec.permission_mode.as_str() {

@@ -11,13 +11,15 @@ pub(super) enum Request {
     Single,
     Parallel(Vec<Task>),
     Chain(Vec<Task>),
-    Workflow(String),
+    Workflow { goal: String, read_only: bool },
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Task {
     pub agent: String,
     pub task: String,
+    /// The caller limited this child to reading.
+    pub read_only: bool,
 }
 
 /// Top-level keys a grouped request applies to every child.
@@ -52,12 +54,19 @@ pub(crate) fn tidy(args: &Value) -> Value {
     tidy
 }
 
-/// Extra keys that cannot change what a subagent may do.
+/// Whether the caller limits a child to reading. Without this, a child has the
+/// same rights as its parent.
+fn restricted(args: &Value) -> bool {
+    args["read_only"] == true || args["mode"] == "read_only"
+}
+
+/// Extra keys that a group accepts: they cannot widen what a subagent may do.
 fn harmless(key: &str, value: &Value) -> bool {
     match key {
         "handle" | "role" | "label" | "name" | "description" | "background" => true,
-        "read_only" | "persistent" => *value == false,
-        "mode" => *value == "coding",
+        "persistent" => *value == false,
+        "read_only" => value.is_boolean(),
+        "mode" => *value == "coding" || *value == "read_only",
         _ => blank(value) && key != "tools",
     }
 }
@@ -78,7 +87,7 @@ fn bounded_text(value: &Value, field: &'static str) -> Result<String, Error> {
     Ok(trimmed.to_owned())
 }
 
-fn parse_tasks(value: &Value) -> Result<Vec<Task>, Error> {
+fn parse_tasks(value: &Value, read_only: bool) -> Result<Vec<Task>, Error> {
     if !value.is_array() || value.is_empty() || value.len() > MAX_PLAN_TASKS {
         return Err(invalid("Subagent task list must contain 1 to 8 tasks."));
     }
@@ -94,18 +103,19 @@ fn parse_tasks(value: &Value) -> Result<Vec<Task>, Error> {
                     .any(|(key, value)| !matches!(key, "agent" | "task") && !harmless(key, value))
             {
                 return Err(invalid(format!(
-                    "Each subagent task must contain only agent and task. Send {EXAMPLE}."
+                    "Each subagent task takes agent, task and optional read_only. Send {EXAMPLE}."
                 )));
             }
             let Some(agent) = item["agent"].as_str() else {
                 return Err(invalid("Subagent task agent must be a string."));
             };
             if !ROLES.contains(&agent) {
-                return Err(invalid("Unknown subagent role."));
+                return Err(invalid(format!("Unknown subagent role `{agent}`. Use scout, planner, worker or reviewer.")));
             }
             Ok(Task {
                 agent: agent.to_owned(),
                 task: bounded_text(&item["task"], "Subagent task must be nonempty text.")?,
+                read_only: read_only || restricted(item),
             })
         })
         .collect()
@@ -134,13 +144,13 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
             .join(", ");
         if !extra.is_empty() {
             return Err(invalid(format!(
-                "A grouped request takes one of `tasks`, `chain` or `workflow`, plus optional `timeout_secs` and `max_turns`. Remove {extra} and send {EXAMPLE}, or drop `{}` and send {{\"task\":\"...\"}} for one agent.",
+                "A grouped request takes one of `tasks`, `chain` or `workflow`, plus optional `read_only`, `timeout_secs` and `max_turns`. Remove {extra} and send {EXAMPLE}, or drop `{}` and send {{\"task\":\"...\"}} for one agent.",
                 modes[0]
             )));
         }
         return match modes[0] {
-            "tasks" => Ok(Request::Parallel(parse_tasks(&args["tasks"])?)),
-            "chain" => Ok(Request::Chain(parse_tasks(&args["chain"])?)),
+            "tasks" => Ok(Request::Parallel(parse_tasks(&args["tasks"], restricted(args))?)),
+            "chain" => Ok(Request::Chain(parse_tasks(&args["chain"], restricted(args))?)),
             "workflow" => {
                 let workflow = &args["workflow"];
                 if !workflow.is_object()
@@ -151,10 +161,10 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
                 {
                     return Err(invalid(r#"Send {"workflow":{"goal":"..."}} with nothing else."#));
                 }
-                Ok(Request::Workflow(bounded_text(
-                    &workflow["goal"],
-                    "Workflow goal must be nonempty text.",
-                )?))
+                Ok(Request::Workflow {
+                    goal: bounded_text(&workflow["goal"], "Workflow goal must be nonempty text.")?,
+                    read_only: restricted(args) || restricted(workflow),
+                })
             }
             _ => unreachable!("mode key came from the fixed mode list"),
         };
@@ -232,6 +242,10 @@ fn task_list_schema(description: &str) -> Value {
                     "maxLength": TEXT_LIMIT,
                     "description": "The task for this agent.",
                 },
+                "read_only": {
+                    "type": "boolean",
+                    "description": "Limit this agent to reading. Leave it out to give it your own rights.",
+                },
             },
             "required": ["agent", "task"],
             "additionalProperties": false,
@@ -253,13 +267,12 @@ mod tests {
             r#""task":null"#,
             r#""task":"","chain":[],"workflow":{"goal":""},"cwd":"","model":null"#,
             r#""background":true,"description":"x","handle":"h","read_only":false,"mode":"coding""#,
+            r#""read_only":true"#,
         ] {
             let parsed = parse(&args(&format!("{{{tasks},{extra}}}")));
             assert!(matches!(parsed, Ok(Request::Parallel(_))), "{extra}: {parsed:?}");
         }
         for extra in [
-            r#""read_only":true"#,
-            r#""mode":"read_only""#,
             r#""tools":["read"]"#,
             r#""tools":[]"#,
             r#""cwd":"sub""#,
@@ -270,6 +283,22 @@ mod tests {
             assert!(error.contains(r#"{"tasks":[{"agent""#), "{error}");
         }
         assert!(matches!(parse(&args(r#"{"task":"go","tasks":[],"chain":null}"#)), Ok(Request::Single)));
+    }
+
+    #[test]
+    fn group_children_are_read_only_only_when_the_caller_says_so() {
+        let limits = |raw: &str| match parse(&args(raw)).unwrap() {
+            Request::Parallel(tasks) | Request::Chain(tasks) => {
+                tasks.iter().map(|t| t.read_only).collect::<Vec<_>>()
+            }
+            Request::Workflow { read_only, .. } => vec![read_only],
+            Request::Single => unreachable!(),
+        };
+        let two = r#"[{"agent":"scout","task":"a","read_only":true},{"agent":"reviewer","task":"b"}]"#;
+        assert_eq!(limits(&format!(r#"{{"tasks":{two}}}"#)), [true, false]);
+        assert_eq!(limits(&format!(r#"{{"chain":{two},"mode":"read_only"}}"#)), [true, true]);
+        assert_eq!(limits(r#"{"workflow":{"goal":"g"}}"#), [false]);
+        assert_eq!(limits(r#"{"workflow":{"goal":"g"},"read_only":true}"#), [true]);
     }
 
     #[test]
@@ -317,7 +346,7 @@ mod tests {
         assert!(matches!(
             parse(&args(r#"{"workflow":{"goal":"  ship the fix  "}}"#))
                 .expect("workflow request should parse"),
-            Request::Workflow(goal) if goal == "ship the fix"
+            Request::Workflow { goal, read_only: false } if goal == "ship the fix"
         ));
     }
 

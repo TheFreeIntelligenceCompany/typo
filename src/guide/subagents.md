@@ -8,11 +8,17 @@ Subagents run a focused task in their own context, in parallel. They are on by d
 
 Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running at once and 24 in total. For more parallel agents, start separate `typo` processes, for example with `--mode rpc`.
 
+## Rights
+
+A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it.
+
+Claude Code, Codex and ACP agents cannot apply Typo's rules, so Typo maps them. If your session is unrestricted, has no `deny` or `ask` rules and has `bash`, `edit` and `write`, the external agent runs without permission checks or sandbox (`--dangerously-skip-permissions` for Claude Code, `danger-full-access` for Codex). Otherwise it can edit files in the project under its own default limits. If your session has no tool that changes files, it is read-only. `"permissionMode": "plan"` or `"default"` for a harness in `harnesses.json` keeps that harness limited.
+
 `/tasks` shows running and finished subagents. An agent persona from `agents/*.md` can be chosen per subagent.
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`. The built-in scout, planner and reviewer roles are read-only. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 180 seconds each). A worker inherits the parent's permission mode and tool scope. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 180 seconds each). Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
 
 For example, this chain passes the scout's reply into the reviewer's instructions.
 

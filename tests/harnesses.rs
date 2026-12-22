@@ -663,10 +663,14 @@ time.sleep(60)
 
     // Wait until mock harness has spawned both `typo mcp bus-bridge` and `sleep 60`.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !pids_file.is_file() && Instant::now() < deadline {
+    // The file exists before its content is written, so wait for valid JSON.
+    let info = loop {
+        match fs::read_to_string(&pids_file).ok().and_then(|text| json::parse(&text).ok()) {
+            Some(info) => break info,
+            None => assert!(Instant::now() < deadline, "the harness did not report its processes"),
+        }
         std::thread::sleep(Duration::from_millis(25));
-    }
-    let info = json::parse(&fs::read_to_string(&pids_file).unwrap()).unwrap();
+    };
     let harness_pid = info["harness"].as_u32().unwrap();
     let bridge_pid = info["bridge"].as_u32().unwrap();
     let sleeper_pid = info["sleeper"].as_u32().unwrap();

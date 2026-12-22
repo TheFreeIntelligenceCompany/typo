@@ -1942,6 +1942,9 @@ impl Agent {
             self.permissions.mode,
             self.args.no_context_files,
             self.interactive_prompt_available,
+            !self.permissions.deny.is_empty()
+                || !self.permissions.ask.is_empty()
+                || self.permissions.broken.is_some(),
         );
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());

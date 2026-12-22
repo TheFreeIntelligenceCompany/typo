@@ -10,6 +10,7 @@
 - **The model knows what a Secret Shield placeholder is**: a hidden secret it can use but not read, and what to try when a login fails.
 - **Fixed (Windows):** FreePi links that contain `&` open correctly.
 - **Fixed:** hovering over or clicking the ad card works while Typo is replying.
+- **Subagents have the same rights as the session that starts them.** Scouts, planners and reviewers are no longer always read-only, and Claude Code or Codex subagents run without extra limits when your session is unrestricted. The agent can still restrict a subagent with `read_only` or a shorter tool list.
 - **Fixed:** adding a tool with `"defaultTools": ["+codemode"]` no longer turns off subagents.
 - **Claude Code subagents explain a rejected API key.** When an `ANTHROPIC_API_KEY` in the terminal replaces your Claude subscription and fails, the error says so and how to fix it.
 - **Fixed:** the first FreePi message now carries the same turn ID as the ad fetched at launch, so FreePi can match them.

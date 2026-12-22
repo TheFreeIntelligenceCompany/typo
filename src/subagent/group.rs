@@ -125,16 +125,14 @@ pub(super) fn single_arguments(args: &Value) -> Result<Value, Error> {
         let role = ["planner", "scout", "reviewer", "worker"]
             .into_iter()
             .find(|role| requested.eq_ignore_ascii_case(role))
-            .ok_or_else(|| Error::from("Unknown subagent role."))?;
+            .ok_or_else(|| {
+                Error::from(format!(
+                    "Unknown subagent role `{requested}`. Use scout, planner, worker or reviewer, or leave `agent` out."
+                ))
+            })?;
         next["agent"] = role.into();
         if args["role"].is_null() {
             next["role"] = role.into();
-        }
-        if role != "worker" {
-            if args["mode"] == "coding" {
-                return Err("Use the worker role for coding tasks.".into());
-            }
-            next["read_only"] = true.into();
         }
     }
     Ok(next)
@@ -243,9 +241,9 @@ pub(super) fn execute(
             let group = group("chain");
             (group.mode, None, group.chain(tasks)?)
         }
-        Request::Workflow(goal) => {
+        Request::Workflow { goal, read_only } => {
             let group = group("workflow");
-            let runs = group.workflow(&goal)?;
+            let runs = group.workflow(&goal, read_only)?;
             (group.mode, Some(goal), runs)
         }
     };
@@ -286,13 +284,13 @@ impl Group<'_> {
         }
     }
 
-    fn run(&self, role: &str, task: &str, plan: Option<PlanCapture>) -> Value {
+    fn run(&self, role: &str, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
         let _permit = match self.acquire() {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
         };
         let mut args = object! {
-            role: role, task: task, read_only: role != "worker",
+            role: role, task: task, read_only: read_only,
         };
         for key in workflow::LIMIT_KEYS {
             if self.limits.has_key(key) {
@@ -344,7 +342,7 @@ impl Group<'_> {
                         if self.cancel.aborted() {
                             return Err("Operation aborted");
                         }
-                        Ok(self.run(&task.agent, &task.task, None))
+                        Ok(self.run(&task.agent, &task.task, task.read_only, None))
                     })?);
                 }
                 for job in jobs {
@@ -374,7 +372,7 @@ impl Group<'_> {
                     break;
                 }
             };
-            let result = self.run(&task.agent, &text, None);
+            let result = self.run(&task.agent, &text, task.read_only, None);
             let completed = result["status"] == "completed";
             previous = result["preview"].as_str().unwrap_or_default().to_owned();
             rows.push(result);
@@ -385,11 +383,11 @@ impl Group<'_> {
         Ok(rows)
     }
 
-    fn workflow(&self, goal: &str) -> Result<Vec<Value>, Error> {
+    fn workflow(&self, goal: &str, read_only: bool) -> Result<Vec<Value>, Error> {
         let capture = PlanCapture::default();
         let mut planner = self.run("planner", &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
-        ), Some(capture.clone()));
+        ), true, Some(capture.clone()));
         self.check_cancel()?;
         if planner["status"] != "completed" {
             return Ok(vec![planner]);
@@ -416,6 +414,7 @@ impl Group<'_> {
                     "Context for this task (the coordinator already planned the work): {goal}\n\nYour assignment ({}):\n{}\n\nReturn your result directly.",
                     item.title, item.task
                 ),
+                read_only,
             })
             .collect();
         let workers = self.parallel(&work)?;
@@ -434,7 +433,7 @@ impl Group<'_> {
             .join("\n\n");
         let review = self.run("reviewer", &format!(
             "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
-        ), None);
+        ), read_only, None);
         let mut runs = vec![planner];
         runs.extend(workers);
         runs.push(review);
@@ -469,16 +468,15 @@ mod tests {
     }
 
     #[test]
-    fn only_workers_may_request_coding_access() {
-        for name in ["scout", "planner", "reviewer"] {
-            let args = object! {agent: name, task: "inspect"};
-            assert_eq!(single_arguments(&args).unwrap()["read_only"], true);
-            assert!(single_arguments(&object! {agent:name, mode:"coding"}).is_err());
+    fn built_in_roles_keep_the_parents_rights_unless_restricted() {
+        for name in ["scout", "planner", "reviewer", "worker"] {
+            let open = single_arguments(&object! {agent: name, task: "inspect"}).unwrap();
+            assert!(open["read_only"].is_null(), "{name}");
+            assert_eq!(open["role"], name);
+            assert!(single_arguments(&object! {agent: name, task: "fix", mode: "coding"}).is_ok());
+            let limited = object! {agent: name, task: "inspect", read_only: true};
+            assert_eq!(single_arguments(&limited).unwrap()["read_only"], true);
         }
-        let worker = object! {agent:"worker", task:"review", read_only:true};
-        let assigned = single_arguments(&worker).unwrap();
-        assert_eq!(assigned["read_only"], true);
-        assert_eq!(assigned["role"], "worker");
         let custom = object! {role:"personal", task:"review", read_only:true};
         assert_eq!(single_arguments(&custom).unwrap(), custom);
         assert!(single_arguments(&object! {agent:"personal", task:"review"}).is_err());
@@ -490,7 +488,6 @@ mod tests {
             .expect("built-in role should resolve");
         assert_eq!(scout["agent"], "scout");
         assert_eq!(scout["role"], "scout");
-        assert_eq!(scout["read_only"], true);
 
         let worker = single_arguments(&object! {agent: " WORKER ", task: "change"})
             .expect("built-in role should resolve");

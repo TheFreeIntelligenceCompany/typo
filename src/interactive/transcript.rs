@@ -16,6 +16,10 @@ impl Display {
     fn hidden_label(&self) -> &str {
         self.hidden_label.as_deref().unwrap_or("Thinking...")
     }
+    /// Hidden reasoning shows in the working line only, unless an extension gave it a label.
+    pub(crate) fn skips_thinking(&self, hide_thinking: bool) -> bool {
+        hide_thinking && self.hidden_label.is_none()
+    }
 }
 
 pub(crate) type SharedDisplay = std::sync::Arc<std::sync::Mutex<Display>>;
@@ -1573,7 +1577,7 @@ fn bash_block(message: &Value, expanded: bool, width: usize) -> String {
     rows.join("\n")
 }
 
-fn generic_header(name: &Value, arguments: &Value) -> String {
+pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
     let raw = printable(name.as_str().unwrap_or("tool"));
     let label = match raw.strip_prefix("mcp__") {
         Some(rest) => match rest.split_once("__") {
@@ -1649,7 +1653,7 @@ fn generic_result(
     format!("   {} {}", crate::canvas::success("✓"), crate::canvas::muted(&format!("{count}{tail}")))
 }
 
-fn raw_tool_text(result: &Value) -> String {
+pub(super) fn raw_tool_text(result: &Value) -> String {
     if let Some(text) = result["content"].as_str() {
         return text.to_owned();
     }
@@ -1665,7 +1669,7 @@ fn raw_tool_text(result: &Value) -> String {
 }
 
 /// What the user sees after denying a call; the stored result is worded for the model.
-fn denial(text: &str) -> Option<&'static str> {
+pub(super) fn denial(text: &str) -> Option<&'static str> {
     text.starts_with("The user denied this ").then_some("You denied this, so it did not run.")
 }
 
@@ -1894,7 +1898,7 @@ fn block_text(
         });
     }
     let text = block["thinking"].as_str()?.trim();
-    if text.is_empty() {
+    if text.is_empty() || display.skips_thinking(hide_thinking) {
         return None;
     }
     let continuation = std::mem::replace(in_thinking_run, true);
@@ -2259,7 +2263,7 @@ pub(crate) enum Block {
 }
 
 /// The first and last block of a saved message, for the spacing around it.
-pub(crate) fn saved_blocks(message: &Value) -> Option<(Block, Block)> {
+pub(crate) fn saved_blocks(message: &Value, skip_thinking: bool) -> Option<(Block, Block)> {
     match message["role"].as_str()? {
         "user" => Some((Block::Prompt, Block::Prompt)),
         "toolResult" | "bashExecution" => Some((Block::Tool, Block::Tool)),
@@ -2269,6 +2273,7 @@ pub(crate) fn saved_blocks(message: &Value) -> Option<(Block, Block)> {
             }
             let mut blocks = message["content"].members().filter_map(|b| match b["type"].as_str() {
                 Some("toolCall") => Some(Block::Tool),
+                Some("thinking") if skip_thinking => None,
                 Some("thinking") => (!b["thinking"].as_str()?.trim().is_empty()).then_some(Block::Thinking),
                 Some("text") => (!b["text"].as_str()?.trim().is_empty()).then_some(Block::Text),
                 _ => None,
@@ -2277,6 +2282,27 @@ pub(crate) fn saved_blocks(message: &Value) -> Option<(Block, Block)> {
             Some((first, blocks.last().unwrap_or(first)))
         }
         _ => None,
+    }
+}
+
+/// Whether a finished call shows a picture or another media card.
+pub(crate) fn has_card(name: &str, result: &Value, id: &str, images: Images, fullscreen: bool) -> bool {
+    result["content"].members().any(|part| part["type"] == "image")
+        || crate::media::tool_card(name, result, id, images, fullscreen, super::terminal_width()).is_some()
+}
+
+/// Notices whether anything was printed.
+struct Watched<W> {
+    out: W,
+    wrote: bool,
+}
+impl<W: Write> Write for Watched<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.wrote |= !bytes.is_empty();
+        self.out.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
     }
 }
 
@@ -2295,6 +2321,9 @@ pub(crate) struct Live {
     tool_labels: std::collections::HashMap<String, String>,
     tool_args: std::collections::HashMap<String, Value>,
     in_flight_tools: HashSet<String>,
+    rows: super::tool_rows::ToolRows,
+    /// Calls shown in `rows` that have not finished.
+    open_calls: std::collections::HashMap<String, (String, Value)>,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
     /// The last block printed in this run.
@@ -2322,7 +2351,132 @@ impl Live {
         Ok(())
     }
 
+    fn end_partial(&mut self, erase: bool, out: &mut impl Write) -> io::Result<()> {
+        match self.partial.take() {
+            Some((_, rows, transient)) if (transient || erase) && rows > 1 => {
+                write!(out, "\r\x1b[{}A\x1b[J", rows - 1)
+            }
+            Some((_, _, transient)) if transient || erase => write!(out, "\r\x1b[2K"),
+            Some(_) => writeln!(out),
+            None => Ok(()),
+        }
+    }
+
+    /// Show a call in the row of its tool. False when the call gets a card instead.
+    fn tool_row(
+        &mut self,
+        event: &Value,
+        fullscreen: bool,
+        display: &Display,
+        out: &mut impl Write,
+    ) -> io::Result<bool> {
+        let id = event["toolCallId"].as_str().unwrap_or("");
+        if id.is_empty() || event["rendered"].is_object() {
+            return Ok(false);
+        }
+        let mode = crate::freepi::tool_view::mode(display.freepi);
+        if self.rows.interrupted() {
+            self.rows.close();
+        }
+        if event["type"] == "tool_execution_start" {
+            let name = event["toolName"].as_str().unwrap_or("tool");
+            if !super::tool_rows::groups(name, display, mode) {
+                return Ok(false);
+            }
+            self.end_partial(false, out)?;
+            self.gap(Block::Tool, out)?;
+            self.rows.start(id, name, &event["args"]);
+            self.open_calls.insert(id.to_owned(), (name.to_owned(), event["args"].clone()));
+            self.rows.paint(out)?;
+            return Ok(true);
+        }
+        if event["type"] == "tool_execution_update" {
+            if self.rows.progress(id, &event["partialResult"]) {
+                self.rows.paint(out)?;
+            }
+            return Ok(self.open_calls.contains_key(id));
+        }
+        let Some((name, args)) = self.open_calls.remove(id) else {
+            return Ok(false);
+        };
+        let result = &event["result"];
+        let error = event["isError"] == true;
+        if has_card(&name, result, id, self.images, fullscreen) {
+            if self.rows.has(id) {
+                self.rows.remove(id);
+                self.rows.paint(out)?;
+            }
+            self.rows.close();
+            self.end_partial(false, out)?;
+            self.gap(Block::Tool, out)?;
+            if !display.freepi {
+                let header = render_bus_tool_call(&name, &args, super::terminal_width())
+                    .unwrap_or_else(|| generic_header(&event["toolName"], &args));
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+            }
+            return Ok(false);
+        }
+        if !self.rows.has(id) {
+            // Something was printed since the call started; only a failure is worth a new row.
+            if !error {
+                return Ok(true);
+            }
+            self.end_partial(false, out)?;
+            self.gap(Block::Tool, out)?;
+            self.rows.start(id, &name, &args);
+        }
+        self.rows.end(id, result, error);
+        self.rows.paint(out)?;
+        Ok(true)
+    }
+
     pub(crate) fn render(
+        &mut self,
+        event: &Value,
+        fullscreen: bool,
+        hide_thinking: bool,
+        display: &Display,
+        out: impl Write,
+    ) -> io::Result<()> {
+        let kind = event["type"].as_str().unwrap_or("");
+        match kind {
+            "message_update" => crate::working_indicator::thinking(
+                event["assistantMessageEvent"]["type"].as_str().is_some_and(|k| k.starts_with("thinking_") && k != "thinking_end"),
+            ),
+            "agent_start" | "message_end" | "tool_execution_start" => crate::working_indicator::thinking(false),
+            _ => {}
+        }
+        let mut out = Watched { out, wrote: false };
+        if matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end") {
+            self.finish_stream(&mut out)?;
+            if out.wrote {
+                self.rows.close();
+            }
+            if self.tool_row(event, fullscreen, display, &mut out)? {
+                return out.flush();
+            }
+            out.wrote = false;
+        }
+        let result = self.render_event(event, fullscreen, hide_thinking, display, &mut out);
+        // The rows are no longer the last thing on screen.
+        if out.wrote || kind == "agent_start" {
+            self.rows.close();
+        }
+        result
+    }
+
+    /// End the text being streamed before something else prints.
+    fn finish_stream(&mut self, out: &mut impl Write) -> io::Result<()> {
+        if !self.stream.source.is_empty() {
+            self.stream.paint(&self.markdown, out, false)?;
+            writeln!(out)?;
+            self.stream = StreamText::default();
+            self.last = None;
+        }
+        Ok(())
+    }
+
+    fn render_event(
         &mut self,
         event: &Value,
         fullscreen: bool,
@@ -2343,16 +2497,8 @@ impl Live {
         {
             return Ok(());
         }
-        if (matches!(
-            kind,
-            "tool_execution_start" | "tool_execution_end" | "entry_appended"
-        ) || (kind == "extension_ui_request" && event["method"] == "notify"))
-            && !self.stream.source.is_empty()
-        {
-            self.stream.paint(&self.markdown, &mut out, false)?;
-            writeln!(out)?;
-            self.stream = StreamText::default();
-            self.last = None;
+        if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
+            self.finish_stream(&mut out)?;
         }
         if kind == "auto_retry_end" && event["success"] != true {
             let attempt = event["attempt"].as_u64().unwrap_or(0);
@@ -2399,7 +2545,7 @@ impl Live {
             return super::render(event, out);
         }
         let generic_tool = event["toolName"] != "codemode";
-        if let Some((ref current, rows, transient)) = self.partial
+        if let Some((ref current, _, _)) = self.partial
             && matches!(
                 kind,
                 "tool_execution_start"
@@ -2410,19 +2556,9 @@ impl Live {
                     | "agent_message"
             )
         {
-            if transient
-                || (current == id
-                    && matches!(kind, "tool_execution_update" | "tool_execution_end"))
-            {
-                if rows > 1 {
-                    write!(out, "\r\x1b[{}A\x1b[J", rows - 1)?;
-                } else {
-                    write!(out, "\r\x1b[2K")?;
-                }
-            } else {
-                writeln!(out)?;
-            }
-            self.partial = None;
+            let erase =
+                current == id && matches!(kind, "tool_execution_update" | "tool_execution_end");
+            self.end_partial(erase, &mut out)?;
         }
         match kind {
             "agent_start" => {
@@ -2432,6 +2568,7 @@ impl Live {
                 self.tool_labels.clear();
                 self.tool_args.clear();
                 self.in_flight_tools.clear();
+                self.open_calls.clear();
                 self.hidden_tool_count = 0;
             }
             "message_start" if event["message"]["role"] == "user" => {
@@ -2461,7 +2598,7 @@ impl Live {
             "message_update" => {
                 let update = &event["assistantMessageEvent"];
                 let thinking = update["type"] == "thinking_delta";
-                if ((thinking && fullscreen) || update["type"] == "text_delta")
+                if ((thinking && fullscreen && !display.skips_thinking(hide_thinking)) || update["type"] == "text_delta")
                     && let Some(delta) = update["delta"].as_str().filter(|s| !s.is_empty())
                 {
                     let index = update["contentIndex"].as_usize().unwrap_or(0);
@@ -3057,6 +3194,74 @@ mod tests {
         );
     }
 
+    /// The screen after the rewrites in `output`, without colours.
+    fn shown(output: &[u8]) -> String {
+        let mut rows = vec![String::new()];
+        let text = String::from_utf8_lossy(output).into_owned();
+        let up = regex_lite::Regex::new(r"^\r\x1b\[(\d+)A\x1b\[J").unwrap();
+        let sgr = regex_lite::Regex::new(r"^\x1b\[[0-9;]*m").unwrap();
+        let mut rest = text.as_str();
+        while let Some(c) = rest.chars().next() {
+            if let Some(m) = up.captures(rest) {
+                rows.truncate(rows.len() - 1 - m[1].parse::<usize>().unwrap());
+                rows.push(String::new());
+                rest = &rest[m[0].len()..];
+            } else if let Some(m) = sgr.find(rest) {
+                rest = &rest[m.end()..];
+            } else {
+                if c == '\n' { rows.push(String::new()) } else { rows.last_mut().unwrap().push(c) }
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        rows.join("\n")
+    }
+
+    #[test]
+    fn repeated_calls_count_up_in_one_row_and_hidden_thinking_prints_nothing() {
+        for fullscreen in [true, false] {
+            let mut live = Live::default();
+            let mut output = Vec::new();
+            let mut send = |live: &mut Live, event: JsonValue| {
+                live.render(&event, fullscreen, true, &Display::default(), &mut output).unwrap();
+                shown(&output)
+            };
+            let start = |id: &str, name: &str, args: JsonValue| object! {"type":"tool_execution_start",toolName:name,toolCallId:id,args:args};
+            let end = |id: &str, name: &str, text: &str, error: bool| object! {"type":"tool_execution_end",toolName:name,toolCallId:id,isError:error,result:{content:[{"type":"text",text:text}]}};
+            for i in 1..=3 {
+                send(&mut live, object! {"type":"message_start",message:{role:"assistant"}});
+                send(&mut live, object! {"type":"message_update",assistantMessageEvent:{"type":"thinking_delta",contentIndex:0,delta:"hm"}});
+                send(&mut live, object! {"type":"message_end",message:{role:"assistant",content:[{"type":"thinking",thinking:"hm"}]}});
+                let id = format!("r{i}");
+                send(&mut live, start(&id, "read", object! {path:format!("src/{i}.rs")}));
+                send(&mut live, end(&id, "read", "a\nb", false));
+            }
+            // Parallel calls of two tools finish out of order.
+            send(&mut live, start("b1", "bash", object! {command:"ls"}));
+            let running = send(&mut live, object! {"type":"tool_execution_update",toolName:"bash",toolCallId:"b1",partialResult:{content:[{"type":"text",text:"step 1\nstep 2"}]}});
+            assert!(running.ends_with(" ● Bash ls\n   step 2\n"), "{running}");
+            send(&mut live, start("r4", "read", object! {path:"src/4.rs"}));
+            send(&mut live, end("r4", "read", "a", false));
+            let screen = send(&mut live, end("b1", "bash", "no such file\nCommand exited with code 1", true));
+            assert_eq!(
+                screen,
+                " ● Read 4 times · src/4.rs\n ● Bash ls · failed\n   ✗ Command exited with code 1 · Ctrl+O to open\n",
+                "fullscreen={fullscreen}"
+            );
+            // Text ends the run; the next call starts a new row below it.
+            send(&mut live, object! {"type":"message_start",message:{role:"assistant"}});
+            send(&mut live, object! {"type":"message_update",assistantMessageEvent:{"type":"text_delta",contentIndex:0,delta:"Found it."}});
+            send(&mut live, object! {"type":"message_end",message:{role:"assistant",content:[{"type":"text",text:"Found it."}]}});
+            send(&mut live, start("r5", "read", object! {path:"src/5.rs"}));
+            let screen = send(&mut live, end("r5", "read", "a\nb", false));
+            assert!(screen.contains("Read 4 times"), "{screen}");
+            assert!(screen.ends_with("Found it.\n\n ● Read src/5.rs · 2 lines · Ctrl+O to open\n"), "{screen}");
+            // A notice printed by the editor is never erased by a later count.
+            super::super::tool_rows::interrupt();
+            let screen = send(&mut live, start("r6", "read", object! {path:"src/6.rs"}));
+            assert!(screen.contains("src/5.rs · 2 lines") && screen.ends_with(" ● Read src/6.rs\n"), "{screen}");
+        }
+    }
+
     #[test]
     fn text_held_by_the_repaint_limit_appears_without_another_delta() {
         let mut live = Live::default();
@@ -3562,10 +3767,11 @@ mod saved_blocks_tests {
             {"type":"text",text:"  "},
             {"type":"toolCall",id:"1",name:"bash"},
         ]};
-        assert_eq!(saved_blocks(&message), Some((Block::Thinking, Block::Tool)));
-        assert_eq!(saved_blocks(&json::object! {role:"assistant",content:[]}), None);
+        assert_eq!(saved_blocks(&message, false), Some((Block::Thinking, Block::Tool)));
+        assert_eq!(saved_blocks(&message, true), Some((Block::Tool, Block::Tool)));
+        assert_eq!(saved_blocks(&json::object! {role:"assistant",content:[]}, false), None);
         assert_eq!(
-            saved_blocks(&json::object! {role:"toolResult"}),
+            saved_blocks(&json::object! {role:"toolResult"}, false),
             Some((Block::Tool, Block::Tool))
         );
     }

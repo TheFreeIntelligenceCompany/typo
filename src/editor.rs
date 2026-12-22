@@ -958,6 +958,11 @@ impl Editor {
             // the prompt here would duplicate the injected user message.
             return frame.clear(&mut self.term.output);
         }
+        if self.viewport.is_some() && !source.starts_with(['/', '!']) {
+            // The turn repaints every row. Until it starts, a question about this message
+            // may open, and the prompt area must not disappear behind it.
+            return Ok(());
+        }
         if let Some(markdown) = &self.markdown
             && !source.starts_with(['/', '!'])
         {
@@ -1422,6 +1427,7 @@ impl Editor {
 
     /// Report a failure that happened outside the turn's own output.
     pub(crate) fn show_turn_error(&mut self, error: &str) {
+        crate::interactive::tool_rows::interrupt();
         match &mut self.viewport {
             Some(viewport) => {
                 viewport.append(error);
@@ -3213,7 +3219,10 @@ impl Editor {
                     continue;
                 }
                 Key::Enter | Key::Edit(EditKey::FollowUp) => {
-                    if !self.widgets.is_empty() {
+                    // Full screen, the frame stays as it is until the turn repaints it.
+                    let stays = self.viewport.is_some()
+                        && !before.trim_start().starts_with(['/', '!']);
+                    if !self.widgets.is_empty() && !stays {
                         let text = format!("{before}{after}");
                         let empty = crate::editor_layout::Widgets::default();
                         self.draw_draft(&text, before.len(), &pastes, &mut frame, Some(&empty))?;

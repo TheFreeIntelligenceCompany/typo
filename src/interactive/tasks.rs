@@ -408,6 +408,7 @@ impl BrowserState {
         self.selected = index.min(entries.len().saturating_sub(1));
         self.selected_key = entries.get(self.selected).map(|e| e.key().to_owned()).unwrap_or_default();
         self.notice = None;
+        self.scroll = 0;
     }
 
     /// Keep the cursor on the same agent, or on the same line when it left the list.
@@ -479,6 +480,17 @@ pub(crate) fn run_with_manager(
     initial_filter: TaskFilter,
 ) -> Result<(), Error> {
     let mut term = Terminal::open(Mode::TreeSelector)?;
+    term.wheel(true)?;
+    let result = browse(&mut term, subagents, initial_filter);
+    term.wheel(false)?;
+    result
+}
+
+fn browse(
+    term: &mut Terminal,
+    subagents: &std::sync::Arc<crate::subagent::SubagentManager>,
+    initial_filter: TaskFilter,
+) -> Result<(), Error> {
     let mut state = BrowserState::new(initial_filter);
     state.enabled = subagents.config().enabled;
     // Start on the first working agent, else the newest one.
@@ -500,7 +512,7 @@ pub(crate) fn run_with_manager(
         let tick = (started.elapsed().as_millis() / 120) as usize;
         let resized = size != (term.width, term.height);
         size = (term.width, term.height);
-        let subtitle = dialog_box(&state, &snap, crate::modal::Layout::of(&term).width);
+        let subtitle = dialog_box(&state, &snap, crate::modal::Layout::of(term).width);
         // Behind a dialog the view holds still, so the box never flickers.
         if subtitle.is_none() || resized {
             let (screen, max_scroll) = render_screen(&snap, &state, term.width, term.height, tick);
@@ -518,7 +530,7 @@ pub(crate) fn run_with_manager(
         if let Some(dialog) = &subtitle
             && dialog.rows != box_drawn
         {
-            dialog.draw(&mut term)?;
+            dialog.draw(term)?;
             box_drawn.clone_from(&dialog.rows);
         }
 
@@ -532,7 +544,7 @@ pub(crate) fn run_with_manager(
         }
 
         if let Some(dialog) = state.dialog.take() {
-            match dialog_key(&mut term, dialog, key)? {
+            match dialog_key(term, dialog, key)? {
                 Answer::Keep(dialog) => state.dialog = Some(dialog),
                 Answer::Close => {}
                 Answer::Stop(id) => {
@@ -586,7 +598,7 @@ fn handle_key(
     (width, height): (usize, usize),
 ) -> bool {
     let page = height.saturating_sub(4).max(1);
-    let max_scroll = if state.full_output { render_screen(snap, state, width, height, 0).1 } else { 0 };
+    let max_scroll = render_screen(snap, state, width, height, 0).1;
     let scroll_to = |state: &mut BrowserState, to: usize| {
         state.scroll = if to >= max_scroll { usize::MAX } else { to };
     };
@@ -604,10 +616,16 @@ fn handle_key(
     match key {
         Key::Up | Key::Text('k') if state.full_output => scroll_to(state, at.saturating_sub(1)),
         Key::Down | Key::Text('j') if state.full_output => scroll_to(state, at + 1),
-        Key::PageUp if state.full_output => scroll_to(state, at.saturating_sub(page)),
-        Key::PageDown if state.full_output => scroll_to(state, at + page),
-        Key::Home if state.full_output => state.scroll = 0,
-        Key::End if state.full_output => state.scroll = usize::MAX,
+        // The arrows move through the agents, so these scroll the one shown beside the list.
+        Key::PageUp => scroll_to(state, at.saturating_sub(page)),
+        Key::PageDown => scroll_to(state, at + page),
+        Key::Mouse(mouse) => match mouse.wheel() {
+            Some(-1) => scroll_to(state, at.saturating_sub(3)),
+            Some(_) => scroll_to(state, at + 3),
+            None => {}
+        },
+        Key::Home => state.scroll = 0,
+        Key::End => state.scroll = usize::MAX,
         Key::Up | Key::Text('k') => {
             let n = entries.len().max(1);
             state.select(entries, (state.selected + n - 1) % n);
@@ -624,7 +642,6 @@ fn handle_key(
         }
         Key::Enter | Key::Text('o' | 'O') if !state.full_output && selected.is_some() => {
             state.full_output = true;
-            state.scroll = 0;
         }
         Key::Text('i' | 'I') => state.internals = !state.internals,
         Key::Text('x') => match selected {
@@ -1118,11 +1135,20 @@ fn render_screen(
             selected.map_or_else(Vec::new, |e| detail_lines(e, snap, state.internals, false, w))
         };
         // Cut the detail to its box, and say where the rest is.
-        let boxed = |mut lines: Vec<String>, h: usize| {
-            if lines.len() > h && h > 0 {
-                lines.truncate(h - 1);
-                lines.push(crate::canvas::muted("… Enter shows the rest"));
+        let boxed = |lines: Vec<String>, h: usize, max_scroll: &mut usize| {
+            if lines.len() <= h || h < 2 {
+                return lines.into_iter().take(h).collect();
             }
+            let room = h - 1;
+            *max_scroll = lines.len() - room;
+            let top = state.scroll.min(*max_scroll);
+            let below = lines.len() - top - room;
+            let mut lines: Vec<String> = lines.into_iter().skip(top).take(room).collect();
+            lines.push(crate::canvas::muted(&if below > 0 {
+                format!("↓ {below} more · PgDn")
+            } else {
+                "End · PgUp".to_owned()
+            }));
             lines
         };
         if snap.records.is_empty() && entries.is_empty() && state.filter == TaskFilter::All {
@@ -1135,8 +1161,7 @@ fn render_screen(
             let list = list_lines(snap, &entries, state, left, room, tick);
             let mut side = vec![detail_title(right)];
             side.extend(notice.clone());
-            side.extend(detail(right));
-            let side = boxed(side, room);
+            side.extend(boxed(detail(right), room.saturating_sub(side.len()), &mut max_scroll));
             let bar = crate::canvas::muted("│");
             for i in 0..room {
                 let l = pad_or_clip_styled(list.get(i).cloned().unwrap_or_default(), left);
@@ -1149,11 +1174,14 @@ fn render_screen(
             rows.push(detail_title(inner));
             rows.extend(notice.clone());
             let lines = detail(inner);
-            rows.extend(boxed(lines, body_h.saturating_sub(rows.len())));
+            rows.extend(boxed(lines, body_h.saturating_sub(rows.len()), &mut max_scroll));
         }
         if selected.is_some() {
             keys.push(("↑↓ move", 3));
             keys.push(("Enter output", 1));
+            if max_scroll > 0 {
+                keys.push(("PgUp/PgDn scroll", 2));
+            }
         }
         if !tabs.is_empty() {
             keys.push(("Tab filter", 5));
@@ -1471,6 +1499,27 @@ mod tests {
         snap.peer_bus_enabled = false;
         let text = screen(&snap, &BrowserState::new(TaskFilter::All), 80, 24);
         assert!(text.contains("No agents yet.") && text.contains("Use 3 agents in parallel"), "{text}");
+    }
+
+    #[test]
+    fn the_agent_beside_the_list_scrolls_and_the_next_one_starts_at_the_top() {
+        let mut snap = sample_snapshot();
+        snap.records[0].task = (1..=80).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        for size in [(120, 30), (80, 24)] {
+            let mut state = BrowserState::new(TaskFilter::All);
+            let entries = visible_entries(&snap, TaskFilter::All);
+            let at = entries.iter().position(|e| e.key() == snap.records[0].id).unwrap();
+            state.select(&entries, at);
+            let first = screen(&snap, &state, size.0, size.1);
+            assert!(first.contains("line 1") && !first.contains("line 60") && first.contains("PgDn"), "{first}");
+            for _ in 0..12 {
+                handle_key(&mut state, &snap, &entries, Key::PageDown, size);
+            }
+            let last = screen(&snap, &state, size.0, size.1);
+            assert!(last.contains("End · PgUp") && !last.contains("line 1 "), "{last}");
+            handle_key(&mut state, &snap, &entries, Key::Down, size);
+            assert_eq!(state.scroll, 0);
+        }
     }
 
     #[test]

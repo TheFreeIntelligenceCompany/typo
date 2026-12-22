@@ -195,8 +195,8 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 (root/"abort-next").unlink()
             else:
                 rest=until(b"Error: live failure")
-                assert b"Thinking..." in rest and b"working through the request" not in rest
-                assert (b"Plugin call call1" if custom else b"progress_tool") in rest and b"persisted tool output" in rest
+                assert b"Thinking..." not in rest and b"working through the request" not in rest
+                assert (b"Plugin call call1" in rest and b"persisted tool output" in rest if custom else b"progress_tool" in rest)
                 assert b"interim snapshot" not in rest and b"final visible answer" in rest
                 if custom:
                     assert b"transformed final visible answer" in rest
@@ -229,7 +229,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert b"Reasoning hidden by plugin" in relabeled and b"Thinking..." not in relabeled,relabeled
                     os.write(master,b"\x1b[18~")
                     until(b"\x1b[1;1H")
-                    assert b"Thinking..." in until(b"draft\x1b[7m \x1b[0m")
+                    assert b"Reasoning hidden by plugin" not in until(b"draft\x1b[7m \x1b[0m")
                     (root/"broken-renderer").touch()
                 os.write(master,b"\x14")
                 visible=until(b"draft\x1b[7m \x1b[0m")

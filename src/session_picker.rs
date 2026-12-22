@@ -412,7 +412,7 @@ impl ExtensionSelector {
         let mut modal = Modal {
             tone: if self.approval { Tone::Caution } else { Tone::Normal },
             // Extensions ask while the agent works, as approvals do; only their requests have an id.
-            over_chat: self.approval || !self.request["id"].is_null(),
+            over_chat: self.approval || self.request["overChat"] == true || !self.request["id"].is_null(),
             counter: self.displayed_seconds.map(|s| format!("({s}s)")).unwrap_or_default(),
             ..Modal::default()
         };
@@ -560,7 +560,7 @@ pub fn approval_dialog(
     start_on_cut_default: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, Some(stopped))
+    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, Some(stopped), true)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -571,7 +571,17 @@ pub fn select_dialog_with_message(
     cut_default: Option<usize>,
     start_on_cut_default: bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None)
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, false)
+}
+
+/// A question about the message being sent. The conversation stays in view around it.
+pub(crate) fn ask_over_chat(
+    title: &str,
+    message: Option<&str>,
+    options: &[&str],
+    cut_default: usize,
+) -> Result<Option<String>, Error> {
+    select_dialog_inner(title, message, options, Some(cut_default), false, None, true)
 }
 
 fn select_dialog_inner(
@@ -582,6 +592,7 @@ fn select_dialog_inner(
     start_on_cut_default: bool,
     // Set for an approval: says when the call it asks about is gone.
     approval: Option<&dyn Fn() -> bool>,
+    over_chat: bool,
 ) -> Result<Option<String>, Error> {
     let mut request = json::object! {
         method: "select",
@@ -598,6 +609,7 @@ fn select_dialog_inner(
         request["message"] = message.into();
     }
     request["approval"] = approval.is_some().into();
+    request["overChat"] = over_chat.into();
     let mut selector = ExtensionSelector::open(request)?;
     loop {
         let key = match approval {

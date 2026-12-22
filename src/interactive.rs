@@ -23,6 +23,7 @@ pub(crate) mod freepi;
 #[cfg(any(unix, windows))]
 mod shells;
 mod startup;
+pub(crate) mod tool_rows;
 pub(crate) mod transcript;
 #[cfg(any(unix, windows))]
 pub(crate) mod tasks;
@@ -2458,6 +2459,45 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
     let mut last_block = None;
+    let mode = crate::freepi::tool_view::mode(display.freepi);
+    let skip_thinking = display.skips_thinking(agent.settings.hide_thinking);
+    let results: std::collections::HashMap<&str, &Value> = entries
+        .iter()
+        .map(|entry| &entry["message"])
+        .filter(|message| message["role"] == "toolResult")
+        .filter_map(|message| Some((message["toolCallId"].as_str()?, message)))
+        .collect();
+    // Calls that share one row per tool, like the live transcript.
+    let in_row = |name: &str, id: &str| {
+        tool_rows::groups(name, &display, mode)
+            && !renderers.renders_tool(name)
+            && results.get(id).is_none_or(|result| !transcript::has_card(name, result, id, images, fullscreen))
+    };
+    let show = |message: &Value, rendered: &Value, output: &mut Vec<(bool, String)>, last_block: &mut Option<transcript::Block>| {
+        let Some(mut item) = transcript::saved(
+            message,
+            agent.settings.hide_thinking,
+            &display,
+            rendered,
+            &markdown,
+            &images,
+            fullscreen,
+            Some(&subagent_snap.records),
+        ) else {
+            return false;
+        };
+        if let Some((first, after)) = transcript::saved_blocks(message, skip_thinking) {
+            // A user prompt brings its own leading row.
+            if last_block.is_some_and(|last| last != first) && first != transcript::Block::Prompt {
+                item.1.insert(0, '\n');
+            }
+            *last_block = Some(after);
+        }
+        output.push(item);
+        true
+    };
+    // The rows that may still count up, and where they are in `output`.
+    let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
     for (index, entry) in entries.into_iter().enumerate() {
         if index == warning_at
             && let Some(warning) = &warning
@@ -2489,25 +2529,36 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }
-        let blocks = transcript::saved_blocks(message);
-        if let Some(mut item) = transcript::saved(
-            message,
-            agent.settings.hide_thinking,
-            &display,
-            &rendered,
-            &markdown,
-            &images,
-            fullscreen,
-            Some(&subagent_snap.records),
-        ) {
-            if let Some((first, after)) = blocks {
-                // A user prompt brings its own leading row.
-                if last_block.is_some_and(|last| last != first) && first != transcript::Block::Prompt {
-                    item.1.insert(0, '\n');
+        if message["role"] == "toolResult"
+            && in_row(message["toolName"].as_str().unwrap_or(""), message["toolCallId"].as_str().unwrap_or(""))
+        {
+            continue;
+        }
+        let shares_row = |part: &Value| {
+            part["type"] == "toolCall"
+                && in_row(part["name"].as_str().unwrap_or(""), part["id"].as_str().unwrap_or(""))
+        };
+        let split = message["role"] == "assistant" && message["content"].members().any(shares_row);
+        // What the model wrote, then the shared rows, then the calls with their own card.
+        let part = |calls: bool| {
+            let mut part = json::object! {role:"assistant",content:[]};
+            for block in message["content"].members() {
+                if (block["type"] == "toolCall") == calls && !shares_row(block) {
+                    let _ = part["content"].push(block.clone());
                 }
-                last_block = Some(after);
             }
-            output.push(item);
+            if calls {
+                part["stopReason"] = message["stopReason"].clone();
+                part["errorMessage"] = message["errorMessage"].clone();
+            }
+            part
+        };
+        let shown = if split {
+            show(&part(false), &rendered, &mut output, &mut last_block)
+        } else {
+            show(message, &rendered, &mut output, &mut last_block)
+        };
+        if shown {
             if agent.settings.show_response_stats
                 && let Some(stats) = transcript::response_stats_line(message, &markdown)
             {
@@ -2520,6 +2571,23 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             {
                 output.push((false, notice_text(&markdown, &text)));
             }
+        }
+        if split {
+            if rows.0.checked_add(1) != Some(output.len()) {
+                let gap = last_block.is_some_and(|last| last != transcript::Block::Tool);
+                rows = (output.len(), if gap { "\n" } else { "" }, Default::default());
+                output.push((false, String::new()));
+                last_block = Some(transcript::Block::Tool);
+            }
+            for call in message["content"].members().filter(|part| shares_row(part)) {
+                let id = call["id"].as_str().unwrap_or("");
+                rows.2.start(id, call["name"].as_str().unwrap_or("tool"), &call["arguments"]);
+                if let Some(result) = results.get(id) {
+                    rows.2.end(id, result, result["isError"] == true);
+                }
+            }
+            output[rows.0].1 = format!("{}{}", rows.1, rows.2.lines(terminal_width()).join("\n"));
+            show(&part(true), &rendered, &mut output, &mut last_block);
         }
     }
     if warning_at >= entry_count

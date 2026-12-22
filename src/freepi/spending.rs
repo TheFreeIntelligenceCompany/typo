@@ -558,12 +558,11 @@ fn check_submission(
         // This path authorizes only one send. Ask before the lookup and
         // show the final estimate with the guide included before sending.
         if let Some(sink) = sink && agent.guide_pending() {
-            let answer = crate::session_picker::select_dialog_with_message(
+            let answer = crate::session_picker::ask_over_chat(
                 "This message may use saved credits. Load the guide before deciding?",
                 None,
                 &["Edit message", "Load guide"],
-                Some(0),
-                false,
+                0,
             )?;
             if answer.as_deref() != Some("Load guide") {
                 return Ok(Action::Edit);
@@ -581,12 +580,11 @@ fn check_submission(
         } else {
             "FreePi couldn't check your balance. This message may use saved credits."
         };
-        let answer = crate::session_picker::select_dialog_with_message(
+        let answer = crate::session_picker::ask_over_chat(
             title,
             estimate.as_deref(),
             &["Edit message", "Send once"],
-            Some(0),
-            false,
+            0,
         )?;
         return Ok(if answer.as_deref() == Some("Send once") {
             Action::Send
@@ -612,12 +610,11 @@ fn check_submission(
                 format_credits(credits)
             )
         };
-        let answer = match crate::session_picker::select_dialog_with_message(
+        let answer = match crate::session_picker::ask_over_chat(
             &title,
             None,
             &[USE_THEM, NOT_NOW, ALWAYS_USE_THEM],
-            Some(0),
-            false,
+            0,
         ) {
             Ok(answer) => answer,
             Err(e) => return Err(format!("Could not confirm credit use: {e}").into()),
@@ -723,12 +720,11 @@ fn check_submission(
             &["Send it", "Start fresh with /new", "Cancel"]
         };
         let title_message = notice.as_deref();
-        let choice = crate::session_picker::select_dialog_with_message(
+        let choice = crate::session_picker::ask_over_chat(
             &title,
             title_message,
             options,
-            Some(if can_compact { 1 } else { 0 }),
-            false,
+            if can_compact { 1 } else { 0 },
         )
         .ok()
         .flatten();
@@ -787,7 +783,7 @@ pub fn command(arg: &str) -> Result<String, Error> {
         enabled
     } else {
         let current = read_auto();
-        let selection = crate::session_picker::select_dialog_with_message(
+        let selection = crate::session_picker::ask_over_chat(
             "Spend the credits you bought or were given:",
             None,
             &[
@@ -802,8 +798,7 @@ pub fn command(arg: &str) -> Result<String, Error> {
                     "Use them without asking"
                 },
             ],
-            Some(0),
-            false,
+            0,
         )?;
         let Some(selection) = selection else {
             return Ok(String::new());

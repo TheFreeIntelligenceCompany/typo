@@ -918,6 +918,14 @@ impl Terminal {
         }
         Ok(result)
     }
+    /// Report the wheel to a full-screen view. The full-screen editor below has it on already.
+    pub(crate) fn wheel(&mut self, on: bool) -> std::io::Result<()> {
+        if MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor)) {
+            return Ok(());
+        }
+        self.output.write_all(if on { mouse_enable_sequence() } else { MOUSE_DISABLE }.as_bytes())?;
+        self.output.flush()
+    }
     pub fn key(&mut self) -> Result<Key, Error> {
         loop {
             if let Some(key) = self.read_input(None)? {
@@ -1474,7 +1482,7 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
     let csi = kind == b'[';
     // Fullscreen owns mouse input for wheel scrolling and text selection; the
     // regular renderer leaves it to the terminal emulator, like upstream.
-    if csi && mode == Mode::FullscreenEditor {
+    if csi && matches!(mode, Mode::FullscreenEditor | Mode::TreeSelector) {
         if let Some(mouse) = decode_mouse(bytes) {
             return Key::Mouse(mouse);
         }

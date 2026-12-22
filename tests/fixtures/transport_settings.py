@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as folder:
             if fresh:
                 send("show reasoning")
                 hidden = expect(b"partial")
-                assert b"Thinking..." in hidden and b"fixture reasoning" not in hidden, hidden
+                assert b"Thinking..." not in hidden and b"fixture reasoning" not in hidden, hidden
                 expect(b"\x1b[7m \x1b[0m")
                 send("/settings")
                 expect(b"Search:")

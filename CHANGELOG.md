@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Code Mode scripts become reusable tools.** When a script is worth keeping, the agent saves it with `saveTool`, and later sessions find it with `searchTools` and call it as `tools.<name>(args)`. Tools are saved in the project (`.pi/codemode/`). Saving one for every project asks you first. `/codemode` lists, shows, deletes, or makes a tool global.
+- **Security:** a project that contains only saved workflows (`.pi/workflows/`) now asks for trust like other project resources.
+
 ## 0.1.21
 
 - **Repeated tool calls share one row that counts up**, such as `Read 4 times` or `Bash 3 times`, with the latest file or command and any failure. **Ctrl+O** opens every call. Resumed sessions look the same.

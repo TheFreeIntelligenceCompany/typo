@@ -41,11 +41,12 @@ async function main() {
                         send({ method: "text", text: typeof value === "string" ? value : JSON.stringify(value) });
                     }
                     const set = Object.create(null), deleted = [];
-                    for (const [key, value] of JSON.parse(c.toString())) {
+                    const { entries, saves } = JSON.parse(c.toString());
+                    for (const [key, value] of entries) {
                         if (value === undefined) deleted.push(key);
                         else set[key] = JSON.parse(value);
                     }
-                    send({ method: "done", writes: {set, delete: deleted} });
+                    send({ method: "done", writes: {set, delete: deleted, saves} });
                 } else {
                     const error = JSON.parse(b.toString());
                     send({ method: "error", error: error.stack ?? ((error.name ?? "Error") + ": " + error.message) });

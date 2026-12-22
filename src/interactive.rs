@@ -1669,6 +1669,15 @@ fn command(
             };
             emit_notice(fullscreen, printable(&msg));
         }
+        "/codemode" => {
+            let msg = match crate::resources::agent_dir() {
+                Ok(dir) => crate::codemode::library::command(
+                    &crate::workflows::split_shell_words(arg), &dir, &agent.settings.shell.cwd, agent.prompt_resources.trusted,
+                ),
+                Err(error) => error.to_string(),
+            };
+            emit_notice(fullscreen, printable(&msg));
+        }
         "/workflow" | "/wf" => {
             let msg = workflow_command(agent, arg, &sink.cancel);
             emit_notice(fullscreen, printable(&msg));
@@ -5011,6 +5020,7 @@ pub fn run(
                                 | "freehand"
                                 | "workflow"
                                 | "wf"
+                                | "codemode"
                                 | "agent"
                                 | "mode"
                                 | "tutorial"

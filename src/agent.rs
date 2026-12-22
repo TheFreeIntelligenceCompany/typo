@@ -4247,7 +4247,10 @@ impl Agent {
             .iter()
             .any(|(_, _, _, kind)| matches!(kind, ParallelToolKind::Extension | ParallelToolKind::CodeMode))
         {
-            self.codemode_bindings().tools
+            // Saved tools run inside a script; the host cannot call them.
+            let mut tools = self.codemode_bindings().tools;
+            tools.retain(|tool| tool["source"].is_null());
+            tools
         } else {
             Vec::new()
         };
@@ -4539,6 +4542,7 @@ impl Agent {
                     self.apply_mcp_changes(next, sink)?;
                     let bindings = self.codemode_bindings();
                     callable_tools.clone_from(&bindings.tools);
+                    callable_tools.retain(|tool| tool["source"].is_null());
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
                     let parent_id = call["id"].clone();
@@ -4847,7 +4851,14 @@ impl Agent {
                 };
                 let message = match message {
                     ParallelExtensionMessage::CodeModeDone(index, result) => {
-                        let result = result.and_then(|(result, writes)| {
+                        let result = result.and_then(|(mut result, writes)| {
+                            for request in writes["saves"].members() {
+                                let note = match self.save_codemode_tool(request, sink) {
+                                    Ok(note) => note,
+                                    Err(error) => format!("Not saved: {}: {error}", request["name"]),
+                                };
+                                let _ = result["content"].push(object! {"type":"text",text:note});
+                            }
                             self.commit_codemode_writes(writes, sink)
                                 .map(|()| result)
                                 .map_err(|error| error.to_string())
@@ -5630,11 +5641,108 @@ impl Agent {
                 .contains(f["name"].as_str().unwrap_or(""))
         });
         available.extend_from_slice(self.extensions.script_functions());
+        if let Ok(agent_dir) = crate::resources::agent_dir() {
+            let saved = crate::codemode::library::list(
+                &agent_dir, &self.settings.shell.cwd, self.prompt_resources.trusted,
+            );
+            // A real tool keeps its name when a saved one has the same.
+            let saved: Vec<_> = saved
+                .iter()
+                .filter(|tool| !available.iter().any(|f| f["name"] == tool.name.as_str() || f["jsName"] == tool.name.as_str()))
+                .map(crate::codemode::library::Saved::function)
+                .collect();
+            available.extend(saved);
+        }
         crate::codemode::Bindings {
             tools: available,
             store: crate::codemode::store(self.session.as_ref()),
             providers: self.prompt_resources.providers.clone(),
         }
+    }
+
+    /// Save a function a script proved on its example. Project saves need no question; a global
+    /// one affects every project, so the user decides.
+    fn save_codemode_tool(&mut self, request: &Value, sink: &Events) -> Result<String, Error> {
+        use crate::codemode::library;
+        use crate::hooks::{Event, Permission};
+        use crate::permissions::PromptChoice;
+        library::check(request)?;
+        if sink.cancel.aborted() {
+            return Err("the turn was stopped".into());
+        }
+        let name = request["name"].as_str().unwrap_or_default();
+        if self.tool_room_trust("write").is_some() {
+            return Err("tools cannot be saved from a shared session".into());
+        }
+        // A read-only agent has no `write`, so it must not add files this way either.
+        if !self.prompt_resources.enabled.contains(&"write") {
+            return Err("this session has no write tool".into());
+        }
+        let agent_dir = crate::resources::agent_dir()?;
+        let cwd = self.settings.shell.cwd.clone();
+        let mut scope = if request["scope"] == "global" { "global" } else { "project" };
+        let mut why = "";
+        let mut approved = None;
+        if scope == "global" {
+            let choice = if self.permissions.session_allowed_tools.contains("saveTool") {
+                Some(PromptChoice::AllowOnce)
+            } else {
+                let reason = if library::path(name, scope, &agent_dir, &cwd).exists() {
+                    "This replaces the function that every project uses now."
+                } else {
+                    "Every project can then use this function."
+                };
+                if let Some(prompter) = self.permission_prompter.clone() {
+                    Some(prompter("saveTool", request, reason, &sink.cancel)?)
+                } else if self.interactive_prompt_available {
+                    Some(crate::permissions::prompt_user_approval("saveTool", request, reason)?)
+                } else {
+                    None
+                }
+            };
+            match choice {
+                Some(PromptChoice::Deny) => {
+                    return Err("the user declined saving it for every project. Do not retry; ask before saving it another way".into());
+                }
+                Some(choice) => {
+                    if matches!(choice, PromptChoice::AllowSession) {
+                        self.permissions.session_allowed_tools.insert("saveTool".to_owned());
+                    }
+                    approved = Some(Permission::Allow);
+                }
+                None => {
+                    scope = "project";
+                    why = ", this project only: no one could approve saving it for every project";
+                }
+            }
+        }
+        if scope == "project" && !self.prompt_resources.trusted {
+            return Err("this project is not trusted (run /trust)".into());
+        }
+        // The user's rules, mode and hooks for `write` cover this file too.
+        let path = library::path(name, scope, &agent_dir, &cwd);
+        let write = object! {path: path.to_string_lossy().as_ref(), content: library::file_text(request)};
+        if self.prompt_resources.hooks.has(Event::PreToolUse) {
+            let outcome = self.run_config_hooks(
+                Event::PreToolUse,
+                Some("write"),
+                object! { tool_name: "write", tool_input: Self::hook_tool_input(&write), tool_use_id: format!("saveTool-{name}") },
+                sink,
+            );
+            if let Some(reason) = outcome.block {
+                return Err(reason.into());
+            }
+            if outcome.updated_input.is_some() {
+                return Err("a hook changed the file, so it was not written".into());
+            }
+            approved = approved.or(outcome.permission);
+        }
+        if let Some(reason) = self.check_tool_permission("write", &write, &sink.cancel, approved, false)? {
+            return Err(reason.into());
+        }
+        let (path, replaced) = library::save(request, scope, &agent_dir, &cwd)?;
+        let verb = if replaced { "Updated" } else { "Saved" };
+        Ok(format!("{verb} tool: {name} ({scope}{why}). {}", path.display()))
     }
 
     fn commit_codemode_writes(&mut self, writes: Value, sink: &Events) -> Result<(), Error> {

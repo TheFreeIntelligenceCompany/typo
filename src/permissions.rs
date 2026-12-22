@@ -1776,6 +1776,9 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
     {
         return question;
     }
+    if tool_name == "saveTool" {
+        return format!("Save {} for every project?", visible_controls(arguments["name"].as_str().unwrap_or("this tool")));
+    }
     if tool_name == "bash" && arguments["command"].is_string() {
         return format!("Allow {tool_name} to run this command?");
     }
@@ -1786,7 +1789,7 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
 }
 
 fn runs_what_it_shows(tool_name: &str) -> bool {
-    matches!(tool_name, "bash" | "powershell" | "background_shell" | "edit")
+    matches!(tool_name, "bash" | "powershell" | "background_shell" | "edit" | "saveTool")
 }
 
 /// What the call will do, so the user approves the content and not only the
@@ -1835,7 +1838,12 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     let delegated = (tool_name == "subagent")
         .then(|| delegation(arguments))
         .flatten()
-        .map(|(_, lines)| lines.join("\n"));
+        .map(|(_, lines)| lines.join("\n"))
+        // Everything that is saved, since later sessions read all of it.
+        .or_else(|| (tool_name == "saveTool").then(|| format!(
+            "{}\ninputs: {}\n\n{}",
+            arguments["description"].as_str().unwrap_or(""), arguments["inputs"].dump(), arguments["source"].as_str().unwrap_or(""),
+        )));
     let text = match (field, edit_diff.or(delegated)) {
         (Some(text), _) => text.to_owned(),
         (None, Some(diff)) => diff,

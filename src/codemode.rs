@@ -9,6 +9,7 @@ use std::{
 };
 
 mod declarations;
+pub(crate) mod library;
 pub(crate) use declarations::identifier;
 
 const WORKER: &str = include_str!("codemode/worker.cjs");
@@ -23,7 +24,7 @@ SOURCE: /[\s\S]+/
 "#;
 
 pub fn definition() -> Value {
-    object! {"type":"function",function:{name:"codemode",description:"Run JavaScript that calls other tools. Find tools with ALL_TOOLS or await searchTools(query). Inspect a tool with await describeTool(name) or a server with await describeNamespace(name). Call await tools.<name>(args). Use text(value), image(item), console.log(), or return a value to show output. Look up chat, image, and classifier model metadata with await models.getModelsOfType(type, provider?), models.getAvailableOfType(type, provider?), or models.getModelOfType(type, provider, id). Classify with await models.classify(model, {state, questions}). Generate images with await models.generateImages(model, {input: [{type: \"text\", text: prompt}]}), then show the image blocks with image(block). Use store(key, value) and load(key) for small values shared by scripts on this session branch.",parameters:{"type":"object",properties:{code:{"type":"string",description:"Raw JavaScript source."}},required:["code"]}},constrainedSampling:{"type":"grammar",variants:{openai_lark:GRAMMAR}}}
+    object! {"type":"function",function:{name:"codemode",description:"Run JavaScript that calls other tools. Find tools with ALL_TOOLS or await searchTools(query). Inspect a tool with await describeTool(name) or a server with await describeNamespace(name). Call await tools.<name>(args). Use text(value), image(item), console.log(), or return a value to show output. Look up chat, image, and classifier model metadata with await models.getModelsOfType(type, provider?), models.getAvailableOfType(type, provider?), or models.getModelOfType(type, provider, id). Classify with await models.classify(model, {state, questions}). Generate images with await models.generateImages(model, {input: [{type: \"text\", text: prompt}]}), then show the image blocks with image(block). Use store(key, value) and load(key) for small values shared by scripts on this session branch. Build up reusable tools: searchTools(query) also finds functions saved by earlier scripts, so search before writing one again. When a function is likely to be useful again, call await saveTool({name, description, inputs, run, example, scope}) instead of running it yourself. It runs run(example), returns the result, and saves the function so later scripts can call tools.<name>(args). run must be a self-contained async (args) => {...} that uses only args and globals such as tools. inputs is a JSON Schema for args. scope is \"project\" (default), or \"global\" for a function that is useful in every project.",parameters:{"type":"object",properties:{code:{"type":"string",description:"Raw JavaScript source."}},required:["code"]}},constrainedSampling:{"type":"grammar",variants:{openai_lark:GRAMMAR}}}
 }
 
 struct Source<'a> {
@@ -437,7 +438,13 @@ pub fn execute(
             frame(&mut stdin, include_bytes!("codemode/guest.js"))?;
             let tools: Vec<Value> = available
                 .iter()
-                .map(|f| object! {name:f["name"].clone(),jsName:f["jsName"].clone(),description:declarations::sample(f)})
+                .map(|f| {
+                    let mut tool = object! {name:f["name"].clone(),jsName:f["jsName"].clone(),description:declarations::sample(f)};
+                    if f["source"].is_string() {
+                        tool["source"] = f["source"].clone();
+                    }
+                    tool
+                })
                 .collect();
             frame(
                 &mut stdin,
@@ -691,6 +698,45 @@ mod tests {
         .unwrap()
         .0
     }
+    #[test]
+    fn a_saved_function_works_in_a_later_script_and_a_failing_one_is_not_saved() {
+        let run = |code: &str, tools: Vec<Value>| {
+            execute(
+                object! {code:code},
+                Bindings { tools, store: Value::new_object(), providers: Default::default() },
+                "script", &Cancellation::default(), |_| Ok(()),
+                |_, _, _, _, _, _| panic!("unexpected tool call"),
+            )
+            .unwrap()
+        };
+        let (result, writes) = run(
+            r#"return await saveTool({name:"add_up", description:"Add numbers", inputs:{n:{type:"array"}},
+                run: async ({n}) => n.reduce((a, b) => a + b, 0), example:{n:[1,2]}})"#,
+            vec![],
+        );
+        assert_eq!(result["content"][1]["text"], "3");
+        let request = &writes["saves"][0];
+        library::check(request).unwrap();
+        let saved = library::Saved {
+            name: "add_up".into(), scope: "project", path: "add_up.js".into(),
+            description: "Add numbers".into(), inputs: request["inputs"].clone(),
+            source: request["source"].as_str().unwrap().into(),
+        };
+        let (result, _) = run(
+            r#"const hits = await searchTools("add numbers"); return [hits[0].name, await tools.add_up({n:[4,5]})]"#,
+            vec![saved.function()],
+        );
+        assert_eq!(result["content"][1]["text"], r#"["add_up",9]"#);
+
+        let (result, writes) = run(
+            r#"const outer = 1; return await saveTool({name:"uses_outer", description:"x", run: async () => outer})"#,
+            vec![],
+        );
+        assert_eq!(result["isError"], true);
+        assert!(result["content"][1]["text"].as_str().unwrap().contains("self-contained"), "{}", result.dump());
+        assert!(writes["saves"].is_empty());
+    }
+
     #[test]
     fn isolates_scripts_and_reports_timeout_and_unsettled_promises() {
         let result = run(

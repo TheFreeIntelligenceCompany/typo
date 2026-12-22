@@ -397,6 +397,34 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     )
 }
 
+/// `✓ 1 · worker · 6.3s · first line of its answer` for each agent of a group.
+fn group_rows(runs: &Value) -> Vec<String> {
+    runs.members()
+        .map(|run| {
+            let mark = match run["status"].as_str() {
+                Some("completed") => "✓",
+                Some("aborted") => "⊘",
+                _ => "✗",
+            };
+            let role = run["agent"].as_str().unwrap_or("worker");
+            let name = run["name"].as_str().filter(|n| !n.starts_with("sa-") && *n != role);
+            let number = run["subagentId"].as_str().and_then(|id| id.strip_prefix("sa-"));
+            let who = match (number, name) {
+                (Some(number), Some(name)) => format!("{number} · {name}"),
+                (Some(number), None) => format!("{number} · {role}"),
+                (None, name) => name.unwrap_or(role).to_owned(),
+            };
+            let time = run["elapsedMs"]
+                .as_u64()
+                .filter(|&ms| ms > 0)
+                .map_or_else(String::new, |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
+            let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
+            let said = said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+            super::strip_ansi_and_controls(&format!("{mark} {who}{time} · {said}"), false)
+        })
+        .collect()
+}
+
 /// Complete, self-contained 4-sided Kimi rounded card for a `subagent` tool
 /// result. Used identically across live fullscreen streaming, regular
 /// scrollback mode, `Ctrl+O` expand/collapse, terminal resize, overlay
@@ -415,7 +443,11 @@ pub(crate) fn render_subagent_card(
         false,
     );
     let role = super::strip_ansi_and_controls(details["role"].as_str().unwrap_or(""), false);
-    let elapsed = details["elapsedMs"].as_u64().unwrap_or(0) as f64 / 1000.0;
+    // The stored text of a denial is written for the model.
+    let denied = denial(result_text);
+    let result_text = denied.unwrap_or(result_text);
+    // Unknown for a call that was blocked or stopped: say nothing rather than 0.0s.
+    let elapsed = details["elapsedMs"].as_u64().map(|ms| ms as f64 / 1000.0);
     let tokens = details["usage"]["totalTokens"].as_u64().unwrap_or(0);
     let messages_count = details["messagesCount"].as_usize().unwrap_or(0);
     let task = super::strip_ansi_and_controls(
@@ -433,7 +465,7 @@ pub(crate) fn render_subagent_card(
     // live progress animates in the docked Kimi panel and completion renders
     // full Kimi rounded cards via `wait_subagent` or session replay).
     if !expanded && matches!(status, "running" | "queued") {
-        let line = "   ↳ Running in background · live panel below · /tasks".to_owned();
+        let line = format!("   ↳ {handle} is running in the background · /tasks");
         return crate::canvas::muted(&crate::session_picker::clipped(
             &line,
             width.saturating_sub(1).max(36),
@@ -467,14 +499,20 @@ pub(crate) fn render_subagent_card(
         "bg".to_owned()
     } else if status == "launched" {
         "bg (prior session)".to_owned()
-    } else if tokens > 0 {
-        format!("{elapsed:.1}s · {}t", format_compact_tokens(tokens))
+    } else if denied.is_some() {
+        "did not run".to_owned()
     } else {
-        format!("{elapsed:.1}s")
+        let tokens = (tokens > 0).then(|| format!("{}t", format_compact_tokens(tokens)));
+        elapsed
+            .map(|s| format!("{s:.1}s"))
+            .into_iter()
+            .chain(tokens)
+            .collect::<Vec<_>>()
+            .join(" · ")
     };
 
     // Preserve `meta` (depth/time/tokens) on the top border even when handle/role is long.
-    let meta_suffix = format!(" · {meta} ");
+    let meta_suffix = if meta.is_empty() { " ".to_owned() } else { format!(" · {meta} ") };
     let meta_w = crate::width::visible_width(&meta_suffix);
     let top_rest_budget = box_w.saturating_sub(6); // "╭─ " + badge + " " + rest + "╮"
     let top_rest_clip = if meta_w + 6 <= top_rest_budget {
@@ -515,7 +553,17 @@ pub(crate) fn render_subagent_card(
     let clean_result = super::strip_ansi_and_controls(result_text, true);
     let tool_count = details["toolCalls"].len();
 
-    if expanded {
+    if expanded && details["runs"].is_array() {
+        for row in group_rows(&details["runs"]) {
+            rows.push(wrap_row(&format!("  {row}")));
+        }
+        for run in details["runs"].members() {
+            let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
+            for line in super::strip_ansi_and_controls(said, true).lines().take(20) {
+                rows.push(wrap_row(&crate::canvas::muted(&format!("    {line}"))));
+            }
+        }
+    } else if expanded {
         for tc in details["toolCalls"].members() {
             let tname = super::strip_ansi_and_controls(tc["name"].as_str().unwrap_or("tool"), false);
             let targ = super::strip_ansi_and_controls(tc["summary"].as_str().unwrap_or(""), false);
@@ -568,6 +616,11 @@ pub(crate) fn render_subagent_card(
         rows.push(wrap_row(&crate::canvas::muted(
             "  Background agent launched in a prior session",
         )));
+    } else if details["runs"].is_array() {
+        // A group's result text is written for the model; show a line per agent.
+        for row in group_rows(&details["runs"]) {
+            rows.push(wrap_row(&crate::canvas::muted(&format!("  {row}"))));
+        }
     } else {
         let mut meta_parts = Vec::new();
         if tool_count > 0 {
@@ -3084,6 +3137,27 @@ mod renderer_text_tests {
         assert_eq!(renderer_text(apc), apc);
         // An incomplete ESC introducer is dropped like any other control.
         assert_eq!(renderer_text("a\x1b_rest"), "a_rest");
+    }
+
+    #[test]
+    fn denied_and_grouped_cards_show_no_text_meant_for_the_model() {
+        let plain = |s: String| crate::interactive::strip_ansi_and_controls(&s, true);
+        let denied = plain(super::render_subagent_card(
+            &json::Null,
+            true,
+            "The user denied this `subagent` call, so it did not run. Do not retry it.",
+            false,
+            100,
+        ));
+        assert!(denied.contains("You denied this, so it did not run."), "{denied}");
+        assert!(!denied.contains("Do not retry") && !denied.contains("0.0s"), "{denied}");
+        let group = json::object! {handle:"Parallel tasks", role:"1/2 completed", elapsedMs:12024, runs:[
+            {agent:"worker", name:"sa-1", subagentId:"sa-1", status:"completed", elapsedMs:6274, modelId:"m/x", preview:"alpha\nmore"},
+            {agent:"worker", name:"sa-2", subagentId:"sa-2", status:"failed", elapsedMs:0, error:"boom"},
+        ]};
+        let card = plain(super::render_subagent_card(&group, false, "Parallel tasks - sa-1 (worker", false, 100));
+        assert!(card.contains("✓ 1 · worker · 6.3s · alpha") && card.contains("✗ 2 · worker · boom"), "{card}");
+        assert!(!card.contains("sa-1") && !card.contains("m/x") && !card.contains(" ms"), "{card}");
     }
 
     #[test]

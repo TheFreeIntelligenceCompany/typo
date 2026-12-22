@@ -841,6 +841,33 @@ fn inline_notice(event: EditorEvent, live: bool, viewing: bool) -> bool {
         || (live && matches!(event, EditorEvent::ToggleThinking | EditorEvent::ExpandTools)))
 }
 
+const ESC_OFFER: &str = "Press Esc again to stop";
+const ESC_CONFIRM: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentEsc {
+    /// Nothing to protect: Esc does what it always did.
+    NoAgents,
+    Offer,
+    Stop,
+}
+
+fn agent_esc(
+    offered: &mut Option<std::time::Instant>,
+    running: usize,
+    now: std::time::Instant,
+) -> AgentEsc {
+    let asked = offered.take();
+    if running == 0 {
+        AgentEsc::NoAgents
+    } else if asked.is_some_and(|at| now.duration_since(at) < ESC_CONFIRM) {
+        AgentEsc::Stop
+    } else {
+        *offered = Some(now);
+        AgentEsc::Offer
+    }
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -1406,31 +1433,39 @@ impl Editor {
         }
     }
 
-    /// Esc never stops background agents at once: the first press says what a
-    /// second one would do. Returns whether this press was about the agents.
-    pub(crate) fn escape_agents(&mut self) -> bool {
+    /// Esc never stops running agents at once: the first press says what a second
+    /// one would do, and leaves the turn running.
+    pub(crate) fn escape_agents(&mut self) -> AgentEsc {
         let Some(subagents) = self.subagents.clone() else {
-            return false;
+            return AgentEsc::NoAgents;
         };
-        let running = subagents.running_background();
-        if running == 0 {
-            return false;
-        }
+        let running = subagents.running_agents();
+        let answer = agent_esc(&mut self.stop_agents_offered, running, std::time::Instant::now());
         let agents = if running == 1 { "agent" } else { "agents" };
-        if self
-            .stop_agents_offered
-            .take()
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(5))
-        {
-            let _ = std::thread::Builder::new()
-                .name("typo-abort-subagents".into())
-                .spawn(move || subagents.abort_all());
-            self.show_status(&format!("Stopped {running} {agents}"));
-        } else {
-            self.stop_agents_offered = Some(std::time::Instant::now());
-            self.show_status(&format!("Press Esc again to stop {running} {agents}"));
+        match answer {
+            AgentEsc::NoAgents => {}
+            AgentEsc::Offer => self.show_status_replacing(
+                ESC_OFFER,
+                &format!("{ESC_OFFER} {running} {agents}"),
+            ),
+            AgentEsc::Stop => {
+                let _ = std::thread::Builder::new()
+                    .name("typo-abort-subagents".into())
+                    .spawn(move || subagents.abort_all());
+                self.show_status_replacing(ESC_OFFER, &format!("Stopped {running} {agents}"));
+            }
         }
-        true
+        answer
+    }
+
+    /// The offer must not outlive the time in which a second Esc would act on it.
+    fn withdraw_stop_offer(&mut self) {
+        if self.stop_agents_offered.take().is_some()
+            && let Some(viewport) = &mut self.viewport
+        {
+            viewport.drop_status(ESC_OFFER);
+            self.viewport_pending = true;
+        }
     }
 
     pub(crate) fn show_dequeue_status(&mut self, count: usize) {
@@ -2370,6 +2405,10 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
+                if editor.stop_agents_offered.is_some_and(|at| at.elapsed() >= ESC_CONFIRM) {
+                    editor.withdraw_stop_offer();
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 if editor.turn.is_none()
                     && let Some(notice) = editor
                         .subagents
@@ -2894,9 +2933,9 @@ impl Editor {
             // Dialogs read their own keys, so an Esc that closed one never gets
             // here. Any other key withdraws the offer.
             if !matches!(key, Key::Cancel | Key::Release | Key::Resize | Key::Edit(_)) {
-                self.stop_agents_offered = None;
+                self.withdraw_stop_offer();
             }
-            if key == Key::Cancel && self.turn.is_none() && self.escape_agents() {
+            if key == Key::Cancel && self.turn.is_none() && self.escape_agents() != AgentEsc::NoAgents {
                 key = Key::Edit(EditKey::RefreshWidgets);
             }
             if key == Key::Cancel && before.trim().is_empty() && after.trim().is_empty() {
@@ -4197,4 +4236,25 @@ fn editor_suite_adapter() {
         eprintln!("MISMATCH {failure}");
     }
     assert!(failures.is_empty(), "{} mismatches", failures.len());
+}
+
+#[cfg(test)]
+mod agent_esc_tests {
+    use super::{AgentEsc, agent_esc};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn running_agents_need_two_presses_within_five_seconds() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut offered = None;
+        assert_eq!(agent_esc(&mut offered, 0, at(0)), AgentEsc::NoAgents);
+        assert_eq!(agent_esc(&mut offered, 3, at(0)), AgentEsc::Offer);
+        assert_eq!(agent_esc(&mut offered, 3, at(4)), AgentEsc::Stop);
+        assert_eq!(agent_esc(&mut offered, 3, at(5)), AgentEsc::Offer);
+        assert_eq!(agent_esc(&mut offered, 3, at(10)), AgentEsc::Offer, "the offer expired");
+        // The agents finished in between: the next Esc is an ordinary one.
+        assert_eq!(agent_esc(&mut offered, 0, at(11)), AgentEsc::NoAgents);
+        assert_eq!(agent_esc(&mut offered, 1, at(12)), AgentEsc::Offer);
+    }
 }

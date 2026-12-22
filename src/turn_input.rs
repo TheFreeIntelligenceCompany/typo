@@ -121,6 +121,9 @@ impl Hooks {
         } else {
             Vec::new()
         };
+        crate::working_indicator::agents_running(
+            self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
+        );
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
         }
@@ -841,10 +844,12 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         hooks.cancel.abort_retry();
                         return Vec::new();
                     }
+                    // With agents running, the first press only offers: the turn goes on.
+                    if editor.escape_agents() == crate::editor::AgentEsc::Offer {
+                        return Vec::new();
+                    }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
-                    // Stops nothing on the first press while background agents run.
-                    editor.escape_agents();
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {

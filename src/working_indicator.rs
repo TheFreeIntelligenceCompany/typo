@@ -57,6 +57,8 @@ struct State {
     since: Instant,
     /// The key that stops the turn, for the frame owner's working line.
     stop_key: String,
+    /// Agents are running, so one press only offers to stop them.
+    agents: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -80,6 +82,7 @@ impl Default for State {
             queued: Vec::new(),
             since: Instant::now(),
             stop_key: String::new(),
+            agents: false,
         }
     }
 }
@@ -136,7 +139,8 @@ fn turn_line(s: &State) -> Option<String> {
         .map_or_else(|| s.message.clone(), Retry::message);
     if s.framed && !retry && !s.stop_key.is_empty() {
         let elapsed = s.since.elapsed().as_secs();
-        message_text = format!("{message_text} · {elapsed}s · {} to stop", s.stop_key);
+        let stop = if s.agents { " twice to stop all" } else { " to stop" };
+        message_text = format!("{message_text} · {elapsed}s · {}{stop}", s.stop_key);
     }
     let text = if no_color {
         if frame.is_empty() {
@@ -395,6 +399,9 @@ pub(crate) fn turn_line_frame() -> Option<String> {
     let (lock, _) = &*INDICATOR;
     let s = lock.lock().unwrap();
     s.framed.then(|| turn_line(&s)).flatten()
+}
+pub(crate) fn agents_running(agents: bool) {
+    INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).agents = agents;
 }
 pub(crate) fn stop_key(key: &str) {
     INDICATOR.0.lock().unwrap().stop_key = if key == "escape" { "Esc".to_owned() } else { key.to_owned() };

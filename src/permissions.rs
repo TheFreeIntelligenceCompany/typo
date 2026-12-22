@@ -1711,7 +1711,53 @@ pub fn describe_tool_call(tool_name: &str, arguments: &Value) -> String {
 }
 
 /// The approval prompt's question, e.g. "Allow write to notes.txt?".
+/// Delegation reads as a question about agents and one line per task, not as JSON.
+fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
+    let one_line = |v: &Value| visible_controls(&v.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "));
+    // Where and with what it runs, when the call asks for something else than usual.
+    let line = |n: usize, item: &Value| {
+        let mut extra: Vec<String> = ["harness", "model", "cwd"]
+            .iter()
+            .filter_map(|&key| {
+                let value = item[key].as_str().or_else(|| arguments[key].as_str())?;
+                (!value.is_empty()).then(|| format!("{key} {}", visible_controls(value)))
+            })
+            .collect();
+        if arguments["background"] == true {
+            extra.push("in the background".into());
+        }
+        let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) };
+        let who = ["handle", "agent", "role"].iter().find_map(|&key| item[key].as_str().filter(|s| !s.is_empty()));
+        let who = who.map_or_else(String::new, |who| format!("{} · ", visible_controls(who)));
+        format!("{n}. {who}{}{extra}", one_line(&item["task"]))
+    };
+    let goal = &arguments["workflow"]["goal"];
+    if goal.is_string() {
+        return Some(("Start a planner, its workers and a reviewer?".into(), vec![one_line(goal)]));
+    }
+    let chain = arguments["chain"].is_array() && !arguments["chain"].is_empty();
+    let list = if chain { &arguments["chain"] } else { &arguments["tasks"] };
+    let lines: Vec<String> = if list.is_array() && !list.is_empty() {
+        list.members().enumerate().map(|(i, item)| line(i + 1, item)).collect()
+    } else if arguments["task"].is_string() {
+        vec![line(1, arguments)]
+    } else {
+        return None;
+    };
+    let question = match lines.len() {
+        1 => "Start 1 agent?".to_owned(),
+        n if chain => format!("Start {n} agents, one after another?"),
+        n => format!("Start {n} agents?"),
+    };
+    Some((question, lines))
+}
+
 fn approval_question(tool_name: &str, arguments: &Value) -> String {
+    if tool_name == "subagent"
+        && let Some((question, _)) = delegation(arguments)
+    {
+        return question;
+    }
     if tool_name == "bash" && arguments["command"].is_string() {
         return format!("Allow {tool_name} to run this command?");
     }
@@ -1768,7 +1814,11 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         }
         lines.join("\n")
     });
-    let text = match (field, edit_diff) {
+    let delegated = (tool_name == "subagent")
+        .then(|| delegation(arguments))
+        .flatten()
+        .map(|(_, lines)| lines.join("\n"));
+    let text = match (field, edit_diff.or(delegated)) {
         (Some(text), _) => text.to_owned(),
         (None, Some(diff)) => diff,
         (None, None) if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
@@ -1942,6 +1992,25 @@ mod tests {
         let legacy = approval_preview("edit", &json::object! {path:"a.rs", oldText:"a", newText:"b"}).unwrap();
         assert!(!legacy.contains("edit 1 of"), "{legacy}");
         assert!(legacy.contains("- a") && legacy.contains("+ b"), "{legacy}");
+    }
+
+    #[test]
+    fn delegation_is_asked_in_words_with_one_line_per_task() {
+        let args = json::object! {tasks:[
+            {agent:"worker", task:"Run echo alpha\nand return it."},
+            {agent:"scout", task:"Find the\rparser"},
+        ]};
+        assert_eq!(approval_question("subagent", &args), "Start 2 agents?");
+        assert_eq!(
+            approval_preview("subagent", &args).unwrap(),
+            "  1. worker · Run echo alpha and return it.\n  2. scout · Find the parser"
+        );
+        let one = json::object! {task:"Count lines", harness:"claude-code", cwd:"/tmp", background:true};
+        assert_eq!(approval_question("subagent", &one), "Start 1 agent?");
+        assert_eq!(
+            approval_preview("subagent", &one).unwrap(),
+            "  1. Count lines (harness claude-code, cwd /tmp, in the background)"
+        );
     }
 
     #[test]

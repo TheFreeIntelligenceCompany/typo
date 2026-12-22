@@ -1455,9 +1455,10 @@ impl SubagentManager {
     }
 
     /// Background agents still working. Foreground ones stop with their turn.
-    pub(crate) fn running_background(&self) -> usize {
+    /// Foreground and background alike: what a second Esc would stop.
+    pub(crate) fn running_agents(&self) -> usize {
         let records = self.records.lock().unwrap();
-        records.iter().filter(|r| r.background && !r.status.is_terminal()).count()
+        records.iter().filter(|r| !r.status.is_terminal()).count()
     }
 
     /// Once, after the last background agent finishes.

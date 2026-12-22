@@ -604,6 +604,30 @@ impl Viewport {
     /// Replace the trailing non-user status message if its plain text contains
     /// `marker`, otherwise append `text`. Prevents repeated shortcuts like
     /// `Shift+Tab` from stacking duplicate status lines in the transcript.
+    /// Take back a status line that no longer holds.
+    pub fn drop_status(&mut self, marker: &str) {
+        let Some(index) = self
+            .messages
+            .iter()
+            .rposition(|(prompt, text)| !prompt && text.contains(marker))
+        else {
+            return;
+        };
+        self.clear_live_tail();
+        // Emptied rather than removed: rows and notes refer to messages by index.
+        self.messages[index].1.clear();
+        for (_, note) in &mut self.notes {
+            if note.contains(marker) {
+                note.clear();
+            }
+        }
+        self.reflow(self.layout_width.max(1));
+        if self.follow {
+            self.top = self.rows.len().saturating_sub(self.height);
+        }
+        self.dirty = true;
+    }
+
     pub fn replace_or_append_status(&mut self, marker: &str, text: &str) {
         self.clear_live_tail();
         if let Some((false, last)) = self.messages.last_mut()

@@ -114,8 +114,8 @@ Subagents & peer messaging
                               /tasks shows every agent. In it: Enter output,
                               M message, X stop one, Shift+X (or S) stop all,
                               i details, Tab filter, Esc back one step.
-                              Press Esc in the chat to stop the current turn
-                              and its group.
+                              In the chat, press Esc twice to stop the current
+                              turn and its agents.
                               Enables subagent, wait_subagent, send_message
                               and list_peers. On by default in the terminal.
                               In -p, JSON or RPC mode, pass --subagents

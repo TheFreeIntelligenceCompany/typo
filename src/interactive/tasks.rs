@@ -112,29 +112,43 @@ fn start_order(id: &str) -> Vec<u64> {
     number(id).split('.').map(|n| n.parse().unwrap_or(u64::MAX)).collect()
 }
 
-/// A short name for the task: the handle or role the model chose, else its first words.
-fn name(r: &SubagentRecord) -> String {
-    let id_like = |s: &str| s.is_empty() || s.eq_ignore_ascii_case(&r.id) || s.starts_with("sa-");
-    // An agent type says nothing about the task.
-    let generic = ["subagent", "worker", "scout", "planner", "reviewer"];
-    let text = if !id_like(&r.handle) {
-        r.handle.replace(['-', '_'], " ")
-    } else if !id_like(&r.role) && !generic.iter().any(|g| r.role.eq_ignore_ascii_case(g)) {
-        r.role.clone()
+fn id_like(r: &SubagentRecord, s: &str) -> bool {
+    s.is_empty() || s.eq_ignore_ascii_case(&r.id) || s.starts_with("sa-")
+}
+
+/// The name the agent was given, if it was given one.
+fn given_name(r: &SubagentRecord) -> Option<String> {
+    let text = clean(&r.handle.replace(['-', '_'], " "));
+    (!id_like(r, &r.handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
+}
+
+/// The role goes first, so agents with similar tasks can still be told apart.
+fn after_role(r: &SubagentRecord, task: &str) -> String {
+    let role = clean(&r.role);
+    let role = role.trim();
+    if id_like(r, role) || role.eq_ignore_ascii_case("subagent") {
+        task.to_owned()
     } else {
-        first_line(&r.task)
-    };
-    let text = clean(&text);
-    if text.trim().is_empty() { "unnamed task".to_owned() } else { text.trim().to_owned() }
+        format!("{role} · {task}")
+    }
+}
+
+/// A short name: the given name, else the role and the task's first words.
+fn name(r: &SubagentRecord) -> String {
+    given_name(r).unwrap_or_else(|| {
+        let task = first_line(&r.task);
+        let task = task.trim();
+        after_role(r, if task.is_empty() { "unnamed task" } else { task })
+    })
 }
 
 /// Row names. Tasks sent out together often open with the same words, so each of those
 /// starts where it differs from the others.
 fn names(records: &[SubagentRecord]) -> std::collections::HashMap<String, String> {
-    let tasks: Vec<(&str, Vec<&str>)> = records
+    let tasks: Vec<(&SubagentRecord, Vec<&str>)> = records
         .iter()
-        .filter(|r| name(r) == first_line(&r.task).trim())
-        .map(|r| (r.id.as_str(), r.task.split_whitespace().collect()))
+        .filter(|r| given_name(r).is_none())
+        .map(|r| (r, r.task.split_whitespace().collect()))
         .collect();
     let mut names: std::collections::HashMap<_, _> = records.iter().map(|r| (r.id.clone(), name(r))).collect();
     let Some((_, first)) = tasks.first() else { return names };
@@ -143,8 +157,8 @@ fn names(records: &[SubagentRecord]) -> std::collections::HashMap<String, String
         .count();
     // A short shared opening still reads well; identical tasks have nothing to tell apart.
     if tasks.len() > 1 && same >= 3 && tasks.iter().all(|(_, words)| words.len() > same) {
-        for (id, words) in &tasks {
-            names.insert((*id).to_owned(), clean(&format!("…{}", words[same..].join(" "))));
+        for (r, words) in &tasks {
+            names.insert(r.id.clone(), after_role(r, &clean(&format!("…{}", words[same..].join(" ")))));
         }
     }
     names

@@ -669,7 +669,7 @@ impl Footer {
         let running_subagents = self
             .subagents
             .as_ref()
-            .map_or(0, |mgr| mgr.running_count());
+            .map_or(0, |mgr| mgr.working_count());
 
         if running_shells.is_empty() && running_subagents == 0 {
             return None;
@@ -702,12 +702,8 @@ impl Footer {
             }
         }
         if running_subagents > 0 {
-            let noun = if running_subagents == 1 {
-                "subagent"
-            } else {
-                "subagents"
-            };
-            parts.push(format!("{running_subagents} {noun} running · /tasks"));
+            let noun = if running_subagents == 1 { "agent" } else { "agents" };
+            parts.push(format!("{running_subagents} {noun} working · /tasks"));
         }
 
         let dot = theme.paint("accent", "●");

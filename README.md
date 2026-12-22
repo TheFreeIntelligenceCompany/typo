@@ -127,7 +127,7 @@ You can also use `OPENAI_API_KEY` (`--model openai/gpt-5.5`), `ANTHROPIC_API_KEY
 
 ## Native Subagents & Secure Inter-Agent Messaging
 
-Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and a Kimi-inspired 3-pane `TASK BROWSER` (`/tasks` / `/subagents`).
+Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and the `/tasks` view (alias `/subagents`) for watching and controlling agents.
 
 - **Built-in orchestration tools** (enabled by default in interactive TUI; opt-in via `--subagents` / `--peer-bus` in headless `--mode rpc`, `--mode json`, `-p`, or `AgentBuilder::with_subagents(...)` in the Rust SDK):
   - `subagent` — spawn focused child agents concurrently in parallel (`parallel_tool_batch`) or asynchronously (`background: true`), with real-time `tool_execution_update` & `subagent_update` streaming.
@@ -145,8 +145,8 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
   - **Tree Bus**: ephemeral `0600` UDS + 256-bit random capability token + RFC 2104 HMAC-SHA256 envelopes + `ReplayGuard` + `RateLimiter` + 256 KiB payload cap + sender-identity binding.
   - **Same-Folder Workspace Peer Bus** (`--peer-bus` or `/peers on`): scoped to `ws-<sha256(canonical_cwd)>` with atomic `0600` `workspace.key` and `flock`-locked, stale-PID-pruned `peers.json`. Incoming peer-session messages are forcefully tagged `trust_tier = "workspace_peer"` and wrapped in untrusted-peer framing before LLM injection.
 - **Kimi-inspired Visual TUI**:
-  - `/tasks` (alias `/subagents`): 3-pane `TASK BROWSER` (`Tasks [all]`, `Detail`, `Preview Output` with `Tab` filters, `Enter/O` full transcript viewer, `M` live bus messaging, `X` abort, and automatic vertical stacking on narrow `<80`-col terminals).
-  - Graphical rounded Kimi Subagent Updates Panel above the prompt box — active during foreground turns **and** persistently ticking while idle whenever background subagents are running or have just finished, plus rounded inline subagent cards in the transcript (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
+  - `/tasks` (alias `/subagents`): one row per agent in start order (number, short task name, `working` / `done` / `stopped` / `failed`, current step or first line of the answer, time) and the selected agent's task, your messages (`waiting, read after this step` or `read`), recent steps and answer. `Enter` shows everything, `M` messages, `X` stops one and `Shift+X` (or `S`) stops all working agents, both after a confirmation; `i` shows internals, `Tab` filters and `Esc` goes back one step. Side by side from 100 columns, stacked below that.
+  - A live panel above the prompt with one row per agent (five, then `+N more · /tasks`, working ones first), using the same counts as the footer. It stays for a few seconds after the last agent ends. Inline agent cards remain in the transcript (`Ctrl+O` expand).
   - `/peers [on|off|ui]` to inspect or toggle same-folder peer session discovery.
   - `/shells [start <cmd>|stop <id|all>]` — live bottom-anchored background shell inspector drawer (`Status`, live `Runtime`, wrapped `Command`, bordered scrollable `Output` tail, `←` back to list, `x` stop process group, `Enter`/`Space`/`Esc` close). Models can also launch background shell jobs directly via `bash`/`powershell` with `background: true` and optional `label`; running shells surface as `· N shell(s) still running` in turn summaries and in the footer.
 - **Provider Fast & Ultrafast Modes (`/fast`, `--fast`, `--service-tier`)**:

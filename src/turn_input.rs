@@ -121,12 +121,9 @@ impl Hooks {
         // Kimi-style graphical rounded subagent Updates Panel drawn above the prompt
         // whenever subagents are actively running or recently completed during this turn.
         if let Some(subagents) = &self.subagents {
-            let (records, msgs) = subagents.live_panel_records(false);
-            if !records.is_empty() {
-                for row in crate::interactive::tasks::render_live_panel(&records, &msgs, width, false)
-                {
-                    rows.push(crate::editor_layout::status_line(&row, width));
-                }
+            let records = subagents.live_panel_records();
+            for row in crate::interactive::tasks::render_live_panel(&records, width, false) {
+                rows.push(crate::editor_layout::status_line(&row, width));
             }
         }
         let (steering, follow_up) = self

@@ -1562,14 +1562,12 @@ impl Editor {
             return rows;
         }
         if let Some(subagents) = &self.subagents {
-            let (records, msgs) = subagents.live_panel_records(true);
-            if !records.is_empty() {
-                rows.extend(
-                    crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
-                        .into_iter()
-                        .map(|row| crate::editor_layout::status_line(&row, width)),
-                );
-            }
+            let records = subagents.live_panel_records();
+            rows.extend(
+                crate::interactive::tasks::render_live_panel(&records, width, true)
+                    .into_iter()
+                    .map(|row| crate::editor_layout::status_line(&row, width)),
+            );
         }
         rows
     }
@@ -2325,6 +2323,8 @@ impl Editor {
                     idle_subagent_active = fp.0 > 0 || fp.1 > 0;
                     if changed {
                         editor.last_subagent_fp = fp;
+                        // The footer counts agents too: rebuild it so it matches the panel.
+                        editor.rebuild_widgets();
                         editor.next_subagent_frame =
                             Instant::now() + Duration::from_millis(120);
                         return Ok(Key::Edit(EditKey::RefreshWidgets));

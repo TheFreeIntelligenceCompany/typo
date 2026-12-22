@@ -919,9 +919,10 @@ pub(super) fn connect(agent: &mut Agent, args: &Args, sink: &Events) -> Result<b
 }
 
 pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> Result<bool, Error> {
-    let sub = arg.trim().to_ascii_lowercase();
-    let (command, rest) = sub.split_once(char::is_whitespace).unwrap_or((&sub, ""));
-    match command {
+    // Only the command ignores case: an address after it can depend on it.
+    let sub = arg.trim();
+    let (command, rest) = sub.split_once(char::is_whitespace).unwrap_or((sub, ""));
+    match command.to_ascii_lowercase().as_str() {
         "key" | "api" | "apikey" | "api-key" => {
             return manage(agent, args, sink, rest.trim(), setup::Action::Key);
         }
@@ -1118,14 +1119,23 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
     let name = &provider.name;
     let dir = resources::agent_dir()?;
     if crate::freepi::is_freepi_provider(id) {
+        if !crate::session_picker::confirm(&format!("Sign out of {name}? You can sign in again at any time."))? {
+            return Ok(false);
+        }
         let message = crate::freepi::auth::run_logout(&dir)?;
         super::auth::refresh_current(agent, id)?;
         super::emit_notice(agent.settings.fullscreen, message);
         return Ok(true);
     }
+    let configured = resources::config(&dir, "models.json")?["providers"].has_key(id);
+    let forgets = match (provider.account, configured) {
+        (true, true) => "sign-in and its settings in models.json",
+        (true, false) => "sign-in",
+        (false, true) => "key, address and saved models",
+        (false, false) => "key",
+    };
     if !crate::session_picker::confirm(&format!(
-        "Remove {name}? Typo forgets its {}. You can connect it again at any time.",
-        if provider.account { "sign-in" } else { "key, address and saved models" }
+        "Remove {name}? Typo forgets its {forgets}. You can connect it again at any time."
     ))? {
         return Ok(false);
     }
@@ -1133,12 +1143,33 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         doc.remove(id);
         Ok(())
     })?;
-    resources::update_json(&dir, "models.json", |doc| {
-        if doc["providers"].has_key(id) {
-            doc["providers"].remove(id);
-        }
-        Ok(())
-    })?;
+    // Written only when something changes, so the file keeps its comments and layout.
+    resources::update_json_if(
+        &dir,
+        "models.json",
+        || resources::config(&dir, "models.json"),
+        |doc| {
+            let found = doc["providers"].has_key(id);
+            if found {
+                doc["providers"].remove(id);
+            }
+            Ok(found)
+        },
+    )?;
+    // Otherwise Typo keeps looking for it, and the next model chosen is not remembered.
+    resources::update_json_if(
+        &dir,
+        "settings.json",
+        || resources::config(&dir, "settings.json"),
+        |doc| {
+            let default = doc["defaultProvider"] == id;
+            if default {
+                doc.remove("defaultProvider");
+                doc.remove("defaultModel");
+            }
+            Ok(default)
+        },
+    )?;
     let mut message = format!("Removed {name}.");
     if agent.connection.as_ref().is_some_and(|c| c.provider == id) {
         // An environment variable can still connect a built-in provider.

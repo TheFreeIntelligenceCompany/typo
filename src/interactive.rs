@@ -1277,7 +1277,9 @@ fn select_model(
     if let Some((model, persist)) = model {
         // The first model someone chooses is the one Typo opens with next time.
         let first = !persist
-            && !crate::resources::config(&crate::resources::agent_dir()?, "settings.json")?["defaultProvider"].is_string();
+            // Unreadable settings must not stop someone from switching models.
+            && crate::resources::config(&crate::resources::agent_dir()?, "settings.json")
+                .is_ok_and(|settings| !settings["defaultProvider"].is_string());
         let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));
         let target_is_freepi = model["provider"]
             .as_str()

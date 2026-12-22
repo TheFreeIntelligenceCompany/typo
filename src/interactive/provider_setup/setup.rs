@@ -457,6 +457,7 @@ pub(super) fn run(
     };
     let mut raw = String::new();
     let mut issue = "";
+    let mut numbered: Option<(String, u32)> = None;
     let mut again = false;
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
@@ -491,17 +492,16 @@ pub(super) fn run(
                         .1)
             {
                 // Keep both, under a name of its own. Tab on the next step renames it.
-                let root = match ep.api {
-                    "anthropic-messages" if !ep.id.ends_with("-anthropic") => format!("{}-anthropic", ep.id),
-                    _ => ep.id.clone(),
+                // Only a number added here counts up: in `192-168-1-5` it is part of the address.
+                let (root, n) = match numbered.take().filter(|(root, n)| ep.id == format!("{root}-{n}")) {
+                    Some((root, n)) => (root, n + 1),
+                    None => (ep.id.clone(), 2),
                 };
-                ep.id = if root != ep.id {
-                    root
+                ep.id = if ep.api == "anthropic-messages" && !root.ends_with("-anthropic") {
+                    format!("{root}-anthropic")
                 } else {
-                    match ep.id.rsplit_once('-').and_then(|(head, n)| Some((head, n.parse::<u32>().ok()?))) {
-                        Some((head, n)) => format!("{head}-{}", n + 1),
-                        None => format!("{}-2", ep.id),
-                    }
+                    numbered = Some((root.clone(), n));
+                    format!("{root}-{n}")
                 };
                 saved = Saved::read(&dir, &ep.id)?;
                 continue;
@@ -543,8 +543,9 @@ pub(super) fn run(
             }
             result
         };
-        if let Err(DiscoveryError::Http(status @ (401 | 403))) = listing {
-            issue = if status == 401 {
+        let rejected = rejects_key(&ep, &listing);
+        if rejected || matches!(listing, Err(DiscoveryError::Http(403))) {
+            issue = if rejected {
                 if key.is_empty() {
                     "This provider needs a key. Paste it to continue."
                 } else {

@@ -89,6 +89,10 @@ pub(super) fn list(cwd: &Path, prefix: &str, cancel: &AtomicBool) -> Vec<Value> 
     let mut rows = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        // `.git` is only offered to someone typing it.
+        if name == ".git" && !needle.starts_with(".g") {
+            continue;
+        }
         if name.to_lowercase().starts_with(&needle) {
             let directory = entry.path().is_dir();
             rows.push((

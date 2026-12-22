@@ -123,7 +123,7 @@ fn send_inner(
     cfg.push_str(&format!("url = {}\n", config_value(parsed.as_str())));
     cfg.push_str(&format!("request = {}\n", config_value(req.method)));
     cfg.push_str(&format!("max-time = {timeout_secs}\n"));
-    cfg.push_str("include\n");
+    cfg.push_str("include\nsuppress-connect-headers\n");
     if req.follow_redirects && !strict {
         cfg.push_str("location\n");
     }

@@ -409,6 +409,10 @@ fn host_name(host: &str) -> String {
     if parts.len() > 1 && matches!(parts[0], "api" | "www") {
         parts.remove(0);
     }
+    if parts.iter().all(|part| part.len() < 3) {
+        // `z.ai` is `z-ai`, not `z`.
+        parts.extend(host.rsplit('.').next());
+    }
     slug(&parts.join("-"))
 }
 

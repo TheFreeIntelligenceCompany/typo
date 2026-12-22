@@ -205,6 +205,11 @@ pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
     }
 }
 
+/// Whether a provider is connected, even if no model is chosen yet.
+fn has_models(agent: &Agent) -> bool {
+    crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
+}
+
 /// Give command output the transcript's one-column margin and wrap long plain lines
 /// (paths, ids) instead of letting the terminal edge cut them off. Lines that are
 /// already indented keep their indent; continuation rows hang two columns deeper.
@@ -899,10 +904,14 @@ fn toggle_free_mode(
             .connection
             .as_ref()
             .map(|c| format!("{}/{}", c.provider, c.model))
-            .unwrap_or_else(|| "none".into());
+            .unwrap_or_default();
         emit_notice(
             fullscreen,
-            format!("Already in Normal Mode ({active}). Run /free on to switch to FreePi Mode."),
+            if active.is_empty() {
+                "FreePi is off and no model is chosen. Run /login to connect a provider.".to_owned()
+            } else {
+                format!("Already using your own provider ({active}). Run /free on to switch to FreePi.")
+            },
         );
         return Ok(());
     }
@@ -1077,7 +1086,7 @@ fn select_model(
     let query = arg.trim();
     #[cfg(any(unix, windows))]
     if query.eq_ignore_ascii_case("add") {
-        let _ = provider_setup::add_model(agent, sink)?;
+        let _ = provider_setup::add_model(agent, args, sink)?;
         if fullscreen {
             show_document(agent);
         }
@@ -1149,7 +1158,12 @@ fn select_model(
         if std::io::IsTerminal::is_terminal(&std::io::stdin())
             && std::io::IsTerminal::is_terminal(&std::io::stdout())
         {
-            if provider_setup::run(agent, args, "", sink)? {
+            let connected = if provider_setup::has_saved(agent)? {
+                provider_setup::run(agent, args, "", sink)?
+            } else {
+                provider_setup::connect(agent, args, sink)?
+            };
+            if connected {
                 if fullscreen {
                     show_document(agent);
                 }
@@ -1252,7 +1266,7 @@ fn select_model(
             Some(crate::session_picker::ModelPick::AddProvider) => {
                 #[cfg(any(unix, windows))]
                 {
-                    let _ = provider_setup::run(agent, args, "", sink)?;
+                    let _ = provider_setup::connect(agent, args, sink)?;
                     let _ = agent.update_footer_providers();
                 }
                 return Ok(());
@@ -1261,6 +1275,9 @@ fn select_model(
         }
     };
     if let Some((model, persist)) = model {
+        // The first model someone chooses is the one Typo opens with next time.
+        let persist = persist
+            || !crate::resources::config(&crate::resources::agent_dir()?, "settings.json")?["defaultProvider"].is_string();
         let extend_scope = persist && !scope.is_empty() && !scope.contains(&key(model));
         let target_is_freepi = model["provider"]
             .as_str()
@@ -1466,8 +1483,8 @@ fn command(
             let bare = name.strip_prefix('/').unwrap_or(name);
             let free = agent.connection.as_ref()
                 .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
-            if !free && !matches!(bare, "update" | "tools") {
-                emit_notice(fullscreen, "This command requires FreePi. Use /free to switch accounts.");
+            if !free && !matches!(bare, "update" | "tools" | "tos" | "privacy-policy") {
+                emit_notice(fullscreen, "This command is for FreePi. Run /free on to switch to it.");
             } else if let Some(output) = crate::freepi::commands::handle_for_mode(bare, arg, free)? {
                 emit_notice(fullscreen, output);
             }
@@ -3502,7 +3519,7 @@ fn builtin_header(agent: &Agent) -> String {
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
     } else if agent.settings.free_mode_at_startup {
-        "Type /login to get started."
+        "Type /login to connect FreePi or any provider."
     } else {
         "Start with /login to connect a provider."
     };
@@ -3511,6 +3528,7 @@ fn builtin_header(agent: &Agent) -> String {
             "● {}",
             printable(&format!("{}/{}", c.provider, c.model))
         )),
+        None if has_models(agent) => crate::canvas::warning("none chosen, run /model"),
         None => crate::canvas::warning("not connected, run /login"),
     };
     let theme_value = format!(
@@ -5122,8 +5140,10 @@ pub fn run(
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;
             // Without a model there is no key to look for, so say what to do instead.
-            let error = if agent.connection.is_none() && e.to_string().starts_with("No API key found") {
-                "No model is connected yet. Run /login to connect a provider, then press ↑ to send your message again.".to_owned()
+            let error = if agent.connection.is_none() && has_models(&agent) {
+                "Choose a model with /model, then press Enter to send your message.".to_owned()
+            } else if agent.connection.is_none() && e.to_string().starts_with("No API key found") {
+                "No model is connected yet. Run /login to connect a provider, then press Enter to send your message.".to_owned()
             } else {
                 e.to_string()
             };

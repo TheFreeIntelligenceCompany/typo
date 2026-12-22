@@ -46,6 +46,7 @@ To collect an existing job after an interruption, ask Typo to use `resume_video`
 ## Privacy boundaries
 
 - A session on another provider cannot start a subagent on FreePi. Switch the session to FreePi with `/model` first.
+- **Use an existing FreePi token** in `/login free-pi` asks for the token and checks it with FreePi before saving it.
 - `--api-key` is used for FreePi only when the model is named with `--model free-pi/<id>` or the key is a FreePi token.
 - After you switch providers, FreePi requests send `x-ad-context: none` while the latest exchange came from another provider. Switching away stops pending FreePi account and banner requests.
 

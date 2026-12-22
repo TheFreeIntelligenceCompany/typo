@@ -302,20 +302,18 @@ with tempfile.TemporaryDirectory() as tmp:
         # /model add is NOT hijacked by fuzzy model autocomplete + inline context window validation
         buf.clear()
         os.write(m, b"/model add\r")
-        wait_for(b"Add model")
+        wait_for(b"Add a model to which provider?")
         os.write(m, b"\x1b[13;1:1u")  # select active provider my-proxy
-        wait_for(b"Model ID")
+        wait_for(b"Type the model ID")
         os.write(m, b"proxy-m2\r")
-        wait_for(b"Display name")
-        os.write(m, b"\x1b[13;1:1u")
         wait_for(b"Context window")
         buf.clear()
         os.write(m, b"1M\r")  # invalid -> inline error, does NOT abort
-        wait_for(b"Context window must be a positive integer")
+        wait_for(b"Enter a number of tokens")
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clear
         buf.clear()
         os.write(m, b"128000\r")
-        wait_for(b'Added model "proxy-m2"')
+        wait_for(b"Added proxy-m2")
 
         # /model picker shows "Enter select" and Ctrl+U clears Search:
         buf.clear()

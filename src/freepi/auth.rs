@@ -27,7 +27,8 @@ pub const CONSENT_TEXT: &str = "\
 free-pi is free. In exchange, we show you ads and may train on your data.
 If you want to use free-pi, you accept that. If you don't, don't use it.
 You must be at least 13 in the US, 16 in the EEA/UK, or 18 elsewhere.
-Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy";
+Terms: https://freepi.ai/terms
+Privacy: https://freepi.ai/privacy";
 
 pub const NON_INTERACTIVE_CONSENT_TEXT: &str = "\
 free-pi first-run consent needs an interactive terminal (stdin is not a TTY). \
@@ -37,7 +38,8 @@ pub const REPROMPT_CONSENT_TEXT: &str = "\
 free-pi is free. In exchange, we show you ads and may train on your data.
 If you want to use free-pi, you accept that. If you don't, don't use it.
 You must be at least 13 in the US, 16 in the EEA/UK, or 18 elsewhere.
-Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy
+Terms: https://freepi.ai/terms
+Privacy: https://freepi.ai/privacy
 If you decline, free-pi exits and asks again next time.";
 
 /// Result of comparing the running CLI version against `/client-version`.

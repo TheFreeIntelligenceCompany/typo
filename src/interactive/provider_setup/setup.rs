@@ -611,6 +611,9 @@ pub(super) fn run(
             && super::activate_model(agent, &ep.id, model, sink)?
         {
             message.push_str(&format!(" Selected {model}."));
+            if matches!(listing, Err(DiscoveryError::Unreachable)) && !offline {
+                message.push_str(" Start it before you send a message.");
+            }
         } else {
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {

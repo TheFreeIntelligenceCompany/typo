@@ -7,6 +7,9 @@
 - **First launch leads to a connected model.** The startup choice opens the matching sign-in. **Esc** there no longer quits Typo. `fd` and `rg` install in the background instead of holding up the prompt.
 - **`/model` searches every connected provider** on a new **All** tab, with each provider's default model first. Left and right still show one provider.
 - **Any provider from the address in its documentation.** Paste `https://api.example.com`, `…/openai` or `…/anthropic` and Typo finds the model list and the API format. Known names and addresses open their own sign-in. Ollama and LM Studio are in the `/login` list, need no key, and tell you how to start them when they are not running.
+- **Search finds what you typed.** In `/model` and `/login`, names that contain your words hide loose matches, so `claude opus` lists only Opus. A name that is not in the `/login` list offers to add the provider by its address.
+- **Your first model is remembered.** The first model you choose becomes the default for the next launch. After that, use **Ctrl+S** in `/model` to change it.
+- **FreePi sign-in** accepts an existing token and checks it before saving, works behind an HTTP proxy, and says so when you decline. `/tos` and `/privacy-policy` work in every mode.
 - **`/provider` lists your providers.** Pick one to choose a model, reload its list, replace its key or remove it.
 - **`/tasks` shows what each agent is doing**: one row per agent with its task, state, current step and time, a message box with read receipts, and a confirmation before stopping. Typo says when background agents finish. **Esc** stops the turn, and a second **Esc** stops background agents.
 - **`/permissions`** opens a list of modes. Approvals keep the conversation in view and show long commands in full.

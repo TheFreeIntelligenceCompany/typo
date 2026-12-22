@@ -5355,13 +5355,25 @@ pub fn run(
     // Upstream signal shutdown exits after terminal restore without the
     // resume hint or exit transcript printed by an interactive quit.
     let signalled = crate::terminal::process_signal() != 0;
+    let transcript = fullscreen && agent.settings.exit_transcript;
+    if !signalled && !transcript && io::IsTerminal::is_terminal(&io::stdout()) {
+        // Scroll what is on screen into the scrollback, then start clean: earlier shell
+        // output stays reachable.
+        let rows = terminal_dimensions().1;
+        let _ = write!(io::stdout(), "\x1b[0m\x1b[{rows};1H{}\x1b[H\x1b[2J", "\n".repeat(rows));
+    }
     if fullscreen {
         // The regular-screen copy is a fresh component tree in Pi, so it gets
         // fresh image IDs after the alternate screen's images are deleted.
         crate::terminal_image::reset_image_lifecycle();
-        if agent.settings.exit_transcript && !signalled {
+        if transcript && !signalled {
             show_history(&agent, fullscreen);
         }
+    }
+    // stdin can reach EOF (or the terminal can disappear) before these final lines; a dead
+    // stdout must not turn an ordinary quit into a panic.
+    if !signalled {
+        let _ = writeln!(io::stdout(), "Bye from Typo!");
     }
     if !signalled
         && let Some(session) = &agent.session
@@ -5379,9 +5391,6 @@ pub fn run(
                 let in_default = session.path.parent().is_some_and(|p| p == default_dir);
                 in_default.then(|| id.chars().take(8).collect::<String>())
             });
-        // stdin can reach EOF (or the terminal can disappear) before this
-        // final line; a dead stdout must not turn an ordinary quit into a
-        // panic. The editor's own output already reports live write errors.
         if let Some(id) = short_id {
             let _ = writeln!(
                 io::stdout(),

@@ -311,7 +311,7 @@ const SETTINGS: &[Setting] = &[
         id: "fullscreen-exit-output",
         path: &["fullscreenExitOutput"],
         label: "Fullscreen exit output",
-        description: "Print the transcript or only a session resume hint when exiting fullscreen mode",
+        description: "Print the transcript, or clear the screen and show how to resume, when exiting fullscreen mode",
         choices: Choices::Static(EXIT_OUTPUT),
         kind: Kind::Text,
     },

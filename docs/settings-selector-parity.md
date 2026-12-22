@@ -42,7 +42,7 @@ process starts.
 | Tree filter mode | `treeFilterMode` | `default`, `no-tools`, `user-only`, `labeled-only`, `all` (`default`) | Next `/tree` invocation. |
 | Default thinking level per model | `modelThinkingLevels` | `none`, `N configured` (default `none`); a two-step submenu sets or clears one exact `provider/modelId` key | Persists immediately and applies to the current session when the edited model is active. See [settings-thinking-parity.md](settings-thinking-parity.md). |
 | TUI mode | `tuiMode` | `regular`, `fullscreen` (`fullscreen`) | Immediately switches the editor/alternate-screen mode after `/settings` returns, prints ` TUI mode: <mode>`, recreates the editor, and redraws the transcript. Also the startup default when `--tui-mode` is absent. |
-| Fullscreen exit output | `fullscreenExitOutput` | `transcript`, `resume-hint` (`transcript`) | Next fullscreen exit. |
+| Fullscreen exit output | `fullscreenExitOutput` | `transcript`, `resume-hint` (`resume-hint`; Pi defaults to `transcript`) | Next fullscreen exit. |
 | Fullscreen scrollbar | `fullscreenScrollbar` | `auto`, `always`, `hidden` (`auto`) | Next render; the editor scrollbar is reconfigured before the next prompt. |
 | Fullscreen copy on select | `fullscreenCopyOnSelect` | `true`, `false` (`true`) | Immediately changes whether releasing a fullscreen drag selection copies it: `pbcopy`/`clip`/`xclip`/`termux-clipboard-set` when available, otherwise OSC 52. |
 | Fullscreen wheel scrolling | `fullscreenWheelScrollLines` | `auto`, `1`, `2`, `3`, `5`, `10`, `<current>` (`auto`, clamped `1..=100` on load) | Immediately changes lines per mouse-wheel report in fullscreen; `auto` accelerates fast spins, matching upstream `WheelScrollAccelerator`. |

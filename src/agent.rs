@@ -555,7 +555,7 @@ impl AgentSettings {
                 Some("idle") => "idle",
                 _ => "streaming",
             },
-            exit_transcript: *resources.setting("fullscreenExitOutput") != "resume-hint",
+            exit_transcript: *resources.setting("fullscreenExitOutput") == "transcript",
             queue_modes: crate::rpc::QueueModes {
                 all_steer: *resources.setting("steeringMode") == "all",
                 all_follow: *resources.setting("followUpMode") == "all",

@@ -1124,6 +1124,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             }
             "--verbose" => out.verbose = true,
             "--offline" => out.offline = true,
+            "--timp" => {} // Read by `timp::enabled`.
             "--provider" if next.is_some() => out.provider = it.next().filter(|s| !s.is_empty()),
             "--model" if next.is_some() => out.model = it.next().filter(|s| !s.is_empty()),
             "--api-key" if next.is_some() => out.api_key = it.next(),
@@ -1432,7 +1433,6 @@ pub fn describe_cli() -> JsonValue {
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
             { "name": "preview", "usage": "typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]", "help": "typo preview --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
-            { "name": "timp", "usage": "typo timp setup|fund|status|withdraw [<0xDestination>]", "help": "typo timp --help" },
             { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
             { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
@@ -1546,9 +1546,6 @@ pub fn describe_cli() -> JsonValue {
             "FREEPI_TIMP_UPSTREAM_BASE_URL": "Optional HTTPS private gateway base URL ending in /v1",
             "FREEPI_TIMP_UPSTREAM_TOKEN": "Separate private gateway credential, required for another origin",
             "OPENROUTER_API_KEY": "OpenRouter API key",
-            "TIMP_PROXY_URL": "Local TIMP proxy URL (default: http://127.0.0.1:8787/v1)",
-            "TIMP_API_KEY": "Optional TIMP proxy bearer token (default: timp-local)",
-            "TIMP_RPC_URL": "Base Sepolia RPC URL for `typo timp` wallet commands (default: https://sepolia.base.org)",
             "OPENAI_API_KEY": "OpenAI API key",
             "ANTHROPIC_API_KEY": "Anthropic API key",
             "GEMINI_API_KEY": "Google Gemini API key",

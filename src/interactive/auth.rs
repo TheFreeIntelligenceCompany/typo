@@ -41,6 +41,7 @@ fn providers(registry: &catalog::ProviderRegistrations) -> Result<Vec<Provider>,
     }
     let mut choices: Vec<_> = methods
         .into_iter()
+        .filter(|(id, _)| *id != crate::timp::ID || crate::timp::enabled())
         .map(|(id, (name, key))| Provider {
             id: id.into(),
             name: printable(name),

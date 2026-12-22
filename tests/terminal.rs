@@ -433,6 +433,18 @@ fn native_path_attachments_and_command_arguments_complete_without_extensions() {
 }
 
 #[test]
+fn timp_is_hidden_without_its_flag() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/timp_hidden.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn completes_discovered_slash_commands_without_losing_the_draft() {
     let status = Command::new("python3")
         .args([

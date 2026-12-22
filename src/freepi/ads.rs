@@ -289,8 +289,9 @@ fn note_rendered(st: &mut freepi::RuntimeState, ad: &AdCreative) {
 }
 
 /// Fire Gravity's pixel from this machine, then record the render with FreePi
-/// (`POST /ads/impression`). Best-effort.
-fn post_impression(base_url: &str, jwt: &str, session: &str, ad: &AdCreative) {
+/// (`POST /ads/impression`). Best-effort. An embedder that draws ads itself calls this
+/// once an ad is visible, with the session ID the ad was fetched under.
+pub fn post_impression(base_url: &str, jwt: &str, session: &str, ad: &AdCreative) {
     let pixel = gravity_imp_url(ad);
     if let Some(url) = pixel {
         // No FreePi credential or headers go to the ad network.

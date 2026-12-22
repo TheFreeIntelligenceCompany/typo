@@ -235,7 +235,12 @@ fn run() -> Outcome<()> {
             if cmd["turn"].as_u64() == Some(turn)
                 && let Some(ad) = banner.take()
             {
-                ads::post_impression(BASE, &token, &ad);
+                let session = freepi::state()
+                    .lock()
+                    .map_err(|_| "Cannot report the ad.")?
+                    .session_id
+                    .clone();
+                ads::post_impression(BASE, &token, &session, &ad);
             }
             continue;
         }

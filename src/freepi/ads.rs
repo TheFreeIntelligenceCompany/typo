@@ -55,6 +55,29 @@ fn local_timezone() -> Option<String> {
     })
 }
 
+/// This computer in the names Node uses, as the FreePi CLI reports it: `process.platform`, `os.arch()`.
+fn node_platform() -> (&'static str, &'static str) {
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    (platform, arch)
+}
+
+fn local_language() -> String {
+    std::env::var("LANG")
+        .ok()
+        .and_then(|lang| lang.split('.').next().map(|l| l.replace('_', "-")))
+        .filter(|lang| !matches!(lang.as_str(), "" | "C" | "POSIX"))
+        .unwrap_or_else(|| "en".into())
+}
+
 /// `x-gravity-context`: the device description Gravity's terminal SDK sends
 /// (`gravityContext()` in `@gravity-ai/api`), with the hashed FreePi user id.
 fn gravity_context(jwt: &str) -> Option<String> {
@@ -66,16 +89,10 @@ fn gravity_context(jwt: &str) -> Option<String> {
         .to_owned();
     let user: String = Sha256::digest(subject.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let (os, platform) = match std::env::consts::OS {
-        "macos" => ("macos", "darwin"),
-        "windows" => ("windows", "win32"),
-        other => (other, other),
-    };
-    let language = env("LANG")
-        .and_then(|lang| lang.split('.').next().map(|l| l.replace('_', "-")))
-        .unwrap_or_else(|| "en".into());
+    let (platform, arch) = node_platform();
+    let language = local_language();
     let mut device = object! {
-        os: os, platform: platform, arch: std::env::consts::ARCH,
+        os: std::env::consts::OS, platform: platform, arch: arch,
         browser: "cli", device_type: "desktop",
         language: language.as_str(), locale: language.as_str(),
         is_ci: env("CI").is_some(),
@@ -175,19 +192,25 @@ pub fn fetch_ad_next(
         .then(|| gravity_context(jwt))
         .flatten();
     let ver = freepi::client_version();
+    let (platform, arch) = node_platform();
+    let (language, zone) = (local_language(), local_timezone());
     let mut headers = vec![
         ("x-session-id", session_id.as_str()),
         ("x-turn-id", turn_id.as_str()),
         ("x-client-name", freepi::CLIENT_NAME),
         ("x-typo-version", freepi::typo_version()),
         ("x-client-version", ver),
-        ("x-client-os", std::env::consts::OS),
-        ("x-client-arch", std::env::consts::ARCH),
+        ("x-client-os", platform),
+        ("x-client-arch", arch),
+        ("x-client-locale", language.as_str()),
         ("x-ad-layout", "2"),
         ("x-ad-placement", AD_PLACEMENT_ID),
         ("x-ad-context", ad_ctx.as_str()),
         ("x-ad-trigger", trigger),
     ];
+    if let Some(zone) = &zone {
+        headers.push(("x-client-timezone", zone.as_str()));
+    }
     if let Some(context) = &gravity {
         headers.push(("x-gravity-context", context.as_str()));
     }
@@ -197,16 +220,23 @@ pub fn fetch_ad_next(
         bearer: Some(jwt),
         headers: &headers,
         body: None,
-        timeout_secs: 5,
+        timeout_secs: 7, // the server waits up to 4 s for its ad network
         follow_redirects: false,
-    })?;
-    if resp.status == 204 {
-        return Ok(None);
+    });
+    let val = match &resp {
+        Ok(resp) if (200..300).contains(&resp.status) => resp.json(),
+        _ => JsonValue::Null,
+    };
+    // No ad for this message: the previous message's ad must not stay up. A newer request
+    // decides for itself.
+    if slot == "banner" && val.is_null()
+        && let Ok(mut st) = freepi::state().lock()
+        && st.ad_seq == seq
+        && st.latest_banner_ad.take().is_some()
+    {
+        freepi::bump_ui_revision();
     }
-    if !(200..300).contains(&resp.status) {
-        return Ok(None);
-    }
-    let val = resp.json();
+    resp?;
     let Some(ad_id) = val["ad_id"]
         .as_str()
         .or_else(|| val["id"].as_str())
@@ -428,22 +458,10 @@ pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<Str
     let id = (!url.is_empty()).then(|| link_id(&url));
     let no_color = std::env::var_os("NO_COLOR").is_some();
 
-    let (fg, b1, b2, b3) = if no_color {
-        ("", "", "", "")
-    } else if hovered {
-        (
-            "\x1b[38;2;217;164;65m",
-            "\x1b[38;2;92;72;32m",
-            "\x1b[38;2;148;114;46m",
-            "\x1b[38;2;217;164;65m",
-        )
-    } else {
-        (
-            "\x1b[38;2;167;152;226m",
-            "\x1b[38;2;82;75;108m",
-            "\x1b[38;2;122;111;164m",
-            "\x1b[38;2;167;152;226m",
-        )
+    let fg = match (no_color, hovered) {
+        (true, _) => "",
+        (_, true) => "\x1b[38;2;217;164;65m",
+        _ => "\x1b[38;2;167;152;226m",
     };
     let reset = if no_color { "" } else { "\x1b[39m" };
     let bold_on = if no_color { "" } else { "\x1b[1m" };
@@ -462,11 +480,9 @@ pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<Str
 
     // Leave 1 leading space + 1 trailing safety column so closing │ never wraps.
     let inner_width = columns.saturating_sub(6).max(20);
-    // " AD ███ " is 8 visible cells wide.
-    let dashes = "─".repeat((inner_width + 2).saturating_sub(8));
-    let top_styled = format!(
-        "{fg}┌ AD {b1}█{b2}█{b3}█{fg} {dashes}┐{reset}"
-    );
+    let label = if inner_width >= 24 { " Ads keep Freepi Free " } else { " AD " };
+    let dashes = "─".repeat((inner_width + 2).saturating_sub(label.len()));
+    let top_styled = format!("{fg}┌{label}{dashes}┐{reset}");
     let bottom_styled = format!("{fg}└{}┘{reset}", "─".repeat(inner_width + 2));
 
     let make_row = |text: &str, bold: bool, right: bool| -> String {
@@ -675,6 +691,16 @@ pub fn refresh_banner_background(jwt: String, trigger: &'static str) {
         });
 }
 
+/// Take the banner down, and drop any response still on its way.
+pub(crate) fn clear_banner() {
+    if let Ok(mut st) = freepi::state().lock() {
+        st.ad_seq += 1;
+        if st.latest_banner_ad.take().is_some() {
+            freepi::bump_ui_revision();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +738,29 @@ mod tests {
             body: String::new(), url: None, cta: None, sponsor: None,
             source: Some(source.into()), imp_url: Some(imp_url.into()),
         }
+    }
+
+    #[test]
+    fn the_first_message_keeps_the_launch_ads_turn_and_later_ones_do_not() {
+        if freepi::isolated_test_home("freepi::ads::tests::the_first_message_keeps_the_launch_ads_turn_and_later_ones_do_not").is_none() {
+            return;
+        }
+        let launch = |st: &mut freepi::RuntimeState| st.launch_ad = Some(("jwt".into(), std::time::Instant::now()));
+        let turn = {
+            let mut st = freepi::state().lock().unwrap();
+            launch(&mut st);
+            st.latest_banner_ad = Some(ad("own", ""));
+            st.turn_id.clone()
+        };
+        assert!(freepi::take_launch_ad(Some("jwt")));
+        assert_eq!(freepi::begin_message(Some("first"), false), turn);
+        assert!(!freepi::take_launch_ad(Some("jwt")), "it covers one message");
+        assert_ne!(freepi::begin_message(Some("second"), true), turn);
+        clear_banner();
+        assert!(freepi::state().lock().unwrap().latest_banner_ad.is_none());
+        launch(&mut freepi::state().lock().unwrap());
+        freepi::set_session_id("another-session");
+        assert!(!freepi::take_launch_ad(Some("jwt")), "the launch ad belonged to the old session");
     }
 
     #[test]

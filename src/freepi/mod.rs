@@ -139,10 +139,10 @@ pub(crate) fn ads_live() -> bool {
 }
 
 /// Whether the launch ad, fetched with `token`, still covers this first prompt.
-pub(crate) fn take_launch_ad(token: &str) -> bool {
+pub(crate) fn take_launch_ad(token: Option<&str>) -> bool {
     state().lock().is_ok_and(|mut st| {
         st.launch_ad.take().is_some_and(|(owner, at)| {
-            owner == token && at.elapsed() < LAUNCH_AD_MAX_AGE
+            Some(owner.as_str()) == token && at.elapsed() < LAUNCH_AD_MAX_AGE
         })
     })
 }
@@ -435,9 +435,19 @@ pub fn state() -> &'static Mutex<RuntimeState> {
 
 /// Start a new user turn (rotates `turn_id` and increments turn counter).
 pub fn begin_turn(user_text: Option<&str>) -> String {
-    let turn = new_uuid();
+    begin_message(user_text, true)
+}
+
+/// `begin_turn`, or with `rotate` false, the first message on the turn whose launch ad covers it:
+/// FreePi matches a completion to its ad request by turn ID.
+pub(crate) fn begin_message(user_text: Option<&str>, rotate: bool) -> String {
+    let mut turn = new_uuid();
     if let Ok(mut guard) = state().lock() {
-        guard.turn_id = turn.clone();
+        if rotate {
+            guard.turn_id = turn.clone();
+        } else {
+            turn = guard.turn_id.clone();
+        }
         guard.turn_count = guard.turn_count.saturating_add(1);
         guard.last_user_text = user_text.map(str::to_owned);
         if user_text.is_none() {
@@ -476,6 +486,7 @@ pub fn set_session_id(session_id: &str) {
         guard.pending_tool_errors.clear();
         guard.pending_compacted = None;
         guard.active_ad_token = None;
+        guard.launch_ad = None; // it was requested for the previous session
         drop(guard);
         // Joining a review worker can require the FreePi state lock.
         #[cfg(any(unix, windows))]
@@ -547,11 +558,12 @@ pub fn refresh_session_async(offline: bool) {
     };
     let token = cred.token;
     let base = base_url();
-    if ads_live()
-        && let Ok(mut st) = state().lock()
-    {
+    // The launch ad belongs to the session's first message. After that (a model switch, say)
+    // the next message asks for its own.
+    let launch_turn = state().lock().ok().filter(|st| ads_live() && st.turn_count == 0).map(|mut st| {
         st.launch_ad = Some((token.clone(), std::time::Instant::now()));
-    }
+        st.turn_id.clone()
+    });
     let _ = std::thread::Builder::new()
         .name("freepi-mode-refresh".into())
         .spawn(move || {
@@ -572,7 +584,10 @@ pub fn refresh_session_async(offline: bool) {
             if !active_now() {
                 return;
             }
-            ads::refresh_banner_background(token.clone(), "launch");
+            // A private message sent in the meantime started its own turn, without an ad.
+            if launch_turn.is_some_and(|turn| state().lock().is_ok_and(|st| st.turn_id == turn)) {
+                ads::refresh_banner_background(token.clone(), "launch");
+            }
             if active_now() {
                 let _ = video_models::refresh(&base, &token);
             }

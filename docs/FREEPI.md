@@ -52,7 +52,7 @@ To collect an existing job after an interruption, ask Typo to use `resume_video`
 
 ## Ads
 
-Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. The first turn reuses the ad fetched at launch. The ad context includes your latest message and the latest reply, with recognized secrets redacted. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once when the ad is drawn.
+Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. Each message you send to FreePi asks for one ad, including messages queued while Typo is working. The first message reuses the ad fetched at launch. When FreePi has no ad for a message, the card disappears. Private models and other providers show no ads, and Pro and Max plans are ad-free. The ad context includes your latest message and the latest reply, with recognized secrets redacted. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once when the ad is drawn.
 
 ## Errors, outages and bug reports
 
@@ -144,7 +144,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 | `src/freepi/catalog.rs` | Dynamic catalog sync via `GET /client-version` cached in `models-store.json`, `free-pi-defense` splitting, per-model context windows, and `compat.supportsDeveloperRole = false` |
 | `src/freepi/credits.rs` | Display-only credits math (`CREDITS_PER_USD = 40000 / 3`), footer credits meter, low-credit warnings, and `/usage` formatting |
 | `src/freepi/errors.rs` | Full FreePi `ERROR_CODES` taxonomy, user-friendly error rewriting, and non-retryable classification (`hourly_ceiling`, `concurrent_session`, `daily_cap`, etc.) |
-| `src/freepi/ads.rs` | `/ads/next` & `/ads/impression` (sends `x-ad-layout: 2` and `x-ad-placement: freepi-cli-typo`), 5-row framed above-editor ad card (`┌ AD ███ ──┐`) with lavender normal / amber hover highlight, full-banner OSC 8 + SGR click handling, and secret-redacted `x-ad-context` (`x-ad-context: none` when opted out) |
+| `src/freepi/ads.rs` | `/ads/next` & `/ads/impression` (sends `x-ad-layout: 2` and `x-ad-placement: freepi-cli-typo`), 5-row framed above-editor ad card (`┌ Ads keep Freepi Free ──┐`) with lavender normal / amber hover highlight, full-banner OSC 8 + SGR click handling, and secret-redacted `x-ad-context` (`x-ad-context: none` when opted out) |
 | `src/freepi/header.rs` | FreePi compact startup header (`›π free-pi v… · 🔥 … · Free Unlimited: limited time`, `cwd (branch)`) and amber-bordered `Update Available` banner when `/client-version` advertises a newer release |
 | `src/freepi/guard.rs` | Tool credential guard (blocks reading/exfiltrating `credentials.json`, `auth.json`, `byo-credentials.json`) and FreePi-scoped completion headers (`x-session-id`, `x-turn-id`, `x-client-version`, `x-freepi-*`) |
 | `src/freepi/tools.rs` | Provider-scoped tool schemas, interactive capability checks and dispatch. See `typo --describe` for the complete tool list. |

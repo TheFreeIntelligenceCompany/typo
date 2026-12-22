@@ -2,7 +2,6 @@ use crate::{
     Error,
     terminal::{Key, Terminal},
 };
-use std::io::Write;
 
 const MAX_INPUT_BYTES: usize = 16 * 1024;
 
@@ -12,10 +11,19 @@ pub(crate) enum Decision<T> {
     Cancelled,
 }
 
+/// The sign-in box: the link, an optional code to confirm, an optional field for a
+/// pasted answer, and what is happening now.
 pub(crate) struct Prompt {
+    title: String,
+    guidance: String,
     url: String,
+    code: String,
     input: String,
+    /// What to paste, when the browser cannot return by itself.
+    manual_hint: String,
     status: String,
+    started: std::time::Instant,
+    drawn: Option<u64>,
 }
 
 impl Prompt {
@@ -26,17 +34,56 @@ impl Prompt {
         guidance: &str,
         manual_hint: &str,
     ) -> Result<Self, Error> {
-        let prompt = Self {
-            url: url.to_owned(),
-            input: String::new(),
-            status: "Ready.".to_owned(),
-        };
-        write!(
-            term.output,
-            "\r\nSign in to {provider}\r\n{url}\r\n{guidance}\r\n{manual_hint}\r\nTab copies the full URL · Esc cancels\r\n\r\n"
-        )?;
+        let mut prompt = Self::link(provider, url, "", guidance);
+        prompt.manual_hint = manual_hint.to_owned();
         prompt.render(term)?;
         Ok(prompt)
+    }
+
+    /// A link (and code) to approve in the browser, with nothing to paste back.
+    pub(crate) fn link(provider: &str, url: &str, code: &str, guidance: &str) -> Self {
+        Self {
+            title: format!("Sign in to {provider}"),
+            guidance: guidance.to_owned(),
+            url: url.to_owned(),
+            code: code.to_owned(),
+            input: String::new(),
+            manual_hint: String::new(),
+            status: "Waiting for your browser".to_owned(),
+            started: std::time::Instant::now(),
+            drawn: None,
+        }
+    }
+
+    /// Handle waiting keys and keep the elapsed time moving. Whether the user cancelled.
+    pub(crate) fn cancelled(&mut self, term: &mut Terminal) -> bool {
+        match term.poll_key() {
+            Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_) => return true,
+            Ok(Some(Key::Scope)) => {
+                self.copy();
+                self.drawn = None;
+            }
+            Ok(Some(Key::Resize)) => self.drawn = None,
+            _ => {}
+        }
+        self.tick(term).is_err()
+    }
+
+    /// Redraw when the shown second changed.
+    pub(crate) fn tick(&mut self, term: &mut Terminal) -> Result<(), Error> {
+        if self.drawn == Some(self.started.elapsed().as_secs()) {
+            return Ok(());
+        }
+        self.render(term)
+    }
+
+    fn copy(&mut self) {
+        self.status = if crate::clipboard::copy(&self.url).is_ok() {
+            "Link copied. Paste it in your browser"
+        } else {
+            "Could not copy. Select the link above"
+        }
+        .to_owned();
     }
 
     pub(crate) fn key<T>(
@@ -51,12 +98,7 @@ impl Prompt {
                 return Ok(Decision::Cancelled);
             }
             Key::Scope => {
-                self.status = if crate::clipboard::copy(&self.url).is_ok() {
-                    "Copy requested. Paste in your browser."
-                } else {
-                    "Select the URL above to copy it."
-                }
-                .to_owned();
+                self.copy();
             }
             Key::Text(ch) if !ch.is_control() => {
                 if self.input.len() + ch.len_utf8() > MAX_INPUT_BYTES {
@@ -101,7 +143,7 @@ impl Prompt {
                     Ok(input) => input,
                     Err(_) => {
                         self.input.clear();
-                        self.status = "Waiting for sign-in.".into();
+                        self.status = "Waiting for your browser".into();
                         self.render(term)?;
                         return Ok(Decision::Continue);
                     }
@@ -135,9 +177,8 @@ impl Prompt {
     }
 
     pub(crate) fn finish(&mut self, term: &mut Terminal, message: &str) -> Result<(), Error> {
-        let width = term.width.saturating_sub(1).max(1);
-        write!(term.output, "\r\x1b[2K{}\r\n", clipped(message, width))?;
-        term.output.flush()?;
+        self.status = message.to_owned();
+        self.render(term)?;
         self.input.clear();
         Ok(())
     }
@@ -155,20 +196,61 @@ impl Prompt {
         }
     }
 
-    fn render(&self, term: &mut Terminal) -> Result<(), Error> {
-        let width = term.width.saturating_sub(1).max(1);
-        let input = if self.input.is_empty() {
-            "Input: none".to_owned()
-        } else {
-            format!("Input: {} characters (hidden)", self.input.chars().count())
-        };
-        write!(
-            term.output,
-            "\x1b[1A\r\x1b[2K{}\r\n\x1b[2KStatus: {}\r",
-            clipped(&input, width),
-            clipped(&self.status, width.saturating_sub(8).max(1)),
-        )?;
-        term.output.flush()?;
+    fn render(&mut self, term: &mut Terminal) -> Result<(), Error> {
+        use crate::canvas::{accent, bold_accent, muted};
+        use crate::modal::{self, Layout, Modal};
+        let layout = Layout::of(term);
+        let w = layout.width;
+        let seconds = self.started.elapsed().as_secs();
+        self.drawn = Some(seconds);
+        // Every row of a wrapped link opens the whole link.
+        let chars: Vec<char> = self.url.chars().collect();
+        let link: Vec<String> = chars
+            .chunks(w)
+            .map(|part| {
+                let part: String = part.iter().collect();
+                accent(&crate::terminal_image::hyperlink(&part, &self.url))
+            })
+            .collect();
+        let mut rest = Vec::new();
+        if !self.code.is_empty() {
+            rest.push(format!("{} {}", muted("Code"), bold_accent(&self.code)));
+        }
+        if !self.manual_hint.is_empty() {
+            let shown = if self.input.is_empty() {
+                format!("\x1b[7m \x1b[27m{}", muted(&crate::session_picker::clipped_ellipsis(&self.manual_hint, w.saturating_sub(3))))
+            } else {
+                format!("{}\x1b[7m \x1b[27m", "•".repeat(self.input.chars().count().min(w.saturating_sub(3))))
+            };
+            rest.push(format!("{} {shown}", accent("›")));
+        }
+        let elapsed = format!("  {}:{:02}", seconds / 60, seconds % 60);
+        rest.push(format!(
+            "{}{}",
+            clipped(&self.status, w.saturating_sub(elapsed.len())),
+            muted(&elapsed)
+        ));
+        // Guidance and blank rows go before the link, code or status do.
+        let mut rows = modal::text(&self.guidance, w, muted);
+        let mut spare = layout.rows.saturating_sub(link.len() + rest.len());
+        if spare < rows.len() {
+            rows.clear();
+        }
+        spare -= rows.len();
+        let roomy = spare >= 2;
+        if roomy && !rows.is_empty() {
+            rows.push(String::new());
+        }
+        rows.extend(link);
+        rows.extend(roomy.then(String::new));
+        rows.extend(rest);
+        let submit = if self.manual_hint.is_empty() { "" } else { "Enter submit   " };
+        Modal {
+            rows,
+            hint: format!("{submit}Tab copy link   Esc cancel"),
+            ..Modal::new(self.title.clone())
+        }
+        .draw(term)?;
         Ok(())
     }
 }

@@ -178,7 +178,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
     let (url, redirect, verifier) = authorization(&host, listener.local_addr()?.port())?;
     let mut term = Terminal::open(Mode::DialogInput)?;
     let started = Instant::now();
-    let result = term.on_main_screen(|term| {
+    let result = term.with_text_selection(|term| {
         let mut prompt = crate::interactive::sign_in::Prompt::new(
             term,
             "OpenRouter",

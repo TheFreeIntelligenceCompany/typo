@@ -3990,9 +3990,8 @@ pub fn run(
     }
     #[cfg(not(any(unix, windows)))]
     show_history(&agent, fullscreen);
-    // Upstream mounts the TUI, then fetches fd and rg in parallel before the
-    // editor accepts input. Without this, search silently depends on the
-    // user's PATH even though Pi provisions its own copies.
+    // Fetch fd and rg if needed. Without this, search silently depends on the user's
+    // PATH even though Pi provisions its own copies.
     crate::tools_manager::ensure_interactive();
     // SIGTERM/SIGHUP: upstream disposes the session (session_shutdown) before
     // restoring the terminal and exits 0. Keep the handle alive until the
@@ -4032,6 +4031,12 @@ pub fn run(
     }
     if let Some(cont) = handoff_continue {
         pending_commands.push_back(cont);
+    }
+    // The first-run choice leads straight to connecting that provider.
+    if agent.connection.is_none()
+        && let Some(provider) = crate::startup_session::FIRST_RUN.get()
+    {
+        pending_commands.push_back(format!("/login {provider}").trim_end().to_owned());
     }
     if pending_commands.is_empty()
         && initial.len() == 0

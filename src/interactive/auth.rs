@@ -9,7 +9,7 @@ use crate::{
 };
 use json::{JsonValue as Value, object};
 use std::path::Path;
-use std::{collections::BTreeMap, io::Write};
+use std::collections::BTreeMap;
 
 use crate::provider_names::PROVIDERS;
 
@@ -95,43 +95,7 @@ fn field(title: &str, secret: bool) -> Result<Option<String>, Error> {
     read_field(title, secret, false)
 }
 fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<String>, Error> {
-    let mut term = Terminal::open(Mode::DialogInput)?;
-    let mut value = String::new();
-    loop {
-        let visible = if secret {
-            "•".repeat(value.chars().count().min(term.width.saturating_sub(2)))
-        } else {
-            value.clone()
-        };
-        let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-            title,
-        )));
-        screen.push_str("\r\n\r\n");
-        screen.push_str(&crate::canvas::paint_line(&format!(
-            "{} {visible}",
-            crate::canvas::accent("›")
-        )));
-        screen.push_str("\r\n\r\n");
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-            "Enter submit   Esc cancel",
-        )));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
-            Key::Enter if allow_blank || !value.trim().is_empty() => {
-                return Ok(Some(value.trim().into()));
-            }
-            Key::Text(ch) if !ch.is_control() => value.push(ch),
-            Key::Paste => value.extend(term.paste()?.chars().filter(|c| !c.is_control())),
-            Key::Erase => {
-                value.pop();
-            }
-            Key::Clear => value.clear(),
-            _ => {}
-        }
-    }
+    super::provider_setup::prompt_field(title, "", "", secret, allow_blank)
 }
 
 const BYO_CONNECT_PROVIDERS: [(&str, &str, &str); 5] = [
@@ -194,66 +158,19 @@ fn byo_key_problem(provider: &str, key: &str) -> Option<&'static str> {
 }
 
 fn read_byo_key(provider_label: &str, provider: &str) -> Result<Option<String>, Error> {
-    let mut term = Terminal::open(Mode::DialogInput)?;
-    let mut value = String::new();
-    let mut error_note: Option<String> = None;
-    loop {
-        let visible = "•".repeat(value.chars().count().min(term.width.saturating_sub(2)));
-        let mut screen = crate::canvas::clear_screen_seq();
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::bold_accent(
-            &format!("Connect {provider_label}"),
-        )));
-        screen.push_str("\r\n\r\n");
-        screen.push_str(&crate::canvas::paint_line(&format!(
-            "{} {visible}",
-            crate::canvas::accent("›")
-        )));
-        if let Some(note) = &error_note {
-            screen.push_str("\r\n\r\n");
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::error(note)));
-        }
-        screen.push_str("\r\n\r\n");
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-            "Enter submit   Esc cancel",
-        )));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
-            Key::Enter => {
-                let Some(key) = normalize_byo_key(&value, provider) else {
-                    return Err("Unsupported Freepi BYO provider.".into());
-                };
-                if let Some(problem) = byo_key_problem(provider, &key) {
-                    error_note = Some(problem.to_owned());
-                } else {
-                    return Ok(Some(key));
-                }
-            }
-            Key::Text(ch) if !ch.is_control() => {
-                value.push(ch);
-                error_note = None;
-            }
-            Key::Paste => {
-                let pasted = term.paste()?;
-                if pasted.contains(['\r', '\n']) {
-                    error_note = Some("Paste one line containing a single API key.".into());
-                } else {
-                    value.extend(pasted.chars().filter(|ch| !ch.is_control()));
-                    error_note = None;
-                }
-            }
-            Key::Erase => {
-                value.pop();
-                error_note = None;
-            }
-            Key::Clear => {
-                value.clear();
-                error_note = None;
-            }
-            _ => {}
-        }
-    }
+    let title = format!("Connect {provider_label}");
+    let key = super::provider_setup::prompt_field_validated(
+        &title,
+        "Paste one API key.",
+        "API key",
+        true,
+        false,
+        |raw| match normalize_byo_key(raw, provider) {
+            Some(key) => byo_key_problem(provider, &key).map_or(Ok(()), |problem| Err(problem.into())),
+            None => Err("Unsupported Freepi BYO provider.".into()),
+        },
+    )?;
+    Ok(key.and_then(|raw| normalize_byo_key(&raw, provider)))
 }
 
 /// Add an API key for one of Freepi's supported BYO provider aliases.
@@ -412,7 +329,7 @@ fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
             "Existing AWS credential chain",
         ]
         .map(str::to_owned);
-        match select_provider("Select Amazon Bedrock authentication method:", &options, "")? {
+        match select_provider("Connect Amazon Bedrock", &options, "")? {
             None => return Ok(None),
             Some(1) => {
                 return Ok(field("Enter AWS profile name", false)?
@@ -435,7 +352,7 @@ fn credential(provider: &Provider) -> Result<Option<Value>, Error> {
         ]
         .map(str::to_owned);
         let Some(method) = select_provider(
-            "Select Google Vertex AI authentication method:",
+            "Connect Google Vertex AI",
             &options,
             "",
         )?
@@ -517,26 +434,42 @@ fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Run the FreePi sign-in in a dialog shown on the terminal's normal screen
-/// with mouse reporting off, so the printed URL and code can be selected and
-/// copied. Input stays raw: Esc or Ctrl+C (also kitty-encoded, and on
-/// Windows) cancels the consent prompt and the wait for approval as keys,
-/// never as a signal that could end Typo.
-fn freepi_login(dir: &std::path::Path, device_login: bool) -> Result<String, Error> {
+/// Ask for FreePi consent once, before anything is sent.
+fn ensure_freepi_consent(term: &mut Terminal, dir: &Path) -> Result<bool, Error> {
+    if crate::freepi::credentials::has_current_consent_receipt(dir) {
+        return Ok(true);
+    }
+    if !freepi_consent(term)? {
+        return Ok(false);
+    }
+    crate::freepi::credentials::save_consent_receipt(dir, crate::freepi::CONSENT_VERSION)?;
+    Ok(true)
+}
+
+/// Run the FreePi sign-in. Esc or Ctrl+C (also kitty-encoded, and on Windows) cancels
+/// the consent question and the wait for approval as keys, never as a signal that could
+/// end Typo. `None` when the user backed out.
+fn freepi_login(dir: &Path, device_login: bool) -> Result<Option<String>, Error> {
+    use crate::freepi::auth::Step;
     let mut term = Terminal::open(Mode::DialogInput)?;
-    term.on_main_screen(|term| {
-        if !crate::freepi::credentials::has_current_consent_receipt(dir) {
-            if !freepi_consent(term)? {
-                return Err("FreePi consent declined.".into());
+    if !ensure_freepi_consent(&mut term, dir)? {
+        return Ok(None);
+    }
+    term.with_text_selection(|term| {
+        let mut prompt = super::sign_in::Prompt::link("FreePi", "", "", "Contacting FreePi…");
+        prompt.tick(term)?;
+        let mut cancelled = false;
+        let result = crate::freepi::auth::run_login(dir, device_login, &mut |step| {
+            match step {
+                Step::Show(link) => {
+                    prompt = super::sign_in::Prompt::link("FreePi", &link.url, &link.code, link.guidance);
+                    cancelled = prompt.tick(term).is_err();
+                }
+                Step::Wait => cancelled |= prompt.cancelled(term),
             }
-            crate::freepi::credentials::save_consent_receipt(dir, crate::freepi::CONSENT_VERSION)?;
-        }
-        crate::freepi::auth::run_login(dir, device_login, || {
-            matches!(
-                term.poll_key(),
-                Ok(Some(Key::Cancel | Key::Interrupt | Key::Eof)) | Err(_)
-            )
-        })
+            cancelled
+        });
+        if cancelled { Ok(None) } else { result.map(Some) }
     })?
 }
 
@@ -603,7 +536,7 @@ fn freepi_guest_login(
     dir: &Path,
     offline: bool,
     first_task_project: Option<bool>,
-) -> Result<crate::freepi::auth::GuestLoginResult, Error> {
+) -> Result<Option<crate::freepi::auth::GuestLoginResult>, Error> {
     if crate::resources::offline(offline) {
         return Err("/login guest requires an online connection.".into());
     }
@@ -619,69 +552,77 @@ fn freepi_guest_login(
     }
 
     let mut term = Terminal::open(Mode::DialogInput)?;
-    term.on_main_screen(|term| {
-        if !crate::freepi::credentials::has_current_consent_receipt(dir) {
-            if !freepi_consent(term)? {
-                return Err("FreePi consent declined.".into());
-            }
-            crate::freepi::credentials::save_consent_receipt(dir, crate::freepi::CONSENT_VERSION)?;
+    if !ensure_freepi_consent(&mut term, dir)? {
+        return Ok(None);
+    }
+    crate::modal::Modal {
+        rows: vec![crate::canvas::muted("Starting your guest trial…")],
+        ..crate::modal::Modal::new("Try FreePi as a guest")
+    }
+    .draw(&mut term)?;
+    let result = crate::freepi::auth::run_guest_login(dir)?;
+    let me = crate::freepi::api::MeResponse {
+        guest: true,
+        ..Default::default()
+    };
+    let mut notes: Vec<String> = crate::freepi::auth::guest_startup_note(&me)
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    if let (Some(code), Some(credits)) = (result.claim_code.as_deref(), result.github_bonus_credits)
+        && let Some(box_text) = crate::freepi::auth::format_guest_bonus_box(code, credits)
+    {
+        notes.push(box_text);
+    }
+    if result.first_task_treatment
+        && let Some(project) = first_task_project
+    {
+        notes.push(crate::freepi::auth::first_task_hint(project).to_owned());
+    }
+    // The claim code is shown once, here. It is not attached to a session event or a
+    // login status record, so the box stays until the user has read it.
+    while !notes.is_empty() {
+        let width = crate::modal::Layout::of(&term).width;
+        crate::modal::Modal {
+            rows: crate::modal::text(&notes.join("\n\n"), width, |line| line.to_owned()),
+            hint: "Enter continue".into(),
+            ..crate::modal::Modal::new("Your guest trial is ready")
         }
-        let result = crate::freepi::auth::run_guest_login(dir)?;
-        let me = crate::freepi::api::MeResponse {
-            guest: true,
-            ..Default::default()
-        };
-        let mut notes: Vec<String> = crate::freepi::auth::guest_startup_note(&me)
-            .map(str::to_owned)
-            .into_iter()
-            .collect();
-        if let (Some(code), Some(credits)) =
-            (result.claim_code.as_deref(), result.github_bonus_credits)
-            && let Some(box_text) = crate::freepi::auth::format_guest_bonus_box(code, credits)
-        {
-            notes.push(box_text);
+        .draw(&mut term)?;
+        if matches!(term.key()?, Key::Enter | Key::Cancel | Key::Interrupt | Key::Eof) {
+            break;
         }
-        if result.first_task_treatment
-            && let Some(project) = first_task_project
-        {
-            notes.push(crate::freepi::auth::first_task_hint(project).to_owned());
-        }
-        if !notes.is_empty() {
-            // The claim code is displayed once directly in terminal output;
-            // it is not attached to a session event or a login status record.
-            writeln!(term.output, "\r\n{}\r", notes.join("\r\n\r\n"))?;
-            term.output.flush()?;
-        }
-        Ok(result)
-    })?
+    }
+    Ok(Some(result))
 }
 
-/// The FreePi consent prompt, read as raw keys: `y` or `yes` and Enter accepts.
+/// The FreePi consent question. Declining is the default; `y` and `n` move the choice.
 fn freepi_consent(term: &mut Terminal) -> Result<bool, Error> {
-    write!(
-        term.output,
-        "\r\n{}\r\n",
-        crate::freepi::auth::CONSENT_TEXT.replace('\n', "\r\n")
-    )?;
-    let mut answer = String::new();
+    use crate::modal::{self, Layout, Modal};
+    let mut accept = false;
     loop {
-        write!(term.output, "\r\x1b[2KAccept? [y/N] {answer}")?;
-        term.output.flush()?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof => answer.clear(),
-            Key::Enter => {}
-            Key::Text(ch) if !ch.is_control() => {
-                answer.push(ch);
-                continue;
-            }
-            Key::Erase => {
-                answer.pop();
-                continue;
-            }
-            _ => continue,
+        let w = Layout::of(term).width;
+        let mut rows = modal::text(crate::freepi::auth::CONSENT_TEXT, w, |line| line.to_owned());
+        rows.truncate(Layout::of(term).rows.saturating_sub(2));
+        if rows.len() + 3 <= Layout::of(term).rows {
+            rows.push(String::new());
         }
-        write!(term.output, "\r\n")?;
-        return Ok(crate::freepi::auth::parse_consent_answer(&answer));
+        rows.push(modal::choice("Not now", !accept, w));
+        rows.push(modal::choice("Accept and continue", accept, w));
+        Modal {
+            rows,
+            hint: term.selection_hint("select", true),
+            tone: modal::Tone::Caution,
+            ..Modal::new("Before you use FreePi")
+        }
+        .draw(term)?;
+        match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof => return Ok(false),
+            Key::Enter => return Ok(accept),
+            Key::Up | Key::Down => accept = !accept,
+            Key::Text(ch) => accept = ch.eq_ignore_ascii_case(&'y') || accept && !ch.eq_ignore_ascii_case(&'n'),
+            _ => {}
+        }
     }
 }
 
@@ -802,83 +743,100 @@ fn login_with_method(
     if let Some(index) = exact {
         choices = vec![choices.remove(index)];
     }
-    let oauth = choices.iter().any(|p| p.oauth);
-    let api = choices.iter().any(|p| p.api);
-    let use_oauth = if guest_requested || (account_only || alias.is_some()) && oauth {
-        true
-    } else if oauth && api {
-        let label = if direct
-            && !agent
-                .prompt_resources
-                .providers
-                .has_extension_oauth(&choices[0].id)
-        {
-            match choices[0].id.as_str() {
-                "openai" => "Sign in with ChatGPT",
-                "xai" => "Sign in with SuperGrok or X Premium",
-                "meta" => "Sign in with Meta",
-                _ => "Sign in with an account",
-            }
-        } else {
-            "Sign in with an account"
-        };
-        let options = [label.into(), "Sign in with an API key".into()];
-        let Some(index) = select_provider("Select authentication method:", &options, "")? else {
-            return Ok(());
-        };
-        index == 0
-    } else {
-        oauth
-    };
-    if !guest_requested {
-        choices.retain(|p| if use_oauth { p.oauth } else { p.api });
+    let custom_oauth: Vec<String> = choices
+        .iter()
+        .filter(|p| agent.prompt_resources.providers.has_extension_oauth(&p.id))
+        .map(|p| p.id.clone())
+        .collect();
+    if account_only {
+        choices.retain(|p| p.oauth);
     }
+    choices.sort_by_cached_key(|p| super::provider_setup::provider_sort_key(&p.id, &p.name));
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
+    let name_of = |p: &Provider| match p.id.as_str() {
+        "openai" => "OpenAI / ChatGPT".to_owned(),
+        "anthropic" => "Anthropic / Claude".to_owned(),
+        "free-pi" => "FreePi, free models".to_owned(),
+        _ => p.name.clone(),
+    };
+    let name_width = choices.iter().map(|p| crate::width::visible_width(&name_of(p))).max().unwrap_or(0).min(28);
     let mut labels: Vec<_> = choices
         .iter()
         .map(|p| {
-            let status = if auth[&p.id].is_object() {
-                " · stored credential"
-            } else {
-                ""
+            let name = crate::session_picker::clipped_ellipsis(&name_of(p), name_width);
+            let pad = " ".repeat(name_width - crate::width::visible_width(&name));
+            let method = match (p.oauth, p.api && !account_only) {
+                (true, true) => "account or key",
+                (true, false) => "account",
+                _ => "API key",
             };
-            let name = if use_oauth
-                && p.id == "meta"
-                && !agent.prompt_resources.providers.has_extension_oauth("meta")
-            {
-                "Meta (Muse subscription)"
-            } else {
-                &p.name
-            };
-            let label = match (use_oauth, p.id.as_str()) {
-                (true, "openai") => "ChatGPT",
-                (true, "anthropic") => "Claude",
-                (true, "openai-codex") => "Codex",
-                _ => name,
-            };
-            format!("{label} ({}){status}", p.id)
+            let status = if auth[&p.id].is_object() { "✓ connected" } else { "" };
+            // After the tab: words the search also finds.
+            format!("{name}{pad}  {method:<14}  {status}\t{} {}", p.id, p.name)
         })
         .collect();
-    let allow_custom = !direct && !use_oauth;
+    let allow_custom = !direct && !account_only;
     if allow_custom {
-        labels.push("+ Add provider by URL or name".to_owned());
+        labels.push("+ Another provider, by URL or name\tcustom local ollama lm studio vllm openai compatible".to_owned());
     }
+    let mut picked = None;
     let mut guest_result = None;
-    let (provider, stored, pre_persisted_freepi) = loop {
+    let (provider, stored, pre_persisted_freepi, use_oauth) = loop {
         let mut pre_persisted_freepi = false;
         let p = if direct {
             &choices[0]
         } else {
-            let Some(index) = select_provider("Select provider to log in:", &labels, reference)?
+            let Some(index) = crate::session_picker::select_provider_at(
+                "Connect a provider",
+                &labels,
+                if picked.is_none() { reference } else { "" },
+                picked,
+            )?
             else {
                 return Ok(());
             };
+            picked = Some(index);
             if allow_custom && index == choices.len() {
-                super::provider_setup::add_custom_provider(agent, args, sink)?;
-                return Ok(());
+                if super::provider_setup::add_custom_provider(agent, args, sink)? {
+                    return Ok(());
+                }
+                continue;
             }
             &choices[index]
+        };
+        // How to connect, asked only when there is a choice. Esc goes back to the list.
+        let mut guest_requested = guest_requested;
+        let use_oauth = if guest_requested || (account_only || alias.is_some()) && p.oauth {
+            true
+        } else if p.oauth && p.api {
+            let account = match p.id.as_str() {
+                id if custom_oauth.iter().any(|custom| custom == id) => "Sign in with an account",
+                "openai" => "Sign in with ChatGPT",
+                "anthropic" => "Sign in with Claude",
+                "xai" => "Sign in with SuperGrok or X Premium",
+                "meta" => "Sign in with Meta",
+                "free-pi" => "Sign in or create an account",
+                _ => "Sign in with an account",
+            };
+            let mut options = vec![account.to_owned(), format!("Use an {}", if p.id == "free-pi" { "existing FreePi token" } else { "API key" })];
+            if p.id == "free-pi"
+                && !resources::offline(args.offline)
+                && !crate::freepi::credentials::guest_credential_conflict(&dir)?
+            {
+                options.insert(1, "Try it as a guest, no account needed".to_owned());
+            }
+            let title = format!("Connect {}", if p.id == "free-pi" { "FreePi" } else { p.name.as_str() });
+            let Some(index) = select_provider(&title, &options, "")? else {
+                if direct {
+                    return Ok(());
+                }
+                continue;
+            };
+            guest_requested = options.len() == 3 && index == 1;
+            index == 0 || guest_requested
+        } else {
+            p.oauth
         };
         if !use_oauth
             && (matches!(p.id.as_str(), "fireworks" | "boundless")
@@ -895,13 +853,14 @@ fn login_with_method(
                     && args.prompt_template.is_empty()
                     && args.file_args.is_empty())
                 .then(|| looks_like_project(&agent.settings.shell.cwd));
-                let result = freepi_guest_login(&dir, args.offline, first_task_project)?;
-                let token = result.token.clone();
-                guest_result = Some(result);
-                Some(crate::freepi::credentials::account_record(
-                    &token,
-                    &crate::freepi::base_url(),
-                ))
+                freepi_guest_login(&dir, args.offline, first_task_project)?.map(|result| {
+                    let record = crate::freepi::credentials::account_record(
+                        &result.token,
+                        &crate::freepi::base_url(),
+                    );
+                    guest_result = Some(result);
+                    record
+                })
             } else if registry.has_extension_oauth(&p.id) {
                 registry
                     .host
@@ -914,12 +873,10 @@ fn login_with_method(
                         Ok(())
                     })?
             } else if p.id == "free-pi" {
-                let token = freepi_login(&dir, args.device_login)?;
-                pre_persisted_freepi = true;
-                Some(crate::freepi::credentials::account_record(
-                    &token,
-                    &crate::freepi::base_url(),
-                ))
+                freepi_login(&dir, args.device_login)?.map(|token| {
+                    pre_persisted_freepi = true;
+                    crate::freepi::credentials::account_record(&token, &crate::freepi::base_url())
+                })
             } else if p.id == "anthropic" {
                 crate::anthropic_oauth::login()?
             } else if p.id == "openrouter" {
@@ -953,7 +910,7 @@ fn login_with_method(
             credential(p)?
         };
         if let Some(stored) = stored {
-            break (p, stored, pre_persisted_freepi);
+            break (p, stored, pre_persisted_freepi, use_oauth);
         }
         if direct {
             return Ok(());
@@ -1105,9 +1062,9 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
     }
     let labels = stored
         .iter()
-        .map(|(id, name, _)| format!("{name} ({id}) · stored credential"))
+        .map(|(id, name, _)| format!("{name}\t{id}"))
         .collect::<Vec<_>>();
-    let Some(index) = select_provider("Select provider to log out:", &labels, "")? else {
+    let Some(index) = select_provider("Log out of a provider", &labels, "")? else {
         return Ok(());
     };
     let (id, name, oauth) = stored[index];

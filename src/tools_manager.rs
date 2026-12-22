@@ -8,7 +8,7 @@
 use crate::Error;
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -279,25 +279,14 @@ fn ensure_with(
     }
 }
 
-/// Ensure both managed tools before interactive input starts. Pi downloads
-/// them after mounting the UI so slow downloads do not freeze startup; the
-/// messages appear in the transcript.
+/// Install both managed tools at interactive startup, if they are missing.
 pub(crate) fn ensure_interactive() {
-    let output = Mutex::new(std::io::stdout());
-    let report = |status: ToolStatus| {
-        let line = if status.warning {
-            format!("Warning: {}", status.message)
-        } else {
-            status.message
-        };
-        let mut output = output.lock().unwrap_or_else(|error| error.into_inner());
-        let _ = writeln!(output, "{line}");
-        let _ = output.flush();
-    };
-    std::thread::scope(|scope| {
-        scope.spawn(|| ensure(Tool::Fd, &report));
-        scope.spawn(|| ensure(Tool::Rg, &report));
-    });
+    // In the background: a slow or missing network must not hold up the prompt, and
+    // progress text would be printed over it. A search that needs a tool still being
+    // installed waits for it in `ensure`, and reports a failed download itself.
+    for tool in [Tool::Fd, Tool::Rg] {
+        std::thread::spawn(move || ensure(tool, &|_| {}));
+    }
 }
 
 fn version_for(tool: Tool, base_url: &str) -> Result<String, Error> {

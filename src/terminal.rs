@@ -816,34 +816,19 @@ impl Terminal {
         entered?;
         Ok(result)
     }
-    /// Run `run` with this dialog's output on the terminal's normal screen,
-    /// mouse reporting off and autowrap on, so printed text such as a sign-in
-    /// URL wraps and can be selected and copied natively. Input stays raw, so
-    /// `run` can still poll for Esc and Ctrl+C (including kitty-encoded keys).
-    pub(crate) fn on_main_screen<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
-        let (alternate, fullscreen) = MODES.with_borrow(|modes| {
-            (
-                modes.iter().any(|&mode| mode != Mode::InlineEditor),
-                modes.contains(&Mode::FullscreenEditor),
-            )
-        });
-        let mut leave = String::new();
-        let mut back = String::new();
+    /// Run `run` with mouse reporting off, so a sign-in link or code can be selected and
+    /// copied natively. Input stays raw, so `run` can still poll for Esc and Ctrl+C.
+    pub(crate) fn with_text_selection<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
+        let fullscreen = MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor));
         if fullscreen {
-            leave.push_str(MOUSE_DISABLE);
-            leave.push_str("\x1b[?7h");
-            back.push_str("\x1b[?7l");
-            back.push_str(mouse_enable_sequence());
+            self.output.write_all(MOUSE_DISABLE.as_bytes())?;
+            self.output.flush()?;
         }
-        if alternate {
-            leave.push_str("\x1b[?1049l");
-            back.insert_str(0, "\x1b[?1049h");
-        }
-        self.output.write_all(leave.as_bytes())?;
-        self.output.flush()?;
         let result = run(self);
-        self.output.write_all(back.as_bytes())?;
-        self.output.flush()?;
+        if fullscreen {
+            self.output.write_all(mouse_enable_sequence().as_bytes())?;
+            self.output.flush()?;
+        }
         Ok(result)
     }
     pub fn key(&mut self) -> Result<Key, Error> {
@@ -2203,7 +2188,7 @@ mod tests {
         let (mut dialog, _dialog_master) =
             pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
         let during = dialog
-            .on_main_screen(|_| std::fs::read(&dialog_path).unwrap().len())
+            .with_text_selection(|_| std::fs::read(&dialog_path).unwrap().len())
             .expect("main screen");
         let written = std::fs::read(&dialog_path).unwrap();
         drop(dialog);

@@ -1474,13 +1474,24 @@ pub fn select_provider(
     labels: &[String],
     initial: &str,
 ) -> Result<Option<usize>, Error> {
+    select_provider_at(title, labels, initial, None)
+}
+
+/// `select_provider`, starting on `current`. Text after a tab in a label is searched
+/// but not shown.
+pub fn select_provider_at(
+    title: &str,
+    labels: &[String],
+    initial: &str,
+    current: Option<usize>,
+) -> Result<Option<usize>, Error> {
     Ok(select_preference(
         crate::terminal::Mode::Selector,
         title,
         labels,
         &[],
         initial,
-        None,
+        current,
     )?
     .map(|(index, _)| index))
 }
@@ -1550,7 +1561,8 @@ fn select_preference(
         modal.min_rows = modal.rows.len() + labels.len();
         let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
-            modal.rows.push(modal::choice(&labels[i], row == cursor, w));
+            let label = labels[i].split('\t').next().unwrap_or_default();
+            modal.rows.push(modal::choice(label, row == cursor, w));
         }
         if rows.is_empty() {
             let empty = if thinking { "No matching levels" } else { "No matching options" };

@@ -13,9 +13,9 @@ use crate::{
     terminal::{Key, Mode, Terminal},
 };
 use json::{JsonValue as Value, object};
-use std::io::Write;
 
 const POPULAR_PROVIDERS: &[&str] = &[
+    "free-pi",
     "anthropic",
     "openai",
     "openrouter",
@@ -31,7 +31,7 @@ const POPULAR_PROVIDERS: &[&str] = &[
     "github-copilot",
 ];
 
-fn prompt_field(
+pub(super) fn prompt_field(
     title: &str,
     subtitle: &str,
     placeholder: &str,
@@ -48,7 +48,7 @@ fn prompt_field(
     )
 }
 
-fn prompt_field_validated(
+pub(super) fn prompt_field_validated(
     title: &str,
     subtitle: &str,
     placeholder: &str,
@@ -113,55 +113,41 @@ impl Field<'_> {
         validate: impl Fn(&str) -> Result<(), String>,
         note: &str,
     ) -> Result<Answer, Error> {
-        use crate::canvas::{accent, bold_accent, error, muted, paint_line};
-        use crate::session_picker::{clipped_ellipsis, clipped_middle, wrap_with_hang};
+        use crate::canvas::{accent, error, muted};
+        use crate::modal::{self, Layout, Modal};
+        use crate::session_picker::{clipped_ellipsis, clipped_middle};
         let mut term = Terminal::open(Mode::DialogInput)?;
         let mut problem = (!note.is_empty()).then(|| note.to_owned());
         loop {
-            let width = term.width.saturating_sub(1).max(1);
-            let mut screen = crate::canvas::clear_screen_seq();
-            let mut row = |s: String| {
-                screen.push_str(&paint_line(&s));
-                screen.push_str("\r\n");
-            };
-            row(bold_accent(&clipped_ellipsis(self.title, width)));
-            for line in self.subtitle.lines() {
-                for part in wrap_with_hang(line, "", "", width) {
-                    row(muted(&part));
-                }
+            let width = Layout::of(&term).width;
+            let mut modal = Modal::new(self.title);
+            modal.rows = modal::text(self.subtitle, width, muted);
+            if !modal.rows.is_empty() {
+                modal.rows.push(String::new());
             }
-            row(String::new());
-            let space = width.saturating_sub(4);
+            let space = width.saturating_sub(3).max(1);
             let cursor = "\x1b[7m \x1b[27m";
             let shown = if value.is_empty() {
-                format!(
-                    "{cursor}{}",
-                    muted(&clipped_ellipsis(self.placeholder, space))
-                )
+                format!("{cursor}{}", muted(&clipped_ellipsis(self.placeholder, space)))
             } else if self.secret {
                 format!("{}{cursor}", "•".repeat(value.chars().count().min(space)))
             } else {
                 format!("{}{cursor}", clipped_middle(value, space))
             };
-            row(format!("{} {shown}", accent("›")));
-            if let Some(note) = &problem {
-                for line in wrap_with_hang(note, "", "", width) {
-                    row(error(&line));
-                }
+            modal.rows.push(format!("{} {shown}", accent("›")));
+            // The message row is always there, so an error does not move the hint.
+            match &problem {
+                Some(note) => modal.rows.extend(modal::text(note, width, error)),
+                None => modal.rows.push(String::new()),
             }
-            row(String::new());
-            let options = if self.options { " · Tab options" } else { "" };
+            let options = if self.options { "   Tab options" } else { "" };
             let action = match self.action {
                 "list models" if width < 44 => "list",
                 "check and save" if width < 35 => "save",
                 action => action,
             };
-            let hint = format!("Enter {action}{options} · Esc cancel");
-            for part in wrap_with_hang(&hint, "", "", width) {
-                row(muted(&part));
-            }
-            term.output.write_all(screen.as_bytes())?;
-            term.output.flush()?;
+            modal.hint = format!("Enter {action}{options}   Esc cancel");
+            modal.draw(&mut term)?;
             match term.key()? {
                 Key::Cancel | Key::Interrupt | Key::Eof => return Ok(Answer::Cancel),
                 Key::Scope if self.options => return Ok(Answer::Options),
@@ -207,7 +193,7 @@ impl Field<'_> {
     }
 }
 
-fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
+pub(super) fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
     let rank = POPULAR_PROVIDERS
         .iter()
         .position(|&popular| popular == id)
@@ -901,9 +887,9 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         }
     }
     let options = [
-        "Add provider by URL or name".to_owned(),
-        "Sign in with an account".to_owned(),
-        "Add or replace an API key".to_owned(),
+        "Connect a provider".to_owned(),
+        "Add a local or custom server by URL".to_owned(),
+        "Replace an API key".to_owned(),
         "Models and external CLI tools".to_owned(),
     ];
     let more = [
@@ -912,21 +898,25 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         "Manage external CLI tools".to_owned(),
     ];
     loop {
-        match select_provider("Provider setup", &options, "")? {
-            Some(0) => return add_custom_provider(agent, args, sink),
-            Some(1) => {
-                super::auth::login_account(agent, args, "", sink)?;
+        let done = match select_provider("Provider setup", &options, "")? {
+            Some(0) => {
+                let before = resources::auth_config(&resources::agent_dir()?)?;
+                super::auth::login(agent, args, "", sink)?;
                 agent.update_footer_providers()?;
-                return Ok(true);
+                before != resources::auth_config(&resources::agent_dir()?)?
             }
-            Some(2) => return manage(agent, args, sink, "", setup::Action::Key),
+            Some(1) => add_custom_provider(agent, args, sink)?,
+            Some(2) => manage(agent, args, sink, "", setup::Action::Key)?,
             Some(3) => match select_provider("Models and external CLI tools", &more, "")? {
-                Some(0) => return manage(agent, args, sink, "", setup::Action::Models),
-                Some(1) => return add_model(agent, sink),
-                Some(2) => return manage_harnesses(agent),
-                _ => continue,
+                Some(0) => manage(agent, args, sink, "", setup::Action::Models)?,
+                Some(1) => add_model(agent, sink)?,
+                Some(2) => manage_harnesses(agent)?,
+                _ => false,
             },
             _ => return Ok(false),
+        };
+        if done {
+            return Ok(true);
         }
     }
 }

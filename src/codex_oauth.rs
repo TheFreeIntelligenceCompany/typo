@@ -158,7 +158,7 @@ mod interactive {
         } else {
             "Automatic callback unavailable. Finish sign-in in your browser."
         };
-        term.on_main_screen(|term| {
+        term.with_text_selection(|term| {
             let mut prompt = crate::interactive::sign_in::Prompt::new(
                 term,
                 "OpenAI Codex",
@@ -221,7 +221,7 @@ mod interactive {
         })?
     }
     fn device(term: &mut Terminal) -> Result<Value, Error> {
-        term.on_main_screen(|term| {
+        term.with_text_selection(|term| {
             let (status, device) = post(
                 "https://auth.openai.com/api/accounts/deviceauth/usercode",
                 "application/json",

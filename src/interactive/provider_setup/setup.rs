@@ -11,7 +11,7 @@ use crate::{
     catalog::{DiscoveredModel, DiscoveryError},
     provider::Cancellation,
 };
-use std::{io::Write, time::Duration};
+use std::time::Duration;
 
 const FORMATS: &[(&str, &str)] = &[
     ("openai-completions", "OpenAI Chat Completions"),
@@ -119,18 +119,12 @@ fn fetch(
     key: &str,
 ) -> Result<Option<Result<Vec<DiscoveredModel>, DiscoveryError>>, Error> {
     let mut term = Terminal::open(Mode::DialogInput)?;
-    let line = format!("Loading models from {}…", ep.id);
-    write!(
-        term.output,
-        "{}{}\r\n{}",
-        canvas::clear_screen_seq(),
-        canvas::bold_accent(&crate::session_picker::clipped_ellipsis(
-            &line,
-            term.width.saturating_sub(1)
-        )),
-        canvas::muted("Esc cancel")
-    )?;
-    term.output.flush()?;
+    crate::modal::Modal {
+        rows: vec![canvas::muted(&format!("Loading models from {}…", ep.base))],
+        hint: "Esc cancel".into(),
+        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::display_name(&ep.id)))
+    }
+    .draw(&mut term)?;
     let cancel = Cancellation::with_timeout(Duration::from_secs(10));
     std::thread::scope(|scope| {
         let job =

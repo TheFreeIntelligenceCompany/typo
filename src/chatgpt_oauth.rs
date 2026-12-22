@@ -263,7 +263,7 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
         &nonce,
     )?;
     let mut term = Terminal::open(Mode::DialogInput)?;
-    term.on_main_screen(|term| {
+    term.with_text_selection(|term| {
         let mut prompt = sign_in::Prompt::new(
             term,
             "ChatGPT",

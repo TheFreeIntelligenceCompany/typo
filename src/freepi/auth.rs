@@ -184,41 +184,56 @@ fn is_safe_link(url: &str) -> bool {
     !url.chars().any(is_unsafe_char) && !authority.contains('@') && !host.is_empty()
 }
 
-/// Print a sign-in URL and code so they can be selected and copied. The URL
-/// is validated once: a safe URL is also an OSC 8 link on a terminal and is
-/// opened in the browser; any other URL prints as sanitised plain text with
-/// a warning and is never opened. Returns whether the browser was opened.
-fn print_sign_in(out: &mut impl Write, heading: &str, url: &str, code: &str) -> io::Result<bool> {
+/// A link and code to approve in the browser, already safe to show.
+pub(crate) struct SignIn {
+    pub url: String,
+    pub code: String,
+    pub guidance: &'static str,
+}
+
+/// How a sign-in is shown while it waits.
+pub(crate) enum Step<'a> {
+    Show(&'a SignIn),
+    /// Whether to stop waiting.
+    Wait,
+}
+
+/// The URL is validated once: a safe URL is opened in the browser, any other is
+/// sanitised, shown with a warning and never opened.
+fn sign_in(url: &str, code: &str) -> SignIn {
     let safe = is_safe_link(url);
-    writeln!(out, "\n{heading}")?;
-    if safe && io::stderr().is_terminal() {
-        writeln!(
-            out,
-            "  URL:  {}",
-            crate::terminal_image::hyperlink(url, url)
-        )?;
-    } else {
-        writeln!(out, "  URL:  {}", sanitized(url))?;
+    SignIn {
+        url: if safe { url.to_owned() } else { sanitized(url) },
+        code: sanitized(code),
+        guidance: if !safe {
+            "Warning: the server sent a link that is not a plain http(s) address, so Typo did not open it. Check it before visiting."
+        } else if open_browser(url) {
+            "Your browser opened. Approve this terminal there. If nothing opened, use this link:"
+        } else {
+            "Open this link in your browser and approve this terminal:"
+        },
     }
-    if !safe {
-        writeln!(
-            out,
-            "  Warning: the server sent a sign-in URL that is not a plain http(s) link, so Typo will not open it. Check it carefully before visiting."
-        )?;
+}
+
+/// Plain-text sign-in for use outside the full terminal interface.
+fn print_step(step: Step) -> bool {
+    if let Step::Show(link) = step {
+        let mut err = io::stderr();
+        let _ = writeln!(err, "\n{}\n  URL:  {}", link.guidance, link.url);
+        if !link.code.is_empty() {
+            let _ = writeln!(err, "  Code: {}", link.code);
+        }
+        let _ = writeln!(err, "Waiting for approval...");
     }
-    let code = sanitized(code);
-    if !code.is_empty() {
-        writeln!(out, "  Code: {code}")?;
-    }
-    Ok(safe && open_browser(url))
+    false
 }
 
 /// Run the FreePi browser "Connect this terminal" login flow.
-pub fn run_connect_login(
+pub(crate) fn run_connect_login(
     agent_dir: &Path,
     base_url: &str,
     guest_jwt: Option<&str>,
-    mut cancel: impl FnMut() -> bool,
+    step: &mut dyn FnMut(Step) -> bool,
 ) -> Result<String, Error> {
     let attr = credentials::load_attribution(agent_dir);
     let started = api::start_connect(
@@ -227,18 +242,8 @@ pub fn run_connect_login(
         attr.signup_src.as_deref(),
     )?;
 
-    let mut stderr = io::stderr();
-    if print_sign_in(
-        &mut stderr,
-        "Connect this terminal to FreePi:",
-        &started.connect_url,
-        &started.confirm_code,
-    )? {
-        writeln!(stderr, "Opened browser. Waiting for approval...")?;
-    } else {
-        writeln!(stderr, "Open the URL above in your browser to sign in...")?;
-    }
-    stderr.flush()?;
+    step(Step::Show(&sign_in(&started.connect_url, &started.confirm_code)));
+    let mut cancel = || step(Step::Wait);
 
     let deadline = Instant::now() + Duration::from_secs(started.expires_in.max(60));
     let mut interval = Duration::from_secs(started.interval.max(1));
@@ -270,7 +275,6 @@ pub fn run_connect_login(
                     st.consent_current = true;
                     st.is_guest = credentials::token_kind(&token) == credentials::TokenKind::Guest;
                 }
-                let _ = writeln!(io::stderr(), "  ✓ Connected to FreePi!");
                 return Ok(token);
             }
             api::PollResult::Pending { retry_after } => {
@@ -289,10 +293,10 @@ pub fn run_connect_login(
 }
 
 /// Run the FreePi GitHub device-code login flow (`--device-login` / `FREEPI_DEVICE_LOGIN=1`).
-pub fn run_device_login(
+pub(crate) fn run_device_login(
     agent_dir: &Path,
     base_url: &str,
-    mut cancel: impl FnMut() -> bool,
+    step: &mut dyn FnMut(Step) -> bool,
 ) -> Result<String, Error> {
     let attr = credentials::load_attribution(agent_dir);
     let flow = api::start_device_flow(base_url)?;
@@ -307,24 +311,8 @@ pub fn run_device_login(
         .verification_uri_complete
         .as_deref()
         .unwrap_or(&flow.verification_uri);
-    let mut stderr = io::stderr();
-    if print_sign_in(
-        &mut stderr,
-        "Sign in to FreePi with GitHub:",
-        browser_url,
-        &flow.user_code,
-    )? {
-        writeln!(
-            stderr,
-            "Opened browser. Waiting for GitHub authorization..."
-        )?;
-    } else {
-        writeln!(
-            stderr,
-            "Open the URL above and enter the code to sign in..."
-        )?;
-    }
-    stderr.flush()?;
+    step(Step::Show(&sign_in(browser_url, &flow.user_code)));
+    let mut cancel = || step(Step::Wait);
 
     let deadline = Instant::now() + Duration::from_secs(flow.expires_in.max(60));
     let mut interval = Duration::from_secs(flow.interval.max(5));
@@ -351,7 +339,6 @@ pub fn run_device_login(
                     st.consent_current = true;
                     st.is_guest = false;
                 }
-                let _ = writeln!(io::stderr(), "  ✓ Connected to FreePi!");
                 return Ok(token);
             }
             api::PollResult::Pending { retry_after } => {
@@ -420,10 +407,10 @@ pub(crate) fn run_guest_login(agent_dir: &Path) -> Result<GuestLoginResult, Erro
 }
 
 /// Interactive login entrypoint choosing device-code or web connect flow.
-pub fn run_login(
+pub(crate) fn run_login(
     agent_dir: &Path,
     device_login: bool,
-    cancel: impl FnMut() -> bool,
+    step: &mut dyn FnMut(Step) -> bool,
 ) -> Result<String, Error> {
     let base_url = freepi::base_url();
     if !credentials::has_current_consent_receipt(agent_dir) {
@@ -436,9 +423,9 @@ pub fn run_login(
         .filter(|c| credentials::token_kind(&c.token) == credentials::TokenKind::Guest)
         .map(|c| c.token);
     if device_login || freepi::force_device_login() {
-        run_device_login(agent_dir, &base_url, cancel)
+        run_device_login(agent_dir, &base_url, step)
     } else {
-        run_connect_login(agent_dir, &base_url, guest_jwt.as_deref(), cancel)
+        run_connect_login(agent_dir, &base_url, guest_jwt.as_deref(), step)
     }
 }
 
@@ -502,7 +489,7 @@ pub fn ensure_authenticated(agent_dir: &Path, device_login: bool) -> Result<Stri
         }
     }
 
-    run_login(agent_dir, device_login, || false)
+    run_login(agent_dir, device_login, &mut print_step)
 }
 
 /// Revoke server-side sessions (`POST /auth/logout-all`) and clear local credentials.

@@ -133,7 +133,7 @@ mod interactive {
                 "Paste the authorization code, then press Enter.",
             )
         };
-        term.on_main_screen(|term| {
+        term.with_text_selection(|term| {
             let mut prompt = crate::interactive::sign_in::Prompt::new(
                 term,
                 "Anthropic",

@@ -134,6 +134,9 @@ fn select(args: &mut Args, launch_cwd: &Path) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// The provider to connect first (empty: let the user pick), set by the first-run choice.
+pub(crate) static FIRST_RUN: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
 // Ask before creating a connection or starting provider background work.
 // This preference never grants account consent or changes an existing session.
 #[cfg(any(unix, windows))]
@@ -157,16 +160,18 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
     {
         return Ok(true);
     }
-    const FREE: &str = "Free Mode with FreePi";
+    const FREE: &str = "Free models with FreePi, supported by ads";
     let Some(choice) = session_picker::select_dialog_with_message(
         "How should Typo start?",
-        Some("FreePi shows ads and may use conversations for training. Your own account skips FreePi. Change this in /settings."),
-        &[FREE, "Use my own account"],
+        Some("FreePi is free: it shows ads and may use conversations for training. With your own account there are no ads and nothing goes to FreePi. You can change this in /settings."),
+        &[FREE, "My own account or API key"],
         None,
         false,
     )? else {
-        return Ok(false);
+        // Not decided yet: open Typo anyway and ask again next time.
+        return Ok(true);
     };
+    let _ = FIRST_RUN.set(if choice == FREE { "free-pi" } else { "" });
     resources::update_global_settings(|global| {
         global["freeModeAtStartup"] = (choice == FREE).into();
         Ok(())

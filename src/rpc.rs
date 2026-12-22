@@ -244,7 +244,31 @@ impl Queues {
 
 static DETACHED_SUBAGENT: AtomicBool = AtomicBool::new(false);
 
+fn is_subagent() -> bool {
+    std::env::var_os("TYPO_SUBAGENT_ID").is_some()
+}
+
+/// Nobody can see or stop a child's background shells once it is gone, so they end
+/// with it, and the parent is told which ones.
+fn end_child_shells() -> Result<(), Error> {
+    let shells = crate::background_shells::manager();
+    let commands: Vec<String> = shells
+        .list()
+        .into_iter()
+        .filter(|s| s.status.is_running())
+        .map(|s| s.command)
+        .collect();
+    if commands.is_empty() {
+        return Ok(());
+    }
+    shells.stop_all();
+    write(object! {"type":"shells_ended",commands:commands})
+}
+
 pub(crate) fn write(value: Value) -> Result<(), Error> {
+    if value["type"] == "agent_settled" && is_subagent() {
+        end_child_shells()?;
+    }
     let mut out = output::frame();
     if let Err(err) = value
         .write(&mut *out)
@@ -2998,6 +3022,10 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                     }
                     s.cancel.abort();
                     s.subagents.shutdown();
+                    // An aborted or timed-out child never settles.
+                    if is_subagent() {
+                        crate::background_shells::manager().stop_all();
+                    }
                 }
             }
         }

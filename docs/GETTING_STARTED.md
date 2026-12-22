@@ -111,7 +111,7 @@ typo
 ```
 
 - Uses fullscreen alternate-screen mode by default (`--tui-mode regular` stays inline in your shell).
-- **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn, `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn (while agents run, press it twice), or `Ctrl+C` twice to exit. In FreePi mode, Typo checks queued messages for credit use before sending. Declined messages return to the editor when the turn ends.
+- **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn (read after the current step, so after any agents it is waiting for; the reply then covers their results too), `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn (while agents run, press it twice), or `Ctrl+C` twice to exit. In FreePi mode, Typo checks queued messages for credit use before sending. Declined messages return to the editor when the turn ends.
 - **While a turn runs:** a working line shows the elapsed time and the stop key from the moment you send a message. With no model connected, your message stays in the editor. `Tab` on an empty prompt does nothing, and `.git` is completed only if you type it.
 - **Editor shortcuts:** `Ctrl+J` or `Shift+Enter` or `\`+`Enter` for newline, `Ctrl+G` for external `$EDITOR`, `Ctrl+L` model picker, `Ctrl+P` cycle models, `Shift+Tab` cycle thinking level, `Ctrl+O` toggle expanded tool output, `Ctrl+U`/`Ctrl+K`/`Ctrl+Y`/`Alt+Y` kill ring, `Ctrl+-` undo.
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context.

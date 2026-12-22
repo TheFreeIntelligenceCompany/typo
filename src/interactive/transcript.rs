@@ -419,7 +419,9 @@ fn group_rows(runs: &Value) -> Vec<String> {
                 .filter(|&ms| ms > 0)
                 .map_or_else(String::new, |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
             let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
-            let said = said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+            // All of it on one row: a first line like "Done. Output:" says nothing.
+            let said = said.replace("```", " ").replace("**", "");
+            let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
             super::strip_ansi_and_controls(&format!("{mark} {who}{time} · {said}"), false)
         })
         .collect()
@@ -484,7 +486,13 @@ pub(crate) fn render_subagent_card(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("typo"))
         .map(|s| super::strip_ansi_and_controls(s, false));
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+    // `sa-1` is an internal id: the role, else the agent's number, says more.
+    let handle = match handle.strip_prefix("sa-") {
+        Some(_) if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) => role.clone(),
+        Some(number) => format!("agent {number}"),
+        None => handle,
+    };
+    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) && !role.starts_with("sa-") {
         match harness {
             Some(h) => format!("{handle} · {role} [{h}]"),
             None => format!("{handle} · {role}"),

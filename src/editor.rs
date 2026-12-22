@@ -2418,6 +2418,15 @@ impl Editor {
                     editor.show_status(&notice);
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
+                if editor.turn.is_none()
+                    && let Some(notice) =
+                        crate::background_shells::manager().take_finished_notice()
+                {
+                    // The footer still counts it until it is rebuilt.
+                    editor.rebuild_widgets();
+                    editor.show_status(&notice);
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 // The live handler cannot rebuild from the agent until it settles.
                 if editor.turn.is_none() && let Some(host) = &editor.widget_host {
                     let display = host.transcript_display.lock().unwrap();

@@ -158,7 +158,12 @@ impl Hooks {
         }
         if queued > 0 {
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("↳ {} to edit all queued messages", self.hint)),
+                // Says when a steering message is read; it can be minutes away.
+                &dim(format!(
+                    "↳ {}{} to edit all queued messages",
+                    if steering.is_empty() { "" } else { "Steering is read after this step · " },
+                    self.hint
+                )),
                 width,
             ));
         }

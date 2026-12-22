@@ -4399,6 +4399,7 @@ impl Agent {
                     let name = name.clone();
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
+                    let queue = sink.queue.clone();
                     scope.spawn(move || {
                         if cancel.aborted() {
                             let _ = sender.send(ParallelExtensionMessage::Done(
@@ -4443,11 +4444,19 @@ impl Agent {
                             "wait_subagent" => subagents.execute_wait_subagent(&args, &cancel),
                             _ => Err(format!("Unknown subagent tool: {name}").into()),
                         };
-                        let _ = sender.send(ParallelExtensionMessage::Done(
-                            index,
-                            outcome.map_err(|e| e.to_string()),
-                            true,
-                        ));
+                        let mut outcome = outcome.map_err(|e| e.to_string());
+                        // A message typed while agents worked is read next. Without this
+                        // the reply answers it and drops what the agents found.
+                        if matches!(name.as_str(), "subagent" | "wait_subagent")
+                            && queue.is_some_and(|q| q.lock().is_ok_and(|q| !q.previews().0.is_empty()))
+                            && let Ok(result) = &mut outcome
+                        {
+                            let _ = result["content"].push(object! {
+                                "type": "text",
+                                "text": "[Subagent note: the user sent a message while these agents ran; it comes next. Answer it, and also report what the agents found.]",
+                            });
+                        }
+                        let _ = sender.send(ParallelExtensionMessage::Done(index, outcome, true));
                     });
                     continue;
                 }

@@ -3728,6 +3728,7 @@ impl SubagentManager {
         let mut turns_seen = 0usize;
         let mut ended = false;
         let mut settled = false;
+        let mut shells_ended: Vec<String> = Vec::new();
 
         loop {
             line.clear();
@@ -3757,6 +3758,14 @@ impl SubagentManager {
                             "subagent": updated,
                         });
                     }
+                }
+                Some("shells_ended") => {
+                    shells_ended.extend(
+                        event["commands"]
+                            .members()
+                            .filter_map(|c| c.as_str())
+                            .map(|c| format!("`{}`", crate::interactive::strip_ansi_and_controls(c, false))),
+                    );
                 }
                 Some("permission_request") => {
                     let tool = event["toolName"].as_str().unwrap_or("tool");
@@ -3998,6 +4007,12 @@ impl SubagentManager {
             if !err_out.is_empty() {
                 return Err(err_out.into());
             }
+        }
+        if !shells_ended.is_empty() {
+            final_text.push_str(&format!(
+                "\n\nBackground shells ended with this agent, which cannot leave one running: {}",
+                shells_ended.join(", ")
+            ));
         }
         Ok(final_text)
     }

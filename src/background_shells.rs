@@ -76,6 +76,8 @@ struct ShellInner {
     finished_at: Option<Instant>,
     lines: VecDeque<String>,
     total_lines: usize,
+    /// The idle prompt has said it ended.
+    announced: bool,
 }
 
 impl ShellInner {
@@ -362,6 +364,7 @@ impl BackgroundShellManager {
             finished_at: None,
             lines: VecDeque::new(),
             total_lines: 0,
+            announced: false,
         }));
         let child_arc = Arc::new(Mutex::new(Some(child)));
         let active_readers = Arc::new(AtomicUsize::new(0));
@@ -564,6 +567,33 @@ impl BackgroundShellManager {
         }
         terminate_owned_child(child);
         Ok(true)
+    }
+
+    /// Once per shell that ended on its own: what to tell a user at the prompt.
+    pub(crate) fn take_finished_notice(&self) -> Option<String> {
+        let entries = self.entries.lock().ok()?;
+        for entry in entries.iter() {
+            let Ok(mut shell) = entry.inner.lock() else {
+                continue;
+            };
+            // `finished_at` is set once the output readers are done.
+            if shell.announced || shell.status.is_running() || shell.finished_at.is_none() {
+                continue;
+            }
+            shell.announced = true;
+            // The user stopped it; there is nothing to announce.
+            if shell.status == ShellStatus::Stopped {
+                continue;
+            }
+            let last = shell.lines.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty());
+            let last = last.map_or_else(|| " · no output".to_owned(), |l| format!(" · {l}"));
+            return Some(format!(
+                "Background shell {} finished: {}{last}",
+                shell.label,
+                shell.status.label()
+            ));
+        }
+        None
     }
 
     /// Stop all running background shells (called on shutdown).
@@ -856,6 +886,28 @@ mod tests {
             "background shell did not exit cleanly"
         );
         assert_eq!(snapshot.output_lines, ["ordinary=visible"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_shell_is_announced_once_with_its_last_line() {
+        let mgr = BackgroundShellManager {
+            next_id: AtomicU64::new(1),
+            entries: Mutex::new(Vec::new()),
+        };
+        assert_eq!(mgr.take_finished_notice(), None);
+        let shell =
+            crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        mgr.spawn(false, &shell, "echo one; echo two; exit 3", Some("job"))
+            .unwrap();
+        let notice = loop {
+            if let Some(notice) = mgr.take_finished_notice() {
+                break notice;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(notice, "Background shell job finished: exited (3) · two");
+        assert_eq!(mgr.take_finished_notice(), None);
     }
 
     #[test]

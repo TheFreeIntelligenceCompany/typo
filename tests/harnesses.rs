@@ -578,7 +578,7 @@ for line in sys.stdin:
     let waited = mgr
         .execute_wait_subagent(&object! { action: "wait", timeout_secs: 25 }, &cancel)
         .expect("wait_subagent");
-    let combined = waited["content"][0]["text"].as_str().unwrap_or("");
+    let combined: String = waited["content"].members().filter_map(|c| c["text"].as_str()).collect();
     assert!(
         combined.contains("CONVERGED_VERDICT")
             && combined.contains("CLAUDE_FINDING")

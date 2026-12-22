@@ -442,6 +442,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "grep"
             | "find"
             | "ls"
+            | "git_inspect"
             | "todo"
             | "cron_list"
             | "list_peers"

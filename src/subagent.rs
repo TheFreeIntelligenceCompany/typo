@@ -12,6 +12,7 @@
 //!   embedded Rust SDK usage and deterministic tests.
 
 pub(crate) mod ask;
+pub(crate) mod git_inspect;
 mod group;
 mod group_result;
 mod workflow;
@@ -46,6 +47,9 @@ pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
 ];
 
 pub const MESSAGING_ONLY_TOOL_NAMES: [&str; 2] = ["send_message", "list_peers"];
+
+/// Prefix of the message id returned when a message continued a finished child.
+const RESUMED: &str = "resumed:";
 
 pub const READ_ONLY_BUILTINS: [&str; 4] = ["read", "grep", "find", "ls"];
 
@@ -265,7 +269,7 @@ fn subagent_definition() -> Value {
                     "mode": {
                         "type": "string",
                         "enum": ["read_only", "coding"],
-                        "description": "Tool scope: 'read_only' restricts child to read/grep/find/ls (+ messaging); 'coding' allows the parent's coding tools. Cannot widen a read_only parent."
+                        "description": "Tool scope: 'read_only' restricts child to read/grep/find/ls and git_inspect (+ messaging); 'coding' allows the parent's coding tools. Cannot widen a read_only parent."
                     },
                     "read_only": {
                         "type": "boolean",
@@ -312,12 +316,12 @@ fn subagent_definition() -> Value {
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum execution time in seconds (clamped to parent remaining budget)."
+                        "description": "Optional maximum execution time in seconds (default 180, clamped to 900 or the parent remaining budget). With tasks, chain or workflow it applies to each child."
                     },
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child."
                     }
                 }
             }
@@ -332,7 +336,7 @@ fn send_message_definition() -> Value {
         "type": "function",
         "function": {
             "name": "send_message",
-            "description": "Send an authenticated native bus message to another subagent (by handle or id), 'coordinator', 'siblings', 'tree', 'session:<id>' (same-folder peer session), or 'workspace'.",
+            "description": "Send an authenticated native bus message to another subagent (by handle or id), 'coordinator', 'siblings', 'tree', 'session:<id>' (same-folder peer session), or 'workspace'. Messaging a subagent of yours that has completed continues it with its earlier conversation and the same tools and permissions; get the answer with wait_subagent, or set expect_reply. Stopped, failed and external-harness subagents cannot be continued.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -388,7 +392,7 @@ fn wait_subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "wait_subagent",
-            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent.",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -771,6 +775,10 @@ pub struct SubagentManager {
     stopped_for_session_reset: AtomicBool,
     project_trusted: AtomicBool,
     typo_exe_override: Mutex<Option<PathBuf>>,
+    /// How each native child was launched, so a finished one can be continued in the same scope.
+    resumable: Mutex<HashMap<String, ChildLaunchSpec>>,
+    /// Private (`0700`) folder of child conversations, removed when this manager shuts down.
+    conversations: std::sync::OnceLock<Option<PathBuf>>,
 }
 
 impl SubagentManager {
@@ -823,6 +831,8 @@ impl SubagentManager {
             stopped_for_session_reset: AtomicBool::new(false),
             project_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
+            resumable: Mutex::default(),
+            conversations: Default::default(),
         });
 
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
@@ -903,6 +913,8 @@ impl SubagentManager {
             stopped_for_session_reset: AtomicBool::new(false),
             project_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
+            resumable: Mutex::default(),
+            conversations: Default::default(),
         })
     }
 
@@ -1724,6 +1736,9 @@ impl SubagentManager {
             return;
         }
         self.abort_all();
+        if let Some(Some(dir)) = self.conversations.get() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         #[cfg(unix)]
         if let Some(client) = self.tree_client.lock().unwrap().take() {
             client.shutdown();
@@ -2136,6 +2151,25 @@ impl SubagentManager {
 
         let sent_id = self.send_message_direct(recipient.clone(), kind, topic.clone(), message)?;
 
+        // A continued child answers as its report, not over the bus.
+        if let Some(id) = sent_id.strip_prefix(RESUMED) {
+            if expect_reply {
+                return self.execute_wait_subagent(
+                    &object! {subagent_id: id, timeout_secs: timeout_secs},
+                    cancel,
+                );
+            }
+            let text = format!(
+                "Subagent {} had finished and is now continuing with your message. Get its answer with wait_subagent {{\"subagent_id\":\"{id}\"}}.",
+                recipient.display_label()
+            );
+            return Ok(object! {
+                "isError": false,
+                "content": [{"type": "text", "text": text.as_str()}],
+                "details": {"delivered": true, "resumed": true, "subagentId": id},
+            });
+        }
+
         if expect_reply {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             while Instant::now() < deadline && !cancel.aborted() {
@@ -2209,20 +2243,9 @@ impl SubagentManager {
         }
         if kind != MessageKind::Abort
             && let Recipient::Agent(target) = &recipient
+            && let Some(id) = self.resume_finished(target, text)?
         {
-            let records = self.records.lock().unwrap();
-            if let Some(rec) = records
-                .iter()
-                .find(|r| r.id == *target || r.handle.eq_ignore_ascii_case(target))
-                && rec.status.is_terminal()
-            {
-                return Err(format!(
-                    "Cannot message finished subagent {} ({})",
-                    rec.handle,
-                    rec.status.as_str()
-                )
-                .into());
-            }
+            return Ok(format!("{RESUMED}{id}"));
         }
         let payload = object! {"text": text};
         match &recipient {
@@ -2408,18 +2431,22 @@ impl SubagentManager {
             let _ = results.push(item);
         }
         let body = object! { "subagents": results };
-        let summary_text = if summary_sections.is_empty() {
-            if let Some(t) = target {
+        if summary_sections.is_empty() {
+            summary_sections.push(if let Some(t) = target {
                 format!("No subagent matching '{t}'.")
             } else {
                 "No subagents have been launched in this session.".to_owned()
-            }
-        } else {
-            summary_sections.join("\n\n")
-        };
+            });
+        }
+        // One block per agent: a small context window then shortens each fairly
+        // instead of cutting out whichever agents land in the middle.
+        let content: Vec<Value> = summary_sections
+            .iter()
+            .map(|text| object! {"type": "text", "text": text.as_str()})
+            .collect();
         Ok(object! {
             "isError": false,
-            "content": [{"type": "text", "text": summary_text.as_str()}],
+            "content": content,
             "details": body,
         })
     }
@@ -2503,7 +2530,7 @@ impl SubagentManager {
                 self.execute_one(&args, parent_tools, inherited_provider, cancel, LaunchKind::Single, on_update)
             }
             request => group::execute(
-                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update),
+                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
             ),
         }
     }
@@ -2571,13 +2598,14 @@ impl SubagentManager {
                 if is_subagent_tool(t) {
                     continue;
                 }
-                if child_read_only && !READ_ONLY_BUILTINS.contains(&t) {
+                let git = t == git_inspect::NAME && child_read_only && parent_base.iter().any(|p| p == "read");
+                if child_read_only && !git && !READ_ONLY_BUILTINS.contains(&t) {
                     return Err(format!(
                         "Permission denied: tool '{t}' is not permitted in read_only subagent mode."
                     )
                     .into());
                 }
-                if !max_child_base.iter().any(|p| p == t) {
+                if !git && !max_child_base.iter().any(|p| p == t) {
                     return Err(format!(
                         "Permission denied: tool '{t}' exceeds parent's allowed tool scope."
                     )
@@ -2852,6 +2880,15 @@ impl SubagentManager {
             }
         }
 
+        // Without a shell a read-only native child could not see what changed.
+        if child_read_only
+            && harness_id == "typo"
+            && !args["tools"].is_array()
+            && child_tools.iter().any(|t| t == "read")
+        {
+            child_tools.push(git_inspect::NAME.to_owned());
+        }
+
         // The coordinator owns the group. Only independent single tasks
         // can spawn a new level of children within the configured budget.
         let max_depth = if group_member { child_depth } else { self.max_depth() };
@@ -2917,6 +2954,13 @@ impl SubagentManager {
             child_cancel.abort();
         }
 
+        // An in-process persistent worker is otherwise kept in memory only.
+        let conversation = (harness_id == "typo"
+            && (persistent_session_id.is_none()
+                || self.config.transport == SubagentTransportKind::InProcess))
+            .then(|| self.conversations_dir().map(|dir| dir.join(format!("{id}.jsonl"))))
+            .flatten();
+
         let spawn_spec = ChildLaunchSpec {
             policy,
             workflow,
@@ -2946,25 +2990,15 @@ impl SubagentManager {
             background,
             persistent_session_id,
             result_file,
+            conversation,
         };
+        self.resumable.lock().unwrap().insert(id.clone(), spawn_spec.clone());
 
         let on_update = Arc::new(on_update);
 
         if background {
-            let mgr = self.clone();
-            let running_ref = running_child.clone();
             let hook_update = on_update.clone();
-            let bg_cancel = child_cancel.clone();
-            std::thread::Builder::new()
-                .name(format!("typo-subagent-{id}"))
-                .spawn(move || {
-                    let _ = mgr.run_child_sync(
-                        spawn_spec,
-                        &bg_cancel,
-                        running_ref,
-                        move |d| hook_update(d),
-                    );
-                })?;
+            self.run_in_background(spawn_spec, running_child, move |d| hook_update(d))?;
 
             let body = object! {
                 "subagentId": id.as_str(),
@@ -3021,6 +3055,146 @@ impl SubagentManager {
             let _ = t.join();
         }
         outcome
+    }
+
+    fn run_in_background<F>(
+        self: &Arc<Self>,
+        spec: ChildLaunchSpec,
+        running_child: Arc<RunningChild>,
+        on_update: F,
+    ) -> Result<(), Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        let mgr = self.clone();
+        std::thread::Builder::new()
+            .name(format!("typo-subagent-{}", spec.id))
+            .spawn(move || {
+                let cancel = running_child.cancel.clone();
+                let _ = mgr.run_child_sync(spec, &cancel, running_child, on_update);
+            })?;
+        Ok(())
+    }
+
+    fn conversations_dir(&self) -> Option<PathBuf> {
+        self.conversations
+            .get_or_init(|| {
+                #[cfg(unix)]
+                let base = crate::bus::runtime_root().ok()?;
+                #[cfg(not(unix))]
+                let base = std::env::temp_dir();
+                let dir = base.join(format!("sa-conv-{}", crate::bus::random_hex(8).ok()?));
+                let mut builder = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(&dir).ok()?;
+                Some(dir)
+            })
+            .clone()
+    }
+
+    /// Continue a finished child with `message` as its next prompt, in the scope it started with.
+    /// `Ok(None)` means `target` is not a finished child, so the message goes over the bus.
+    fn resume_finished(self: &Arc<Self>, target: &str, message: &str) -> Result<Option<String>, Error> {
+        let (id, handle, status, harness) = {
+            let records = self.records.lock().unwrap();
+            let Some(rec) = records
+                .iter()
+                .find(|r| r.id == target || r.handle.eq_ignore_ascii_case(target))
+                .filter(|r| r.status.is_terminal())
+            else {
+                return Ok(None);
+            };
+            (rec.id.clone(), rec.handle.clone(), rec.status, rec.harness.clone())
+        };
+        let refuse = |why: &str| -> Result<Option<String>, Error> {
+            Err(format!("Cannot message finished subagent {handle}: {why}").into())
+        };
+        match status {
+            SubagentStatus::Completed => {}
+            SubagentStatus::Aborted => {
+                return refuse("it was stopped, so it stays stopped. Start a new `subagent` if you still need the work.");
+            }
+            _ => return refuse("it failed. Read what it did with wait_subagent, then start a new `subagent`."),
+        }
+        if harness != "typo" {
+            return refuse(&format!(
+                "the {harness} harness cannot be resumed. Start a new `subagent` and put the earlier report in its task."
+            ));
+        }
+        let spec = self.resumable.lock().unwrap().get(&id).cloned().filter(|spec| {
+            spec.conversation.as_deref().is_some_and(Path::is_file)
+                || (spec.persistent_session_id.is_some() && spec.conversation.is_none())
+        });
+        let Some(mut spec) = spec else {
+            return refuse("its conversation is no longer available. Start a new `subagent` and put the earlier report in its task.");
+        };
+
+        if !self.try_reserve_tree_spawn(Some(format!("{}/{}", spec.provider, spec.model))) {
+            return refuse(&format!(
+                "the subagent tree limit ({}) is reached, and a follow-up counts as one run.",
+                self.config.max_total_in_tree
+            ));
+        }
+        if self.active_count.fetch_add(1, Ordering::SeqCst) >= self.config.max_concurrent {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return refuse("too many subagents are running. Wait for one to finish first.");
+        }
+
+        // Budgets and permissions may only have shrunk since the child started.
+        spec.remaining_tree_budget = spec.remaining_tree_budget.min(
+            self.config
+                .max_total_in_tree
+                .saturating_sub(self.total_spawned.load(Ordering::Relaxed)),
+        );
+        if let Some(remaining) = self.config.remaining_timeout_secs {
+            spec.timeout_secs = spec.timeout_secs.min(remaining.saturating_sub(1).max(1));
+        }
+        let now = *self.parent_policy.lock().unwrap();
+        spec.policy.can_ask &= now.can_ask;
+        spec.policy.mode = match (spec.policy.mode, now.mode) {
+            (Some(was), Some(is)) => Some(was.stricter(is)),
+            (was, is) => was.or(is),
+        };
+        if now.mode == Some(crate::permissions::PermissionMode::ReadOnly) && !spec.read_only {
+            spec.read_only = true;
+            spec.allowed_tools.retain(|t| READ_ONLY_BUILTINS.contains(&t.as_str()) || is_subagent_tool(t));
+        }
+        spec.task = message.to_owned();
+        spec.plan = None;
+        spec.allowed_tools.retain(|t| t != crate::freepi::choice::SUBMIT_PLAN_TOOL);
+        spec.background = true;
+        spec.result_file = None;
+
+        let running_child = Arc::new(RunningChild::new(Cancellation::default()));
+        let details = {
+            let mut records = self.records.lock().unwrap();
+            let rec = records
+                .iter_mut()
+                .find(|r| r.id == id && r.status == SubagentStatus::Completed);
+            rec.map(|rec| {
+                rec.status = SubagentStatus::Running;
+                rec.background = true;
+                rec.started_at = Instant::now();
+                rec.finished_at = None;
+                rec.final_output = None;
+                rec.error = None;
+                rec.result_file = None;
+                rec.transcript.push('\n');
+                self.running.lock().unwrap().insert(id.clone(), running_child.clone());
+                rec.progress_details(None)
+            })
+        };
+        let Some(details) = details else {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return refuse("it is already being continued.");
+        };
+        self.reported_finished.lock().unwrap().remove(&id);
+        self.emit_hook(object! {"type": "subagent_update", "subagent": details});
+        self.run_in_background(spec, running_child, |_| {})?;
+        Ok(Some(id))
     }
 
     fn run_child_sync<F>(
@@ -3201,6 +3375,11 @@ impl SubagentManager {
             prompt.push_str(
                 " You are in read_only mode and must NOT modify files or run mutating commands.",
             );
+            if spec.allowed_tools.iter().any(|tool| tool == git_inspect::NAME) {
+                prompt.push_str(
+                    " You have no shell. Use git_inspect to see status, diffs, history and blame.",
+                );
+            }
         }
         if spec.plan.is_some() {
             prompt.push_str(
@@ -3531,7 +3710,9 @@ impl SubagentManager {
             .arg("--mode")
             .arg("rpc")
             .arg("--no-extensions");
-        if let Some(sid) = &spec.persistent_session_id {
+        if let Some(path) = &spec.conversation {
+            cmd.arg("--session").arg(path);
+        } else if let Some(sid) = &spec.persistent_session_id {
             cmd.arg("--session-id").arg(sid);
         } else {
             cmd.arg("--no-session");
@@ -4084,8 +4265,10 @@ impl SubagentManager {
             Some(sid) => sid.clone(),
             None => crate::session::uuid_v4()?,
         };
-        crate::freepi::register_subagent(&session_id, &spec.id);
         builder = builder.session_id(&session_id);
+        if let Some(path) = &spec.conversation {
+            builder = builder.session_file(path);
+        }
 
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
@@ -4118,6 +4301,7 @@ impl SubagentManager {
         }
 
         let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
+        crate::freepi::register_subagent(session.cache_session_id().unwrap_or(&session_id), &spec.id);
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
@@ -4257,6 +4441,8 @@ pub(crate) struct ChildLaunchSpec {
     pub background: bool,
     pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
+    /// Session file that lets `send_message` continue this child after it finishes.
+    conversation: Option<PathBuf>,
 }
 
 // Preserve explicit exclusions, including when the parent or agent has no

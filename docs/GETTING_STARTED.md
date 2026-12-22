@@ -44,9 +44,9 @@ typo --help
 
 ## 2. Choose an account and color mode
 
-On the first ordinary interactive launch, Typo asks how to start. **Free Mode with FreePi** is selected by default. FreePi shows ads and may use conversations for training. Sign in with `/login free-pi`. The startup choice does not accept the FreePi consent prompt for you.
+On the first ordinary interactive launch, Typo asks how to start. Choose **Free models with FreePi, supported by ads** or **My own account or API key**. FreePi shows ads and may use conversations for training. After you pick a color mode, Typo opens the sign-in for your choice. **Esc** skips the question and Typo asks again next time.
 
-Choose **Use my own account** to skip automatic FreePi selection. Use `/provider` to connect a provider or `/model` to choose one you already have. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
+**My own account or API key** skips automatic FreePi selection and opens the provider list. Use `/login` later to connect another provider or `/model` to choose one you already have. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
 
 On your first interactive fullscreen launch, Typo displays a live-preview **Color Mode Picker** (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
 
@@ -60,7 +60,7 @@ Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `
 
 ### Adding or repairing a provider
 
-Open `/provider` or `/setup` and choose **Add provider by URL or name**.
+Open `/login` and pick a provider. FreePi and popular providers come first, and typing searches the list by name (`claude` and `chatgpt` work too). Connected providers are marked `✓ connected`. Choose **Another provider, by URL or name** at the end of the list for a local or custom server. **Esc** always goes back one step.
 
 1. Paste the server URL or type a name such as Fireworks, Boundless, Ollama or LM Studio. Check the destination shown on the next screen. **Tab** opens the endpoint, provider name and API format options.
 2. Paste your API key. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Leave the field empty if the server needs no key.
@@ -96,7 +96,7 @@ typo auth check --provider openai --json
 
 For interactive subscription/OAuth sign-in (Anthropic, OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`.
 
-In Typo, `/login` → FreePi prints a sign-in URL and code on the normal screen with mouse reporting off, so you can select and copy them (an http(s) URL is also a clickable link); Esc or Ctrl+C cancels the wait. After signing in, if the active model belongs to another provider and was picked automatically (a saved default or an env key such as a stale `ANTHROPIC_API_KEY`), Typo asks the same privacy question as `/model` (continue on FreePi, start fresh, or cancel) and then switches to FreePi's default model and saves it as `defaultProvider`/`defaultModel`. A model chosen with `--model`, `--provider` or `--models` is kept. Signing into a personal provider while FreePi is active selects its available default model unless the command line pinned a model.
+In Typo, `/login` → FreePi shows the sign-in link, the code to confirm and how long it has waited. **Tab** copies the link, which is also clickable, and you can select it with the mouse. Esc or Ctrl+C cancels the wait. After signing in, if the active model belongs to another provider and was picked automatically (a saved default or an env key such as a stale `ANTHROPIC_API_KEY`), Typo asks the same privacy question as `/model` (continue on FreePi, start fresh, or cancel) and then switches to FreePi's default model and saves it as `defaultProvider`/`defaultModel`. A model chosen with `--model`, `--provider` or `--models` is kept. Signing into a personal provider while FreePi is active selects its available default model unless the command line pinned a model.
 
 For custom OpenAI-compatible servers (vLLM, llama.cpp, Ollama, Morph, LiteLLM, etc.), see [Configuration Reference](CONFIGURATION.md#custom-providers-modelsjson).
 
@@ -232,7 +232,7 @@ See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-b
 - **Response speed & timestamps:** Completed responses show `tok/s · duration · finish date/time` (toggle via `/settings` → `Show response stats`).
 - **Verified autonomous goals & recurring loops:** Start a checklist-verified run with `/goal <objective>`, inspect tasks with `/todo`, or schedule recurring in-session checks with `/loop 5m check git status and CI`.
 - **Scripted System-1 decision models:** Pipe bulk lines or JSONL through `typo classify --questions '<json>'` or call the `classify` tool directly.
-- **Tool safety layers:** Switch permission modes anytime via `/permissions auto` (rules + System-1 classifier auto-approve), `/permissions ask`, `/permissions read-only`, or `/permissions unrestricted`.
+- **Tool safety layers:** Run `/permissions` to choose a mode from a list, or name it: `/permissions auto` (rules + System-1 classifier auto-approve), `/permissions ask`, `/permissions read-only`, or `/permissions unrestricted`.
 
 ## 8. Try the Offline Examples
 

@@ -37,7 +37,7 @@ Terminal media and FreePi commands
   /provider custom            Paste an endpoint or name, then pick a model
   /provider key [ID]          Add or replace a masked API key
   /provider models [ID]       Load a saved endpoint's model list
-  /model                      Search the current provider. Left/right switch tabs.
+  /model                      Search every connected provider. Left/right filters by one.
   /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
                               Drag a model or rotate with --left, --right, --up,
                               --down. Use --open for the original file.

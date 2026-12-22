@@ -773,6 +773,7 @@ fn verify_archive_sha256(archive: &Path, expected_hex: &str) -> Result<(), Error
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     #[cfg(unix)]
     use std::{
         net::TcpListener,

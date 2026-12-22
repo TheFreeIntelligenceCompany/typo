@@ -111,12 +111,12 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/theme obsidian\r")
         wait_for(b"\x1b[48;2;0;0;0m")
 
-        # /provider -> Add provider -> offline model setup (ollama / qwen3:32b)
+        # /provider -> custom server -> offline model setup (ollama / qwen3:32b)
         buf.clear()
         os.write(m, b"/provider\r")
         wait_for(b"Provider setup")
         buf.clear()
-        os.write(m, b"\x1b[13;1:1u")
+        os.write(m, b"\x1b[1;1:1B\x1b[13;1:1u")
         wait_for(b"Add provider")
         os.write(m, b"ollama\r")
         wait_for(b"API key")
@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Select model")
         wait_for(b"select")
         os.write(m, b"zzzzzz")
-        wait_for(b"No matches")
+        wait_for(b"No matching models")
         buf.clear()
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clears search
         wait_for(b"proxy-m2")  # the [ my-proxy ] tab drops the provider prefix

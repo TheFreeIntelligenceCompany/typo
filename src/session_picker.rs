@@ -865,7 +865,12 @@ fn model_picker_rows(
         })
         .filter_map(|(index, item)| Some((index, model_picker_score(query, item)?)))
         .collect();
-    rows.sort_by_key(|row| row.1);
+    // Equal matches: each provider's default model first, so the list opens on sensible choices.
+    rows.sort_by_cached_key(|&(index, score)| {
+        let item = &items[index];
+        let default = crate::catalog::default_model(&item.provider_key);
+        (score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+    });
     rows
 }
 
@@ -946,7 +951,7 @@ fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
     } else if inner_width >= 35 {
         format!("←→ tab  Enter select  {cancel_key} cancel")
     } else {
-        format!("Enter  {cancel_key} cancel")
+        format!("{cancel_key} cancel")
     }
 }
 
@@ -2374,9 +2379,7 @@ mod tests {
     }
 
     #[test]
-    fn model_picker_empty_state_and_narrow_footer_fit_and_show_cancel() {
-        let empty = "No matches · ←→ switch provider";
-        assert!(crate::width::visible_width(empty) <= 39);
+    fn a_narrow_model_picker_footer_fits_and_shows_cancel() {
         let hint = model_picker_hint("Esc", 16);
         assert!(crate::width::visible_width(&hint) <= 16);
         assert!(hint.contains("Esc"));
@@ -2436,8 +2439,8 @@ mod trust_tests {
     #[test]
     fn approval_hint_keeps_the_deny_key_when_narrow() {
         let hint = |w| approval_hint("↑", "↓", "Enter", "Esc", w);
-        assert_eq!(hint(99), "↑↓ select   Enter choose   Esc deny");
-        assert_eq!(hint(39), "↑↓ select   Enter choose   Esc deny");
+        assert_eq!(hint(99), "↑↓ move   Enter choose   Esc deny");
+        assert_eq!(hint(39), "↑↓ move   Enter choose   Esc deny");
         assert_eq!(hint(29), "Enter choose   Esc deny");
         assert_eq!(hint(10), "Esc deny");
     }

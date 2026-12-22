@@ -2175,9 +2175,9 @@ mod tests {
     }
 
     #[test]
-    fn main_screen_dialog_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
+    fn text_selection_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
         let directory = std::env::temp_dir().join(format!(
-            "pi-main-screen-mouse-{}",
+            "pi-text-selection-mouse-{}",
             crate::session::uuid().unwrap()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -2189,7 +2189,7 @@ mod tests {
             pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
         let during = dialog
             .with_text_selection(|_| std::fs::read(&dialog_path).unwrap().len())
-            .expect("main screen");
+            .expect("text selection");
         let written = std::fs::read(&dialog_path).unwrap();
         drop(dialog);
         std::fs::remove_dir_all(&directory).ok();
@@ -2198,12 +2198,10 @@ mod tests {
             String::from_utf8_lossy(before),
             String::from_utf8_lossy(after),
         );
-        let disabled = before.rfind(MOUSE_DISABLE).expect("mouse disabled");
-        assert!(before[disabled..].contains("\x1b[?7h"), "{before:?}");
-        assert!(before[disabled..].contains("\x1b[?1049l"), "{before:?}");
-        assert!(after.contains("\x1b[?1049h"), "{after:?}");
+        assert!(before.contains(MOUSE_DISABLE), "{before:?}");
+        // The dialog stays where it is instead of leaving the interface.
+        assert!(!before.contains("\x1b[?1049l"), "{before:?}");
         assert!(after.contains(mouse_enable_sequence()), "{after:?}");
-        assert!(after.contains("\x1b[?7l"), "{after:?}");
     }
 
     #[test]

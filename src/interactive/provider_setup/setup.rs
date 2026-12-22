@@ -114,13 +114,13 @@ fn edit_options(
     Ok(())
 }
 
-fn fetch(
+pub(super) fn fetch(
     ep: &Endpoint,
     key: &str,
 ) -> Result<Option<Result<Vec<DiscoveredModel>, DiscoveryError>>, Error> {
     let mut term = Terminal::open(Mode::DialogInput)?;
     crate::modal::Modal {
-        rows: vec![canvas::muted(&format!("Loading models from {}…", ep.base))],
+        rows: vec![canvas::muted(&format!("Checking with {}…", ep.base))],
         hint: "Esc cancel".into(),
         ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::display_name(&ep.id)))
     }
@@ -145,6 +145,21 @@ fn fetch(
             job.join().map_err(|_| "Could not load the model list.")?,
         ))
     })
+}
+
+/// The address a stored or built-in provider's key goes to, when it can list models.
+pub(super) fn known_endpoint(id: &str) -> Result<Option<Endpoint>, Error> {
+    configured(id, &Saved::read(&resources::agent_dir()?, id)?)
+}
+
+pub(super) fn rejects_key(ep: &Endpoint, result: &Result<Vec<DiscoveredModel>, DiscoveryError>) -> bool {
+    // Google answers 400 for an unknown key. A 403 can be a valid key that may not
+    // list models, so it is not a rejection.
+    match result {
+        Err(DiscoveryError::Http(401)) => true,
+        Err(DiscoveryError::Http(400)) => ep.api == "google-generative-ai",
+        _ => false,
+    }
 }
 
 fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {

@@ -82,6 +82,45 @@ pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>,
     .transpose()
 }
 
+/// `read_key`, asking again when the provider rejects the key. The key is only sent to
+/// the address it will be used with; being offline or an unknown address skips the check.
+pub(super) fn read_checked_key(
+    title: &str,
+    provider: &str,
+    offline: bool,
+) -> Result<Option<String>, Error> {
+    let endpoint = setup::known_endpoint(provider)?.filter(|_| !offline);
+    let mut raw = String::new();
+    let mut issue = "";
+    loop {
+        let field = Field {
+            title,
+            subtitle: "Paste a key, Bearer header or KEY=value.",
+            placeholder: "API key",
+            secret: true,
+            allow_blank: false,
+            action: "save",
+            options: false,
+        };
+        let answer = field.read_with_note(&mut raw, |s| endpoint::api_key(s).map(|_| ()), issue)?;
+        if !matches!(answer, Answer::Submit) {
+            return Ok(None);
+        }
+        let key = endpoint::api_key(&raw)?;
+        let Some(endpoint) = &endpoint else {
+            return Ok(Some(key));
+        };
+        match setup::fetch(endpoint, &key)? {
+            None => return Ok(None),
+            Some(result) if setup::rejects_key(endpoint, &result) => {
+                raw.clear();
+                issue = "The provider rejected this key. Paste another one, or press Esc.";
+            }
+            Some(_) => return Ok(Some(key)),
+        }
+    }
+}
+
 enum Answer {
     Submit,
     Options,

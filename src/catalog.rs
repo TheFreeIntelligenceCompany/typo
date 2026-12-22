@@ -266,9 +266,11 @@ pub(crate) fn login_help() -> String {
 }
 
 pub(crate) fn missing_api_key(provider: &str) -> String {
-    if provider == "unknown" {
-        return format!("No model is connected yet. Run /login to connect a provider, then send your message again.\n\n{}", login_help());
-    }
+    let provider = if provider == "unknown" {
+        "the selected model"
+    } else {
+        provider
+    };
     format!("No API key found for {provider}.\n\n{}", login_help())
 }
 

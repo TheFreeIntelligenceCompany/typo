@@ -1993,7 +1993,36 @@ fn command(
             }
         }
         "/permissions" => {
-            let trimmed = arg.trim();
+            let mut trimmed = arg.trim();
+            #[cfg(any(unix, windows))]
+            if trimmed.is_empty() {
+                // `status` keeps the rules and the manual as text.
+                use crate::permissions::PermissionMode;
+                let modes = [
+                    (PermissionMode::Unrestricted, "Run everything without asking"),
+                    (PermissionMode::Ask, "Ask before edits and commands"),
+                    (PermissionMode::Auto, "Approve safe actions, ask about the rest"),
+                    (PermissionMode::ReadOnly, "Look only: no edits, no commands"),
+                ];
+                let labels: Vec<_> = modes
+                    .iter()
+                    .map(|(mode, what)| {
+                        let mark = if *mode == agent.permissions.mode { "✓" } else { " " };
+                        format!("{mark} {:<13} {what}", mode.as_str())
+                    })
+                    .collect();
+                let current = modes.iter().position(|(mode, _)| *mode == agent.permissions.mode);
+                let Some(index) = crate::session_picker::select_provider_at(
+                    "What may Typo do without asking?",
+                    &labels,
+                    "",
+                    current,
+                )?
+                else {
+                    return Ok(true);
+                };
+                trimmed = modes[index].0.as_str();
+            }
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
                 emit_notice(
                     fullscreen,
@@ -2047,7 +2076,7 @@ fn command(
                 agent.permissions.mode = mode;
                 emit_notice(
                     fullscreen,
-                    format!("Permission mode set to `{}` until typo exits.", mode.as_str()),
+                    format!("Permission mode: {}. Lasts until you exit; /permissions save keeps it.", mode.as_str()),
                 );
             } else {
                 return Err(format!(
@@ -3471,16 +3500,16 @@ fn builtin_header(agent: &Agent) -> String {
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
     } else if agent.settings.free_mode_at_startup {
-        "/login free-pi for Free Mode, /login guest for a trial or /provider for your account."
+        "Start with /login: use FreePi's free models or your own account."
     } else {
-        "Run /provider or /login to get started."
+        "Start with /login to connect a provider."
     };
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
             "● {}",
             printable(&format!("{}/{}", c.provider, c.model))
         )),
-        None => crate::canvas::warning("not set — run /provider or /login"),
+        None => crate::canvas::warning("not connected, run /login"),
     };
     let theme_value = format!(
         "{}  {}",
@@ -3496,53 +3525,26 @@ fn builtin_header(agent: &Agent) -> String {
     );
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
-    let hint_bar = if width >= 96 {
-        format!(
-            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/tutorial"),
-            md.paint("dim", "tour"),
-            crate::canvas::accent("/provider"),
-            md.paint("dim", "setup"),
-            crate::canvas::accent("/model"),
-            md.paint("dim", "switch/add"),
-            crate::canvas::accent("/theme"),
-            md.paint("dim", "colors"),
-            crate::canvas::accent("/help"),
-            md.paint("dim", "commands"),
-            crate::canvas::accent("@"),
-            md.paint("dim", "files"),
-            crate::canvas::accent("!"),
-            md.paint("dim", "shell"),
-        )
-    } else if width >= 82 {
-        format!(
-            " {} {}  {} {}  {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/tutorial"),
-            md.paint("dim", "tour"),
-            crate::canvas::accent("/provider"),
-            md.paint("dim", "setup"),
-            crate::canvas::accent("/model"),
-            md.paint("dim", "switch"),
-            crate::canvas::accent("/help"),
-            md.paint("dim", "cmds"),
-            crate::canvas::accent("@"),
-            md.paint("dim", "files"),
-            crate::canvas::accent("!"),
-            md.paint("dim", "shell"),
-        )
-    } else {
-        format!(
-            " {} {}  {} {}  {} {}  {} {}",
-            crate::canvas::accent("/tutorial"),
-            md.paint("dim", "tour"),
-            crate::canvas::accent("/model"),
-            md.paint("dim", "models"),
-            crate::canvas::accent("/help"),
-            md.paint("dim", "cmds"),
-            crate::canvas::accent("@/!"),
-            md.paint("dim", "files/sh"),
-        )
-    };
+    // Most useful first: whole hints drop off the end on a narrow terminal.
+    let first = if agent.connection.is_some() { ("/model", "switch") } else { ("/login", "connect") };
+    let mut hint_bar = String::new();
+    let mut used = 0;
+    for (name, label) in [
+        first,
+        ("/help", "commands"),
+        ("/tutorial", "tour"),
+        ("@", "files"),
+        ("!", "shell"),
+        ("/tasks", "agents"),
+        ("/provider", "setup"),
+        ("/theme", "colors"),
+    ] {
+        used += name.len() + label.len() + 3;
+        if used > width {
+            break;
+        }
+        hint_bar.push_str(&format!(" {} {} ", crate::canvas::accent(name), md.paint("dim", label)));
+    }
 
     let mut rows = vec![
         top,
@@ -5110,7 +5112,12 @@ pub fn run(
             sink.set_terminal_progress(false)?;
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(false)?;
-            let error = e.to_string();
+            // Without a model there is no key to look for, so say what to do instead.
+            let error = if agent.connection.is_none() && e.to_string().starts_with("No API key found") {
+                "No model is connected yet. Run /login to connect a provider, then press ↑ to send your message again.".to_owned()
+            } else {
+                e.to_string()
+            };
             let auth_hint = {
                 let lower = error.to_ascii_lowercase();
                 (lower.contains("401")

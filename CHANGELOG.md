@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **One look for every dialog.** Pickers, settings, sign-in, approvals and text fields now share one box in one place, with the keys always in the same row. Lists keep their height while you type, and moving between steps no longer blanks the screen.
+- **Simpler sign-in.** `/login` is one searchable list with FreePi and popular providers first and a `✓ connected` mark. It asks how to connect only when there is a choice, and **Esc** goes back one step. Browser sign-in shows the link, code and elapsed time in a box. A key the provider rejects is caught before it is saved (Anthropic, OpenAI and Google).
+- **First launch leads to a connected model.** The startup choice opens the matching sign-in. **Esc** there no longer quits Typo. `fd` and `rg` install in the background instead of holding up the prompt.
+- **`/model` searches every connected provider** on a new **All** tab, with each provider's default model first. Left and right still show one provider.
 - [FreePi guides](docs/FREEPI.md#skill-guides) load on demand. Use `/skill:<id>` with an optional task, or let the model look up relevant guides. Typo remembers the guide version for each session branch and checks it again after compaction.
 - [Provider setup](docs/GETTING_STARTED.md#adding-or-repairing-a-provider) loads models from a name or API URL. Replace a key with `/provider key`, reload models with `/provider models` and search inside the selected provider tab. Claude, Codex and ChatGPT sign-in links are selectable and copyable with Tab. ChatGPT can use another callback port and lets you correct a pasted redirect without restarting.
 - [Terminal media](docs/GETTING_STARTED.md#in-terminal-media-preview) adds local previews for single images, comparisons, video storyboards, audio waveforms and interactive OBJ/STL meshes. FreePi image and video tools save project files and display them in the transcript. Video renders require a price confirmation and can be resumed by job ID.

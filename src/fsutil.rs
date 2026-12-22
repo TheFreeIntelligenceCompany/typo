@@ -68,7 +68,14 @@ mod tests {
         let held = lock(&path, false).unwrap().expect("first lock");
         assert!(lock(&path, false).unwrap().is_none(), "second lock must be refused");
         drop(held);
-        assert!(lock(&path, false).unwrap().is_some());
+        // Another test starting a process can hold a copy of the lock until that process execs.
+        let free = (0..100).any(|_| {
+            lock(&path, false).unwrap().is_some() || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                false
+            }
+        });
+        assert!(free, "the lock is free once released");
         let _ = fs::remove_dir_all(&dir);
     }
 }

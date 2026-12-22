@@ -539,27 +539,11 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_sign_in_urls_and_codes_print_as_plain_sanitised_text() {
-        let mut out = Vec::new();
-        let opened = print_sign_in(
-            &mut out,
-            "Sign in:",
-            "https://freepi.ai@evil.example/\x1b[31m\u{202E}x",
-            "AB\x1b[2J\u{202E}C D",
-        )
-        .unwrap();
-        assert!(!opened);
-        let out = String::from_utf8(out).unwrap();
-        assert!(
-            out.contains("  URL:  https://freepi.ai@evil.example/[31mx\n"),
-            "{out:?}"
-        );
-        assert!(out.contains("Warning:"), "{out:?}");
-        assert!(out.contains("  Code: AB[2JCD\n"), "{out:?}");
-        assert!(
-            !out.contains('\x1b') && !out.contains('\u{202E}'),
-            "{out:?}"
-        );
+    fn an_unsafe_url_is_sanitised_explained_and_never_opened() {
+        let link = sign_in("https://freepi.ai/\x1b]0;x\x07 \u{202E}evil", "AB\x1b[31m-CD");
+        assert_eq!(link.url, "https://freepi.ai/]0;xevil");
+        assert_eq!(link.code, "AB[31m-CD");
+        assert!(link.guidance.starts_with("Warning:"), "{}", link.guidance);
     }
 
     #[test]

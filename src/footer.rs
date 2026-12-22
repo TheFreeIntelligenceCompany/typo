@@ -533,7 +533,7 @@ impl Footer {
             String::new()
         };
         let mut left = if context_styled.is_empty() {
-            stats.push(context);
+            stats.push(context.clone());
             theme.paint("dim", &stats.join(" "))
         } else if stats.is_empty() {
             context_styled
@@ -552,6 +552,17 @@ impl Footer {
             left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
         }
         let mut left_width = crate::width::visible_width(&left);
+        // When both do not fit, which model answers matters more than token counts.
+        let model_width = self.model.as_ref().map_or(0, |m| crate::width::visible_width(&m.id));
+        if left_width + 2 + model_width > width {
+            let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
+            let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
+            let short = format!("{}{}", mode.unwrap_or_default(), theme.paint(tone, &context));
+            let short_width = crate::width::visible_width(&short);
+            if short_width + 2 + model_width <= width {
+                (left, left_width) = (short, short_width);
+            }
+        }
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
             left_width = crate::width::visible_width(&left);

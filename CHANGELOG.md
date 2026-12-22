@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **One look for every dialog.** Pickers, settings, sign-in, approvals and text fields now share one box in one place, with the keys always in the same row. Lists keep their height while you type, and moving between steps no longer blanks the screen.
+- **One look for every dialog.** Pickers, settings, sign-in, approvals and text fields now share one box in one place, with the keys always in the same row. `/tree` uses it too. Lists keep their height while you type, and moving between steps no longer blanks the screen.
 - **Simpler sign-in.** `/login` is one searchable list with FreePi and popular providers first and a `✓ connected` mark. It asks how to connect only when there is a choice, and **Esc** goes back one step. Browser sign-in shows the link, code and elapsed time in a box. A key the provider rejects is caught before it is saved, for nearly every provider.
 - **First launch leads to a connected model.** The startup choice opens the matching sign-in. **Esc** there no longer quits Typo. `fd` and `rg` install in the background instead of holding up the prompt.
 - **`/model` searches every connected provider** on a new **All** tab, with each provider's default model first. Left and right still show one provider.
@@ -13,7 +13,7 @@
 - **`/provider` lists your providers.** Pick one to choose a model, reload its list, replace its key or remove it.
 - **`/tasks` shows what each agent is doing**: one row per agent with its task, state, current step and time, a message box with read receipts, and a confirmation before stopping. Typo says when background agents finish. **Esc** stops the turn, and a second **Esc** stops background agents.
 - **`/permissions`** opens a list of modes. Approvals keep the conversation in view and show long commands in full.
-- **Easier to read.** Text in every theme has a contrast of at least 4.5:1, dialogs clear the screen behind them, and model errors say what to do next.
+- **Easier to read.** Text in every theme has a contrast of at least 4.5:1, dialogs clear the screen behind them, narrow terminals keep the model name in the footer, and model errors say what to do next.
 - **Fixed:** a malformed tool call from a model no longer makes every later message fail. A message sent with no model connected goes back to the prompt. **Tab** on an empty prompt inserts nothing.
 - **Changed:** a `permissions.json` that cannot be read now blocks every tool and names the file. Before, its rules were silently ignored.
 - [FreePi guides](docs/FREEPI.md#skill-guides) load on demand. Use `/skill:<id>` with an optional task, or let the model look up relevant guides. Typo remembers the guide version for each session branch and checks it again after compaction.

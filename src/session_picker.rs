@@ -1926,7 +1926,7 @@ fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usi
 }
 
 /// Key hints on at most `max` lines of `width`, never cut in the middle of one.
-fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Vec<String> {
+pub(crate) fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for (key, what) in keys {
         let hint = format!("{key} {what}");

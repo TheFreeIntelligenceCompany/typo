@@ -54,7 +54,7 @@ Typo refreshes your account (`GET /me`) once per model reply. The interactive ap
 
 ## Ads
 
-**Ads are off until Typo launches.** `ADS_ON` in `src/freepi/mod.rs` is `false`, so Typo requests, shows and reports none. The rest of this section describes how they work when it is on.
+**Ads are off until Typo launches.** `ADS_ON` in `src/freepi/mod.rs` is `false`, so Typo requests, shows and reports none, and every request opts out of ad context (`x-ad-context: none`). Web search returns no sponsored results. The rest of this section describes how they work when it is on.
 
 Typo asks for and reports ads only while an interactive terminal is showing them. Print, JSON, RPC and subagent runs send no impressions. Each message you send to FreePi asks for one ad, including messages queued while Typo is working. The first message reuses the ad fetched at launch. When FreePi has no ad for a message, the card disappears. Private models and other providers show no ads, and Pro and Max plans are ad-free. The ad context includes your latest message and the latest reply, with recognized secrets masked. Secret Shield can stay on: ads remain relevant to the conversation. Gravity ads also get the `x-gravity-context` header, and their tracking pixel is fired once, when at least half of the card is on screen. The card is labeled `Sponsored` and shows the complete ad text. Its link goes straight to Gravity (`x-ad-clicks: direct`), and Typo reports the click to FreePi (`clicked` on `POST /ads/impression`) when it opens your browser. Gravity counts Typo separately from the FreePi CLI, under the placement `freepi-cli-typo`.
 

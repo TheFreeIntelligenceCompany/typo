@@ -348,9 +348,10 @@ pub fn keep_env_providers() -> bool {
         .unwrap_or(false)
 }
 
-/// Whether `FREEPI_NO_GRAVITY_PIXEL=1` or ad-context opt-out is active.
+/// Whether ads are off, or `FREEPI_NO_GRAVITY_PIXEL=1` is set. Also keeps sponsored
+/// results out of web search.
 pub fn ad_context_opted_out() -> bool {
-    std::env::var("FREEPI_NO_GRAVITY_PIXEL")
+    !ADS_ON || std::env::var("FREEPI_NO_GRAVITY_PIXEL")
         .ok()
         .is_some_and(|v| v.trim() == "1")
 }
@@ -557,13 +558,17 @@ pub(crate) fn refresh_account(after_reply: bool, offline: bool) {
     {
         return;
     }
-    let _ = std::thread::Builder::new().name("freepi-account".into()).spawn(|| {
+    // A slow response must not replace the balance from a later refresh.
+    static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = LATEST.fetch_add(1, Ordering::AcqRel) + 1;
+    let _ = std::thread::Builder::new().name("freepi-account".into()).spawn(move || {
         let base = base_url();
         let credential = crate::resources::agent_dir()
             .ok()
             .and_then(|dir| credentials::load_credential(&dir, &base));
         if let Some(cred) = credential
             && let Ok(me) = api::fetch_me(&base, &cred.token)
+            && LATEST.load(Ordering::Acquire) == sequence
         {
             publish_account(&base, &cred.token, me);
         }

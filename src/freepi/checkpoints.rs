@@ -1485,7 +1485,7 @@ mod tests {
             .unwrap();
         assert!(main_commit.success());
         let merge = Command::new("git")
-            .args(["merge", "checkpoint-conflict-side"])
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "checkpoint-conflict-side"])
             .current_dir(&root)
             .status()
             .unwrap();

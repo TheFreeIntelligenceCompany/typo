@@ -365,9 +365,10 @@ mod tests {
         assert_eq!(loaded["details"]["path"], "site/assets/icon-512.png");
         assert!(loaded["content"].members().any(|b| b["type"] == "image"));
 
+        // The same real image, reached from a sibling folder.
         let escape =
-            json::parse(r#"{"mode":"file","path":"../typo/site/assets/icon-512.png"}"#).unwrap();
-        assert!(execute(&escape, cwd, &model, false).is_err());
+            json::parse(r#"{"mode":"file","path":"../site/assets/icon-512.png"}"#).unwrap();
+        assert!(execute(&escape, &cwd.join("docs"), &model, false).is_err());
     }
 
     /// Opt in with an actual loopback site and an empty output directory.

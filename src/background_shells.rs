@@ -308,10 +308,14 @@ impl BackgroundShellManager {
             c.args(["-NoLogo", "-NoProfile", "-Command", script.as_ref()]);
             c
         } else {
+            // A bare `bash` on Windows can start WSL's; use the one foreground commands use.
+            #[cfg(windows)]
+            let prog = shell.executable()?;
+            #[cfg(not(windows))]
             let prog = shell
                 .shell_path()
                 .filter(|s| !s.is_empty())
-                .unwrap_or(if cfg!(windows) { "bash" } else { "/bin/sh" });
+                .unwrap_or("/bin/sh");
             let mut c = Command::new(prog);
             c.args(["-c", script.as_ref()]);
             c

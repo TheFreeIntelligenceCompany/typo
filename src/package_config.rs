@@ -378,6 +378,7 @@ fn select(r: &Resources, mut global: Vec<Item>, mut project: bool) -> Result<(),
         if matching.is_empty() {
             screen.rows.push(crate::canvas::muted("No resources found"));
         }
+        screen.rows.resize(screen.rows.len() + layout.gap, String::new());
         let visible = layout.rows.saturating_sub(screen.rows.len()).max(1);
         let start = cursor
             .saturating_sub(visible / 2)

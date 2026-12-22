@@ -1770,9 +1770,9 @@ fn command(
                         } else {
                             "  "
                         };
-                        let badge = if level == default { " · default" } else { "" };
+                        let badge = if level == default { " default" } else { "" };
                         format!(
-                            "{check}{level}  {}{badge}",
+                            "{check}{level:<7}  {}{badge}",
                             crate::thinking::description(level)
                         )
                     })
@@ -5127,15 +5127,23 @@ pub fn run(
             } else {
                 e.to_string()
             };
-            let auth_hint = {
-                let lower = error.to_ascii_lowercase();
-                (lower.contains("401")
+            let lower = error.to_ascii_lowercase();
+            let next_step = if [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
+                None
+            } else if lower.contains("401")
                     || lower.contains("unauthorized")
                     || lower.contains("invalid_api_key")
                     || lower.contains("authentication_error")
-                    || lower.contains("user not found"))
-                    && !lower.contains("/provider")
-                    && !lower.contains("/login")
+                    || lower.contains("user not found")
+            {
+                Some("The provider refused your key. Run /login to replace it.")
+            } else if lower.contains("404") && lower.contains("model")
+                || lower.contains("model_not_found")
+                || lower.contains("no longer available")
+            {
+                Some("This model is not available. Run /model to choose another.")
+            } else {
+                None
             };
             if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
                 #[cfg(any(unix, windows))]
@@ -5143,10 +5151,14 @@ pub fn run(
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{}", printable(&error));
             }
-            if crate::terminal::process_signal() == 0 && auth_hint {
-                let tip = crate::canvas::warning(
-                    "Tip: Authentication failed — check or update your API key with /provider or /login.",
-                );
+            if crate::terminal::process_signal() == 0
+                && let Some(next_step) = next_step
+            {
+                let tip = notice_block(next_step)
+                    .lines()
+                    .map(crate::canvas::warning)
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 #[cfg(any(unix, windows))]
                 if fullscreen {
                     editor.show_status(&tip);

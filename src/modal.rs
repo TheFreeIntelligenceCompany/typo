@@ -1,7 +1,8 @@
 //! The one box every dialog is drawn in: choices, text fields, confirmations and
 //! progress. All dialogs share a width, a top edge and a hint row, so moving from
 //! one step to the next never shifts what the user is looking at. The screen around
-//! the box is blank, except that a `Caution` box keeps the conversation it asks about.
+//! the box is blank, unless the box asks about the conversation: then
+//! the latest messages stay below it (`over_chat`).
 //!
 //! Full-screen browsers (`/tree`, `/tasks`) are the exception: they have their own layout.
 
@@ -42,6 +43,8 @@ pub(crate) struct Modal {
     pub min_rows: usize,
     pub hint: String,
     pub tone: Tone,
+    /// Keep what is below: the user needs the conversation to answer.
+    pub over_chat: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,11 +137,13 @@ impl Modal {
         let mut frame = String::from("\x1b[?2026h\x1b[?25l");
         let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace(area.clone());
         // Cutting through what is underneath leaves half-boxes above and below this one.
-        let old = match self.tone {
-            Tone::Normal => old.filter(|_| CLEARED.load(Ordering::Acquire)).unwrap_or(1..term.height + 1),
-            Tone::Caution => old.unwrap_or_default(),
+        let old = if self.over_chat {
+            // Only what is below stays: the latest messages, with a blank row between.
+            1..old.map_or(area.end, |old| old.end).max(area.end) + 1
+        } else {
+            old.filter(|_| CLEARED.load(Ordering::Acquire)).unwrap_or(1..term.height + 1)
         };
-        CLEARED.store(self.tone == Tone::Normal, Ordering::Release);
+        CLEARED.store(!self.over_chat, Ordering::Release);
         for y in old.filter(|y| !area.contains(y) && *y <= term.height) {
             frame.push_str(&format!("\x1b[{y};1H{blank}"));
         }

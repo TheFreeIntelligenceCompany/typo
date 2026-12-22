@@ -610,8 +610,10 @@ impl Footer {
             format!("{left}{}{right}", " ".repeat(padding))
         } else {
             let available = width.saturating_sub(left_width + 2);
-            if available > 0 {
-                let truncated = truncate(&right, available, "");
+            // Whole parts go first; a few letters of a model name say nothing.
+            if available >= 8 {
+                let id = self.model.as_ref().map_or("no-model", |model| model.id.as_str());
+                let truncated = truncate(id, available, "…");
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",

@@ -131,12 +131,21 @@ fn message_status(message: &Value) -> Option<String> {
                 .filter(|s| !matches!(*s, "Request was aborted" | "Request aborted"))
                 .unwrap_or("Operation aborted"),
         )),
-        "error" => Some(format!(
+        "error" => Some(wrapped(&format!(
             "Error: {}",
             printable(&humanize_error_detail(detail.unwrap_or("Unknown error")))
-        )),
+        ))),
         _ => None,
     }
+}
+
+/// Wrapped inside the transcript's margins, so long errors do not run on from column 0.
+fn wrapped(text: &str) -> String {
+    let width = super::terminal_width().saturating_sub(2).max(20);
+    text.lines()
+        .flat_map(|line| crate::session_picker::wrap_with_hang(line, "", "", width))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Minimum terminal width required to show the single-line response stats footer
@@ -1596,7 +1605,7 @@ fn tool_text(result: &Value) -> String {
     if let Some(text) = result["content"].as_str() {
         return printable(text);
     }
-    result["content"]
+    let text = result["content"]
         .members()
         .filter_map(|part| {
             (part["type"] == "text")
@@ -1605,7 +1614,12 @@ fn tool_text(result: &Value) -> String {
                 .map(printable)
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    // The rest of this message tells the model what not to do.
+    if text.starts_with("The user denied this ") {
+        return "You denied this, so it did not run.".to_owned();
+    }
+    text
 }
 
 /// The image settings and negotiated protocol a transcript render should use.
@@ -2230,7 +2244,7 @@ impl Live {
                 "{}",
                 crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
                     "error",
-                    &format!("Error: Retry failed after {attempt} attempts: {clean}")
+                    &wrapped(&format!("Error: Retry failed after {attempt} attempts: {clean}"))
                 )))
             )?;
             if self.shown_error.is_none() {

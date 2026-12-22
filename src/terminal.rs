@@ -1011,7 +1011,11 @@ impl Terminal {
         }
         let confirm = self.bindings.label(Key::Enter, "Enter");
         let cancel = self.bindings.label(Key::Cancel, "Esc");
-        hint.push_str(&format!("{confirm} {verb}   {cancel} cancel"));
+        hint.push_str(&format!("{confirm} {verb}   "));
+        if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
+            hint.push_str(&format!("{} set default   ", self.bindings.label(Key::Sort, "Ctrl+S")));
+        }
+        hint.push_str(&format!("{cancel} cancel"));
         if self.mode == Mode::TreeSelector {
             let fold = self.bindings.label(Key::TreeFold(true), "Ctrl+←");
             let unfold = self.bindings.label(Key::TreeFold(false), "Ctrl+→");
@@ -1021,12 +1025,6 @@ impl Terminal {
             let cycle = self.bindings.label(Key::TreeCycle(true), "Ctrl+O");
             hint.push_str(&format!(
                 "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time   {cycle} filter"
-            ));
-        }
-        if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
-            hint.push_str(&format!(
-                "   {} set default",
-                self.bindings.label(Key::Sort, "Ctrl+S")
             ));
         }
         let width = match self.mode {

@@ -129,7 +129,8 @@ fn filtered_models<'a>(
 
 /// Rows the model list shows: the box minus the step and search rows.
 fn list_height(term: &Terminal) -> usize {
-    Layout::of(term).rows.saturating_sub(2).max(1)
+    let layout = Layout::of(term);
+    layout.rows.saturating_sub(2 + layout.gap).max(1)
 }
 
 fn draw_models(
@@ -150,6 +151,7 @@ fn draw_models(
         hint: term.selection_hint("select", true).replace("cancel", "back"),
         ..Modal::default()
     };
+    modal.rows.resize(2 + layout.gap, String::new());
     let height = list_height(term);
     let start = cursor.saturating_sub(height - 1);
     for (row, (_, choice)) in visible.iter().enumerate().skip(start).take(height) {

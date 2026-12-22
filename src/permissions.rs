@@ -1470,7 +1470,7 @@ impl PermissionPolicy {
         match self.mode {
             PermissionMode::Auto => PolicyVerdict::NeedsClassifier,
             PermissionMode::Ask => PolicyVerdict::Ask {
-                reason: format!("`{tool_name}` requires approval in `ask` permission mode."),
+                reason: "Ask mode is on: Typo asks before edits and commands.".to_owned(),
             },
             PermissionMode::Unrestricted | PermissionMode::ReadOnly => unreachable!(),
         }

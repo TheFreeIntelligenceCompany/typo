@@ -132,6 +132,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             }));
         }
         modal.rows.push(modal::search(&query, w));
+        modal.rows.resize(modal.rows.len() + layout.gap, String::new());
         let footer = if roomy {
             let keys = [
                 format!("{} all", t.key_label(Key::ModelsEnable(true), "Ctrl+A")),

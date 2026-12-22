@@ -53,13 +53,13 @@ fn available_themes(agent: &Agent) -> Vec<String> {
 
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {
-        "obsidian" => Some("Pure black canvas with crisp off-white text & cyan accents"),
-        "ember" => Some("Deep warm espresso canvas with cream text & amber accents"),
-        "nord" => Some("Cool polar night slate with frost white text & glacier blue"),
-        "paper" => Some("Warm off-white daylight canvas with charcoal ink & cobalt"),
+        "obsidian" => Some("Black, off-white text, cyan accents"),
+        "ember" => Some("Espresso, cream text, amber accents"),
+        "nord" => Some("Slate, frost text, ice-blue accents"),
+        "paper" => Some("Warm white, charcoal, cobalt accents"),
         "system" => Some("Theme created from your terminal's colors"),
-        "dark" => Some("Classic dark palette on terminal background"),
-        "light" => Some("Classic light palette on terminal background"),
+        "dark" => Some("Dark palette, terminal background"),
+        "light" => Some("Light palette, terminal background"),
         _ => None,
     }
 }

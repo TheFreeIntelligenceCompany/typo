@@ -344,13 +344,13 @@ impl ExtensionSelector {
                 }),
             displayed_seconds: None,
             term: Terminal::open(crate::terminal::Mode::Selector)?,
+            approval: request["approval"] == true,
             request,
             options,
             index: initial,
             cut: false,
             opened: std::time::Instant::now(),
             settled: false,
-            approval: false,
         };
         selector.render()?;
         Ok(selector)
@@ -389,6 +389,8 @@ impl ExtensionSelector {
         let description = self.request["description"].as_str().map(clean_lines).unwrap_or_default();
         let mut modal = Modal {
             tone: if self.approval { Tone::Caution } else { Tone::Normal },
+            // Extensions ask while the agent works, as approvals do; only their requests have an id.
+            over_chat: self.approval || !self.request["id"].is_null(),
             counter: self.displayed_seconds.map(|s| format!("({s}s)")).unwrap_or_default(),
             ..Modal::default()
         };
@@ -408,7 +410,14 @@ impl ExtensionSelector {
         }
         let mut cut = false;
         if !message.is_empty() {
-            let rows = modal::text(&message, w, crate::canvas::muted);
+            // What is being approved stands out; why it needs approval is secondary.
+            let (preview, reason) = if self.approval {
+                message.rsplit_once("\n\n").map_or(("", message.as_str()), |(p, _)| (p, &message[p.len() + 1..]))
+            } else {
+                ("", message.as_str())
+            };
+            let mut rows = modal::text(preview, w, plain);
+            rows.extend(modal::text(reason, w, crate::canvas::muted));
             let left = room.saturating_sub(modal.rows.len()).max(1);
             cut = rows.len() > left;
             modal.rows.extend(rows.into_iter().take(if cut { left.saturating_sub(1).max(1) } else { left }));
@@ -560,12 +569,8 @@ fn select_dialog_inner(
     if let Some(message) = message {
         request["message"] = message.into();
     }
+    request["approval"] = approval.into();
     let mut selector = ExtensionSelector::open(request)?;
-    if approval {
-        // `open` already painted with the plain hint; repaint with the approval one.
-        selector.approval = true;
-        selector.render()?;
-    }
     loop {
         let key = selector.next_key()?;
         if let Some(reply) = selector.handle_key(key)? {
@@ -1552,7 +1557,7 @@ fn select_preference(
         };
         modal.rows.extend(title_lines.map(|line| crate::canvas::muted(&clipped_ellipsis(line, w))));
         // A handful of choices needs no search box, but typing still filters them.
-        if labels.len() > 6 || !query.is_empty() {
+        if labels.len() > 8 || !query.is_empty() {
             modal.rows.push(modal::search(&query, w));
         }
         if has_scope {
@@ -1870,10 +1875,10 @@ fn empty_message(all: bool, named: bool, named_key: &str) -> String {
     match (named, all) {
         (true, true) => format!("No named sessions found. Press {named_key} to show all."),
         (true, false) => format!(
-            "No named sessions in current folder. Press {named_key} to show all, or Tab to view all."
+            "No named sessions in this folder. Press {named_key} to show all, or Tab to view all."
         ),
         (false, true) => "No sessions found".to_owned(),
-        (false, false) => "No sessions in current folder. Press Tab to view all.".to_owned(),
+        (false, false) => "No sessions in this folder. Tab shows all.".to_owned(),
     }
 }
 
@@ -2152,7 +2157,7 @@ mod tests {
 
     #[test]
     fn resume_empty_states_use_pi_copy() {
-        assert_eq!(empty_message(false, false, "Ctrl+N"), "No sessions in current folder. Press Tab to view all.");
+        assert_eq!(empty_message(false, false, "Ctrl+N"), "No sessions in this folder. Tab shows all.");
         // empty_message(all, named, key)
         assert_eq!(empty_message(true, false, "Ctrl+N"), "No sessions found");
         assert_eq!(empty_message(true, true, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");

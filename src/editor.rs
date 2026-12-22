@@ -958,6 +958,11 @@ impl Editor {
             // the prompt here would duplicate the injected user message.
             return frame.clear(&mut self.term.output);
         }
+        if self.viewport.is_some() && !source.starts_with(['/', '!']) {
+            // The turn repaints every row. Until it starts, a question about this message
+            // may open, and the prompt area must not disappear behind it.
+            return Ok(());
+        }
         if let Some(markdown) = &self.markdown
             && !source.starts_with(['/', '!'])
         {
@@ -1422,6 +1427,7 @@ impl Editor {
 
     /// Report a failure that happened outside the turn's own output.
     pub(crate) fn show_turn_error(&mut self, error: &str) {
+        crate::interactive::tool_rows::interrupt();
         match &mut self.viewport {
             Some(viewport) => {
                 viewport.append(error);
@@ -1481,6 +1487,7 @@ impl Editor {
     /// repaint cannot erase it. Inline mode prints it, where terminal scrollback
     /// already keeps it above the next prompt.
     pub(crate) fn show_status(&mut self, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {
             self.print_line(text);
             return;
@@ -1515,6 +1522,7 @@ impl Editor {
     /// Like `show_status`, but replaces the trailing status line in-place when
     /// it already matches `marker` (e.g. repeated `Shift+Tab` thinking cycles).
     pub(crate) fn show_status_replacing(&mut self, marker: &str, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {
             self.print_line(text);
             return;
@@ -1535,6 +1543,7 @@ impl Editor {
     /// redrawn below it, all in one frame.
     /// With no staged frame and no pending erase it prints directly.
     pub(crate) fn print_line(&mut self, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         if !self.staging && !self.erase_pending {
             println!("{text}");
             return;
@@ -3213,7 +3222,10 @@ impl Editor {
                     continue;
                 }
                 Key::Enter | Key::Edit(EditKey::FollowUp) => {
-                    if !self.widgets.is_empty() {
+                    // Full screen, the frame stays as it is until the turn repaints it.
+                    let stays = self.viewport.is_some()
+                        && !before.trim_start().starts_with(['/', '!']);
+                    if !self.widgets.is_empty() && !stays {
                         let text = format!("{before}{after}");
                         let empty = crate::editor_layout::Widgets::default();
                         self.draw_draft(&text, before.len(), &pastes, &mut frame, Some(&empty))?;

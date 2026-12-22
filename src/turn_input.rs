@@ -283,6 +283,7 @@ impl Hooks {
     /// Put command output above the prompt without waiting for the worker. The
     /// next editor frame flushes complete lines, just like streamed text.
     fn write_output(&self, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         let mut stream = self.stream();
         // A reply is streaming a paragraph; `take_output` adds the notice
         // after it.
@@ -904,9 +905,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     };
                     crate::sound::play_max(crate::sound::Cue::Toggle);
                     editor.show_status(if expanded {
-                        "Tool output expanded (Ctrl+O to collapse)"
+                        "Tool details open for new calls; earlier ones open when the turn ends (Ctrl+O to close)"
                     } else {
-                        "Tool output collapsed (Ctrl+O to expand)"
+                        "Tool details closed (Ctrl+O to open)"
                     });
                     Vec::new()
                 }

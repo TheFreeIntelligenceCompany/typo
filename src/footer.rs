@@ -48,6 +48,37 @@ struct GitPaths {
     head: PathBuf,
 }
 
+/// What the footer can say about the selected model's cost before anything is spent.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Price {
+    #[default]
+    Free,
+    Paid,
+    /// The provider charges, but nothing says how much this model costs.
+    Unknown,
+}
+
+impl Price {
+    fn of(descriptor: &json::JsonValue, provider: &str, id: &str) -> Self {
+        let paid = |model: &json::JsonValue| {
+            ["input", "output"].iter().any(|key| model["cost"][*key].as_f64().unwrap_or(0.) > 0.)
+        };
+        if crate::freepi::is_freepi_provider(provider) {
+            // FreePi counts credits, which have their own place in the footer.
+            Self::Free
+        } else if paid(descriptor) {
+            Self::Paid
+        } else if crate::catalog::provider(provider)
+            .is_some_and(|models| !models.contains_key(id) && models.values().any(paid))
+            && !id.ends_with(":free")
+        {
+            Self::Unknown
+        } else {
+            Self::Free
+        }
+    }
+}
+
 pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,
@@ -63,6 +94,7 @@ pub(crate) struct Footer {
     routed: Option<Model>,
     provider_count: usize,
     subscription: bool,
+    price: Price,
     service_tier: Option<String>,
     /// Shown only when it is not the default (`unrestricted`), so a user sees
     /// at a glance that tools will ask, be classified, or be refused.
@@ -377,6 +409,7 @@ impl Footer {
             subscription: selected.as_ref().is_some_and(|model| {
                 using_subscription(&model.provider, &agent.prompt_resources.providers)
             }),
+            price: connection.map_or(Price::Free, |c| Price::of(&c.descriptor, &c.provider, &c.model)),
             model: selected,
             routed,
             provider_count: agent.footer_provider_count,
@@ -499,7 +532,9 @@ impl Footer {
             } else {
                 stats.push(format!("Cost: ${:.3} USDC", self.totals.cost));
             }
-        } else if self.totals.cost != 0. || self.subscription {
+        } else if self.price == Price::Unknown && self.totals.cost == 0. && !self.subscription {
+            stats.push("cost unknown".to_owned());
+        } else if self.totals.cost != 0. || self.subscription || self.price == Price::Paid {
             stats.push(format!(
                 "${:.3}{}",
                 self.totals.cost,
@@ -553,7 +588,12 @@ impl Footer {
         }
         let mut left_width = crate::width::visible_width(&left);
         // When both do not fit, which model answers matters more than token counts.
-        let model_width = self.model.as_ref().map_or(0, |m| crate::width::visible_width(&m.id));
+        // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
+        let label = self.model.as_ref().map_or("no-model", |m| match m.id.rsplit_once('/') {
+            Some((_, name)) if left_width + 2 + crate::width::visible_width(&m.id) > width => name,
+            _ => m.id.as_str(),
+        });
+        let model_width = crate::width::visible_width(label);
         if left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
@@ -568,10 +608,7 @@ impl Footer {
             left_width = crate::width::visible_width(&left);
         }
 
-        let mut right = self
-            .model
-            .as_ref()
-            .map_or_else(|| "no-model".into(), |model| model.id.clone());
+        let mut right = label.to_owned();
         if let Some(model) = &self.model
             && model.reasoning
         {
@@ -623,8 +660,7 @@ impl Footer {
             let available = width.saturating_sub(left_width + 2);
             // Whole parts go first; a few letters of a model name say nothing.
             if available >= 8 {
-                let id = self.model.as_ref().map_or("no-model", |model| model.id.as_str());
-                let truncated = truncate(id, available, "…");
+                let truncated = truncate(label, available, "…");
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",
@@ -1004,6 +1040,7 @@ mod tests {
             routed: None,
             provider_count: 1,
             subscription: false,
+            price: Price::Free,
             service_tier: None,
             permission_mode: None,
             freehand: false,
@@ -1168,6 +1205,27 @@ mod tests {
             line.contains("auto • medium → gpt-5.6-luna • medium"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn paid_models_show_their_cost_from_the_start() {
+        let mut footer = sample();
+        footer.totals.cost = 0.;
+        assert!(!plain(&footer, 120)[1].contains('$'));
+        footer.price = Price::Paid;
+        assert!(plain(&footer, 120)[1].contains("$0.000"));
+        footer.price = Price::Unknown;
+        assert!(plain(&footer, 120)[1].contains("cost unknown"));
+        // A long path-like id gives way before the cost does.
+        footer.model.as_mut().unwrap().id = "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast".into();
+        let line = &plain(&footer, 100)[1];
+        assert!(line.contains("cost unknown") && line.contains(" deepseek-v4p1-flash-1214-ultrafast"), "{line}");
+        let none = json::object! {cost:{input:0,output:0}};
+        let of = |cost: &json::JsonValue, provider, id| Price::of(cost, provider, id);
+        assert!(of(&json::object! {cost:{input:1,output:2}}, "fireworks", "x") == Price::Paid);
+        assert!(of(&none, "fireworks", "accounts/fireworks/routers/new") == Price::Unknown);
+        assert!(of(&none, "openrouter", "some/model:free") == Price::Free);
+        assert!(of(&none, "my-local-server", "qwen") == Price::Free);
     }
 
     #[test]

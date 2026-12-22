@@ -172,13 +172,18 @@ The default agent directory is `~/.typo/agent`. Credentials go in `auth.json`. E
           "id": "qwen3-coder",
           "reasoning": true,
           "contextWindow": 131072,
-          "maxTokens": 16384
+          "maxTokens": 16384,
+          "cost": { "input": 0.22, "output": 0.66, "cacheRead": 0.007, "cacheWrite": 0 }
         }
       ]
     }
   }
 }
 ```
+
+`baseUrl` may end in `/v1`, or in the full route, for any `api`. Typo does not repeat that part when it builds the request address.
+
+`cost` is in US dollars per million tokens and drives the footer's running total. Without it, a model added to a provider that charges shows `cost unknown`.
 
 Supported `api` values: `openai-completions`, `openai-responses`, `openai-codex-responses`, `anthropic-messages`, `google-generative-ai`, `google-vertex`, `bedrock-converse-stream`, `azure-openai-responses`, `mistral-conversations`, and `pi-messages`.
 

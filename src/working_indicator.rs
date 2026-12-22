@@ -41,6 +41,8 @@ struct State {
     partial_line: bool,
     drawn: bool,
     message: String,
+    /// The model is reasoning; shown in place of the default message.
+    thinking: bool,
     style: (String, String),
     verbatim: bool,
     embedded: bool,
@@ -69,6 +71,7 @@ impl Default for State {
             partial_line: false,
             drawn: false,
             message: "Working".into(),
+            thinking: false,
             style: ("\x1b[90m".into(), "\x1b[39m".into()),
             verbatim: false,
             embedded: false,
@@ -136,7 +139,10 @@ fn turn_line(s: &State) -> Option<String> {
     let mut message_text = s
         .retry
         .as_ref()
-        .map_or_else(|| s.message.clone(), Retry::message);
+        .map_or_else(
+            || if s.thinking && s.message == "Working" { "Thinking".into() } else { s.message.clone() },
+            Retry::message,
+        );
     if s.framed && !retry && !s.stop_key.is_empty() {
         let elapsed = s.since.elapsed().as_secs();
         let stop = if s.agents { " twice to stop all" } else { " to stop" };
@@ -256,6 +262,7 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
         s.retry = None;
     }
     s.active = active;
+    s.thinking = false;
     s.partial_line = false;
     s.index = 0;
     s.since = Instant::now();
@@ -366,6 +373,10 @@ pub(crate) fn configure(change: &JsonValue) -> io::Result<()> {
 pub(crate) fn swap_message(message: &str) -> String {
     let (lock, _) = &*INDICATOR;
     std::mem::replace(&mut lock.lock().unwrap().message, message.to_owned())
+}
+/// Whether the model is reasoning right now.
+pub(crate) fn thinking(thinking: bool) {
+    INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).thinking = thinking;
 }
 pub(crate) fn dialog(open: bool) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;

@@ -173,12 +173,12 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 second=until(b"interim snapshot two")
                 assert "interim snapshot two" in visible() and "interim snapshot one" not in visible(), visible()
                 (root/"finish-tool").touch()
-                update=until(b"persisted tool output")
+                update=until(b"persisted tool output" if custom else b"13 lines")
                 if custom:
                     assert b"Plugin progress reused interim snapshot two" in second and b"Plugin complete reused persisted tool output" in update,update
                     assert b"Plugin call" not in path.read_bytes()
                 until(b"transformed final visible answer" if custom else b"final visible answer")
-                assert "persisted tool output" in visible() and "interim snapshot" not in visible(), visible()
+                assert ("persisted tool output" if custom else "13 lines") in visible() and "interim snapshot" not in visible(), visible()
                 if custom:
                     notices=until(b"renderer failed: entry issue")
                     assert b"Notice 1 false" in notices and b"Audit 2 false" in notices and b"secret hidden content" not in notices,notices
@@ -195,8 +195,8 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 (root/"abort-next").unlink()
             else:
                 rest=until(b"Error: live failure")
-                assert b"Thinking..." in rest and b"working through the request" not in rest
-                assert (b"Plugin call call1" if custom else b"progress_tool") in rest and b"persisted tool output" in rest
+                assert b"Thinking..." not in rest and b"working through the request" not in rest
+                assert (b"Plugin call call1" in rest and b"persisted tool output" in rest if custom else b"progress_tool" in rest)
                 assert b"interim snapshot" not in rest and b"final visible answer" in rest
                 if custom:
                     assert b"transformed final visible answer" in rest
@@ -229,7 +229,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert b"Reasoning hidden by plugin" in relabeled and b"Thinking..." not in relabeled,relabeled
                     os.write(master,b"\x1b[18~")
                     until(b"\x1b[1;1H")
-                    assert b"Thinking..." in until(b"draft\x1b[7m \x1b[0m")
+                    assert b"Reasoning hidden by plugin" not in until(b"draft\x1b[7m \x1b[0m")
                     (root/"broken-renderer").touch()
                 os.write(master,b"\x14")
                 visible=until(b"draft\x1b[7m \x1b[0m")

@@ -845,7 +845,7 @@ impl Connection {
             if !base.starts_with("https://") && !base.starts_with("http://") {
                 return Err("Expected an HTTP(S) provider URL".into());
             }
-            format!("{}{endpoint}", base.trim_end_matches('/'))
+            crate::catalog::join_endpoint(base, &endpoint)
         };
         let url = if let Some(options) = sdk_options {
             let mut url = url;
@@ -1067,7 +1067,14 @@ impl Connection {
         }
         if let Some(authenticated_base) = self.authenticated_base_url(key)
             && let Some(base) = self.descriptor["baseUrl"].as_str()
-            && let Some(endpoint) = self.url.strip_prefix(base.trim_end_matches('/'))
+            && let base = base.trim_end_matches('/')
+            // `join_endpoint` leaves a saved /v1 out of these addresses.
+            && let base = if self.descriptor["api"] == "anthropic-messages" {
+                base.strip_suffix("/v1").unwrap_or(base)
+            } else {
+                base
+            }
+            && let Some(endpoint) = self.url.strip_prefix(base)
         {
             return Ok(format!("{authenticated_base}{endpoint}"));
         }

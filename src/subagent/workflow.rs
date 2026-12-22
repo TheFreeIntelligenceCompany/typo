@@ -20,6 +20,9 @@ pub(super) struct Task {
     pub task: String,
 }
 
+/// Top-level keys a grouped request applies to every child.
+pub(super) const LIMIT_KEYS: [&str; 2] = ["timeout_secs", "max_turns"];
+
 const ROLES: [&str; 4] = ["scout", "planner", "worker", "reviewer"];
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -123,13 +126,15 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
     if !modes.is_empty() {
         let extra = args
             .entries()
-            .filter(|(key, value)| *key != modes[0] && !harmless(key, value))
+            .filter(|(key, value)| {
+                *key != modes[0] && !LIMIT_KEYS.contains(key) && !harmless(key, value)
+            })
             .map(|(key, _)| format!("`{key}`"))
             .collect::<Vec<_>>()
             .join(", ");
         if !extra.is_empty() {
             return Err(invalid(format!(
-                "A grouped request takes one of `tasks`, `chain` or `workflow`. Remove {extra} and send {EXAMPLE}, or drop `{}` and send {{\"task\":\"...\"}} for one agent.",
+                "A grouped request takes one of `tasks`, `chain` or `workflow`, plus optional `timeout_secs` and `max_turns`. Remove {extra} and send {EXAMPLE}, or drop `{}` and send {{\"task\":\"...\"}} for one agent.",
                 modes[0]
             )));
         }

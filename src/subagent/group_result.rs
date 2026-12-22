@@ -1,5 +1,5 @@
 use super::workflow::TEXT_LIMIT;
-use json::{JsonValue as Value, array, object};
+use json::{JsonValue as Value, object};
 
 const TRUNCATION_MARKER: &str = "\n… [truncated]";
 
@@ -127,14 +127,21 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
             } else {
                 format!(", model {model}")
             };
+            // Named first, so it survives when the report below it is shortened.
+            let full = run["subagentId"].as_str().map_or_else(String::new, |id| {
+                format!(" [full report: wait_subagent {{\"subagent_id\":\"{id}\"}}]")
+            });
             lines.push(format!(
-                "- {name} ({role}, {status}{model_suffix}, {elapsed} ms): {detail}"
+                "- {name} ({role}, {status}{model_suffix}, {elapsed} ms){full}: {detail}"
             ));
         }
     }
-    // Each child has an independent output cap, so a long first reply
-    // cannot crowd later workers or the final review out of the response.
-    let text = lines.join("\n");
+    // Each child has an independent output cap and its own block, so a long first
+    // reply cannot crowd later workers or the final review out of the response.
+    let content: Vec<Value> = lines
+        .iter()
+        .map(|text| object! {"type":"text", "text":text.as_str()})
+        .collect();
     let mut details = object! {
         "kind": "freepi_subagent",
         "handle": title,
@@ -148,7 +155,7 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
     }
     object! {
         "isError": completed == 0,
-        "content": array![{"type":"text", "text":text.as_str()}],
+        "content": content,
         "details": details,
     }
 }
@@ -156,7 +163,31 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
 #[cfg(test)]
 mod tests {
     use super::super::workflow::TEXT_LIMIT;
-    use super::bounded;
+    use super::{bounded, finish};
+    use json::{JsonValue as Value, array, object};
+
+    #[test]
+    fn a_small_context_window_shortens_every_agent_instead_of_dropping_one() {
+        let report = "x".repeat(TEXT_LIMIT);
+        let runs: Vec<Value> = (1..=3)
+            .map(|n| object! {
+                "name": format!("sa-{n}"), "agent": "reviewer", "status": "completed",
+                "subagentId": format!("sa-{n}"), "preview": report.as_str(),
+            })
+            .collect();
+        let content = finish("parallel", None, runs, 1)["content"].clone();
+        let messages = array![object! {role: "tool", tool_call_id: "c", content: content.clone()}];
+        let model = object! {contextWindow: 16_384, maxTokens: 2_048};
+        let policy = crate::context_budget::resolve(&Value::Null, &Value::Null, "local/small", &model)
+            .unwrap();
+        let (shortened, _, _) = crate::context_budget::fit_outbound_request(
+            &messages, &Value::new_array(), &policy, None,
+        );
+        let shortened = shortened.expect("three full reports do not fit").dump();
+        for n in 1..=3 {
+            assert!(shortened.contains(&format!("[full report: wait_subagent {{\\\"subagent_id\\\":\\\"sa-{n}")), "{shortened}");
+        }
+    }
 
     #[test]
     fn bounded_preserves_text_at_the_limit_and_marks_long_text() {

@@ -1,5 +1,6 @@
 //! Coordinate FreePi-style groups through the ordinary native child runner.
 //! Each child keeps its own budget, permissions, task record and cancellation.
+use super::workflow;
 use super::{
     Cancellation, InheritedProvider, SubagentManager,
     group_result::{bounded, finish, row},
@@ -43,6 +44,16 @@ impl super::SubagentConfig {
                 let name = def["function"]["name"].as_str().unwrap_or_default();
                 !super::is_subagent_tool(name) || args.tools.iter().any(|t| t == name)
             });
+        }
+        // Not a Pi built-in: only a child whose launcher listed it gets it.
+        if self.is_child()
+            && args.tool_allowlist
+            && !args.no_tools
+            && args.tools.iter().any(|t| t == super::git_inspect::NAME)
+            && !args.exclude_tools.iter().any(|t| t == super::git_inspect::NAME)
+            && let Value::Array(definitions) = tools
+        {
+            definitions.push(super::git_inspect::definition());
         }
         if !self.is_workflow_planner(args) {
             return Ok(());
@@ -197,6 +208,8 @@ struct Group<'a> {
     cancel: &'a Cancellation,
     update: Update,
     mode: &'static str,
+    /// The grouped call's `timeout_secs` and `max_turns`, applied to every child.
+    limits: &'a Value,
 }
 
 pub(super) fn execute(
@@ -206,6 +219,7 @@ pub(super) fn execute(
     provider: &InheritedProvider,
     cancel: &Cancellation,
     update: Update,
+    limits: &Value,
 ) -> Result<Value, Error> {
     let start = Instant::now();
     let generation = manager.abort_generation.load(Ordering::Acquire);
@@ -217,6 +231,7 @@ pub(super) fn execute(
         cancel,
         update,
         mode,
+        limits,
     };
     let (mode, goal, rows) = match request {
         Request::Single => unreachable!("the parent dispatches single requests"),
@@ -276,9 +291,14 @@ impl Group<'_> {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
         };
-        let args = object! {
+        let mut args = object! {
             role: role, task: task, read_only: role != "worker",
         };
+        for key in workflow::LIMIT_KEYS {
+            if self.limits.has_key(key) {
+                args[key] = self.limits[key].clone();
+            }
+        }
         let update = self.update.clone();
         let mode = self.mode;
         let outcome = self.manager.execute_one(

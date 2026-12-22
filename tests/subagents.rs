@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use typo::sdk::{AgentBuilder, StreamEvent};
-use typo::subagent::SubagentTransportKind;
+use typo::subagent::{Cancellation, InheritedProvider, SubagentTransportKind};
 
 /// Minimal threaded loopback OpenAI-compatible SSE server for deterministic
 /// orchestration tests.
@@ -1156,4 +1156,208 @@ fn cancel_subagent_running_bash_leaves_zero_orphans_repeatedly() {
     }
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+// ---------------------------------------------------------------------------
+// Read-only git, grouped limits, continuing finished children, full group reports
+// ---------------------------------------------------------------------------
+
+/// One request a child sent to the model: the conversation and the declared tools.
+type ChildRequests = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
+fn child_server(
+    reply: impl Fn(&str) -> String + Send + Sync + 'static,
+) -> (LoopbackServer, ChildRequests) {
+    let seen: ChildRequests = Default::default();
+    let record = seen.clone();
+    let server = LoopbackServer::start(move |body| {
+        let messages = body["messages"].dump();
+        let tools = body["tools"]
+            .members()
+            .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+            .collect();
+        record.lock().unwrap().push((messages.clone(), tools));
+        reply(&messages)
+    });
+    (server, seen)
+}
+
+fn parent(
+    server: &LoopbackServer,
+    transport: SubagentTransportKind,
+) -> (typo::sdk::AgentSession, InheritedProvider) {
+    let session = AgentBuilder::new()
+        .no_context_files()
+        .custom_provider("localmock", &server.base_url, "openai-completions", "k", "mock")
+        .tools(parent_tools())
+        .with_subagents(transport)
+        .offline()
+        .build()
+        .unwrap();
+    session
+        .subagents()
+        .set_typo_exe_override(env!("CARGO_BIN_EXE_typo").into());
+    let inherited = InheritedProvider {
+        provider: "localmock".into(),
+        model: "mock".into(),
+        thinking: None,
+        service_tier: None,
+        api_key: Some("k".into()),
+        custom_base_url: Some(server.base_url.clone()),
+        custom_api: Some("openai-completions".into()),
+        known_providers: Vec::new(),
+        custom_providers: vec!["localmock".into()],
+    };
+    (session, inherited)
+}
+
+fn parent_tools() -> Vec<String> {
+    ["read", "bash", "edit", "write", "grep", "find", "ls", "subagent", "send_message"]
+        .map(str::to_owned)
+        .into()
+}
+
+fn all_text(result: &json::JsonValue) -> String {
+    result["content"]
+        .members()
+        .filter_map(|c| c["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn follow_up_keeps_context_and_scope(transport: SubagentTransportKind) {
+    let (server, seen) = child_server(|messages| {
+        sse_text(if messages.contains("FOLLOW_UP") { "SECOND_ANSWER" } else { "FIRST_ANSWER" })
+    });
+    let (session, inherited) = parent(&server, transport);
+    let manager = session.subagents();
+    let cancel = Cancellation::default();
+    let first = manager
+        .execute_subagent(
+            &object! {agent: "reviewer", handle: "rev", task: "ORIGINAL_TASK"},
+            &parent_tools(), &inherited, &cancel, |_| {},
+        )
+        .unwrap();
+    assert!(all_text(&first).contains("FIRST_ANSWER"), "{}", first.dump());
+
+    let second = manager
+        .execute_send_message(
+            &object! {to: "rev", message: "FOLLOW_UP", expect_reply: true, timeout_secs: 30},
+            &cancel,
+        )
+        .unwrap();
+    assert!(all_text(&second).contains("SECOND_ANSWER"), "{}", second.dump());
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let (messages, tools) = &seen[1];
+    for expected in ["ORIGINAL_TASK", "FIRST_ANSWER", "FOLLOW_UP"] {
+        assert!(messages.contains(expected), "{expected} missing: {messages}");
+    }
+    assert_eq!(tools, &seen[0].1, "a follow-up must not change the child's tools");
+    assert!(tools.iter().any(|t| t == "git_inspect"), "{tools:?}");
+    assert!(!tools.iter().any(|t| ["bash", "edit", "write"].contains(&t.as_str())), "{tools:?}");
+}
+
+#[test]
+fn follow_up_continues_a_finished_in_process_child() {
+    follow_up_keeps_context_and_scope(SubagentTransportKind::InProcess);
+}
+
+#[cfg(unix)]
+#[test]
+fn follow_up_continues_a_finished_rpc_child() {
+    follow_up_keeps_context_and_scope(SubagentTransportKind::LocalRpcProcess);
+}
+
+#[test]
+fn a_stopped_child_is_not_continued() {
+    let (server, seen) = child_server(|_| {
+        std::thread::sleep(Duration::from_secs(2));
+        sse_text("LATE")
+    });
+    let (session, inherited) = parent(&server, SubagentTransportKind::InProcess);
+    let manager = session.subagents();
+    let cancel = Cancellation::default();
+    manager
+        .execute_subagent(
+            &object! {agent: "scout", handle: "stopme", task: "wait", background: true},
+            &parent_tools(), &inherited, &cancel, |_| {},
+        )
+        .unwrap();
+    assert!(manager.abort_one("stopme"));
+    manager.execute_wait_subagent(&object! {subagent_id: "stopme"}, &cancel).unwrap();
+    let before = seen.lock().unwrap().len();
+    let error = manager
+        .execute_send_message(&object! {to: "stopme", message: "again"}, &cancel)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("stays stopped"), "{error}");
+    assert_eq!(seen.lock().unwrap().len(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn grouped_timeout_reaches_each_child() {
+    let (server, _seen) = child_server(|_| {
+        std::thread::sleep(Duration::from_secs(6));
+        sse_text("LATE")
+    });
+    let (session, inherited) = parent(&server, SubagentTransportKind::LocalRpcProcess);
+    let result = session
+        .subagents()
+        .execute_subagent(
+            &object! {tasks: [{agent: "scout", task: "a"}, {agent: "scout", task: "b"}], timeout_secs: 1},
+            &parent_tools(), &inherited, &Cancellation::default(), |_| {},
+        )
+        .unwrap();
+    let runs: Vec<_> = result["details"]["runs"].members().collect();
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        assert!(run["error"].as_str().unwrap_or_default().contains("timed out after 1s"), "{}", run.dump());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn grouped_max_turns_reaches_each_child() {
+    let (server, seen) = child_server(|_| {
+        sse_tool_calls(vec![("again", "ls", object! {})])
+    });
+    let (session, inherited) = parent(&server, SubagentTransportKind::LocalRpcProcess);
+    session
+        .subagents()
+        .execute_subagent(
+            &object! {tasks: [{agent: "scout", task: "a"}, {agent: "scout", task: "b"}], max_turns: 2, timeout_secs: 60},
+            &parent_tools(), &inherited, &Cancellation::default(), |_| {},
+        )
+        .unwrap();
+    // Without the limit each child would call the model until its timeout.
+    let requests = seen.lock().unwrap().len();
+    assert!(requests <= 6, "{requests} requests");
+}
+
+#[test]
+fn a_shortened_group_report_is_recoverable_per_agent() {
+    let long = format!("{}END_OF_REPORT", "finding ".repeat(5_000));
+    let reply = long.clone();
+    let (server, _seen) = child_server(move |_| sse_text(&reply));
+    let (session, inherited) = parent(&server, SubagentTransportKind::InProcess);
+    let manager = session.subagents();
+    let cancel = Cancellation::default();
+    let result = manager
+        .execute_subagent(
+            &object! {tasks: [{agent: "scout", task: "a"}, {agent: "reviewer", task: "b"}]},
+            &parent_tools(), &inherited, &cancel, |_| {},
+        )
+        .unwrap();
+    let blocks: Vec<_> = result["content"].members().filter_map(|c| c["text"].as_str()).collect();
+    assert_eq!(blocks.len(), 3, "a summary line and one block per agent");
+    for (block, run) in blocks[1..].iter().zip(result["details"]["runs"].members()) {
+        let id = run["subagentId"].as_str().unwrap();
+        assert!(block.contains(&format!("wait_subagent {{\"subagent_id\":\"{id}\"}}")), "{block}");
+        assert!(!block.contains("END_OF_REPORT"));
+        let full = manager.execute_wait_subagent(&object! {subagent_id: id}, &cancel).unwrap();
+        assert!(all_text(&full).ends_with(&long), "full report of {id} was cut");
+    }
 }

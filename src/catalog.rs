@@ -463,6 +463,16 @@ pub fn startup_default(
         .or_else(|| models.first())?;
     Some((selected["provider"].to_string(), selected["id"].to_string()))
 }
+/// Append a request path to a provider address. Addresses are often saved with the version
+/// or the whole route already on them, which must not be repeated.
+pub(crate) fn join_endpoint(base: &str, path: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let route = path.split('?').next().unwrap_or(path);
+    let base = base.strip_suffix(route).unwrap_or(base);
+    let base = if route.starts_with("/v1/") { base.strip_suffix("/v1").unwrap_or(base) } else { base };
+    format!("{base}{path}")
+}
+
 /// A single model list can serve more than one protocol. A discovery
 /// endpoint ending in /v1 must not duplicate the version in /v1/messages.
 fn set_provider_base(model: &mut Value, config: &Value) {
@@ -1972,6 +1982,21 @@ mod bundled_tests {
         );
         registry.replace_virtual_models(Value::new_object());
         assert!(reader.virtual_model("router", "auto").is_none());
+    }
+
+    #[test]
+    fn an_address_and_a_path_never_repeat_the_version_or_the_route() {
+        for (base, path, url) in [
+            ("https://a.test/inference/v1", "/v1/messages?beta=true", "https://a.test/inference/v1/messages?beta=true"),
+            ("https://a.test/inference/v1/", "/v1/models?limit=100", "https://a.test/inference/v1/models?limit=100"),
+            ("https://a.test", "/v1/messages", "https://a.test/v1/messages"),
+            ("https://a.test/v1/messages", "/v1/messages?beta=true", "https://a.test/v1/messages?beta=true"),
+            ("https://a.test/v1/chat/completions", "/chat/completions", "https://a.test/v1/chat/completions"),
+            ("https://a.test/v1", "/chat/completions", "https://a.test/v1/chat/completions"),
+            ("https://a.test/v1", "/v1/chat/completions", "https://a.test/v1/chat/completions"),
+        ] {
+            assert_eq!(join_endpoint(base, path), url);
+        }
     }
 
     #[test]

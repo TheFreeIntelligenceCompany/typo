@@ -503,7 +503,7 @@ fn chat_rejects_key(base: &str, api: &str, key: &str, cancel: &Cancellation) -> 
         "anthropic-version: 2023-06-01".to_owned(),
         format!("{header}{key}"),
     ];
-    request_endpoint(&format!("{base}{path}"), &headers, Some("{}"), cancel)
+    request_endpoint(&super::join_endpoint(base, path), &headers, Some("{}"), cancel)
         .is_ok_and(|(status, _)| status == 401)
 }
 
@@ -562,7 +562,7 @@ fn list_endpoint(
         }
         headers.push(format!("{header}{key}"));
     }
-    let first = url::Url::parse(&format!("{base}{path}")).map_err(|_| Invalid)?;
+    let first = url::Url::parse(&super::join_endpoint(base, path)).map_err(|_| Invalid)?;
     if !matches!(first.scheme(), "http" | "https")
         || first.host().is_none()
         || first.password().is_some()
@@ -677,7 +677,7 @@ pub(crate) fn refresh_if_supported(
                 format!("x-api-key: {token}")
             };
             (
-                format!("{base}/v1/models?limit=100"),
+                super::join_endpoint(base, "/v1/models?limit=100"),
                 vec![
                     auth_header,
                     "anthropic-version: 2023-06-01".into(),

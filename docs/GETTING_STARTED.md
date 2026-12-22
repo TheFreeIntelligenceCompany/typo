@@ -221,6 +221,8 @@ typo harnesses list
 /provider harnesses
 ```
 
+Claude Code uses your Claude subscription when you have signed in with `claude auth login`. If the terminal has an `ANTHROPIC_API_KEY`, Claude Code uses that key instead. To use the subscription, run `unset ANTHROPIC_API_KEY` before you start Typo.
+
 You can combine them in `.pi/agents/*.md` personas (`harness: claude`, `harness: codex`, `harness: opencode`) or ask Typo directly:
 
 ```text

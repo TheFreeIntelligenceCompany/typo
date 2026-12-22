@@ -10,6 +10,8 @@
 - **The model knows what a Secret Shield placeholder is**: a hidden secret it can use but not read, and what to try when a login fails.
 - **Fixed (Windows):** FreePi links that contain `&` open correctly.
 - **Fixed:** hovering over or clicking the ad card works while Typo is replying.
+- **Fixed:** adding a tool with `"defaultTools": ["+codemode"]` no longer turns off subagents.
+- **Claude Code subagents explain a rejected API key.** When an `ANTHROPIC_API_KEY` in the terminal replaces your Claude subscription and fails, the error says so and how to fix it.
 - **Fixed:** the first FreePi message now carries the same turn ID as the ad fetched at launch, so FreePi can match them.
 
 ## 0.1.23

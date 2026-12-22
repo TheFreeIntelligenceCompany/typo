@@ -310,7 +310,8 @@ pub(crate) fn run(
         return Err(format!("Claude Code harness timed out after {}s", ctx.spec.timeout_secs).into());
     }
     if let Some(err) = turn_error {
-        return Err(err.into());
+        let env_key = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.is_empty());
+        return Err(explain_error(err, env_key).into());
     }
     let output = if !final_result_text.is_empty() {
         final_result_text
@@ -438,6 +439,18 @@ pub(crate) fn parse_claude_event(
     }
 }
 
+/// Claude Code prefers an `ANTHROPIC_API_KEY` from the environment over the
+/// user's subscription, and its own error does not name the variable.
+fn explain_error(err: String, env_key: bool) -> String {
+    let lower = err.to_ascii_lowercase();
+    if env_key && (lower.contains("api key") || lower.contains("credit balance")) {
+        return format!(
+            "{err}\nClaude Code used the ANTHROPIC_API_KEY set in this terminal instead of your Claude sign-in. To use your Claude subscription, quit Typo, run `unset ANTHROPIC_API_KEY` and start Typo again."
+        );
+    }
+    err
+}
+
 fn summarize_input(input: &Value) -> String {
     for key in ["file_path", "path", "command", "pattern", "to", "topic", "query"] {
         if let Some(s) = input[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -454,4 +467,17 @@ fn summarize_input(input: &Value) -> String {
 
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_error;
+
+    #[test]
+    fn key_errors_name_the_environment_variable_that_caused_them() {
+        let real = "Invalid API key · Fix external API key";
+        assert!(explain_error(real.into(), true).contains("unset ANTHROPIC_API_KEY"));
+        assert_eq!(explain_error(real.into(), false), real);
+        assert_eq!(explain_error("Overloaded".into(), true), "Overloaded");
+    }
 }

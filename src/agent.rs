@@ -1354,7 +1354,9 @@ impl Agent {
                     && !args.no_tools
                     && !args.no_builtin_tools
                     && !args.tool_allowlist
-                    && resources.setting("defaultTools").is_null()
+                    && crate::resources::Resources::default_tools_keep_subagents(
+                        &resources.setting("defaultTools"),
+                    )
                     && setting_sub != Some(false)
                     && args.is_interactive(std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
                 let enabled = !args.no_subagents

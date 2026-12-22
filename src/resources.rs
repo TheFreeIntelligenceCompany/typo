@@ -1231,6 +1231,17 @@ impl Resources {
         self.merged_settings.as_ref().unwrap_or(&self.user_settings)
     }
 
+    /// Whether `defaultTools` leaves the default subagent tools on: unset, or
+    /// only `+name`/`-name` changes that do not remove `subagent`.
+    pub(crate) fn default_tools_keep_subagents(setting: &Value) -> bool {
+        setting.is_null()
+            || !setting.is_empty()
+                && setting.members().all(|t| {
+                    t.as_str()
+                        .is_some_and(|s| s.starts_with(['+', '-']) && s != "-subagent")
+                })
+    }
+
     pub fn initial_tool_names(&self, args: &typo::Args) -> Vec<String> {
         if args.tool_allowlist || args.no_tools || args.no_builtin_tools {
             return args.tools.clone();
@@ -1693,6 +1704,24 @@ mod tests {
         assert_eq!(settings, expected);
         migrate_settings(&mut settings);
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn default_tool_changes_keep_subagents_unless_removed() {
+        for (setting, keeps) in [
+            (Value::Null, true),
+            (json::array!["+codemode"], true),
+            (json::array!["+grep", "-write"], true),
+            (json::array!["-subagent"], false),
+            (json::array!["read", "+codemode"], false),
+            (json::array![], false),
+        ] {
+            assert_eq!(
+                Resources::default_tools_keep_subagents(&setting),
+                keeps,
+                "{setting}"
+            );
+        }
     }
 
     #[test]

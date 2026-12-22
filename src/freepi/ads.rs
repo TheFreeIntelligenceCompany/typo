@@ -167,7 +167,7 @@ pub fn build_ad_context_header(
     assistant_text: Option<&str>,
     consent_current: bool,
 ) -> String {
-    if !consent_current || freepi::ad_context_opted_out() {
+    if !consent_current || freepi::user_opted_out_of_ad_context() {
         return AD_CONTEXT_OPT_OUT.to_owned();
     }
     let mut obj = object! {};
@@ -201,7 +201,7 @@ pub fn fetch_ad_next(
         );
         (st.session_id.clone(), st.turn_id.clone(), ctx, st.ad_seq, st.consent_current)
     };
-    let gravity = (consented && !freepi::ad_context_opted_out())
+    let gravity = (consented && !freepi::user_opted_out_of_ad_context())
         .then(|| gravity_context(jwt))
         .flatten();
     let ver = freepi::client_version();

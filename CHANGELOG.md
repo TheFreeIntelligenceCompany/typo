@@ -1,20 +1,16 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.24
 
+- **Typo shows no ads for now.** It no longer requests, shows or reports FreePi ads.
+- **FreePi credits stay current.** Typo refreshes your FreePi account after every reply, like the FreePi CLI.
 - **Removed: Claude subscription sign-in** (`/login claude` and `sk-ant-oat` tokens). A saved Claude sign-in is ignored until you replace it with an API key or run `/logout`. To use a Claude subscription, run `claude auth login` and ask Typo to spawn a claude subagent. To use Claude models directly, run `/login anthropic` with an API key.
-- **FreePi ads match the FreePi CLI.** Each message to FreePi asks for one ad, including messages you queue while Typo is working. The card is labeled `Sponsored`, disappears when there is no ad for the new message, and stays off for private models.
-- **Ads stay relevant with Secret Shield on.** API keys, tokens and passwords are masked in the text used to choose an ad. Before, turning on Secret Shield left ads with no context at all.
-- **Secret Shield hides passwords in database addresses**, such as `postgres://user:PASSWORD@host/db`, `user:PASSWORD@tcp(host)` and `Server=…;Password=…`. The model sees a placeholder, and Typo puts the exact password back when a tool runs.
-- **The FreePi ad card shows the whole ad.** Long copy takes another row instead of ending in `…`. An ad counts as seen only when at least half of the card is on screen.
-- **Ad clicks go straight to the ad network**, without a stop at FreePi. Typo tells FreePi about the click separately.
+- **Secret Shield hides passwords in database addresses**, such as `postgres://user:PASSWORD@host/db`, `user:PASSWORD@tcp(host)` and `Server=…;Password=…`. The model sees a placeholder, and Typo puts the exact password back when a tool runs. Later requests hide it again, wherever it appears.
 - **The model knows what a Secret Shield placeholder is**: a hidden secret it can use but not read, and what to try when a login fails.
 - **Fixed (Windows):** FreePi links that contain `&` open correctly.
-- **Fixed:** hovering over or clicking the ad card works while Typo is replying.
-- **Subagents have the same rights as the session that starts them.** Scouts, planners and reviewers are no longer always read-only, and Claude Code or Codex subagents run without extra limits when your session is unrestricted and has no rules or hooks that check tool calls. The agent can still restrict a subagent with `read_only` or a shorter tool list.
+- **Subagents have the same rights as the session that starts them.** Scouts, planners and reviewers are no longer always read-only, and Claude Code or Codex subagents run without extra limits when your session is unrestricted and has no rules or hooks that check tool calls. The agent can still restrict a subagent with `read_only` or a shorter tool list, and the limits in your own agent files also apply in groups and workflows.
 - **Fixed:** adding a tool with `"defaultTools": ["+codemode"]` no longer turns off subagents.
 - **Claude Code subagents explain a rejected API key.** When an `ANTHROPIC_API_KEY` in the terminal replaces your Claude subscription and fails, the error says so and how to fix it.
-- **Fixed:** the first FreePi message now carries the same turn ID as the ad fetched at launch, so FreePi can match them.
 
 ## 0.1.23
 

@@ -14,7 +14,7 @@ With your own provider, Typo contacts that provider and `pi.dev`, which supplies
 
 An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc exits without saving. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
 
-Use `/free` to switch the current session or `/model` to select a model. The active provider controls ads, credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
+Use `/free` to switch the current session or `/model` to select a model. The active provider controls credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
 
 [Typo Chromatic](../examples/chromatic/README.md) starts each FreePi login with a new private directory for `HOME`, `TYPO_AGENT_DIR` and `TMPDIR`. This keeps the Mac app separate from your CLI settings, keys and sessions. The app uses the default macOS sound input and a bundled English speech model.
 

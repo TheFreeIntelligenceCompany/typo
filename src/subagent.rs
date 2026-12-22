@@ -61,6 +61,7 @@ pub const ENV_SUBAGENT_ROOT: &str = "TYPO_SUBAGENT_ROOT";
 pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
 pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
 pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
+const ENV_SUBAGENT_HAS_RULES: &str = "TYPO_SUBAGENT_HAS_RULES";
 pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
 pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
 pub const ENV_SUBAGENT_API_KEY: &str = "TYPO_SUBAGENT_API_KEY";
@@ -769,12 +770,19 @@ impl ParentPolicy {
         } else {
             cmd.env_remove(ask::ENV_SUBAGENT_ASK);
         }
+        if self.has_rules {
+            cmd.env(ENV_SUBAGENT_HAS_RULES, "1");
+        } else {
+            cmd.env_remove(ENV_SUBAGENT_HAS_RULES);
+        }
     }
 }
 
 pub struct SubagentManager {
     pub config: SubagentConfig,
     parent_policy: Mutex<ParentPolicy>,
+    /// Limits from the user's agent files, applied to group and workflow roles.
+    role_limits: Mutex<crate::agents_mode::RoleLimits>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
@@ -804,6 +812,7 @@ pub struct SubagentManager {
     detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
     project_trusted: AtomicBool,
+    project_files_trusted: AtomicBool,
     typo_exe_override: Mutex<Option<PathBuf>>,
     /// How each native child was launched, so a finished one can be continued in the same scope.
     resumable: Mutex<HashMap<String, ChildLaunchSpec>>,
@@ -849,6 +858,7 @@ impl SubagentManager {
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
+            role_limits: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -861,6 +871,7 @@ impl SubagentManager {
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
             project_trusted: AtomicBool::new(false),
+            project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
             conversations: Default::default(),
@@ -932,6 +943,7 @@ impl SubagentManager {
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
+            role_limits: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -944,6 +956,7 @@ impl SubagentManager {
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
             project_trusted: AtomicBool::new(false),
+            project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
             conversations: Default::default(),
@@ -1481,8 +1494,14 @@ impl SubagentManager {
             mode: Some(mode),
             no_context_files,
             can_ask,
-            has_rules,
+            // Rules of an ancestor that this child could not load still count.
+            has_rules: has_rules
+                || (self.config.is_child() && std::env::var_os(ENV_SUBAGENT_HAS_RULES).is_some()),
         };
+    }
+
+    pub(crate) fn set_role_limits(&self, limits: crate::agents_mode::RoleLimits) {
+        *self.role_limits.lock().unwrap() = limits;
     }
 
     pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
@@ -1491,6 +1510,10 @@ impl SubagentManager {
 
     pub fn set_project_trusted(&self, trusted: bool) {
         self.project_trusted.store(trusted, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_project_files_trusted(&self, trusted: bool) {
+        self.project_files_trusted.store(trusted, Ordering::Relaxed);
     }
 
     /// Override the Typo executable for local RPC children and the MCP bus bridge.
@@ -3795,6 +3818,12 @@ impl SubagentManager {
         }
 
         spec.policy.apply_rpc(&mut cmd);
+        // "Trust this session only" is not saved, so the child would skip the
+        // project's rules and hooks. Never extend that trust to another folder, or
+        // to a project whose files nobody has approved.
+        if self.project_files_trusted.load(Ordering::Relaxed) && spec.cwd == self.cwd {
+            cmd.arg("--approve");
+        }
         // Strict tool allowlist on CLI (contains no secrets).
         cmd.arg("--tools").arg(spec.allowed_tools.join(","));
 
@@ -4666,6 +4695,17 @@ mod tests {
         assert_eq!(access(Unrestricted, false, true, &all), (false, true));
         assert_eq!(access(Unrestricted, false, false, &["read", "edit", "write"]), (false, true));
         assert_eq!(access(Unrestricted, false, false, &["read", "grep"]), (false, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_native_child_learns_that_its_parent_has_rules() {
+        let flag = |has_rules| {
+            let mut cmd = Command::new("typo");
+            ParentPolicy { has_rules, ..ParentPolicy::default() }.apply_rpc(&mut cmd);
+            cmd.get_envs().find(|(k, _)| *k == ENV_SUBAGENT_HAS_RULES).map(|(_, v)| v.is_some())
+        };
+        assert_eq!((flag(true), flag(false)), (Some(true), Some(false)));
     }
 
     #[test]

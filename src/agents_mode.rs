@@ -25,6 +25,8 @@ pub struct AgentMode {
     pub scope: String,
 }
 
+pub(crate) type RoleLimits = std::collections::HashMap<String, (bool, Option<Vec<String>>)>;
+
 #[derive(Clone, Debug, Default)]
 pub struct AgentModes {
     pub modes: Vec<AgentMode>,
@@ -95,22 +97,18 @@ impl AgentModes {
             .find(|m| m.name.to_ascii_lowercase() == needle)
     }
 
-    /// Group items use the built-in roles. When the user has an agent file with the
-    /// same name that cannot change files, keep that limit.
-    pub(crate) fn restrict_group(&self, args: &mut json::JsonValue) {
-        for list in ["tasks", "chain"] {
-            for item in args[list].members_mut() {
-                let limited = item["agent"].as_str().and_then(|name| self.find(name)).is_some_and(|m| {
-                    m.read_only == Some(true)
-                        || m.tools.as_ref().is_some_and(|tools| {
-                            !tools.iter().any(|t| ["bash", "edit", "write"].contains(&t.as_str()))
-                        })
-                });
-                if limited && item.is_object() {
-                    item["read_only"] = true.into();
-                }
-            }
-        }
+    /// Groups and workflows use the built-in roles. When the user has an agent file
+    /// with the same name, its limits still apply: (read-only, tools), by role.
+    pub(crate) fn role_limits(&self) -> RoleLimits {
+        let coding = |t: &String| ["bash", "edit", "write"].contains(&t.as_str());
+        self.modes
+            .iter()
+            .map(|m| {
+                let read_only = m.read_only == Some(true)
+                    || m.tools.as_ref().is_some_and(|tools| !tools.iter().any(coding));
+                (m.name.to_ascii_lowercase(), (read_only, m.tools.clone()))
+            })
+            .collect()
     }
 
     /// Format `<available_agents>` system-prompt block when at least one user or
@@ -338,7 +336,17 @@ pub fn parse_agent_markdown(
         model,
         thinking,
         service_tier,
-        tools,
+        // Claude Code agent files spell the same tools `Read`, `Grep` or `Bash`.
+        tools: tools.map(|tools| {
+            tools
+                .into_iter()
+                .map(|t| {
+                    let lower = t.to_ascii_lowercase();
+                    let builtin = ["read", "grep", "find", "ls", "bash", "edit", "write"];
+                    if builtin.contains(&lower.as_str()) { lower } else { t }
+                })
+                .collect()
+        }),
         read_only,
         replace_system_prompt,
         max_subagent_depth,
@@ -371,17 +379,17 @@ mod tests {
         let modes = AgentModes {
             modes: vec![
                 mode("reviewer", "mode: read_only"),
-                mode("scout", "tools: [read, grep]"),
+                mode("scout", "tools: [Read, Grep]"),
                 mode("worker", "tools: [read, edit]"),
             ],
             diagnostics: Vec::new(),
         };
-        let mut args = json::object! {
-            tasks: [{agent:"reviewer"}, {agent:"scout", read_only:false}, {agent:"worker"}, {agent:"planner"}]
-        };
-        modes.restrict_group(&mut args);
-        let limits = args["tasks"].members().map(|t| t["read_only"] == true).collect::<Vec<_>>();
-        assert_eq!(limits, [true, true, false, false]);
+        let limits = modes.role_limits();
+        let tools = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+        assert_eq!(limits["reviewer"], (true, None));
+        assert_eq!(limits["scout"], (true, tools(&["read", "grep"])));
+        assert_eq!(limits["worker"], (false, tools(&["read", "edit"])));
+        assert!(!limits.contains_key("planner"));
     }
 
     #[test]

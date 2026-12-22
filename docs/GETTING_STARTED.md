@@ -44,7 +44,7 @@ typo --help
 
 ## 2. Choose an account and color mode
 
-On the first ordinary interactive launch, Typo asks how to start. Choose **Free models with FreePi, supported by ads** or **My own account or API key**. FreePi shows ads and may use conversations for training. After you pick a color mode, Typo opens the sign-in for your choice. **Esc** skips the question and Typo asks again next time.
+On the first ordinary interactive launch, Typo asks how to start. Choose **Free models with FreePi** or **My own account or API key**. FreePi may use conversations for training. After you pick a color mode, Typo opens the sign-in for your choice. **Esc** skips the question and Typo asks again next time.
 
 **My own account or API key** skips automatic FreePi selection and opens the provider list. Use `/login` later to connect another provider or `/model` to choose one you already have. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
 

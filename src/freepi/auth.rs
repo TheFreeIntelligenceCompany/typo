@@ -142,8 +142,9 @@ pub fn open_browser(url: &str) -> bool {
     #[cfg(target_os = "linux")]
     let res = crate::process_env::command("xdg-open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let res = crate::process_env::command("cmd")
-        .args(["/C", "start", "", url])
+    // Not `cmd /C start`: cmd.exe would cut a URL at `&` and run the rest.
+    let res = crate::process_env::command("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let res: io::Result<std::process::Child> =

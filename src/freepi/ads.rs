@@ -38,7 +38,12 @@ pub struct AdCreative {
 
 /// Gravity's impression pixel, on its own hosts only.
 fn gravity_imp_url(ad: &AdCreative) -> Option<&str> {
-    let raw = ad.imp_url.as_deref().filter(|_| ad.source.as_deref() == Some("gravity"))?;
+    gravity_url(ad, ad.imp_url.as_deref())
+}
+
+/// `raw` when `ad` is Gravity's and `raw` is on one of its hosts.
+fn gravity_url<'a>(ad: &AdCreative, raw: Option<&'a str>) -> Option<&'a str> {
+    let raw = raw.filter(|_| ad.source.as_deref() == Some("gravity"))?;
     let url = url::Url::parse(raw).ok()?;
     let host = url.host_str()?;
     (url.scheme() == "https"
@@ -213,6 +218,8 @@ pub fn fetch_ad_next(
         ("x-client-locale", language.as_str()),
         ("x-ad-layout", "2"),
         ("x-ad-placement", AD_PLACEMENT_ID),
+        // Clicks go straight to Gravity; `banner_clicked` tells FreePi about them.
+        ("x-ad-clicks", "direct"),
         ("x-ad-context", ad_ctx.as_str()),
         ("x-ad-trigger", trigger),
     ];
@@ -352,12 +359,17 @@ pub fn post_impression(base_url: &str, jwt: &str, session: &str, ad: &AdCreative
             follow_redirects: false,
         });
     }
+    report(base_url, jwt, session, ad, pixel.map(|_| "imp_fired"));
+}
+
+/// `POST /ads/impression` with one optional flag: `imp_fired` or `clicked`.
+fn report(base_url: &str, jwt: &str, session: &str, ad: &AdCreative, flag: Option<&str>) {
     let url = format!("{}/ads/impression", base_url.trim_end_matches('/'));
     let mut body = object! {
         ad_id: ad.ad_id.as_str(),
     };
-    if pixel.is_some() {
-        body["imp_fired"] = true.into();
+    if let Some(flag) = flag {
+        body[flag] = true.into();
     }
     if let Some(ref tok) = ad.click_token {
         body["click_token"] = tok.as_str().into();
@@ -498,7 +510,7 @@ pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<Str
 
     // Leave 1 leading space + 1 trailing safety column so closing │ never wraps.
     let inner_width = columns.saturating_sub(6).max(20);
-    let label = if inner_width >= 24 { " Ads keep Freepi Free " } else { " AD " };
+    let label = " Sponsored ";
     let dashes = "─".repeat((inner_width + 2).saturating_sub(label.len()));
     let top_styled = format!("{fg}┌{label}{dashes}┐{reset}");
     let bottom_styled = format!("{fg}└{}┘{reset}", "─".repeat(inner_width + 2));
@@ -534,7 +546,7 @@ pub fn render_above_editor_widget(
     columns: usize,
     hovered: bool,
 ) -> (Vec<String>, Option<std::ops::Range<usize>>) {
-    let Ok(mut st) = freepi::state().lock() else {
+    let Ok(st) = freepi::state().lock() else {
         return (Vec::new(), None);
     };
     let no_color = std::env::var_os("NO_COLOR").is_some();
@@ -609,6 +621,26 @@ pub fn active_banner_url() -> Option<String> {
         .as_ref()
         .and_then(|ad| ad.url.clone())
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
+/// The user clicked the banner and its link opened. A link straight to Gravity is reported to
+/// FreePi here; a FreePi `/c/` link counts itself.
+pub(crate) fn banner_clicked() {
+    let Ok(st) = freepi::state().lock() else { return };
+    let Some(ad) = st.latest_banner_ad.clone() else { return };
+    let session = st.session_id.clone();
+    drop(st);
+    if gravity_url(&ad, ad.url.as_deref()).is_none() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("freepi-click".into()).spawn(move || {
+        let base = freepi::base_url();
+        if let Ok(dir) = crate::resources::agent_dir()
+            && let Some(cred) = freepi::credentials::load_credential(&dir, &base)
+        {
+            report(&base, &cred.token, &session, &ad, Some("clicked"));
+        }
+    });
 }
 
 /// Format a single-line ad banner (legacy helper kept for tests/fallback).
@@ -788,6 +820,9 @@ mod tests {
             assert_eq!(gravity_imp_url(&ad("gravity", url)), None, "{url}");
         }
         assert_eq!(gravity_imp_url(&ad("own", good)), None);
+        let click = "https://api.trygravity.ai/track/click?p=1";
+        assert_eq!(gravity_url(&ad("gravity", good), Some(click)), Some(click));
+        assert_eq!(gravity_url(&ad("gravity", good), Some("https://api.freepi.ai/c/1")), None, "counts itself");
     }
 
     #[test]

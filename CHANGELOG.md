@@ -20,6 +20,7 @@
 - **Removing a provider** says what it forgets, keeps the comments and layout of `models.json` when nothing in it changes, and clears the provider as your default.
 - **Easier to read.** Long command descriptions end with `…` in the `/` list, and `/setup` no longer appears beside its twin `/provider`. Text in every theme has a contrast of at least 4.5:1, dialogs clear the screen behind them, narrow terminals keep the model name in the footer, and model errors say what to do next.
 - **Fixed:** a malformed tool call from a model no longer makes every later message fail. A message sent with no model connected goes back to the prompt. **Tab** on an empty prompt inserts nothing.
+- **Fixed:** the end of a streamed reply no longer stays hidden while the model pauses. Typo limits how often it repaints, and the last words could wait for the next ones to arrive.
 - **Fixed on Windows:** background commands use Git Bash like foreground ones, and the bundled skills load correctly. The guard against deleting your home folder also recognizes `C:/Users/…`.
 - **Changed:** a `permissions.json` that cannot be read now blocks every tool and names the file. Before, its rules were silently ignored.
 - [FreePi guides](docs/FREEPI.md#skill-guides) load on demand. Use `/skill:<id>` with an optional task, or let the model look up relevant guides. Typo remembers the guide version for each session branch and checks it again after compaction.

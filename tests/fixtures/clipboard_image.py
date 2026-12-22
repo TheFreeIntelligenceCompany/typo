@@ -90,11 +90,12 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
                            ("public.tiff", "$.NSBitmapImageRep.imageRepWithData(" + load_png + ").TIFFRepresentation")):
             appkit("pb.clearContents; if (!pb.setDataForType(" + data + ", '" + mime + "')) throw Error('seed image')")
             pty.send(b"\x15")
-            files = set(root.glob("pi-clipboard-????????-????-????-????-????????????.png"))
+            files = set(root.glob("pasted-images/paste-*.png"))
             pty.send(b"\x16")
-            wait_for(lambda: bool(set(root.glob("pi-clipboard-????????-????-????-????-????????????.png")) - files), mime)
-            path, = set(root.glob("pi-clipboard-????????-????-????-????-????????????.png")) - files
-            wait_for(lambda: path.name in screen(), "inserted image path")
+            wait_for(lambda: bool(set(root.glob("pasted-images/paste-*.png")) - files), mime)
+            path, = set(root.glob("pasted-images/paste-*.png")) - files
+            # A long path wraps, and each wrapped row is indented by one space.
+            wait_for(lambda: path.name in screen().replace("\n ", ""), "inserted image path")
             result = path.read_bytes()
             if mime == "public.png":
                 assert result == PNG

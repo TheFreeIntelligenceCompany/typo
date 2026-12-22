@@ -38,6 +38,7 @@ pub(crate) struct Hooks {
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
     hide_thinking: Arc<AtomicBool>,
     transcript_display: crate::interactive::transcript::SharedDisplay,
+    flush_held_text: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl Hooks {
     fn new(
@@ -59,6 +60,7 @@ impl Hooks {
             subagents: None,
             hide_thinking: Arc::new(AtomicBool::new(false)),
             transcript_display: Default::default(),
+            flush_held_text: None,
         }
     }
     fn stream(&self) -> MutexGuard<'_, Vec<u8>> {
@@ -89,6 +91,9 @@ impl Hooks {
     }
     /// True when streamed output or the spinner needs the frame repainted.
     pub(crate) fn needs_redraw(&self) -> bool {
+        if let Some(flush) = &self.flush_held_text {
+            flush();
+        }
         let streaming = crate::working_indicator::pending_output();
         let now = Instant::now();
         // Read `deferred` before taking `next_frame`: `write_output` holds
@@ -731,6 +736,7 @@ pub(crate) fn run(
     hooks.transcript_display = agent.settings.transcript_display.clone();
     hooks.subagents = Some(agent.subagents.clone());
     hooks.shutdown = sink.shutdown_handle();
+    hooks.flush_held_text = sink.held_text_flusher();
     hooks.hint = editor
         .turn_key_label(Key::Edit(EditKey::App(EditorEvent::Dequeue)), "Alt+Up")
         .to_owned();

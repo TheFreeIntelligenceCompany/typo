@@ -349,8 +349,8 @@ pub struct Events {
     enabled: bool,
     terminal: bool,
     fullscreen: bool,
-    terminal_output: std::sync::Mutex<()>,
-    transcript: Option<std::sync::Mutex<crate::interactive::transcript::Live>>,
+    terminal_output: Arc<std::sync::Mutex<()>>,
+    transcript: Option<Arc<std::sync::Mutex<crate::interactive::transcript::Live>>>,
     pub hide_thinking: bool,
     pub hide_thinking_live: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) interrupt_key: String,
@@ -448,6 +448,23 @@ impl Events {
             live.images = crate::interactive::transcript::Images::for_agent(agent);
             live.show_response_stats = agent.settings.show_response_stats;
         }
+    }
+    /// Shows streamed text the renderer held back to limit repaints. Without it
+    /// the end of a sentence stays hidden while the model pauses.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn held_text_flusher(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let live = Arc::clone(self.transcript.as_ref()?);
+        let order = Arc::clone(&self.terminal_output);
+        Some(Arc::new(move || {
+            // A busy worker is printing already; the next tick tries again.
+            let Ok(_output) = order.try_lock() else {
+                return;
+            };
+            let mut output = Vec::new();
+            if live.lock().unwrap().flush_held(&mut output).is_ok() {
+                let _ = crate::working_indicator::output(&output);
+            }
+        }))
     }
     pub fn set_cache_miss_notices(&self, shown: bool) {
         self.show_cache_miss_notices

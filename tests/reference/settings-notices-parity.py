@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PTY differential for `/settings` cache-miss and warning controls.
+"""PTY differential for `/settings` cache-miss controls and notices.
 
 Usage:
   python3 tests/reference/settings-notices-parity.py \
@@ -13,16 +13,16 @@ script. Everything else is isolated under a temporary directory.
 Cases compare Pi 1.0.0 and the Rust port through the same PTY driver:
 
 * Cache-miss control: label, description, default, toggle, persistence.
-* Warnings submenu: `Anthropic extra usage`, default, toggle, persistence.
 * Project overrides: project values keep winning after a user toggle.
 * Cache-miss notices: default-off, first-turn suppression, two-turn rendered
   notice in regular and fullscreen modes, and persistence across restart.
-* Anthropic warning: rendered text/SGR in regular and fullscreen, suppression
-  after toggling, restart persistence, and project override suppression.
+* Thinking-drop diagnostics from Anthropic responses.
+
+Pi's Anthropic subscription warning and its `/settings` Warnings submenu are
+not compared: Typo has no Claude subscription sign-in.
 
 A deterministic local OpenAI-compatible mock supplies the cache-write then
-cache-miss usage. The Anthropic warning uses a fake `sk-ant-oat…` key and a dead
-base URL; no request is made. No provider, network, credentials, or model text
+cache-miss usage. No provider, network, credentials, or model text
 controls the expected result.
 
 Evidence class: TRUE-PTY.
@@ -53,16 +53,6 @@ SEED = {
 }
 CACHE_LABEL = "Cache miss notices"
 CACHE_DESCRIPTION = "Show transcript notices for cache costs and provider recovery diagnostics"
-WARNING_LABEL = "Warnings"
-WARNING_DESCRIPTION = "Enable or disable individual warnings"
-ANTHROPIC_LABEL = "Anthropic extra usage"
-ANTHROPIC_DESCRIPTION = "Warn when Anthropic subscription auth may use paid extra usage"
-WARNING_TEXT = (
-    "Warning: Anthropic subscription auth is active. Third-party harness usage "
-    "draws from extra usage and is billed per token, not your Claude plan limits. "
-    "Manage extra usage at https://claude.ai/settings/usage. Disable this warning "
-    "in /settings."
-)
 CACHE_TEXT = "Cache miss: 20k tokens re-billed (~$0.02)"
 
 
@@ -161,18 +151,12 @@ def anthropic_models():
         "providers": {
             "anthropic": {
                 "api": "anthropic-messages",
-                "apiKey": "sk-ant-oat01-test",
+                "apiKey": "fixture",
                 "baseUrl": "http://127.0.0.1:1",
                 "models": [{"id": "claude-x"}],
             }
         }
     }
-
-
-def mixed_models(base_url):
-    models = openai_models(base_url)
-    models["providers"].update(anthropic_models()["providers"])
-    return models
 
 
 def settings_with(extra=None):
@@ -267,21 +251,6 @@ def wait_control(pty, label, timeout=20):
     return None
 
 
-def warning_rows(pty, mode):
-    result = []
-    found = False
-    for row in rows(pty, mode):
-        text = row["text"]
-        if "Warning: Anthropic subscription auth is active" in text:
-            found = True
-        if not found:
-            continue
-        if not text.startswith(" "):
-            break
-        result.append((text, cell_signature(row)))
-    return result
-
-
 def cache_rows(pty, mode):
     return [
         (row["text"], cell_signature(row))
@@ -314,39 +283,6 @@ def toggle_cache_control(binary, root, mode, model):
         if after is not None:
             close_settings(pty)
         return before, after, description, stored
-    finally:
-        pty.close()
-
-
-def toggle_warning_control(binary, root, mode, model):
-    pty = launch(binary, root, root / "project", mode, model)
-    try:
-        open_settings(pty)
-        pty.send(b"warnings")
-        main_before = wait_control(pty, WARNING_LABEL)
-        main_description = has_text(pty, "fullscreen", WARNING_DESCRIPTION)
-        if main_before is None:
-            return (main_before, main_description, None, None, None, None, None)
-        pty.send(b"\r")
-        child_before = wait_control(pty, ANTHROPIC_LABEL)
-        child_description = has_text(pty, "fullscreen", ANTHROPIC_DESCRIPTION)
-        if child_before is not None:
-            pty.send(b"\r")
-            child_after = wait_control(pty, ANTHROPIC_LABEL)
-        else:
-            child_after = None
-        stored = at(read_json(root), ["warnings", "anthropicExtraUsage"])
-        close_settings(pty)
-        main_after = wait_control(pty, WARNING_LABEL)
-        return (
-            main_before,
-            main_description,
-            child_before,
-            child_description,
-            child_after,
-            stored,
-            main_after,
-        )
     finally:
         pty.close()
 
@@ -390,32 +326,18 @@ class Checker:
 
 
 def control_cases(ref_bin, cand_bin, root, check):
-    for name, settings, models in (
-        ("cache", settings_with(), openai_models("http://127.0.0.1:1/v1")),
-        ("warning", settings_with(), anthropic_models()),
-    ):
-        ref_root = root / f"controls-{name}-ref"
-        cand_root = root / f"controls-{name}-cand"
-        write_root(ref_root, settings, models)
-        write_root(cand_root, settings, models)
+    settings, models = settings_with(), openai_models("http://127.0.0.1:1/v1")
+    ref_root = root / "controls-cache-ref"
+    cand_root = root / "controls-cache-cand"
+    write_root(ref_root, settings, models)
+    write_root(cand_root, settings, models)
 
-        if name == "cache":
-            ref = toggle_cache_control(ref_bin, ref_root, "fullscreen", "mock/a")
-            cand = toggle_cache_control(cand_bin, cand_root, "fullscreen", "mock/a")
-            check("controls cache default", ref[0], cand[0], "false")
-            check("controls cache description", ref[2], cand[2], True)
-            check("controls cache toggle", ref[1], cand[1], "true")
-            check("controls cache persistence", ref[3], cand[3], True)
-        else:
-            ref = toggle_warning_control(ref_bin, ref_root, "fullscreen", "anthropic/claude-x")
-            cand = toggle_warning_control(cand_bin, cand_root, "fullscreen", "anthropic/claude-x")
-            check("controls warnings row", ref[0], cand[0], "configure")
-            check("controls warnings description", ref[1], cand[1], True)
-            check("controls submenu default", ref[2], cand[2], "true")
-            check("controls submenu description", ref[3], cand[3], True)
-            check("controls submenu toggle", ref[4], cand[4], "false")
-            check("controls submenu persistence", ref[5], cand[5], False)
-            check("controls submenu return", ref[6], cand[6], "configure")
+    ref = toggle_cache_control(ref_bin, ref_root, "fullscreen", "mock/a")
+    cand = toggle_cache_control(cand_bin, cand_root, "fullscreen", "mock/a")
+    check("controls cache default", ref[0], cand[0], "false")
+    check("controls cache description", ref[2], cand[2], True)
+    check("controls cache toggle", ref[1], cand[1], "true")
+    check("controls cache persistence", ref[3], cand[3], True)
 
 
 def disabled_case(ref_bin, cand_bin, root, check, server_url):
@@ -461,103 +383,15 @@ def restart_cache_case(ref_bin, cand_bin, root, check, server_url):
         )
 
 
-def warning_render_case(ref_bin, cand_bin, root, check, server_url):
-    for mode in ("regular", "fullscreen"):
-        outcomes = {}
-        for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
-            agent = root / f"warning-render-{mode}-{name}"
-            write_root(agent, settings_with(), anthropic_models())
-            pty = launch(binary, agent, agent / "project", mode, "anthropic/claude-x")
-            try:
-                wait_text(pty, mode, "Warning: Anthropic subscription auth", 20)
-                warning = warning_rows(pty, mode)
-                text = " ".join(row[0].strip() for row in warning)
-                outcomes[name] = (warning, text)
-            finally:
-                pty.close()
-        check(f"warning rendered text {mode}", outcomes["ref"][1], outcomes["cand"][1], WARNING_TEXT)
-        check(f"warning rendered rows {mode}", outcomes["ref"][0], outcomes["cand"][0])
-
-
-    outcomes = {}
-    for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
-        agent = root / f"ordinary-key-{name}"
-        models = anthropic_models()
-        models["providers"]["anthropic"]["apiKey"] = "fixture-sk-ant-oat-interior"
-        write_root(agent, settings_with(), models)
-        pty = launch(binary, agent, agent / "project", "fullscreen", "anthropic/claude-x")
-        try:
-            outcomes[name] = has_text(pty, "fullscreen", "Warning: Anthropic subscription auth")
-        finally:
-            pty.close()
-    check("subscription marker inside an ordinary key", outcomes["ref"], outcomes["cand"], False)
-
-
-def model_switch_warning_case(ref_bin, cand_bin, root, check, server_url):
-    outcomes = {}
-    for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
-        agent = root / f"model-warning-{name}"
-        write_root(agent, settings_with(), mixed_models(server_url))
-        pty = launch(binary, agent, agent / "project", "fullscreen", "mock/a")
-        try:
-            pty.send(b"/model\r")
-            pty.settle(0.5, 20)
-            pty.send(b"\x1b")
-            pty.settle(0.5, 20)
-            canceled = has_text(pty, "fullscreen", "Warning: Anthropic subscription auth")
-            pty.send(b"/model\r")
-            pty.settle(0.5, 20)
-            pty.send(b"claude-x")
-            pty.settle(0.5, 20)
-            pty.send(b"\r")
-            switched = wait_text(pty, "fullscreen", "Warning: Anthropic subscription auth", 20)
-            outcomes[name] = (canceled, switched)
-        finally:
-            pty.close()
-    check("warning model cancel stays silent", outcomes["ref"][0], outcomes["cand"][0], False)
-    check("warning model switch renders", outcomes["ref"][1], outcomes["cand"][1], True)
-
-
-def warning_restart_case(ref_bin, cand_bin, root, check, server_url):
-    outcomes = {}
-    for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
-        agent = root / f"warning-restart-{name}"
-        write_root(agent, settings_with(), anthropic_models())
-        first = toggle_warning_control(binary, agent, "fullscreen", "anthropic/claude-x")
-        if first[4] != "false" or first[5] is not False:
-            outcomes[name] = None
-            continue
-        pty = launch(binary, agent, agent / "project", "fullscreen", "anthropic/claude-x")
-        try:
-            pty.settle(0.8, 20)
-            found = has_text(pty, "fullscreen", "Warning: Anthropic subscription auth")
-            outcomes[name] = (found, warning_rows(pty, "fullscreen"))
-        finally:
-            pty.close()
-    check("warning restarts disabled", outcomes["ref"][0], outcomes["cand"][0], False)
-    check("warning restarts disabled rows", outcomes["ref"][1], outcomes["cand"][1], [])
-
-
 def project_override_case(ref_bin, cand_bin, root, check):
     outcomes = {}
     for name, binary in (("ref", ref_bin), ("cand", cand_bin)):
         agent = root / f"project-{name}"
-        global_settings = settings_with(
-            {
-                "showCacheMissNotices": True,
-                "warnings": {"anthropicExtraUsage": False},
-            }
-        )
+        global_settings = settings_with({"showCacheMissNotices": True})
         project = write_root(agent, global_settings, anthropic_models())
         (project / ".pi").mkdir()
         (project / ".pi" / "settings.json").write_text(
-            json.dumps(
-                {
-                    "showCacheMissNotices": True,
-                    "warnings": {"anthropicExtraUsage": False},
-                },
-                indent=2,
-            )
+            json.dumps({"showCacheMissNotices": True}, indent=2)
         )
         pty = launch(
             binary,
@@ -568,7 +402,6 @@ def project_override_case(ref_bin, cand_bin, root, check):
             approve=True,
         )
         try:
-            warning = has_text(pty, "fullscreen", "Warning: Anthropic subscription auth")
             open_settings(pty)
             pty.send(b"cache miss")
             cache_before = wait_control(pty, CACHE_LABEL)
@@ -578,39 +411,12 @@ def project_override_case(ref_bin, cand_bin, root, check):
             open_settings(pty)
             pty.send(b"cache miss")
             cache_after = wait_control(pty, CACHE_LABEL)
-            pty.send(b"\x1b")
-            open_settings(pty)
-            pty.send(b"warnings")
-            pty.send(b"\r")
-            child_before = wait_control(pty, ANTHROPIC_LABEL)
-            pty.send(b"\r")
-            warning_global = at(
-                read_json(agent), ["warnings", "anthropicExtraUsage"]
-            )
-            pty.send(b"\x1b")
-            pty.send(b"\x1b")
-            open_settings(pty)
-            pty.send(b"warnings")
-            pty.send(b"\r")
-            child_after = wait_control(pty, ANTHROPIC_LABEL)
-            outcomes[name] = (
-                warning,
-                cache_before,
-                cache_after,
-                cache_global,
-                child_before,
-                child_after,
-                warning_global,
-            )
+            outcomes[name] = (cache_before, cache_after, cache_global)
         finally:
             pty.close()
-    check("project override warning suppressed", outcomes["ref"][0], outcomes["cand"][0], False)
-    check("project override cache row", outcomes["ref"][1], outcomes["cand"][1], "true")
-    check("project override cache stays winning", outcomes["ref"][2], outcomes["cand"][2], "true")
-    check("project override user cache write", outcomes["ref"][3], outcomes["cand"][3], False)
-    check("project override warning row", outcomes["ref"][4], outcomes["cand"][4], "false")
-    check("project override warning stays winning", outcomes["ref"][5], outcomes["cand"][5], "false")
-    check("project override user warning write", outcomes["ref"][6], outcomes["cand"][6], True)
+    check("project override cache row", outcomes["ref"][0], outcomes["cand"][0], "true")
+    check("project override cache stays winning", outcomes["ref"][1], outcomes["cand"][1], "true")
+    check("project override user cache write", outcomes["ref"][2], outcomes["cand"][2], False)
 
 
 def diagnostic_case(ref_bin, cand_bin, root, check, server_url):
@@ -737,9 +543,6 @@ def main():
             control_cases(ref_bin, cand_bin, root, check)
             disabled_case(ref_bin, cand_bin, root, check, server_url)
             restart_cache_case(ref_bin, cand_bin, root, check, server_url)
-            warning_render_case(ref_bin, cand_bin, root, check, server_url)
-            model_switch_warning_case(ref_bin, cand_bin, root, check, server_url)
-            warning_restart_case(ref_bin, cand_bin, root, check, server_url)
             project_override_case(ref_bin, cand_bin, root, check)
             diagnostic_case(ref_bin, cand_bin, root, check, server_url)
             summary_cost_case(ref_bin, cand_bin, root, check)

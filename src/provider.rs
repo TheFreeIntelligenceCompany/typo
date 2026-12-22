@@ -1171,18 +1171,12 @@ fn complete_inner(
     } else if model["api"] == "mistral-conversations" {
         crate::mistral::request(connection, messages, definitions, options)?
     } else if model["api"] == "anthropic-messages" {
-        let subscription = crate::anthropic::subscription::active(&connection.provider, &key);
-        if subscription {
-            stream.anthropic.subscription_tools =
-                crate::anthropic::subscription::current_tools(definitions, messages);
-        }
         let mut params =
-            crate::anthropic::request(connection, messages, definitions, options, subscription)?;
+            crate::anthropic::request(connection, messages, definitions, options)?;
         let betas = crate::anthropic::betas(
             model,
             &params,
             &header_options,
-            subscription,
             connection.sdk_interleaved,
         );
         if !betas.is_empty() {

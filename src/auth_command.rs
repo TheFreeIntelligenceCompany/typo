@@ -181,11 +181,12 @@ impl Options {
         }
         // `--no-refresh` mirrors the read-only store: it is strict about the
         // file contents instead of treating an empty file as an empty store.
-        let auth = if self.refresh {
+        let mut auth = if self.refresh {
             crate::resources::read_auth_config(&dir, &Default::default())?
         } else {
             crate::resources::config(&dir, "auth.json")?
         };
+        crate::resources::drop_retired_logins(&mut auth);
         if !self.refresh && !valid_read_only_auth(&auth) {
             return Ok(
                 object! {status:"invalid",provider:provider.as_str(),reason:"invalid_state"},

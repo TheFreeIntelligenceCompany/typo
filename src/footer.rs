@@ -270,7 +270,7 @@ fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistr
     let Ok(dir) = crate::resources::agent_dir() else {
         return false;
     };
-    let Ok(auth) = crate::resources::auth_config(&dir) else {
+    let Ok(auth) = crate::resources::usable_auth_config(&dir) else {
         return false;
     };
     crate::connection::stored_kind(&auth[provider]) == crate::connection::StoredKind::OAuth

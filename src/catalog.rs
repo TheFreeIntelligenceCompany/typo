@@ -102,7 +102,7 @@ impl ProviderRegistrations {
         } else {
             matches!(
                 provider,
-                "openai" | "openai-codex" | "anthropic" | "xai" | "github-copilot" | "meta" | "kimi-coding"
+                "openai" | "openai-codex" | "xai" | "github-copilot" | "meta" | "kimi-coding"
             )
         }
     }
@@ -266,6 +266,13 @@ pub(crate) fn login_help() -> String {
 }
 
 pub(crate) fn missing_api_key(provider: &str) -> String {
+    if provider == "anthropic"
+        && resources::agent_dir()
+            .and_then(|dir| resources::auth_config(&dir))
+            .is_ok_and(|auth| crate::connection::is_retired_claude_login(&auth["anthropic"]))
+    {
+        return format!("No API key found for anthropic. {}", crate::connection::CLAUDE_SUBSCRIPTION_HELP);
+    }
     let provider = if provider == "unknown" {
         "the selected model"
     } else {
@@ -1137,7 +1144,7 @@ fn enumerate_models(
     let dir = resources::agent_dir()?;
     let (config, registrations) = extensions.config(&dir)?;
     let cache = cached_catalogs(&dir);
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     if authenticated_only && auth.entries().any(|(_, record)| record.is_null()) {
         return Err("Invalid auth.json credential: expected an object".into());
     }

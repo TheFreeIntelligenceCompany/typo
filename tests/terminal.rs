@@ -536,21 +536,6 @@ fn chatgpt_sign_in_uses_the_issued_client_and_direct_responses_token() {
 }
 
 #[test]
-fn anthropic_subscription_grants_and_tool_round_trip() {
-    let status = Command::new("python3")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/anthropic_oauth.py"
-            ),
-            env!("CARGO_BIN_EXE_typo"),
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
-#[test]
 fn meta_oauth_device_login_key_mint_refresh_and_inference() {
     let status = Command::new("python3")
         .arg(concat!(

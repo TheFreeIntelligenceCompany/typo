@@ -393,7 +393,7 @@ const resolveAzureDeploymentName = () => undefined;
 const hasBedrockCredentials = () => true;
 const hasCloudflareAiGatewayCredentials = () => true;
 const hasCloudflareWorkersAICredentials = () => true;
-const resolveApiKey = async provider => ({anthropic:"sk-ant-oat01-fixture", "github-copilot":"fixture-copilot", "openai-codex":"__CODEX_KEY__"})[provider];
+const resolveApiKey = async provider => ({anthropic:"sk-ant-api03-fixture", "github-copilot":"fixture-copilot", "openai-codex":"__CODEX_KEY__"})[provider];
 
 const cases = [];
 const describeStack = [];

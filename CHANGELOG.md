@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Removed: Claude subscription sign-in** (`/login claude` and `sk-ant-oat` tokens). To use a Claude subscription, run `claude auth login` and ask Typo to spawn a claude subagent. To use Claude models directly, run `/login anthropic` with an API key.
 - **FreePi ads match the FreePi CLI.** Each message to FreePi asks for one ad, including messages you queue while Typo is working. The card is labeled `Sponsored`, disappears when there is no ad for the new message, and stays off for private models.
 - **Ads stay relevant with Secret Shield on.** API keys, tokens and passwords are masked in the text used to choose an ad. Before, turning on Secret Shield left ads with no context at all.
 - **Secret Shield hides passwords in database addresses**, such as `postgres://user:PASSWORD@host/db`, `user:PASSWORD@tcp(host)` and `Server=…;Password=…`. The model sees a placeholder, and Typo puts the exact password back when a tool runs.

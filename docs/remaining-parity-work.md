@@ -260,7 +260,8 @@ checks 20 additional probes and the native input dialog independently.
 
 All 11 cases in Pi's `cache-stats.test.ts` passed against Rust's session
 accounting, live miss detection and persisted message lookup. A terminal
-comparison checks cache notices and subscription warnings. It also replays
+comparison checks cache notices. Deliberate difference: Typo has no Claude
+subscription sign-in, so it has no subscription warning. It also replays
 Anthropic thinking-drop diagnostics, summary costs after reopening a session,
 and fresh compaction costs in both layouts using local fixtures.
 [Terminal comparison](../tests/reference/settings-notices-parity.py)

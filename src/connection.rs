@@ -307,6 +307,20 @@ pub(crate) enum StoredKind {
     Unusable,
 }
 
+/// Shown wherever a Claude subscription sign-in or token is asked for or found.
+pub(crate) const CLAUDE_SUBSCRIPTION_HELP: &str = "Claude subscriptions work through Claude Code. Run `claude auth login` in a terminal, then ask Typo to spawn a claude subagent. For an Anthropic API key, use /login anthropic.";
+
+/// A Claude subscription access token, which Typo never sends.
+pub(crate) fn is_claude_subscription_token(token: &str) -> bool {
+    token.contains("sk-ant-oat")
+}
+
+/// A Claude subscription sign-in saved by an earlier Typo or by Pi. It stays on
+/// disk for `/logout`, and counts as no credential everywhere else.
+pub(crate) fn is_retired_claude_login(record: &Value) -> bool {
+    record["type"] == "oauth" && record["access"].as_str().is_some_and(is_claude_subscription_token)
+}
+
 pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
     let truthy = match stored {
         Value::Null => false,
@@ -316,7 +330,7 @@ pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
         Value::String(value) => !value.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     };
-    if !truthy {
+    if !truthy || is_retired_claude_login(stored) {
         return StoredKind::Absent;
     }
     if stored.has_key("freepiIssuer")
@@ -648,12 +662,6 @@ enum ModelSource<'a> {
 }
 
 impl Connection {
-    /// Pi's warning check: Anthropic OAuth, or an API key issued for
-    /// subscription/extra-usage auth (`sk-ant-oat...`).
-    pub fn anthropic_subscription_auth(&self) -> bool {
-        self.provider == "anthropic" && (self.oauth.is_some() || self.key.starts_with("sk-ant-oat"))
-    }
-
     /// Effective speed / service tier (`fast`, `ultrafast`, `priority`, `flex`),
     /// preferring explicit per-operation SDK `serviceTier` over the session default.
     pub(crate) fn effective_service_tier(&self) -> Option<&str> {
@@ -1275,8 +1283,12 @@ impl Connection {
         options: &Value,
     ) -> Result<Vec<String>, Error> {
         let bedrock = self.descriptor["api"] == "bedrock-converse-stream";
-        let subscription = self.descriptor["api"] == "anthropic-messages"
-            && crate::anthropic::subscription::active(&self.provider, key);
+        if self.descriptor["api"] == "anthropic-messages"
+            && (is_claude_subscription_token(key)
+                || options.entries().any(|(_, v)| v.as_str().is_some_and(is_claude_subscription_token)))
+        {
+            return Err(CLAUDE_SUBSCRIPTION_HELP.into());
+        }
         let mut headers = if bedrock {
             let mut h = vec!["Accept: application/vnd.amazon.eventstream".into()];
             if !key.is_empty()
@@ -1297,7 +1309,6 @@ impl Connection {
             vec![format!("api-key: {key}")]
         } else if self.vertex_credentials.is_some()
             || self.provider == "github-copilot"
-            || subscription
         {
             vec![format!("Authorization: Bearer {key}")]
         } else if crate::google::uses_api(&self.descriptor) {
@@ -1321,10 +1332,6 @@ impl Connection {
             }
         }
         if self.descriptor["api"] == "anthropic-messages" {
-            if subscription {
-                headers.push("User-Agent: claude-cli/2.1.280".into());
-                headers.push("x-app: cli".into());
-            }
             headers.push("anthropic-version: 2023-06-01".into());
             headers.push("accept: application/json".into());
             headers.push("anthropic-dangerous-direct-browser-access: true".into());
@@ -1332,7 +1339,6 @@ impl Connection {
         let compat = &self.descriptor["compat"];
         let openrouter = self.provider == "openrouter" || self.url.contains("openrouter.ai");
         if let Some(id) = session.filter(|id| !id.is_empty())
-            && !subscription
             && compat["sendSessionAffinityHeaders"]
                 .as_bool()
                 .unwrap_or(openrouter || self.descriptor["api"] == "openai-responses")
@@ -1556,5 +1562,39 @@ mod tests {
                 .to_string(),
             "Provider credential command timed out"
         );
+    }
+
+    #[test]
+    fn claude_subscription_sign_in_and_tokens_are_never_used() {
+        let login = object! {"type":"oauth",access:"sk-ant-oat01-x",refresh:"sk-ant-ort01-x",expires:0};
+        assert_eq!(stored_kind(&login), StoredKind::Absent);
+        assert_eq!(stored_kind(&object! {"type":"oauth",access:"other"}), StoredKind::OAuth);
+        assert!(!crate::extensions::oauth::supported("anthropic", &Value::Null));
+
+        let model = object! {provider:"anthropic",id:"claude-x",api:"anthropic-messages",baseUrl:"https://api.anthropic.com",input:["text"]};
+        let headers = |key: &str| {
+            Connection::sdk_model(&model, &Default::default(), &object! {apiKey:key})
+                .unwrap()
+                .finish_headers(&object! {}, None, key, &Value::new_object())
+        };
+        assert_eq!(headers("sk-ant-oat01-x").unwrap_err().to_string(), CLAUDE_SUBSCRIPTION_HELP);
+        let sent = headers("sk-ant-api03-x").unwrap();
+        assert!(sent.iter().any(|h| h == "x-api-key: sk-ant-api03-x"));
+        assert!(!sent.iter().any(|h| h.to_ascii_lowercase().contains("claude")));
+    }
+
+    #[test]
+    fn a_saved_claude_sign_in_is_hidden_from_listings_but_stays_on_disk() {
+        let dir = std::env::temp_dir().join(format!("typo-claude-login-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auth.json"), r#"{"anthropic":{"type":"oauth","access":"sk-ant-oat01-x"}}"#).unwrap();
+        assert!(!crate::resources::usable_auth_config(&dir).unwrap().has_key("anthropic"));
+        crate::resources::update_json(&dir, "auth.json", |doc| {
+            doc["openai"] = object! {"type":"api_key",key:"k"};
+            Ok(())
+        })
+        .unwrap();
+        assert!(crate::resources::auth_config(&dir).unwrap().has_key("anthropic"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1312,7 +1312,6 @@ fn select_model(
                 format!("Model: {}", printable(&agent.selected()?.model)),
             );
         }
-        agent.warn_anthropic_extra_usage(sink)?;
     }
     Ok(())
 }
@@ -2459,12 +2458,6 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
         }
     }
-    let warning = agent
-        .anthropic_warning
-        .as_ref()
-        .map(|warning| notice_text(&markdown, &format!("Warning: {warning}")));
-    let entry_count = entries.len();
-    let warning_at = agent.anthropic_warning_at.unwrap_or(entry_count).min(entry_count);
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
     let mut last_block = None;
@@ -2507,12 +2500,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     // The rows that may still count up, and where they are in `output`.
     let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
-    for (index, entry) in entries.into_iter().enumerate() {
-        if index == warning_at
-            && let Some(warning) = &warning
-        {
-            output.push((false, warning.clone()));
-        }
+    for entry in entries {
         if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
             output.push((false, notice_text(&markdown, &cost)));
         }
@@ -2598,11 +2586,6 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             output[rows.0].1 = format!("{}{}", rows.1, rows.2.lines(terminal_width()).join("\n"));
             show(&part(true), &rendered, &mut output, &mut last_block);
         }
-    }
-    if warning_at >= entry_count
-        && let Some(warning) = warning
-    {
-        output.push((false, warning));
     }
     output.into_iter()
 }
@@ -3873,7 +3856,6 @@ fn cycle_model(
         if let Some(notice) = notice {
             println!("{notice}");
         }
-        agent.warn_anthropic_extra_usage(sink)?;
     } else if agent.scope.is_empty() {
         println!("Only one model available");
     } else {
@@ -4012,7 +3994,6 @@ pub fn run(
         );
     }
     show_model_config_error(fullscreen)?;
-    agent.maybe_warn_anthropic_subscription_auth();
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
             .scope

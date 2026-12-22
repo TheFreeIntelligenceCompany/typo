@@ -18,7 +18,6 @@ mod video_card;
 mod waveform;
 mod agents_mode;
 mod anthropic;
-mod anthropic_oauth;
 mod auth_command;
 mod auto_update;
 mod automation;
@@ -1453,7 +1452,7 @@ pub fn describe_cli() -> JsonValue {
         "options": options,
         "providerSetup": {
             "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider remove [id]", "/provider model"],
-            "accountShortcuts": ["/login claude", "/login codex", "/login chatgpt"],
+            "accountShortcuts": ["/login codex", "/login chatgpt"],
             "apiFormats": ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"],
             "modelSearch": "active provider tab",
             "keyStorage": "auth.json"

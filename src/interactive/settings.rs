@@ -284,14 +284,6 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Text,
     },
     Setting {
-        id: "warnings",
-        path: &["warnings"],
-        label: "Warnings",
-        description: "Enable or disable individual warnings",
-        choices: Choices::Submenu,
-        kind: Kind::Text,
-    },
-    Setting {
         id: "model-thinking",
         path: &["modelThinkingLevels"],
         label: "Default thinking level per model",
@@ -449,7 +441,6 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "double-escape-action" => settings.double_escape_action.clone(),
         "tree-filter-mode" => settings.tree_filter_mode.clone(),
         "cache-miss-notices" => settings.show_cache_miss_notices.to_string(),
-        "warnings" => "configure".into(),
         "model-thinking" => super::settings_thinking::summary(agent),
         "tui-mode" => if settings.fullscreen {
             "fullscreen"
@@ -519,57 +510,12 @@ impl SettingsHandler for Handler<'_> {
                 super::settings_thinking::show(self.agent, self.sink, term)?;
                 Ok(Some(value(self.agent, self.active[index])))
             }
-            "warnings" => {
-                warnings(self.agent, term)?;
-                Ok(None)
-            }
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;
                 result
             }
             _ => Ok(None),
-        }
-    }
-}
-
-fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
-    use crate::modal::{self, Layout, Modal};
-    use crate::terminal::Key;
-
-    // The open submenu holds its own value. Reopening it reloads the effective settings.
-    let mut enabled = agent.settings.warn_anthropic_extra_usage;
-    loop {
-        let w = Layout::of(term).width;
-        let state = if enabled { "on" } else { "off" };
-        // The value must stay visible on a narrow terminal.
-        let name = if w >= 29 { "Anthropic extra usage" } else { "Extra usage" };
-        let mut modal = Modal {
-            rows: vec![modal::choice(&format!("{name}  {state}"), true, w), String::new()],
-            hint: term.selection_hint("change", false),
-            ..Modal::new("Warnings")
-        };
-        modal.rows.extend(modal::text(
-            "Warn when Anthropic subscription auth may use paid extra usage",
-            w,
-            crate::canvas::muted,
-        ));
-        modal.draw(term)?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
-            Key::Enter | Key::Text(' ') => {
-                enabled = !enabled;
-                let saved = crate::resources::update_global_settings(|settings| {
-                    if !settings["warnings"].is_object() {
-                        settings["warnings"] = Value::new_object();
-                    }
-                    settings["warnings"]["anthropicExtraUsage"] = enabled.into();
-                    Ok(())
-                })?;
-                agent.settings.set_warn_anthropic_extra_usage_global(enabled);
-                agent.extension_commands().settings_changed(saved, &[&["warnings"]])?;
-            }
-            _ => {}
         }
     }
 }

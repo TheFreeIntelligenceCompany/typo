@@ -81,8 +81,9 @@ pub(crate) fn completion_rows(
             } else {
                 format!("{} · {kind}", provider.name)
             };
+            let also = if provider.id == "anthropic" { " claude" } else { "" };
             let search = format!(
-                "{} {} {} {}",
+                "{}{also} {} {} {}",
                 provider.id,
                 description,
                 if provider.oauth { "oauth" } else { "" },
@@ -155,8 +156,8 @@ fn byo_key_problem(provider: &str, key: &str) -> Option<&'static str> {
     {
         return Some("Paste only the API key, not a command or environment assignment.");
     }
-    if provider == "anthropic" && key.contains("sk-ant-oat") {
-        return Some("Claude subscription tokens are not API keys. Use an Anthropic API key.");
+    if crate::connection::is_claude_subscription_token(key) {
+        return Some(crate::connection::CLAUDE_SUBSCRIPTION_HELP);
     }
     None
 }
@@ -190,14 +191,15 @@ pub(super) fn byo_connect(agent: &mut Agent) -> Result<(), Error> {
     let (provider, label, _) = BYO_CONNECT_PROVIDERS[index];
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
-    if auth[provider]["type"] == "oauth" {
+    let retired = crate::connection::is_retired_claude_login(&auth[provider]);
+    if auth[provider]["type"] == "oauth" && !retired {
         super::emit_notice(
             agent.settings.fullscreen,
             format!("{label} already has OAuth credentials. `/connect` will not replace them."),
         );
         return Ok(());
     }
-    if !auth[provider].is_null() && auth[provider]["type"] != "api_key" {
+    if !auth[provider].is_null() && !retired && auth[provider]["type"] != "api_key" {
         super::emit_notice(
             agent.settings.fullscreen,
             format!("{label} has another stored credential type. Nothing was changed."),
@@ -750,11 +752,17 @@ pub(super) fn login_account(
     login_with_method(agent, args, reference, sink, true)
 }
 
+/// `/login claude` asks for a subscription sign-in, unless the user has a provider of that name.
+fn claude_subscription_notice(reference: &str, choices: &[Provider]) -> Option<&'static str> {
+    let claude = |id: &str| id.eq_ignore_ascii_case("claude");
+    (claude(reference.trim()) && !choices.iter().any(|p| claude(&p.id)))
+        .then_some(crate::connection::CLAUDE_SUBSCRIPTION_HELP)
+}
+
 fn account_alias(reference: &str) -> Option<&'static str> {
     match reference.trim().to_ascii_lowercase().as_str() {
         "chatgpt" => Some("openai"),
         "codex" => Some("openai-codex"),
-        "claude" => Some("anthropic"),
         _ => None,
     }
 }
@@ -767,6 +775,11 @@ fn login_with_method(
     account_only: bool,
 ) -> Result<(), Error> {
     let guest_requested = is_guest_login_request(reference);
+    let mut choices = providers(&agent.prompt_resources.providers)?;
+    if let Some(notice) = claude_subscription_notice(reference, &choices) {
+        super::emit_notice(agent.settings.fullscreen, notice);
+        return Ok(());
+    }
     if guest_requested
         && (resources::offline(args.offline)
             || !std::io::IsTerminal::is_terminal(&std::io::stdin())
@@ -774,7 +787,6 @@ fn login_with_method(
     {
         return Err("/login guest requires an online interactive terminal.".into());
     }
-    let mut choices = providers(&agent.prompt_resources.providers)?;
     let reference = reference.trim();
     let alias = account_alias(reference)
         .filter(|_| !choices.iter().any(|p| p.id.eq_ignore_ascii_case(reference)));
@@ -842,7 +854,7 @@ fn login_with_method(
                 (true, false) => "account",
                 _ => "API key",
             };
-            let status = if auth[&p.id].is_object() { "✓ connected" } else { "" };
+            let status = if auth[&p.id].is_object() && !crate::connection::is_retired_claude_login(&auth[&p.id]) { "✓ connected" } else { "" };
             // After the tab: words the search also finds.
             (Row::Known(index), format!("{name}{pad}  {method:<14}  {status}\t{} {}", p.id, p.name))
         })
@@ -920,7 +932,6 @@ fn login_with_method(
             let account = match p.id.as_str() {
                 id if custom_oauth.iter().any(|custom| custom == id) => "Sign in with an account",
                 "openai" => "Sign in with ChatGPT",
-                "anthropic" => "Sign in with Claude",
                 "xai" => "Sign in with SuperGrok or X Premium",
                 "meta" => "Sign in with Meta",
                 "free-pi" => "Sign in or create an account",
@@ -984,8 +995,6 @@ fn login_with_method(
                     pre_persisted_freepi = true;
                     crate::freepi::credentials::account_record(&token, &crate::freepi::base_url())
                 })
-            } else if p.id == "anthropic" {
-                crate::anthropic_oauth::login()?
             } else if p.id == "openrouter" {
                 crate::openrouter_oauth::login()?
             } else if p.id == "openai" {
@@ -1219,6 +1228,15 @@ mod tests {
 
     fn model(provider: &str, id: &str) -> Value {
         object! {provider: provider, id: id}
+    }
+
+    #[test]
+    fn login_claude_explains_claude_code_instead_of_signing_in() {
+        for typed in ["claude", " Claude "] {
+            assert_eq!(claude_subscription_notice(typed, &[]), Some(crate::connection::CLAUDE_SUBSCRIPTION_HELP));
+        }
+        assert_eq!(claude_subscription_notice("anthropic", &[]), None);
+        assert_eq!(account_alias("claude"), None);
     }
 
     #[test]

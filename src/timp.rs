@@ -114,6 +114,13 @@ pub(crate) fn api_key() -> String {
     DEFAULT_API_KEY.to_owned()
 }
 
+/// A token saved by `/login`, or the proxy's current one when the prompt was left blank.
+pub(crate) fn token_or_local(saved: Option<String>) -> String {
+    saved
+        .filter(|key| !key.is_empty() && key != DEFAULT_API_KEY)
+        .unwrap_or_else(api_key)
+}
+
 /// Base Sepolia JSON-RPC URL (`TIMP_RPC_URL` if set, else `https://sepolia.base.org`).
 pub(crate) fn rpc_url() -> String {
     std::env::var("TIMP_RPC_URL")

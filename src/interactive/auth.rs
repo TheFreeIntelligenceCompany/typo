@@ -385,6 +385,19 @@ fn credential(
             return Ok(Some(stored));
         }
     }
+    if provider.id == crate::timp::ID {
+        let token = super::provider_setup::prompt_field(
+            "Connect TIMP",
+            "Leave this blank to use the TIMP proxy on this computer.",
+            "Proxy token",
+            true,
+            true,
+        )?;
+        return Ok(token.map(|token| {
+            let token = token.trim();
+            object! {"type":"api_key",key:if token.is_empty() { crate::timp::DEFAULT_API_KEY } else { token }}
+        }));
+    }
     let title = if provider.key_name.ends_with("API key") {
         format!("API key · {}", provider.name)
     } else {

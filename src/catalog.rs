@@ -584,8 +584,8 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
     {
         return true;
     }
-    if p == crate::timp::ID {
-        return crate::timp::is_configured();
+    if p == crate::timp::ID && crate::timp::is_configured() {
+        return true;
     }
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return crate::llama::Client::configured(auth)

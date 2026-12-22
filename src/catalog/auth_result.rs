@@ -170,9 +170,7 @@ pub(crate) fn provider_auth_result(
             _ => None,
         };
         if timp {
-            let api_key = key
-                .filter(|k| !k.is_empty())
-                .unwrap_or_else(crate::timp::api_key);
+            let api_key = crate::timp::token_or_local(key);
             let base_url = cfg["baseUrl"]
                 .as_str()
                 .map(str::to_owned)

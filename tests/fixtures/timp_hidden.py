@@ -26,6 +26,12 @@ for flag, keys, wanted in (
             expect("\x1b[7m \x1b[0m")
             os.write(master, keys)
             expect(wanted)
+            if keys == b"/login tim":
+                # A blank token must leave TIMP's model ready to use.
+                os.write(master, b"p\r")
+                expect("Connect TIMP")
+                os.write(master, b"\r")
+                expect("Selected Qwen/Qwen4-35B-A3B-FP8")
         finally:
             child.kill()
             child.wait()

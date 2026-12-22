@@ -155,10 +155,16 @@ fn names(records: &[SubagentRecord]) -> std::collections::HashMap<String, String
     let same = (0..first.len())
         .take_while(|&i| tasks.iter().all(|(_, words)| words.get(i) == first.get(i)))
         .count();
+    // A role every row shares tells nothing apart and takes the room of the task.
+    let one_role = tasks.len() > 1 && tasks.iter().all(|(r, _)| r.role == tasks[0].0.role);
+    let label = |r: &SubagentRecord, task: &str| if one_role { task.to_owned() } else { after_role(r, task) };
+    for (r, _) in tasks.iter().filter(|(r, _)| one_role && !r.task.trim().is_empty()) {
+        names.insert(r.id.clone(), first_line(&r.task));
+    }
     // A short shared opening still reads well; identical tasks have nothing to tell apart.
     if tasks.len() > 1 && same >= 3 && tasks.iter().all(|(_, words)| words.len() > same) {
         for (r, words) in &tasks {
-            names.insert(r.id.clone(), after_role(r, &clean(&format!("…{}", words[same..].join(" ")))));
+            names.insert(r.id.clone(), label(r, &clean(&format!("…{}", words[same..].join(" ")))));
         }
     }
     names
@@ -988,7 +994,7 @@ fn detail_lines(
 }
 
 fn entry_line(entry: &BrowserEntry, names: &std::collections::HashMap<String, String>, is_sel: bool, name_w: usize, width: usize, tick: usize) -> String {
-    let marker = if is_sel { "› " } else { "  " };
+    let marker = if is_sel { "→ " } else { "  " };
     let line = match entry {
         BrowserEntry::Subagent(r) => agent_row(r, &names[&r.id], marker, name_w, width, tick, is_sel),
         BrowserEntry::Peer(p) => pad_or_clip(

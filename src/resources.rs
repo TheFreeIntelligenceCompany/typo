@@ -34,6 +34,20 @@ pub(crate) fn auth_config(dir: &Path) -> Result<Value, Error> {
     Ok(value)
 }
 
+/// `auth_config` for listings: without a retired Claude sign-in. Never write
+/// this back, or the record would be deleted from disk.
+pub(crate) fn usable_auth_config(dir: &Path) -> Result<Value, Error> {
+    let mut auth = auth_config(dir)?;
+    drop_retired_logins(&mut auth);
+    Ok(auth)
+}
+
+pub(crate) fn drop_retired_logins(auth: &mut Value) {
+    if crate::connection::is_retired_claude_login(&auth["anthropic"]) {
+        auth.remove("anthropic");
+    }
+}
+
 /// Read `auth.json` under the same directory lock writers use. Callers holding
 /// a lock of their own must use `auth_config` instead.
 pub(crate) fn read_auth_config(
@@ -1231,6 +1245,22 @@ impl Resources {
         self.merged_settings.as_ref().unwrap_or(&self.user_settings)
     }
 
+    /// Whether `defaultTools` leaves the default subagent tools on: unset, or
+    /// only `+name`/`-name` changes that remove none of them.
+    pub(crate) fn default_tools_keep_subagents(setting: &Value) -> bool {
+        setting.is_null()
+            || setting.is_array()
+                && !setting.is_empty()
+                && setting.members().all(|t| {
+                    t.as_str()
+                        .is_some_and(|s| {
+                        s.starts_with('+')
+                            || s.strip_prefix('-')
+                                .is_some_and(|name| !crate::subagent::is_subagent_tool(name))
+                    })
+                })
+    }
+
     pub fn initial_tool_names(&self, args: &typo::Args) -> Vec<String> {
         if args.tool_allowlist || args.no_tools || args.no_builtin_tools {
             return args.tools.clone();
@@ -1693,6 +1723,26 @@ mod tests {
         assert_eq!(settings, expected);
         migrate_settings(&mut settings);
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn default_tool_changes_keep_subagents_unless_removed() {
+        for (setting, keeps) in [
+            (Value::Null, true),
+            (json::array!["+codemode"], true),
+            (json::array!["+grep", "-write"], true),
+            (json::array!["-subagent"], false),
+            (json::array!["-send_message"], false),
+            ("read".into(), false),
+            (json::array!["read", "+codemode"], false),
+            (json::array![], false),
+        ] {
+            assert_eq!(
+                Resources::default_tools_keep_subagents(&setting),
+                keeps,
+                "{setting}"
+            );
+        }
     }
 
     #[test]

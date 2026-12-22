@@ -102,7 +102,7 @@ impl ProviderRegistrations {
         } else {
             matches!(
                 provider,
-                "openai" | "openai-codex" | "anthropic" | "xai" | "github-copilot" | "meta" | "kimi-coding"
+                "openai" | "openai-codex" | "xai" | "github-copilot" | "meta" | "kimi-coding"
             )
         }
     }
@@ -266,6 +266,15 @@ pub(crate) fn login_help() -> String {
 }
 
 pub(crate) fn missing_api_key(provider: &str) -> String {
+    if provider == "anthropic"
+        && (["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].iter().any(|name| {
+            env::var(name).is_ok_and(|value| crate::connection::is_claude_subscription_token(&value))
+        }) || resources::agent_dir()
+            .and_then(|dir| resources::auth_config(&dir))
+            .is_ok_and(|auth| crate::connection::is_retired_claude_login(&auth["anthropic"])))
+    {
+        return format!("No API key found for anthropic. {}", crate::connection::CLAUDE_SUBSCRIPTION_HELP);
+    }
     let provider = if provider == "unknown" {
         "the selected model"
     } else {
@@ -722,7 +731,7 @@ fn script_catalog(
             .entries()
             .any(|(_, r)| r["oauth"]["modifyModels"] == true)
     {
-        resources::auth_config(&dir)?
+        resources::usable_auth_config(&dir)?
     } else {
         Value::Null
     };
@@ -943,7 +952,7 @@ pub(crate) fn extension_registry_snapshot(
 ) -> Result<Value, Error> {
     let dir = resources::agent_dir()?;
     let (configs, registrations) = registry.config(&dir)?;
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     let source = RegistryModels {
         configs: &configs,
         registrations: &registrations,
@@ -1137,7 +1146,7 @@ fn enumerate_models(
     let dir = resources::agent_dir()?;
     let (config, registrations) = extensions.config(&dir)?;
     let cache = cached_catalogs(&dir);
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     if authenticated_only && auth.entries().any(|(_, record)| record.is_null()) {
         return Err("Invalid auth.json credential: expected an object".into());
     }
@@ -1406,7 +1415,8 @@ fn refresh_network_credential(
     raw: &Value,
     cancel: &crate::provider::Cancellation,
 ) -> Result<Option<Value>, Error> {
-    if registry.api_key(provider).is_none() && raw["type"] == "oauth" {
+    if registry.api_key(provider).is_none()
+        && crate::connection::stored_kind(raw) == crate::connection::StoredKind::OAuth {
         let (cfg, _) = registry.describe_provider(dir, provider)?;
         if !crate::extensions::oauth::supported(provider, &cfg) {
             return Ok(None);

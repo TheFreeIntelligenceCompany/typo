@@ -271,7 +271,7 @@ fn subagent_definition() -> Value {
                     },
                     "agent": {
                         "type": "string",
-                        "description": "For one task, choose a loaded agent mode or a built-in role. Scout, planner and reviewer are read-only. Worker inherits the parent’s permissions. A loaded mode with the same name takes priority."
+                        "description": "For one task, choose a loaded agent mode or a built-in role. Every role has your own rights unless you restrict it. A loaded mode with the same name takes priority."
                     },
                     "harness": {
                         "type": "string",
@@ -280,7 +280,7 @@ fn subagent_definition() -> Value {
                     "mode": {
                         "type": "string",
                         "enum": ["read_only", "coding"],
-                        "description": "Tool scope: 'read_only' restricts child to read/grep/find/ls and git_inspect (+ messaging); 'coding' allows the parent's coding tools. Cannot widen a read_only parent."
+                        "description": "Leave it out: a child has the same tools and permissions as you. Set 'read_only' only to restrict it to read/grep/find/ls and git_inspect (+ messaging). 'coding' is the default. Cannot widen a read_only parent."
                     },
                     "read_only": {
                         "type": "boolean",
@@ -736,6 +736,23 @@ struct ParentPolicy {
     no_context_files: bool,
     /// The parent has a user who can answer a child's approval requests.
     can_ask: bool,
+    /// The parent has `deny` or `ask` rules, or hooks that check tool calls. Only
+    /// native children can apply those.
+    has_rules: bool,
+}
+
+/// Map the parent's rights onto another vendor's CLI, which cannot take Typo's
+/// tool list or rules. Returns (everything the parent has, read-only): when a
+/// tool that changes files is missing, the child only reads, because these CLIs
+/// cannot be given some of them.
+fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (bool, bool) {
+    let has = |name: &&str| tools.iter().any(|t| t == name);
+    let coding = ["bash", "edit", "write"];
+    let read_only = read_only || !coding.iter().all(has);
+    let full = !read_only
+        && !policy.has_rules
+        && policy.mode == Some(crate::permissions::PermissionMode::Unrestricted);
+    (full, read_only)
 }
 
 impl ParentPolicy {
@@ -1458,11 +1475,13 @@ impl SubagentManager {
         mode: crate::permissions::PermissionMode,
         no_context_files: bool,
         can_ask: bool,
+        has_rules: bool,
     ) {
         *self.parent_policy.lock().unwrap() = ParentPolicy {
             mode: Some(mode),
             no_context_files,
             can_ask,
+            has_rules,
         };
     }
 
@@ -3186,6 +3205,7 @@ impl SubagentManager {
         }
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
+        spec.policy.has_rules |= now.has_rules;
         spec.policy.mode = match (spec.policy.mode, now.mode) {
             (Some(was), Some(is)) => Some(was.stricter(is)),
             (was, is) => was.or(is),
@@ -3548,11 +3568,16 @@ impl SubagentManager {
         }
 
         let typo_exe = self.typo_exe()?;
+        let mut child = spec.clone();
+        let (full_access, read_only) =
+            external_access(spec.policy, spec.read_only, &spec.allowed_tools);
+        child.read_only = read_only;
         let orchestration_prompt =
-            crate::harness::build_orchestration_prompt(spec, &harness_spec.id);
+            crate::harness::build_orchestration_prompt(&child, &harness_spec.id);
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
-            spec: spec.clone(),
+            full_access,
+            spec: child,
             explicit_model: spec.explicit_model.clone(),
             bus_socket,
             bus_token,
@@ -4624,6 +4649,23 @@ mod tests {
         let inherited = *child.subagents().parent_policy.lock().unwrap();
         assert_eq!(inherited.mode, Some(PermissionMode::Ask));
         assert!(inherited.no_context_files);
+    }
+
+    #[test]
+    fn external_children_get_the_parents_rights_and_never_more() {
+        use crate::permissions::PermissionMode::{Ask, Unrestricted};
+        let access = |mode, has_rules, read_only, tools: &[&str]| {
+            let policy = ParentPolicy { mode: Some(mode), has_rules, ..ParentPolicy::default() };
+            let tools = tools.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+            external_access(policy, read_only, &tools)
+        };
+        let all = ["read", "bash", "edit", "write"];
+        assert_eq!(access(Unrestricted, false, false, &all), (true, false));
+        assert_eq!(access(Ask, false, false, &all), (false, false));
+        assert_eq!(access(Unrestricted, true, false, &all), (false, false));
+        assert_eq!(access(Unrestricted, false, true, &all), (false, true));
+        assert_eq!(access(Unrestricted, false, false, &["read", "edit", "write"]), (false, true));
+        assert_eq!(access(Unrestricted, false, false, &["read", "grep"]), (false, true));
     }
 
     #[test]

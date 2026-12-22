@@ -11,7 +11,7 @@ The user can see and change every user-facing setting in `/settings`. Do not edi
 
 Common keys:
 - `defaultProvider`, `defaultModel`, `defaultThinkingLevel`: the model to start with (`/model` changes it for the session).
-- `defaultTools`: tools on at start. `["+grep", "-write"]` adds or removes from the defaults.
+- `defaultTools`: tools on at start. `["+grep", "-write"]` adds or removes from the defaults and keeps the subagent tools (removing one, such as `"-subagent"`, turns them all off). A plain list replaces the defaults, subagent tools included.
 - `permissionMode`: `unrestricted`, `ask`, `auto` or `read-only` (`typo guide permissions`).
 - `theme`: `obsidian`, `ember`, `nord`, `paper`, `dark`, `light` or `system`. `colorBlindFriendly: true` shows success in blue instead of green.
 - `tuiMode`, `editorPaddingX`, `outputPad`, `fullscreenBottomMargin`, `showResponseStats`: how the terminal screen looks.

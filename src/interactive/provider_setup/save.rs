@@ -28,7 +28,7 @@ impl Saved {
         if self.auth["freepiByo"] == true {
             return Err("This key is managed by /connect. Use /connect to replace it.".into());
         }
-        if !self.auth.is_null() && self.auth["type"] != "api_key" {
+        if !self.auth.is_null() && self.auth["type"] != "api_key" && !crate::connection::is_retired_claude_login(&self.auth) {
             return Err("This provider has an account sign-in. Use /login to reconnect or /logout before adding a key.".into());
         }
         Ok(())
@@ -222,7 +222,8 @@ impl Saved {
                 }
                 if let Some(key) = key {
                     let mut next = auth.clone();
-                    if !next[id].is_object() {
+                    // A retired Claude sign-in would otherwise keep its type and hide the key.
+                    if !next[id].is_object() || crate::connection::is_retired_claude_login(&next[id]) {
                         next[id] = object! {type:"api_key"};
                     }
                     next[id]["key"] = key.into();
@@ -244,6 +245,19 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_key_replaces_a_retired_claude_sign_in() {
+        let dir = std::env::temp_dir().join(format!("typo-retired-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let login = object! {"type":"oauth",access:"sk-ant-oat01-x",refresh:"r"};
+        std::fs::write(dir.join("auth.json"), object! {anthropic:login.clone()}.dump()).unwrap();
+        let saved = Saved { provider: Value::Null, auth: login };
+        saved.publish(&dir, "anthropic", Some("sk-ant-api03-x"), None).unwrap();
+        let auth = resources::auth_config(&dir).unwrap();
+        assert_eq!(auth["anthropic"], object! {"type":"api_key",key:"sk-ant-api03-x"});
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn refreshing_preserves_manual_models_and_drops_only_prior_discovery() {

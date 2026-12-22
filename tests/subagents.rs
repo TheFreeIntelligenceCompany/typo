@@ -1234,7 +1234,7 @@ fn follow_up_keeps_context_and_scope(transport: SubagentTransportKind) {
     let cancel = Cancellation::default();
     let first = manager
         .execute_subagent(
-            &object! {agent: "reviewer", handle: "rev", task: "ORIGINAL_TASK"},
+            &object! {agent: "reviewer", handle: "rev", task: "ORIGINAL_TASK", read_only: true},
             &parent_tools(), &inherited, &cancel, |_| {},
         )
         .unwrap();

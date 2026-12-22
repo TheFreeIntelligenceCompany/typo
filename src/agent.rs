@@ -218,8 +218,6 @@ pub struct Agent {
     pub scope: Vec<crate::model_scope::ScopedModel>,
     pub(crate) footer_provider_count: usize,
     pub(crate) model_fallback_message: Option<String>,
-    pub(crate) anthropic_warning: Option<String>,
-    pub(crate) anthropic_warning_at: Option<usize>,
     pub settings: AgentSettings,
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
@@ -319,8 +317,6 @@ pub struct AgentSettings {
     pub show_response_stats: bool,
     pub default_classifier_model: Option<String>,
     cache_miss_notices_project: Option<bool>,
-    pub warn_anthropic_extra_usage: bool,
-    warn_anthropic_extra_usage_project: Option<bool>,
     pub output_pad: usize,
     pub show_images: bool,
     /// `colorBlindFriendly`: success and added-line colors use the palette's blue, not green.
@@ -404,12 +400,6 @@ impl AgentSettings {
             .as_bool()
             .unwrap_or(false);
         let cache_miss_notices_project = resources.project_settings["showCacheMissNotices"].as_bool();
-        let warn_anthropic_extra_usage_global = resources.user_settings["warnings"]
-            ["anthropicExtraUsage"]
-            .as_bool()
-            .unwrap_or(true);
-        let warn_anthropic_extra_usage_project =
-            resources.project_settings["warnings"]["anthropicExtraUsage"].as_bool();
         Ok(Self {
             shell: crate::shell::Settings::load(resources),
             verbose: args.verbose,
@@ -527,9 +517,6 @@ impl AgentSettings {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
             cache_miss_notices_project,
-            warn_anthropic_extra_usage: warn_anthropic_extra_usage_project
-                .unwrap_or(warn_anthropic_extra_usage_global),
-            warn_anthropic_extra_usage_project,
             output_pad: usize::from(resources.setting("outputPad").as_u64() != Some(0)),
             show_images: resources.setting("terminal")["showImages"] != false,
             color_blind: resources.setting("colorBlindFriendly") == true,
@@ -610,12 +597,6 @@ impl AgentSettings {
 
     pub(crate) fn set_cache_miss_notices_global(&mut self, shown: bool) {
         self.show_cache_miss_notices = self.cache_miss_notices_project.unwrap_or(shown);
-    }
-
-    pub(crate) fn set_warn_anthropic_extra_usage_global(&mut self, enabled: bool) {
-        self.warn_anthropic_extra_usage = self
-            .warn_anthropic_extra_usage_project
-            .unwrap_or(enabled);
     }
 }
 
@@ -952,9 +933,6 @@ fn hide_tool_snippets(section: &mut Value, loadout: &Value) {
         }
     }
 }
-
-const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str =
-    "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage. Disable this warning in /settings.";
 
 /// Where a navigation will land and what the extension receives once it does.
 #[cfg(any(unix, windows))]
@@ -1354,7 +1332,9 @@ impl Agent {
                     && !args.no_tools
                     && !args.no_builtin_tools
                     && !args.tool_allowlist
-                    && resources.setting("defaultTools").is_null()
+                    && crate::resources::Resources::default_tools_keep_subagents(
+                        &resources.setting("defaultTools"),
+                    )
                     && setting_sub != Some(false)
                     && args.is_interactive(std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
                 let enabled = !args.no_subagents
@@ -1443,8 +1423,6 @@ impl Agent {
             scope,
             footer_provider_count: 0,
             model_fallback_message,
-            anthropic_warning: None,
-            anthropic_warning_at: None,
             cache_warmer: Default::default(),
             settings: AgentSettings::load(&resources, args)?,
             messages,
@@ -1940,6 +1918,11 @@ impl Agent {
             self.permissions.mode,
             self.args.no_context_files,
             self.interactive_prompt_available,
+            !self.permissions.deny.is_empty()
+                || !self.permissions.ask.is_empty()
+                || self.permissions.broken.is_some()
+                || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
+                || self.extensions.listens("tool_call"),
         );
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
@@ -2922,41 +2905,6 @@ impl Agent {
             )
             .into()
         })
-    }
-    /// Reference `maybeWarnAboutAnthropicSubscriptionAuth`: once per process,
-    /// only for Anthropic subscription/OAuth credentials.
-    pub(crate) fn maybe_warn_anthropic_subscription_auth(&mut self) -> bool {
-        if !self.settings.warn_anthropic_extra_usage || self.anthropic_warning.is_some() {
-            return false;
-        }
-        if !self
-            .connection
-            .as_ref()
-            .is_some_and(Connection::anthropic_subscription_auth)
-        {
-            return false;
-        }
-        self.anthropic_warning_at = Some(
-            self.session
-                .as_ref()
-                .map_or(0, |session| session.branch_entries().count()),
-        );
-        self.anthropic_warning = Some(ANTHROPIC_SUBSCRIPTION_AUTH_WARNING.into());
-        true
-    }
-    pub(crate) fn warn_anthropic_extra_usage(
-        &mut self,
-        sink: &crate::events::Events,
-    ) -> Result<(), Error> {
-        if self.maybe_warn_anthropic_subscription_auth() {
-            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
-            let text = format!(
-                "Warning: {}",
-                self.anthropic_warning.as_deref().unwrap_or_default()
-            );
-            sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
-        }
-        Ok(())
     }
     pub(crate) fn model_cache_read_price(&self, provider: &str, model: &str) -> f64 {
         if let Some(connection) = &self.connection
@@ -4339,6 +4287,9 @@ impl Agent {
                     } else {
                         args.clone()
                     };
+                    if name == "subagent" {
+                        self.prompt_resources.agents.restrict_group(&mut args);
+                    }
                     if name == "subagent"
                         && let Some(agent_name) = args["agent"]
                             .as_str()

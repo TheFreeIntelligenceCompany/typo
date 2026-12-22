@@ -81,7 +81,7 @@ These Pi controls still require implementation and verification.
 | Cache-miss notices | No cache-miss notice UI. |
 | Collapse changelog | No changelog auto-display/collapse state to control. |
 | Install telemetry | Native build has no install telemetry or update-install prompt. |
-| Warnings toggles | No corresponding startup warning subsystem/toggles. |
+| Warnings toggles | Pi's only warning is for Anthropic subscription auth, which Typo does not offer. A saved `warnings.anthropicExtraUsage` key is ignored. |
 
 ## Fullscreen mouse controls
 

@@ -365,7 +365,7 @@ pub(super) fn save_byo_api_key(
         if doc[provider].dump() != expected_record.dump() {
             return Err("Stored credentials changed during setup. Nothing was changed.".into());
         }
-        if doc[provider]["type"] == "oauth" {
+        if doc[provider]["type"] == "oauth" && !crate::connection::is_retired_claude_login(&doc[provider]) {
             return Err("This provider already has OAuth credentials. Nothing was changed.".into());
         }
         doc[provider] = object! {"type":"api_key", "key":key, "freepiByo":true};
@@ -417,7 +417,7 @@ fn manage(
     action: setup::Action,
 ) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     let disk = resources::config(&dir, "models.json")?;
     let (config, _) = agent.prompt_resources.providers.config(&dir)?;
     let active = agent.connection.as_ref().map(|c| c.provider.as_str());
@@ -728,7 +728,11 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
         let model_label = format!("Model · {}", spec.default_model.as_deref().unwrap_or("its own default"));
         let perm_label = format!(
             "Edits · {}",
-            if spec.permission_mode == "plan" { "plan only" } else { "allowed" }
+            match spec.permission_mode.as_str() {
+                mode if crate::harness::only_reads(mode) => "plan only",
+                crate::harness::INHERIT => "same rights as this session",
+                other => other,
+            }
         );
         let actions = [
             login_label.as_str(),
@@ -811,8 +815,8 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
                 })?;
             }
         } else if action == 3 {
-            let next_mode = if spec.permission_mode == "plan" {
-                "acceptEdits"
+            let next_mode = if crate::harness::only_reads(&spec.permission_mode) {
+                crate::harness::INHERIT
             } else {
                 "plan"
             };
@@ -958,7 +962,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         "" => {}
         _ => {
             // Allow `/provider anthropic` as a direct shortcut to `/login anthropic`.
-            super::auth::login(agent, args, arg.trim(), sink)?;
+            let reference = if arg.trim().eq_ignore_ascii_case("claude") { "anthropic" } else { arg.trim() };
+            super::auth::login(agent, args, reference, sink)?;
             agent.update_footer_providers()?;
             return Ok(true);
         }
@@ -1010,7 +1015,7 @@ struct SavedProvider {
 /// Providers the user connected or added, the one in use first.
 fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
     let dir = resources::agent_dir()?;
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     let disk = resources::config(&dir, "models.json")?;
     let active = agent.connection.as_ref().map(|c| c.provider.as_str());
     let mut ids: Vec<&str> = auth

@@ -409,7 +409,7 @@ fn read_until_id(
 
         // Bidirectional server-to-client request: `session/request_permission`
         if msg["method"] == "session/request_permission" && !msg["id"].is_null() {
-            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only);
+            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only, ctx.unrestricted(spec));
             let _ = send_acp(stdin, &reply);
             continue;
         }
@@ -434,7 +434,12 @@ fn read_until_id(
     }
 }
 
-pub(crate) fn decide_acp_permission(req: &Value, spec: &HarnessSpec, read_only: bool) -> Value {
+pub(crate) fn decide_acp_permission(
+    req: &Value,
+    spec: &HarnessSpec,
+    read_only: bool,
+    unrestricted: bool,
+) -> Value {
     let id = req["id"].clone();
     let tool_call = &req["params"]["toolCall"];
     let kind = tool_call["kind"]
@@ -456,11 +461,11 @@ pub(crate) fn decide_acp_permission(req: &Value, spec: &HarnessSpec, read_only: 
         true
     } else if read_only {
         matches!(kind.as_str(), "read" | "search" | "think" | "fetch")
-    } else if spec.unsafe_bypass_permissions {
+    } else if unrestricted {
         true
     } else {
         match spec.permission_mode.as_str() {
-            "plan" => matches!(kind.as_str(), "read" | "search" | "think"),
+            mode if super::only_reads(mode) => matches!(kind.as_str(), "read" | "search" | "think"),
             _ => kind != "delete",
         }
     };

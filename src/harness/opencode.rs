@@ -87,6 +87,9 @@ pub(crate) fn run_jsonl(
     on_pid: &dyn Fn(u32),
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<String, Error> {
+    if ctx.spec.read_only || super::only_reads(&spec.permission_mode) {
+        return Err("`opencode-run` cannot be limited to reading. Use the `opencode` harness for a read-only agent.".into());
+    }
     let mut env_obj = object! {
         TYPO_SUBAGENT_ID: ctx.spec.id.as_str(),
         TYPO_SUBAGENT_HANDLE: ctx.spec.handle.as_str(),

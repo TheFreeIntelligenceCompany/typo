@@ -2,8 +2,11 @@
 use super::*;
 use crate::{connection::resolve_value, provider::Cancellation};
 
+/// A Claude subscription token counts as unset, so a real key next to it is found.
 fn ambient(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|value| !value.is_empty())
+    env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty() && !crate::connection::is_claude_subscription_token(value))
 }
 
 fn ambient_auth(provider: &str, record: &Value, config: &Value) -> Option<Value> {
@@ -92,7 +95,7 @@ pub(crate) fn provider_auth_result(
         return Ok((!registry.virtuals.read().unwrap()[id].is_empty())
             .then(|| object! {auth:object!{},source:"virtual"}));
     }
-    let credentials = resources::auth_config(&dir)?;
+    let credentials = resources::usable_auth_config(&dir)?;
     let runtime = registry.api_key(id);
     let record = if runtime.is_some() {
         &Value::Null

@@ -64,7 +64,9 @@ pub fn prepare(args: &Value, cwd: &Path, registry: &HarnessRegistry) -> Result<V
         let requested = resolve_cwd(&base, raw)?;
         out["cwd"] = requested.to_string_lossy().into_owned().into();
     }
-    if args["read_only"] == true {
+    // Hosted calls are not checked against the schema: anything but a clear "no"
+    // keeps the restriction.
+    if !(args["read_only"].is_null() || args["read_only"] == false) {
         out["mode"] = "read_only".into();
     }
     if !args["timeout_seconds"].is_null() {
@@ -145,6 +147,12 @@ mod tests {
         assert_eq!(mapped["task"], "Review changes");
         assert_eq!(mapped["mode"], "read_only");
         assert_eq!(mapped["timeout_secs"], 12);
+        let mode = |read_only: Value| {
+            let args = object! {agent:"claude", task:"Review", read_only:read_only};
+            prepare(&args, &cwd, &registry).unwrap()["mode"].clone()
+        };
+        assert_eq!(mode("true".into()), "read_only");
+        assert!(mode(false.into()).is_null());
     }
 
     #[test]

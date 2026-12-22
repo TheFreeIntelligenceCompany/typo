@@ -100,7 +100,11 @@ pub(super) fn provider_auth(
     } else {
         env_name(provider)
     };
-    let present = |name: &str| env::var_os(name).is_some_and(|value| !value.is_empty());
+    let present = |name: &str| {
+        env::var_os(name).is_some_and(|value| {
+            !value.is_empty() && !crate::connection::is_claude_subscription_token(&value.to_string_lossy())
+        })
+    };
     if ambient.as_deref().is_some_and(present) {
         return Ok(crate::cloudflare::Route::load(provider, vars).is_ok());
     }
@@ -158,7 +162,7 @@ pub(crate) fn available_of_type(
     for (id, registration) in registrations.entries() {
         overlay(&mut configs["providers"][id], registration);
     }
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     let virtuals = registry.virtuals.read().unwrap().clone();
     let mut available = HashSet::new();
     for (id, _) in snapshot["providers"].entries() {

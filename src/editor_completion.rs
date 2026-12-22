@@ -104,7 +104,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "Duplicate the current session at the current position",
     ),
     ("trust", "Save project trust decision for future sessions"),
-    ("login", "<provider|guest> — Sign in with Claude, Codex, ChatGPT or a key"),
+    ("login", "<provider|guest> — Sign in with Codex, ChatGPT or a key"),
     ("logout", "Remove provider authentication"),
     ("new", "Start a new session"),
     ("clear", "Clear conversation and start a new session"),
@@ -454,7 +454,7 @@ impl Catalog {
                             .as_ref()
                             .map(crate::interactive::auth::completion_rows)
                             .unwrap_or_default();
-                        for (alias, name) in [("claude", "Claude"), ("codex", "Codex"), ("chatgpt", "ChatGPT")] {
+                        for (alias, name) in [("codex", "Codex"), ("chatgpt", "ChatGPT")] {
                             if !rows.iter().any(|(_, id, _)| id == alias) {
                                 rows.push((alias.into(), alias.into(), format!("Sign in with {name}")));
                             }
@@ -464,12 +464,17 @@ impl Catalog {
                         }
                         rows
                     });
-                    ranked(
-                        providers,
-                        prefix,
-                        |v| v.0.clone(),
-                        |v| object! {value:v.1.as_str(),label:v.1.as_str(),description:v.2.as_str()},
-                    )
+                    // No row, or Enter would swap `claude` for a fuzzy match such as Cloudflare.
+                    if prefix.trim().eq_ignore_ascii_case("claude") {
+                        Vec::new()
+                    } else {
+                        ranked(
+                            providers,
+                            prefix,
+                            |v| v.0.clone(),
+                            |v| object! {value:v.1.as_str(),label:v.1.as_str(),description:v.2.as_str()},
+                        )
+                    }
                 }
                 _ => Vec::new(),
             };

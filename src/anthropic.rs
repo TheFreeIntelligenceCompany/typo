@@ -1,5 +1,4 @@
 //! Anthropic Messages request projection and incremental content-block decoder.
-pub(crate) mod subscription;
 use crate::{
     Error,
     connection::{Connection, SdkThinking},
@@ -379,7 +378,6 @@ pub(super) fn betas(
     model: &Value,
     request: &Value,
     headers: &Value,
-    subscription: bool,
     interleaved: bool,
 ) -> Vec<String> {
     if let Some((_, configured)) = headers
@@ -397,9 +395,6 @@ pub(super) fn betas(
             .collect();
     }
     let mut betas = Vec::new();
-    if subscription {
-        betas.extend(["claude-code-20250219", "oauth-2025-04-20"]);
-    }
     if !request["tools"].is_empty() && model["compat"]["supportsEagerToolInputStreaming"] == false {
         betas.push("fine-grained-tool-streaming-2025-05-14");
     }
@@ -432,7 +427,6 @@ pub fn request(
     history: &Value,
     definitions: &Value,
     options: &crate::provider::RequestOptions,
-    subscription: bool,
 ) -> Result<Value, Error> {
     let model = &conn.descriptor;
     let vision = model["input"].members().any(|v| v == "image");
@@ -688,18 +682,11 @@ pub fn request(
     if !fallbacks.is_empty() {
         body["fallbacks"] = fallbacks.into();
     }
-    if subscription {
-        subscription::project(
-            &mut body,
-            options.cache_control(model["compat"]["supportsLongCacheRetention"] != false),
-        );
-    }
     Ok(body)
 }
 
 #[derive(Clone)]
 pub struct Response {
-    pub(crate) subscription_tools: Vec<String>,
     blocks: Vec<Value>,
     open: std::collections::HashMap<usize, (usize, Option<StreamingArguments>)>,
     transformations: Value,
@@ -717,7 +704,6 @@ pub struct Response {
 impl Default for Response {
     fn default() -> Self {
         Self {
-            subscription_tools: Vec::new(),
             blocks: Vec::new(),
             open: Default::default(),
             transformations: Value::Null,
@@ -878,7 +864,7 @@ impl Response {
                         "thinking_start",
                     ),
                     Some("tool_use") => (
-                        object! {"type":"toolCall",id:b["id"].clone(),name:self.subscription_tools.iter().find(|s| b["name"].as_str().is_some_and(|n| s.eq_ignore_ascii_case(n))).map(|s| Value::from(s.as_str())).unwrap_or_else(||b["name"].clone()),arguments:if b["input"].is_null() { Value::new_object() } else { b["input"].clone() }},
+                        object! {"type":"toolCall",id:b["id"].clone(),name:b["name"].clone(),arguments:if b["input"].is_null() { Value::new_object() } else { b["input"].clone() }},
                         "toolcall_start",
                     ),
                     _ => return Ok(()),
@@ -1054,12 +1040,12 @@ mod tests {
         let eager_request = object! {tools:json::array![eager_tool]};
         let legacy_request = object! {tools:json::array![legacy_tool]};
         let empty_request = object! {};
-        assert!(betas(&eager_model, &eager_request, &object! {}, false, true).is_empty());
+        assert!(betas(&eager_model, &eager_request, &object! {}, true).is_empty());
         assert_eq!(
-            betas(&legacy_model, &legacy_request, &object! {}, false, true),
+            betas(&legacy_model, &legacy_request, &object! {}, true),
             ["fine-grained-tool-streaming-2025-05-14"]
         );
-        assert!(betas(&legacy_model, &empty_request, &object! {}, false, true).is_empty());
+        assert!(betas(&legacy_model, &empty_request, &object! {}, true).is_empty());
     }
 
     // Upstream: packages/ai/test/google-shared-signed-empty-blocks.test.ts analogue for
@@ -1167,13 +1153,13 @@ mod tests {
         };
 
         let mut conn = Connection::for_upstream_test(model.clone(), "off", None);
-        let std_body = request(&conn, &history, &defs, &opts, false).unwrap();
+        let std_body = request(&conn, &history, &defs, &opts).unwrap();
         assert!(!std_body.has_key("speed"));
-        assert!(!betas(&model, &std_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
+        assert!(!betas(&model, &std_body, &Value::Null, false).iter().any(|b| b == "fast-mode-2026-02-01"));
 
         conn.default_service_tier = Some("fast".into());
-        let fast_body = request(&conn, &history, &defs, &opts, false).unwrap();
+        let fast_body = request(&conn, &history, &defs, &opts).unwrap();
         assert_eq!(fast_body["speed"], "fast");
-        assert!(betas(&model, &fast_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
+        assert!(betas(&model, &fast_body, &Value::Null, false).iter().any(|b| b == "fast-mode-2026-02-01"));
     }
 }

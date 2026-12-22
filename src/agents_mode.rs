@@ -95,6 +95,24 @@ impl AgentModes {
             .find(|m| m.name.to_ascii_lowercase() == needle)
     }
 
+    /// Group items use the built-in roles. When the user has an agent file with the
+    /// same name that cannot change files, keep that limit.
+    pub(crate) fn restrict_group(&self, args: &mut json::JsonValue) {
+        for list in ["tasks", "chain"] {
+            for item in args[list].members_mut() {
+                let limited = item["agent"].as_str().and_then(|name| self.find(name)).is_some_and(|m| {
+                    m.read_only == Some(true)
+                        || m.tools.as_ref().is_some_and(|tools| {
+                            !tools.iter().any(|t| ["bash", "edit", "write"].contains(&t.as_str()))
+                        })
+                });
+                if limited && item.is_object() {
+                    item["read_only"] = true.into();
+                }
+            }
+        }
+    }
+
     /// Format `<available_agents>` system-prompt block when at least one user or
     /// project agent definition is loaded; returns empty string otherwise (preserving
     /// exact Pi 1.0.0 system prompt when no custom agents exist).
@@ -343,6 +361,28 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_item_keeps_the_limit_of_the_users_agent_file() {
+        let mode = |name: &str, extra: &str| {
+            let src = format!("---\nname: {name}\ndescription: d\n{extra}\n---\n\nDo it.\n");
+            parse_agent_markdown(&src, name, Path::new("/tmp/a.md"), "user").unwrap()
+        };
+        let modes = AgentModes {
+            modes: vec![
+                mode("reviewer", "mode: read_only"),
+                mode("scout", "tools: [read, grep]"),
+                mode("worker", "tools: [read, edit]"),
+            ],
+            diagnostics: Vec::new(),
+        };
+        let mut args = json::object! {
+            tasks: [{agent:"reviewer"}, {agent:"scout", read_only:false}, {agent:"worker"}, {agent:"planner"}]
+        };
+        modes.restrict_group(&mut args);
+        let limits = args["tasks"].members().map(|t| t["read_only"] == true).collect::<Vec<_>>();
+        assert_eq!(limits, [true, true, false, false]);
+    }
 
     #[test]
     fn parses_agent_markdown_with_frontmatter_and_tools() {

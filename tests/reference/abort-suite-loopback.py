@@ -783,14 +783,14 @@ def base_env(root: Path, agent: Path, source: str, results: Path) -> dict[str, s
         "AWS_DEFAULT_REGION": "us-east-1",
         "AWS_BEDROCK_FORCE_HTTP1": "1",
         "AZURE_OPENAI_API_KEY": "fixture-azure",
-        "ANTHROPIC_OAUTH_TOKEN": "sk-ant-oat01-abort-fixture",
+        "ANTHROPIC_OAUTH_TOKEN": "sk-ant-api03-abort-fixture",
         "ANTHROPIC_API_KEY": "fixture-anthropic",
         "ABORT_RESULTS": str(results),
     }
     for name in env_names(source):
         env.setdefault(name, "fixture")
-    # Keep the Anthropic OAuth shape even if the source only mentions the name.
-    env["ANTHROPIC_OAUTH_TOKEN"] = "sk-ant-oat01-abort-fixture"
+    # Keep the Anthropic token variable set even if the source only mentions the name.
+    env["ANTHROPIC_OAUTH_TOKEN"] = "sk-ant-api03-abort-fixture"
     return env
 
 

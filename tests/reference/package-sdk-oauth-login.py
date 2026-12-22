@@ -326,8 +326,7 @@ export default function (pi) {
     const log = process.env.PI_FIXTURE_LOG;
     const record = (key, data) => fs.appendFileSync(log, JSON.stringify({ key, data }) + "\n");
     const groups = {
-      base: ["anthropicManual", "anthropicCopyCode", "anthropicStateMismatch", "anthropicTokenHttpError",
-        "anthropicCallback", "anthropicCallbackError", "anthropicCancelPrompt", "openrouterManual",
+      base: ["openrouterManual",
         "openrouterTokenHttpError", "kimiHttpError", "kimiDevice", "kimiDenied", "metaDevice", "xaiDevice",
         "xaiUntrustedUri"],
       codex: ["codexCallback", "codexManual", "codexDevice", "codexDeviceDenied"],
@@ -345,125 +344,6 @@ export default function (pi) {
     };
 
     fastTimers();
-
-    await safe("anthropicManual", async () => {
-      let authUrl;
-      const requests = stubFetch((url, init) => {
-        if (url !== "https://platform.claude.com/v1/oauth/token") return { __response: true, status: 404, body: { error: "unexpected" } };
-        return { status: 200, body: { access_token: "anthropic-access", refresh_token: "anthropic-refresh", expires_in: 3600 } };
-      });
-      const outcome = await runLogin("anthropic", null, {
-        select: "browser",
-        manual: () => {
-          const redirect = new URL(authUrl.searchParams.get("redirect_uri"));
-          redirect.searchParams.set("code", "anthropic-code");
-          redirect.searchParams.set("state", authUrl.searchParams.get("state"));
-          return redirect.toString();
-        },
-        onAuthUrl: url => { authUrl = new URL(url); },
-      });
-      return { ...outcome, requests };
-    });
-
-    await safe("anthropicCopyCode", async () => {
-      let authUrl;
-      const requests = stubFetch(() => ({
-        status: 200,
-        body: { access_token: "copy-access", refresh_token: "copy-refresh", expires_in: 3600 },
-      }));
-      const outcome = await runLogin("anthropic", null, {
-        select: "copy_code",
-        manual: () => {
-          const state = authUrl.searchParams.get("state");
-          return `copy-code#${state}`;
-        },
-        onAuthUrl: url => { authUrl = new URL(url); },
-      });
-      return { ...outcome, requests };
-    });
-
-    await safe("anthropicStateMismatch", async () => {
-      stubFetch(() => ({ status: 200, body: {} }));
-      return await runLogin("anthropic", null, { select: "copy_code", manual: "copy-code#wrong-state" });
-    });
-
-    await safe("anthropicTokenHttpError", async () => {
-      let authUrl;
-      const requests = stubFetch(() => ({ status: 400, body: { error: "invalid_grant", error_description: "code expired" } }));
-      const outcome = await runLogin("anthropic", null, {
-        select: "browser",
-        manual: () => {
-          const redirect = new URL(authUrl.searchParams.get("redirect_uri"));
-          redirect.searchParams.set("code", "expired-code");
-          redirect.searchParams.set("state", authUrl.searchParams.get("state"));
-          return redirect.toString();
-        },
-        onAuthUrl: url => { authUrl = new URL(url); },
-      });
-      return { ...outcome, requests };
-    });
-
-    await safe("anthropicCallback", async () => {
-      let callbackPage;
-      const requests = stubFetch(url => {
-        if (url !== "https://platform.claude.com/v1/oauth/token") return { __response: true, status: 404, body: {} };
-        return { status: 200, body: { access_token: "browser-access", refresh_token: "browser-refresh", expires_in: 3600 } };
-      });
-      let outcome;
-      outcome = await runLogin("anthropic", null, {
-        select: "browser",
-        manual: "hang",
-        onAuthUrl: (raw, harness) => {
-          const url = new URL(raw);
-          const redirect = new URL(url.searchParams.get("redirect_uri"));
-          redirect.searchParams.set("code", "browser-code");
-          redirect.searchParams.set("state", url.searchParams.get("state"));
-          callbackPage = nativeFetch(redirect.toString()).then(async response => ({
-            status: response.status,
-            success: (await response.text()).includes("Authentication successful"),
-          })).catch(error => {
-            harness.controller.abort();
-            return { status: 0, error: String(error) };
-          });
-        },
-        callbackResult: () => callbackPage,
-      });
-      return { ...outcome, callback: await callbackPage, requests };
-    });
-
-    await safe("anthropicCallbackError", async () => {
-      let callbackPage;
-      const requests = stubFetch(() => ({ __response: true, status: 500, body: {} }));
-      let outcome;
-      outcome = await runLogin("anthropic", null, {
-        select: "browser",
-        manual: "hang",
-        onAuthUrl: (raw, harness) => {
-          const url = new URL(raw);
-          const redirect = new URL(url.searchParams.get("redirect_uri"));
-          redirect.searchParams.set("state", url.searchParams.get("state"));
-          redirect.searchParams.set("error", "access_denied");
-          redirect.searchParams.set("error_description", "user said no");
-          callbackPage = nativeFetch(redirect.toString()).then(async response => ({
-            status: response.status,
-            failure: (await response.text()).includes("Authentication failed"),
-          })).catch(error => {
-            harness.controller.abort();
-            return { status: 0, error: String(error) };
-          });
-        },
-      });
-      return { ...outcome, callback: await callbackPage, requests };
-    });
-
-    await safe("anthropicCancelPrompt", async () => {
-      stubFetch(() => ({ status: 200, body: {} }));
-      return await runLogin("anthropic", null, {
-        select: "browser",
-        manual: "hang",
-        onAuthUrl: (_url, harness) => realSetTimeout(() => harness.controller.abort(), 5),
-      });
-    });
 
     await safe("openrouterManual", async () => {
       let authUrl;
@@ -1178,7 +1058,7 @@ def main():
         for group in GROUPS:
             if result["records"].get(f"done:{group}") is not True:
                 FAIL.append(f"{label} fixture incomplete: {group}")
-        for key in ("anthropicManual", "anthropicCallback", "openrouterManual", "kimiDevice",
+        for key in ("openrouterManual", "kimiDevice",
                     "metaDevice", "xaiDevice", "codexCallback", "codexManual", "codexDevice",
                     "chatgptCallback", "chatgptManual", "copilotDevice", "radiusBrowser", "radiusDevice"):
             if not result["records"].get(key, {}).get("result"):

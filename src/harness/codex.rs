@@ -111,9 +111,11 @@ pub(crate) fn run(
     for a in &spec.args {
         cmd.arg(a);
     }
-    let sandbox = if ctx.spec.read_only {
+    let sandbox = if ctx.spec.read_only
+        || super::only_reads(&spec.permission_mode)
+    {
         "read-only"
-    } else if spec.unsafe_bypass_permissions {
+    } else if ctx.unrestricted(spec) {
         "danger-full-access"
     } else {
         "workspace-write"

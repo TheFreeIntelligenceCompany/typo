@@ -20,7 +20,7 @@ const VERTEX_ADC_PATH = "~/.config/gcloud/application_default_credentials.json";
 const PROVIDER_META = [
     { id: "amazon-bedrock", name: "Amazon Bedrock", apiKey: "bedrock", authName: "AWS credentials or bearer token" },
     { id: "ant-ling", name: "Ant Ling", baseUrl: "https://api.ant-ling.com/v1", apiKey: { name: "Ant Ling API key", envs: ["ANT_LING_API_KEY"] } },
-    { id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", apiKey: "anthropic", authName: "Anthropic API key", oauth: { name: "Anthropic (Claude Pro/Max)", isSubscription: true } },
+    { id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", apiKey: "anthropic", authName: "Anthropic API key" },
     { id: "azure-openai-responses", name: "Azure OpenAI", apiKey: { name: "Azure OpenAI API key", envs: ["AZURE_OPENAI_API_KEY"] } },
     { id: "baseten", name: "Baseten", baseUrl: "https://inference.baseten.co/v1", apiKey: { name: "Baseten API key", envs: ["BASETEN_API_KEY"] } },
     { id: "cerebras", name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", apiKey: { name: "Cerebras API key", envs: ["CEREBRAS_API_KEY"] } },
@@ -141,7 +141,8 @@ function anthropicApiKeyAuth() {
 
             const authToken = await ctx.env(ANTHROPIC_AUTH_TOKEN_ENV);
             signal?.throwIfAborted();
-            if (authToken) {
+            // Claude subscription tokens (sk-ant-oat) are never used.
+            if (authToken && !authToken.includes("sk-ant-oat")) {
                 return {
                     auth: { headers: { Authorization: `Bearer ${authToken}` } },
                     source: ANTHROPIC_AUTH_TOKEN_ENV,
@@ -151,7 +152,7 @@ function anthropicApiKeyAuth() {
             for (const envVar of [ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV]) {
                 const apiKey = await ctx.env(envVar);
                 signal?.throwIfAborted();
-                if (apiKey) return { auth: { apiKey }, source: envVar };
+                if (apiKey && !apiKey.includes("sk-ant-oat")) return { auth: { apiKey }, source: envVar };
             }
 
             // Workload identity federation: ids travel in env; the Anthropic

@@ -333,11 +333,22 @@ for line in sys.stdin:
     assert_eq!(xa["leaked_typo_key"], false);
     assert_eq!(xa["has_read_only_sandbox"], true);
 
+    // `opencode run` has no read-only mode, so a restricted child is refused.
+    let refused = mgr.execute_subagent(
+        &object! { harness: "oc-jsonl", handle: "oc-0", mode: "read_only", task: "Inspect" },
+        &parent_tools,
+        &inh,
+        &cancel,
+        |_| {},
+    );
+    let refused = refused.map_or_else(|e| e.to_string(), |r| r.dump());
+    assert!(refused.contains("cannot be limited to reading"), "{refused}");
+
     // Run OpenCode JSONL
     let o_res = mgr
         .execute_subagent(
-            &object! { harness: "oc-jsonl", handle: "oc-1", mode: "read_only", task: "Inspect" },
-            &parent_tools,
+            &object! { harness: "oc-jsonl", handle: "oc-1", task: "Inspect" },
+            &["read", "bash", "edit", "write"].map(str::to_owned).to_vec(),
             &inh,
             &cancel,
             |_| {},
@@ -372,11 +383,9 @@ for line in sys.stdin:
     );
 
     let snap = mgr.snapshot();
-    assert_eq!(snap.records.len(), 4);
-    assert_eq!(snap.records[0].harness, "claude");
-    assert_eq!(snap.records[1].harness, "codex");
-    assert_eq!(snap.records[2].harness, "oc-jsonl");
-    assert_eq!(snap.records[3].harness, "opencode");
+    let ran = snap.records.iter().map(|r| r.harness.as_str()).collect::<Vec<_>>();
+    // The refused read-only `oc-jsonl` child stays listed as failed.
+    assert_eq!(ran, ["claude", "codex", "oc-jsonl", "oc-jsonl", "opencode"]);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -663,10 +672,14 @@ time.sleep(60)
 
     // Wait until mock harness has spawned both `typo mcp bus-bridge` and `sleep 60`.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !pids_file.is_file() && Instant::now() < deadline {
+    // The file exists before its content is written, so wait for valid JSON.
+    let info = loop {
+        match fs::read_to_string(&pids_file).ok().and_then(|text| json::parse(&text).ok()) {
+            Some(info) => break info,
+            None => assert!(Instant::now() < deadline, "the harness did not report its processes"),
+        }
         std::thread::sleep(Duration::from_millis(25));
-    }
-    let info = json::parse(&fs::read_to_string(&pids_file).unwrap()).unwrap();
+    };
     let harness_pid = info["harness"].as_u32().unwrap();
     let bridge_pid = info["bridge"].as_u32().unwrap();
     let sleeper_pid = info["sleeper"].as_u32().unwrap();

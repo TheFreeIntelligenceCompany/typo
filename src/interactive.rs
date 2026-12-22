@@ -1382,6 +1382,15 @@ fn command(
             llama::run()?
         }
         #[cfg(any(unix, windows))]
+        // FreePi takes text reports at its own endpoint, as free-pi-cli does.
+        "/bug" if freepi::active(agent) => {
+            if crate::resources::offline(args.offline) {
+                return Err("Sending a bug report requires online mode.".into());
+            }
+            let model = agent.connection.as_ref().map(|c| c.model.as_str());
+            emit_notice(fullscreen, crate::freepi::commands::bug_report(arg, model)?);
+        }
+        #[cfg(any(unix, windows))]
         "/bug" => bug::run(agent, arg, args.offline)?,
         #[cfg(any(unix, windows))]
         "/remote" | "/hive" => freepi::room_command(agent, name, arg, args.offline, fullscreen)?,

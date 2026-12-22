@@ -10261,6 +10261,7 @@ impl Agent {
                     response.as_ref().map_or(&Value::Null, |(reply, _)| &reply["tool_calls"]),
                 );
             }
+            let mut raw_error = None;
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;
             let transport_failed = response.is_err();
@@ -10290,7 +10291,18 @@ impl Agent {
                             "error"
                         }
                         .into();
-                    assistant["errorMessage"] = error.to_string().into();
+                    let error = error.to_string();
+                    // Show prose; retry and fallback decisions keep reading the envelope.
+                    let friendly = crate::freepi::is_freepi_provider(&conn.provider)
+                        .then(|| crate::freepi::errors::rewrite_provider_error(&error))
+                        .flatten();
+                    assistant["errorMessage"] = match friendly {
+                        Some(friendly) => {
+                            raw_error = Some(error);
+                            friendly.into()
+                        }
+                        None => error.into(),
+                    };
                     Value::Null
                 }
             };
@@ -10352,10 +10364,11 @@ impl Agent {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
                 self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
-                let error = assistant["errorMessage"]
+                let shown = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
+                let error = raw_error.take().unwrap_or_else(|| shown.clone());
                 if !offered_free_model && !sink.cancel.aborted()
                     && crate::freepi::is_freepi_provider(&conn.provider)
                     && conn.provider != crate::freepi::PRIVATE_PROVIDER_ID
@@ -10369,7 +10382,15 @@ impl Agent {
                         if let Some(target) = crate::catalog::available(&self.prompt_resources.providers)?.into_iter()
                             .find(|m| m["provider"] == provider && m["id"] == model)
                             && crate::session_picker::select_dialog(
-                                &format!("Switch to {} and resend this prompt?", crate::interactive::strip_ansi_and_controls(&model, false)),
+                                &format!(
+                                    "{}Switch to {} and resend this prompt?",
+                                    if refusal.reason.as_deref() == Some("route_unavailable") {
+                                        "This model has no healthy route right now. "
+                                    } else {
+                                        ""
+                                    },
+                                    crate::interactive::strip_ansi_and_controls(&model, false)
+                                ),
                                 &["Stay on this model", "Switch and resend"]
                             )?.as_deref() == Some("Switch and resend")
                         {
@@ -10398,7 +10419,7 @@ impl Agent {
                     )? {
                         continue;
                     }
-                    return Err(AssistantFailure(error).into());
+                    return Err(AssistantFailure(shown).into());
                 }
                 if self.freehand.enabled
                     && self.freehand.edited_pending
@@ -10427,12 +10448,12 @@ impl Agent {
                     if rpc {
                         let messages = std::mem::replace(&mut new_messages, Value::new_array());
                         if !self.end_agent_run(messages, true, sink)? {
-                            return Err(AssistantFailure(error).into());
+                            return Err(AssistantFailure(shown).into());
                         }
                     }
                     attempts += 1;
                     sink.cancel.begin_retry();
-                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.max,delayMs:delay,errorMessage:error.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.max,delayMs:delay,errorMessage:shown.as_str()})?;
                     self.omit_last_attempt(sink)?;
                     if sink.cancel.wait_for_retry(delay) {
                         if rpc {
@@ -10444,21 +10465,21 @@ impl Agent {
                     }
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:"Retry cancelled"})?;
                     if rpc {
-                        return Err(AssistantFailure(error).into());
+                        return Err(AssistantFailure(shown).into());
                     }
                 } else if attempts > 0 {
                     self.end_agent_run(new_messages, false, sink)?;
-                    sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:shown.as_str()})?;
                     if stop == "error" {
                         self.check_threshold(sink, true)?;
                     }
-                    return Err(AssistantFailure(error).into());
+                    return Err(AssistantFailure(shown).into());
                 }
                 self.end_agent_run(new_messages, false, sink)?;
                 if stop == "error" {
                     self.check_threshold(sink, true)?;
                 }
-                return Err(AssistantFailure(error).into());
+                return Err(AssistantFailure(shown).into());
             }
             let mut results = json::JsonValue::new_array();
             if attempts > 0 {

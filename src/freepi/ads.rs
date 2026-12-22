@@ -544,6 +544,14 @@ pub fn render_above_editor_widget(
             }
         }
     }
+    let greeting = (st.turn_count == 0)
+        .then(|| st.latest_me.as_ref().and_then(freepi::credits::streak_greeting))
+        .flatten();
+    for note in greeting.iter().chain(st.last_notice.iter()) {
+        for line in crate::session_picker::wrap_with_hang(note, "", "", columns.saturating_sub(2)) {
+            lines.push(format!(" {lavender}{line}{reset}"));
+        }
+    }
     if freepi::shield::enabled() {
         lines.push(format!(" {lavender}Secret Shield on{reset}"));
     }

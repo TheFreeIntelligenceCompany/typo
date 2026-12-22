@@ -123,13 +123,21 @@ pub fn record_compaction(dropped_messages: usize) {
 
 /// Collect FreePi-specific completion headers for a request to the FreePi API.
 /// Only call this for a FreePi provider at the configured FreePi origin.
-pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
+/// `subagent` is a child's `<parent>~sub-<n>` session id.
+pub fn take_completion_headers(subagent: Option<&str>) -> Vec<(String, String)> {
     let mut headers = Vec::new();
     headers.push(("x-client-name".into(), freepi::CLIENT_NAME.into()));
     headers.push(("x-typo-version".into(), freepi::typo_version().into()));
     headers.push(("x-client-version".into(), freepi::client_version().into()));
-    if is_subagent {
+    if let Some(session) = subagent {
+        // Leave the parent's pending ad token and tool reports for the parent.
         headers.push(("x-freepi-subagent".into(), "1".into()));
+        headers.push(("x-session-id".into(), session.into()));
+        headers.push(("x-ad-context".into(), ads::AD_CONTEXT_OPT_OUT.into()));
+        if let Ok(st) = freepi::state().lock() {
+            headers.push(("x-turn-id".into(), st.turn_id.clone()));
+        }
+        return headers;
     }
 
     let Ok(mut st) = freepi::state().lock() else {
@@ -138,7 +146,7 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
 
     if !st.session_id.is_empty() {
         headers.push(("x-session-id".into(), st.session_id.clone()));
-        if !is_subagent && super::rooms::remote_turn(&st.session_id) {
+        if super::rooms::remote_turn(&st.session_id) {
             headers.push(("x-freepi-remote-turn".into(), "1".into()));
         }
     }

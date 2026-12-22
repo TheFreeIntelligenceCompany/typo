@@ -1032,7 +1032,8 @@ fn complete_inner(
     if crate::freepi::is_freepi_provider(&connection.provider)
         && crate::freepi::is_freepi_url(&connection.url)
     {
-        for (name, value) in crate::freepi::guard::take_completion_headers(false) {
+        let subagent = crate::freepi::subagent_header_session(options.cache_session);
+        for (name, value) in crate::freepi::guard::take_completion_headers(subagent.as_deref()) {
             header_options[name.as_str()] = value.into();
         }
     }

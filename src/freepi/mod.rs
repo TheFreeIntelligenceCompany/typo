@@ -56,12 +56,71 @@ pub(crate) mod video_models;
 pub(crate) mod video_notify;
 pub(crate) mod web;
 
+use std::collections::BTreeMap;
 use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 static UI_REVISION: AtomicU64 = AtomicU64::new(0);
+/// Set on a subagent child process to the session id it must send.
+pub(crate) const ENV_SUBAGENT_SESSION: &str = "TYPO_SUBAGENT_FREEPI_SESSION";
+/// In-process subagents: their own session id to the one they send.
+static SUBAGENTS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// `<parent>~sub-<n>`: FreePi takes the session slot under the parent id, so
+/// parallel children are not refused. It accepts digits only for `n`, so a
+/// nested id such as `sa-1.2` becomes `1002`.
+pub(crate) fn subagent_session_id(child_id: &str) -> String {
+    let root = std::env::var(ENV_SUBAGENT_SESSION)
+        .ok()
+        .or_else(|| state().lock().ok().map(|st| st.session_id.clone()))
+        .unwrap_or_default();
+    let root = root.split("~sub-").next().unwrap_or_default();
+    let number: Vec<&str> = child_id.trim_start_matches("sa-").split('.').collect();
+    format!("{root}~sub-{}", number.join("00"))
+}
+
+pub(crate) fn register_subagent(session: &str, child_id: &str) {
+    let header = subagent_session_id(child_id);
+    if let Ok(mut all) = SUBAGENTS.lock() {
+        all.insert(session.to_owned(), header);
+    }
+}
+
+/// The `x-session-id` of a subagent request, or `None` for the main session.
+pub(crate) fn subagent_header_session(request_session: Option<&str>) -> Option<String> {
+    std::env::var(ENV_SUBAGENT_SESSION).ok().or_else(|| {
+        SUBAGENTS.lock().ok()?.get(request_session?).cloned()
+    })
+}
+
+/// A `--redeem` code waiting for a sign-in.
+static PENDING_REDEEM: Mutex<Option<String>> = Mutex::new(None);
+
+pub(crate) fn redeem_after_sign_in(code: &str) {
+    if let Ok(mut pending) = PENDING_REDEEM.lock() {
+        *pending = Some(code.to_owned());
+    }
+}
+
+fn redeem_pending(base: &str, token: &str) {
+    let Some(code) = PENDING_REDEEM.lock().ok().and_then(|mut pending| pending.take()) else {
+        return;
+    };
+    let notice = match api::redeem_code(base, token, &code) {
+        Ok(reply) => format!(
+            "Redeemed code {code}: +{} credits added.",
+            reply["credits_added"].as_i64().map_or_else(String::new, credits::format_number)
+        ),
+        Err(error) => format!("Couldn't redeem code {code}: {error}. Run /redeem {code} to retry."),
+    };
+    if let Ok(mut st) = state().lock() {
+        st.last_notice = Some(ads::sanitize_text(&notice));
+    }
+    bump_ui_revision();
+}
+
 /// Whether the session's selected model is a FreePi one.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Whether a person is at an interactive terminal that can draw ads.
@@ -204,7 +263,7 @@ pub const AGENT_RULES: &str = "\
 pub const CLIENT_NAME: &str = "typo";
 
 /// FreePi CLI protocol compatibility version sent in `x-client-version`.
-pub const PROTOCOL_VERSION: &str = "0.6.42";
+pub const PROTOCOL_VERSION: &str = "0.6.43";
 
 /// Running Typo binary version (`Cargo.toml`), sent in `x-typo-version`.
 pub fn typo_version() -> &'static str {
@@ -500,8 +559,12 @@ pub fn refresh_session_async(offline: bool) {
                 return;
             }
             if let Ok(me) = api::fetch_me(&base, &token) {
+                let guest = me.guest;
                 if !publish_account(&base, &token, me) {
                     return;
+                }
+                if !guest && active_now() {
+                    redeem_pending(&base, &token);
                 }
             } else if !credential_current(&base, &token) {
                 return;
@@ -603,6 +666,18 @@ mod tests {
         assert!(accepts_runtime_key(Some("free-pi"), None, &[], "key"));
         assert!(accepts_runtime_key(None, Some("free-pi/x"), &[], "key"));
         assert!(accepts_runtime_key(None, None, &["free-pi/*".into()], "key"));
+    }
+
+    #[test]
+    fn a_subagent_session_hangs_off_the_parent_with_a_numeric_suffix() {
+        set_session_id("0199-parent");
+        for (child, suffix) in [("sa-3", "~sub-3"), ("sa-1.2", "~sub-1002")] {
+            let id = subagent_session_id(child);
+            assert!(id.ends_with(suffix) && id.matches("~sub-").count() == 1, "{id}");
+        }
+        register_subagent("child-session", "sa-7");
+        assert!(subagent_header_session(Some("child-session")).unwrap().ends_with("~sub-7"));
+        assert_eq!(subagent_header_session(Some("0199-parent")), None);
     }
 
     #[test]

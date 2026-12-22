@@ -2,6 +2,10 @@
 
 The published reference is [FreePi CLI 0.6.42](https://www.npmjs.com/package/free-pi-cli/v/0.6.42), whose verified npm `gitHead` is `95f3d4395ee8b68c60f121b41c8dc5377a74ba46`. Its package tree matches the source inspected at `73259a06b9eaa05860ff34d0a646d72c9e2cbaf5`. The earlier 0.6.41 reference had npm `gitHead` `c3c9bcd6f911e81bdd1f96bccbe7dd5fd8f9b877`. Bundled workflow files retain their 0.6.41 attribution. The original Typo 0.1.19 baseline is `c6dfab0b6fd110c5778cae10585b44bd0b5c8b32`. Terminal media landed at `04b77a4b9463c91fccefda2f79042ae6d26c5219` and provider setup at `9e175e82e4a0ae33c3f77b0c74d02fb24d9480d1`. The comparison covers the command-line product and its interactive terminal. FreePi source paths below are relative to `packages/cli/src`.
 
+## Changes checked against FreePi CLI 0.6.43
+
+Typo now identifies itself as `0.6.43`. These items were compared with the `packages/cli` source on the `free-pi` `origin/main` branch at `db9da9e2d`: the private-pair ad opt-out, ad impression rules, Gravity context and pixel, error wording, subagent session ids, the `healthy` catalog field and route suggestion, the 850,000 context window for Claude Opus 5.6 and Sonnet 5.6, `/bug`, deferred `--redeem` and the streak line. They were checked with unit tests only. The rest of this document records the 0.6.42 comparison.
+
 ## Feature list
 
 These are the behaviors to compare. A tool name alone does not establish a match. Some entries depend on an account, an available model, a feature flag or an installed program.

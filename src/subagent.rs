@@ -3548,6 +3548,11 @@ impl SubagentManager {
                 spec.remaining_tree_budget.to_string(),
             );
 
+        cmd.env(
+            crate::freepi::ENV_SUBAGENT_SESSION,
+            crate::freepi::subagent_session_id(&spec.id),
+        );
+
         // Explicitly scrub inherited provider credential & custom-endpoint env vars
         // BEFORE conditionally setting them for same-provider delegation so a nested
         // provider switch can NEVER inherit an ancestor's key or base URL.
@@ -3967,9 +3972,12 @@ impl SubagentManager {
             .working_dir(&spec.cwd)
             .append_system_prompt(Self::build_child_system_prompt(spec))
             .max_subagent_depth(spec.max_depth);
-        if let Some(sid) = &spec.persistent_session_id {
-            builder = builder.session_id(sid);
-        }
+        let session_id = match &spec.persistent_session_id {
+            Some(sid) => sid.clone(),
+            None => crate::session::uuid_v4()?,
+        };
+        crate::freepi::register_subagent(&session_id, &spec.id);
+        builder = builder.session_id(&session_id);
 
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {

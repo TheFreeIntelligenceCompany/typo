@@ -336,11 +336,10 @@ fn render_image_read_result(
 /// transcript replay (`Ctrl+O`, resize, overlay dismissal, `/resume`) so
 /// parallel subagents never interleave unclosed box borders.
 pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
+    let group = args["tasks"].len().max(args["chain"].len());
+    let fallback = if group > 1 { format!("{group} agents") } else { "agent".to_owned() };
     let handle = super::strip_ansi_and_controls(
-        args["handle"]
-            .as_str()
-            .or_else(|| args["role"].as_str())
-            .unwrap_or("subagent"),
+        args["handle"].as_str().or_else(|| args["role"].as_str()).unwrap_or(&fallback),
         false,
     );
     let role = super::strip_ansi_and_controls(args["role"].as_str().unwrap_or(""), false);
@@ -372,7 +371,7 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         parts.push("bg".to_owned());
     }
     let tag = parts.join(" · ");
-    let prefix = format!(" ● Subagent · {label} [{tag}]");
+    let prefix = format!(" ● Agent · {label} [{tag}]");
     let prefix_w = crate::width::visible_width(&prefix);
     let max_w = width.saturating_sub(2).max(36);
     if task.trim().is_empty() || prefix_w + 4 >= max_w {
@@ -403,11 +402,10 @@ pub(crate) fn render_subagent_card(
     let box_w = width.saturating_sub(2).clamp(36, 108);
     let inner_w = box_w.saturating_sub(2);
     let handle = super::strip_ansi_and_controls(
-        details["handle"].as_str().unwrap_or("subagent"),
+        details["handle"].as_str().unwrap_or("agent"),
         false,
     );
     let role = super::strip_ansi_and_controls(details["role"].as_str().unwrap_or(""), false);
-    let depth = details["depth"].as_u32().unwrap_or(1);
     let elapsed = details["elapsedMs"].as_u64().unwrap_or(0) as f64 / 1000.0;
     let tokens = details["usage"]["totalTokens"].as_u64().unwrap_or(0);
     let messages_count = details["messagesCount"].as_usize().unwrap_or(0);
@@ -426,7 +424,7 @@ pub(crate) fn render_subagent_card(
     // live progress animates in the docked Kimi panel and completion renders
     // full Kimi rounded cards via `wait_subagent` or session replay).
     if !expanded && matches!(status, "running" | "queued") {
-        let line = format!("   ↳ Running in background · d{depth} · live panel below · /tasks");
+        let line = "   ↳ Running in background · live panel below · /tasks".to_owned();
         return crate::canvas::muted(&crate::session_picker::clipped(
             &line,
             width.saturating_sub(1).max(36),
@@ -457,13 +455,13 @@ pub(crate) fn render_subagent_card(
         }
     };
     let meta = if matches!(status, "running" | "queued") {
-        format!("d{depth} · bg")
+        "bg".to_owned()
     } else if status == "launched" {
-        format!("d{depth} · bg (prior session)")
+        "bg (prior session)".to_owned()
     } else if tokens > 0 {
-        format!("d{depth} · {elapsed:.1}s · {}t", format_compact_tokens(tokens))
+        format!("{elapsed:.1}s · {}t", format_compact_tokens(tokens))
     } else {
-        format!("d{depth} · {elapsed:.1}s")
+        format!("{elapsed:.1}s")
     };
 
     // Preserve `meta` (depth/time/tokens) on the top border even when handle/role is long.
@@ -559,7 +557,7 @@ pub(crate) fn render_subagent_card(
         )));
     } else if status == "launched" {
         rows.push(wrap_row(&crate::canvas::muted(
-            "  Background subagent launched in a prior session",
+            "  Background agent launched in a prior session",
         )));
     } else {
         let mut meta_parts = Vec::new();
@@ -713,10 +711,10 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .filter(|s| !s.is_empty())
                 .map(|s| super::strip_ansi_and_controls(s, false));
             let label = match (action, target.as_deref()) {
-                ("abort", Some(t)) => format!(" ● Abort subagent · {t}"),
+                ("abort", Some(t)) => format!(" ● Stop agent · {t}"),
                 ("abort", None) => " ● Abort all subagents".to_owned(),
-                ("status", Some(t)) => format!(" ● Subagent status · {t}"),
-                ("status", None) => " ● Subagent status".to_owned(),
+                ("status", Some(t)) => format!(" ● Agent status · {t}"),
+                ("status", None) => " ● Agent status".to_owned(),
                 (_, Some(t)) => format!(" ● Wait · {t}"),
                 (_, None) => " ● Wait · awaiting subagents".to_owned(),
             };
@@ -1053,26 +1051,26 @@ pub(crate) fn render_bus_tool_result_labeled(
             }
             if details.has_key("aborted") {
                 let target = super::strip_ansi_and_controls(
-                    details["target"].as_str().unwrap_or("subagent"),
+                    details["target"].as_str().unwrap_or("agent"),
                     false,
                 );
                 return Some(if details["aborted"] == true {
                     format!(
                         "   {} {}",
                         crate::canvas::warning("⊘"),
-                        crate::canvas::muted(&format!("Aborted subagent {target}"))
+                        crate::canvas::muted(&format!("Stopped agent {target}"))
                     )
                 } else {
                     format!(
                         "   {}",
-                        crate::canvas::dim(&format!("No running subagent matching '{target}'"))
+                        crate::canvas::dim(&format!("No working agent matching '{target}'"))
                     )
                 });
             }
             let clean = super::strip_ansi_and_controls(result_text, false);
             let first = clean.lines().next().unwrap_or("").trim();
             if first.is_empty() {
-                Some(crate::canvas::dim("   No subagents found"))
+                Some(crate::canvas::dim("   No agents found"))
             } else {
                 Some(crate::canvas::muted(&format!("   {first}")))
             }
@@ -2179,7 +2177,6 @@ pub(crate) struct Live {
     tool_labels: std::collections::HashMap<String, String>,
     tool_args: std::collections::HashMap<String, Value>,
     in_flight_tools: HashSet<String>,
-    subagent_last_tool: std::collections::HashMap<String, String>,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
     pub(crate) shown_error: Option<String>,
@@ -2571,7 +2568,8 @@ impl Live {
                 }
                 }
             }
-            "agent_message" => {
+            // Stop requests are the control itself, not something anybody wrote.
+            "agent_message" if event["message"]["topic"] != "abort" => {
                 let m = &event["message"];
                 let from = super::strip_ansi_and_controls(
                     m["fromHandle"]
@@ -2584,6 +2582,8 @@ impl Live {
                     m["to"].as_str().unwrap_or("coordinator"),
                     false,
                 );
+                let person = |who: String| if who == "coordinator" { "main agent".to_owned() } else { who };
+                let (from, to) = (person(from), person(to));
                 let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
                 let preview = crate::session_picker::clipped_ellipsis(&text, 100);
                 let line = format!(
@@ -2599,39 +2599,7 @@ impl Live {
                 let header = render_subagent_launch(&event["args"], super::terminal_width());
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
             }
-            "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {
-                // The docked Kimi panel above the editor animates timers/tokens;
-                // in the transcript log distinct nested tool transitions cleanly
-                // without open box borders that could interleave with parallel siblings.
-                let d = &event["partialResult"]["details"];
-                let active_tool = super::strip_ansi_and_controls(
-                    d["activeTool"].as_str().unwrap_or("").trim(),
-                    false,
-                );
-                if !active_tool.is_empty() && active_tool != "thinking" {
-                    let prev = self
-                        .subagent_last_tool
-                        .get(id)
-                        .map(String::as_str)
-                        .unwrap_or("");
-                    if prev != active_tool {
-                        self.subagent_last_tool
-                            .insert(id.to_owned(), active_tool.clone());
-                        let handle = super::strip_ansi_and_controls(
-                            d["handle"].as_str().unwrap_or("subagent"),
-                            false,
-                        );
-                        let depth = d["depth"].as_u32().unwrap_or(1);
-                        let max_w = super::terminal_width().saturating_sub(4).max(24);
-                        let raw = crate::session_picker::clipped_ellipsis(
-                            &format!("↳ {handle} (d{depth}) · {active_tool}"),
-                            max_w,
-                        );
-                        let line = format!("   {}", crate::canvas::muted(&raw));
-                        writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
-                    }
-                }
-            }
+            "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {}
             "tool_execution_end" if generic_tool && event["toolName"] == "subagent" => {
                 let card = render_subagent_card(
                     &event["result"]["details"],

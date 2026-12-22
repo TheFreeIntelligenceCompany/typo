@@ -479,6 +479,8 @@ pub struct BusMessageRecord {
     pub to_label: String,
     pub topic: Option<String>,
     pub text: String,
+    /// The recipient reported taking it in (direct typo children do).
+    pub read: bool,
 }
 
 impl BusMessageRecord {
@@ -497,6 +499,7 @@ impl BusMessageRecord {
             to_label: env.to.display_label(),
             topic: env.topic.clone(),
             text: env.payload_text(),
+            read: false,
         }
     }
 
@@ -1256,44 +1259,15 @@ impl SubagentManager {
             .collect()
     }
 
-    /// Records and recent bus messages for the live Kimi graphical subagent panel.
-    /// When `include_recently_finished` is true, completed/failed subagents remain
-    /// visible for 12 seconds after finishing so background completions never vanish silently.
-    pub fn live_panel_records(
-        &self,
-        include_recently_finished: bool,
-    ) -> (Vec<SubagentRecord>, Vec<BusMessageRecord>) {
-        const RECENT_WINDOW: Duration = Duration::from_secs(12);
-        let now = Instant::now();
-        let records: Vec<SubagentRecord> = self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| {
-                matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued)
-                    || (include_recently_finished
-                        && r.finished_at
-                            .is_some_and(|fin| now.saturating_duration_since(fin) < RECENT_WINDOW))
-            })
-            .cloned()
-            .collect();
-        if records.is_empty() {
-            return (records, Vec::new());
-        }
-        let msgs: Vec<BusMessageRecord> = self
-            .bus_messages
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .take(3)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        (records, msgs)
+    /// Agents for the live panel: the latest batch, until shortly after it ends.
+    pub fn live_panel_records(&self) -> Vec<SubagentRecord> {
+        let batch = crate::interactive::tasks::latest_batch(&self.records.lock().unwrap());
+        if crate::interactive::tasks::batch_is_current(&batch) { batch } else { Vec::new() }
+    }
+
+    /// Agents working now, as the panel and `/tasks` count them.
+    pub fn working_count(&self) -> usize {
+        crate::interactive::tasks::Counts::of(&self.records.lock().unwrap()).working
     }
 
     /// Lightweight fingerprint `(running, recently_finished, tool_calls, total_tokens)`
@@ -3707,6 +3681,13 @@ impl SubagentManager {
                             "type": "subagent_update",
                             "subagent": updated,
                         });
+                    }
+                }
+                // The child took a message in: `/tasks` shows it as read.
+                Some("agent_message") => {
+                    let id = event["message"]["id"].as_str().unwrap_or("");
+                    if let Some(m) = self.bus_messages.lock().unwrap().iter_mut().find(|m| m.id == id) {
+                        m.read = true;
                     }
                 }
                 Some("message_start") if event["message"]["role"] == "assistant" => {

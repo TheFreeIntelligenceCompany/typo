@@ -1,22 +1,20 @@
-//! Kimi-inspired 3-pane `TASK BROWSER` overlay (`/tasks`, alias `/subagents`)
-//! and `/peers` same-folder workspace session manager.
+//! The `/tasks` view (alias `/subagents`): watch and control agents, and the live
+//! agent panel in the chat. Also the `/peers` summary.
 //!
-//! Layout modeled on `TheFreeIntelligenceCompany/cli-ux-library`
-//! (`docs/kimi/05-subagents-manage/02-tasks.txt`):
-//! - Header bar: `TASK BROWSER  filter=ALL  <N> total · <R> running · <M> msgs`
-//! - Left pane (`Tasks [<filter>]`): tree-indented subagent hierarchy with
-//!   depth, live spinner / status glyph, elapsed time, and token count
-//! - Right top pane (`Detail`): agent metadata, recursion depth, model, tool
-//!   scope, transport, and bus message count
-//! - Right bottom pane (`Preview Output`): nested tool calls, inter-agent bus
-//!   messages, and live-streaming assistant transcript
-//! - Footer bar: keyboard hints (`↑↓ select  Enter/O output  Tab filter  M message  X abort  R refresh  Q/Esc close`)
-//! - Responsive narrow fallback (`width < 80`): cleanly stacks panes vertically
-//!   with zero clipped box borders.
+//! - One row per agent in start order: state glyph, number, short task name, state
+//!   word, what it is doing (or its answer) and elapsed time.
+//! - The selected agent: task, messages you sent, recent steps, answer or error.
+//!   Internals only behind `i`. Side by side from 100 columns, stacked below that.
+//! - `Enter` shows everything, `M` messages, `X` stops one, `Shift+X` stops all;
+//!   messaging and stopping use the shared modal box, and `Esc` goes back one step.
+//!
+//! Counts and state words come from [`Counts`] and [`state_word`] only, so the view,
+//! the live panel and the footer cannot disagree.
 
 use crate::Error;
 use crate::agent::Agent;
 use crate::bus::{MessageKind, PeerInfo, Recipient, TrustTier};
+use crate::modal::{self, Modal};
 use crate::subagent::{BusMessageRecord, SubagentRecord, SubagentSnapshot, SubagentStatus};
 use crate::terminal::{Key, Mode, Terminal};
 use std::io::Write;
@@ -33,37 +31,19 @@ pub(crate) enum TaskFilter {
 }
 
 impl TaskFilter {
-    pub(crate) fn next(self) -> Self {
+    fn label(self) -> &'static str {
         match self {
-            Self::All => Self::Running,
-            Self::Running => Self::Done,
-            Self::Done => Self::Peers,
-            Self::Peers => Self::All,
-        }
-    }
-
-    pub(crate) fn header_label(self) -> &'static str {
-        match self {
-            Self::All => "ALL",
-            Self::Running => "RUNNING",
-            Self::Done => "DONE",
-            Self::Peers => "PEERS",
-        }
-    }
-
-    pub(crate) fn pane_label(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Peers => "peers",
+            Self::All => "All",
+            Self::Running => "Working",
+            Self::Done => "Finished",
+            Self::Peers => "Peers",
         }
     }
 
     pub(crate) fn from_arg(arg: &str) -> Option<Self> {
         match arg.trim().to_ascii_lowercase().as_str() {
             "" | "all" => Some(Self::All),
-            "running" | "active" => Some(Self::Running),
+            "running" | "working" | "active" => Some(Self::Running),
             "done" | "completed" | "finished" => Some(Self::Done),
             "peers" | "peer" => Some(Self::Peers),
             _ => None,
@@ -78,10 +58,18 @@ pub(crate) enum BrowserEntry {
 }
 
 impl BrowserEntry {
-    fn handle(&self) -> &str {
+    fn key(&self) -> &str {
         match self {
-            Self::Subagent(r) => &r.handle,
-            Self::Peer(p) => &p.address.handle,
+            Self::Subagent(r) => &r.id,
+            Self::Peer(p) => &p.address.session_id,
+        }
+    }
+
+    /// What the person calls it: `1 · red haiku`.
+    fn title(&self) -> String {
+        match self {
+            Self::Subagent(r) => format!("{} · {}", number(&r.id), name(r)),
+            Self::Peer(p) => format!("session {}", clean(&p.address.handle)),
         }
     }
 
@@ -99,14 +87,264 @@ impl BrowserEntry {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Words, numbers and counts shared by the view, the live panel and the footer
+// ---------------------------------------------------------------------------
+
+fn clean(text: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(text, false)
+}
+
+fn first_line(text: &str) -> String {
+    clean(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""))
+}
+
+fn is_working(status: SubagentStatus) -> bool {
+    !status.is_terminal()
+}
+
+/// `sa-3` is agent `3`; `sa-1.2` is `1.2`, the second agent started under agent 1.
+fn number(id: &str) -> &str {
+    id.strip_prefix("sa-").unwrap_or(id)
+}
+
+fn start_order(id: &str) -> Vec<u64> {
+    number(id).split('.').map(|n| n.parse().unwrap_or(u64::MAX)).collect()
+}
+
+/// A short name for the task: the handle or role the model chose, else its first words.
+fn name(r: &SubagentRecord) -> String {
+    let id_like = |s: &str| s.is_empty() || s.eq_ignore_ascii_case(&r.id) || s.starts_with("sa-");
+    // An agent type says nothing about the task.
+    let generic = ["subagent", "worker", "scout", "planner", "reviewer"];
+    let text = if !id_like(&r.handle) {
+        r.handle.replace(['-', '_'], " ")
+    } else if !id_like(&r.role) && !generic.iter().any(|g| r.role.eq_ignore_ascii_case(g)) {
+        r.role.clone()
+    } else {
+        first_line(&r.task)
+    };
+    let text = clean(&text);
+    if text.trim().is_empty() { "unnamed task".to_owned() } else { text.trim().to_owned() }
+}
+
+pub(crate) fn state_word(status: SubagentStatus) -> &'static str {
+    match status {
+        SubagentStatus::Running => "working",
+        SubagentStatus::Queued => "queued",
+        SubagentStatus::Completed => "done",
+        SubagentStatus::Failed => "failed",
+        SubagentStatus::Aborted => "stopped",
+    }
+}
+
+fn glyph(status: SubagentStatus, tick: usize) -> &'static str {
+    match status {
+        SubagentStatus::Running | SubagentStatus::Queued => SPINNER[tick % SPINNER.len()],
+        SubagentStatus::Completed => "✓",
+        SubagentStatus::Failed => "✗",
+        SubagentStatus::Aborted => "⊘",
+    }
+}
+
+fn paint(status: SubagentStatus) -> fn(&str) -> String {
+    match status {
+        SubagentStatus::Running | SubagentStatus::Queued => crate::canvas::warning,
+        SubagentStatus::Completed => crate::canvas::success,
+        SubagentStatus::Failed => crate::canvas::error,
+        SubagentStatus::Aborted => crate::canvas::muted,
+    }
+}
+
+/// What it is doing now, or how it ended.
+fn activity(r: &SubagentRecord) -> String {
+    match r.status {
+        SubagentStatus::Running | SubagentStatus::Queued => {
+            let now = r.active_tool.as_deref().map(first_line).unwrap_or_default();
+            let now = if now.is_empty() { clean(&r.latest_snippet()) } else { now };
+            if now.is_empty() { "starting".to_owned() } else { now }
+        }
+        SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
+        SubagentStatus::Failed => first_line(r.error.as_deref().unwrap_or("")),
+        SubagentStatus::Aborted => match first_line(&r.transcript) {
+            said if said.is_empty() => "before it answered".to_owned(),
+            said => said,
+        },
+    }
+}
+
+fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Counts {
+    pub(crate) working: usize,
+    pub(crate) done: usize,
+    pub(crate) stopped: usize,
+    pub(crate) failed: usize,
+}
+
+impl Counts {
+    pub(crate) fn of(records: &[SubagentRecord]) -> Self {
+        let mut c = Self::default();
+        for r in records {
+            match r.status {
+                SubagentStatus::Running | SubagentStatus::Queued => c.working += 1,
+                SubagentStatus::Completed => c.done += 1,
+                SubagentStatus::Aborted => c.stopped += 1,
+                SubagentStatus::Failed => c.failed += 1,
+            }
+        }
+        c
+    }
+
+    /// `2 working · 1 done`, or `All done · 3 done` once nothing is working.
+    /// Returns the plain text and the styled text.
+    fn summary(&self) -> (String, String) {
+        type Style = fn(&str) -> String;
+        let mut parts: Vec<(String, Style)> = Vec::new();
+        if self.working == 0 && self.done + self.stopped + self.failed > 0 {
+            let lead = if self.failed > 0 {
+                ("Finished", crate::canvas::error as Style)
+            } else if self.done > 0 {
+                ("All done", crate::canvas::success as Style)
+            } else {
+                ("All stopped", crate::canvas::muted as Style)
+            };
+            parts.push((lead.0.to_owned(), lead.1));
+        }
+        for (n, word, style) in [
+            (self.working, "working", crate::canvas::warning as Style),
+            (self.done, "done", crate::canvas::success),
+            (self.stopped, "stopped", crate::canvas::muted),
+            (self.failed, "failed", crate::canvas::error),
+        ] {
+            if n > 0 {
+                parts.push((format!("{n} {word}"), style));
+            }
+        }
+        let plain: Vec<&str> = parts.iter().map(|(t, _)| t.as_str()).collect();
+        let styled: Vec<String> = parts.iter().map(|(t, style)| style(t)).collect();
+        (plain.join(" · "), styled.join(" · "))
+    }
+}
+
+/// `Agents   2 working · 1 done   0:54`.
+fn heading(records: &[SubagentRecord]) -> (String, String) {
+    if records.is_empty() {
+        return ("Agents".to_owned(), crate::canvas::bold_accent("Agents"));
+    }
+    let (plain, styled) = Counts::of(records).summary();
+    let time = clock(batch_elapsed_ms(&latest_batch(records)));
+    (
+        format!("Agents   {plain}   {time}"),
+        format!("{}   {styled}   {}", crate::canvas::bold_accent("Agents"), crate::canvas::muted(&time)),
+    )
+}
+
+/// Agents that ran together: a new batch starts with an agent launched after every
+/// earlier one had already been finished for a while.
+const BATCH_GAP: std::time::Duration = std::time::Duration::from_secs(12);
+
+pub(crate) fn latest_batch(records: &[SubagentRecord]) -> Vec<SubagentRecord> {
+    let mut by_start: Vec<&SubagentRecord> = records.iter().collect();
+    by_start.sort_by_key(|r| r.started_at);
+    let mut first = 0;
+    // `None` while something in the batch is still working.
+    let mut end = by_start.first().and_then(|r| r.finished_at);
+    for (i, r) in by_start.iter().enumerate().skip(1) {
+        if end.is_some_and(|end| r.started_at.saturating_duration_since(end) > BATCH_GAP) {
+            first = i;
+            end = r.finished_at;
+        } else {
+            end = end.zip(r.finished_at).map(|(a, b)| a.max(b));
+        }
+    }
+    let mut batch: Vec<SubagentRecord> = by_start[first..].iter().map(|r| (*r).clone()).collect();
+    batch.sort_by_key(|r| start_order(&r.id));
+    batch
+}
+
+/// Whether the panel still shows this batch: something works, or it only just ended.
+pub(crate) fn batch_is_current(batch: &[SubagentRecord]) -> bool {
+    batch.iter().any(|r| r.finished_at.is_none_or(|end| end.elapsed() < BATCH_GAP))
+}
+
+fn batch_elapsed_ms(batch: &[SubagentRecord]) -> u64 {
+    let Some(start) = batch.iter().map(|r| r.started_at).min() else { return 0 };
+    let now = std::time::Instant::now();
+    let end = batch.iter().map(|r| r.finished_at.unwrap_or(now)).max().unwrap_or(now);
+    end.saturating_duration_since(start).as_millis() as u64
+}
+
+/// One agent on one line. `marker` is the two-column selection cursor.
+fn agent_row(r: &SubagentRecord, marker: &str, name_w: usize, width: usize, tick: usize, plain: bool) -> String {
+    let style = |s: &str, f: fn(&str) -> String| if plain { s.to_owned() } else { f(s) };
+    let time = clock(r.elapsed_ms());
+    let number = pad_or_clip(number(&r.id), 2);
+    // marker, glyph, number, name, state, activity, time
+    let fixed = 2 + 2 + 3 + 9 + time.len() + 1;
+    let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
+    let room = width.saturating_sub(fixed + name_w);
+    let doing = if room >= 8 {
+        format!("{} ", pad_or_clip(&activity(r), room - 1))
+    } else {
+        " ".repeat(room)
+    };
+    let paint = paint(r.status);
+    pad_or_clip_styled(
+        format!(
+            "{marker}{} {number} {} {} {}{time} ",
+            style(glyph(r.status, tick), paint),
+            pad_or_clip(&name(r), name_w),
+            style(&pad_or_clip(state_word(r.status), 8), paint),
+            style(&doing, crate::canvas::muted),
+        ),
+        width,
+    )
+}
+
+fn pad_or_clip_styled(text: String, width: usize) -> String {
+    if crate::width::visible_width(&text) > width {
+        crate::footer::truncate(&text, width, "")
+    } else {
+        let pad = width - crate::width::visible_width(&text);
+        format!("{text}{}", " ".repeat(pad))
+    }
+}
+
+fn name_column(records: &[SubagentRecord], width: usize) -> usize {
+    records
+        .iter()
+        .map(|r| UnicodeWidthStr::width(name(r).as_str()))
+        .max()
+        .unwrap_or(0)
+        .min((width / 3).clamp(12, 30))
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Dialog {
+    Stop { id: String, title: String },
+    StopAll { count: usize },
+    Message { to: Recipient, key: String, title: String, text: String },
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct BrowserState {
     pub(crate) filter: TaskFilter,
     pub(crate) selected: usize,
+    /// Follows the same agent when the list changes under the cursor.
+    selected_key: String,
     pub(crate) full_output: bool,
+    /// `usize::MAX` follows the end.
     pub(crate) scroll: usize,
-    pub(crate) status_banner: Option<String>,
-    pub(crate) confirm_abort_id: Option<String>,
+    notice: Option<String>,
+    internals: bool,
+    dialog: Option<Dialog>,
+    /// False under `--no-subagents`.
+    enabled: bool,
 }
 
 impl BrowserState {
@@ -114,196 +352,132 @@ impl BrowserState {
         Self {
             filter,
             selected: 0,
+            selected_key: String::new(),
             full_output: false,
             scroll: 0,
-            status_banner: None,
-            confirm_abort_id: None,
+            notice: None,
+            internals: false,
+            dialog: None,
+            enabled: true,
         }
     }
+
+    fn select(&mut self, entries: &[BrowserEntry], index: usize) {
+        self.selected = index.min(entries.len().saturating_sub(1));
+        self.selected_key = entries.get(self.selected).map(|e| e.key().to_owned()).unwrap_or_default();
+        self.notice = None;
+    }
+
+    /// Keep the cursor on the same agent, or on the same line when it left the list.
+    fn follow(&mut self, entries: &[BrowserEntry]) {
+        match entries.iter().position(|e| e.key() == self.selected_key) {
+            Some(i) => self.selected = i,
+            None => {
+                self.selected = self.selected.min(entries.len().saturating_sub(1));
+                self.selected_key = entries.get(self.selected).map(|e| e.key().to_owned()).unwrap_or_default();
+            }
+        }
+    }
+}
+
+fn peers(snap: &SubagentSnapshot) -> impl Iterator<Item = BrowserEntry> + '_ {
+    snap.peers
+        .iter()
+        .filter(|p| p.address.trust_tier == TrustTier::WorkspacePeer)
+        .cloned()
+        .map(BrowserEntry::Peer)
 }
 
 pub(crate) fn visible_entries(snap: &SubagentSnapshot, filter: TaskFilter) -> Vec<BrowserEntry> {
-    match filter {
-        TaskFilter::All => {
-            let mut entries: Vec<BrowserEntry> = snap
-                .records
-                .iter()
-                .cloned()
-                .map(BrowserEntry::Subagent)
-                .collect();
-            for p in &snap.peers {
-                if p.address.trust_tier == TrustTier::WorkspacePeer {
-                    entries.push(BrowserEntry::Peer(p.clone()));
-                }
-            }
-            entries
-        }
-        TaskFilter::Running => snap
-            .records
-            .iter()
-            .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
-            .cloned()
-            .map(BrowserEntry::Subagent)
-            .collect(),
-        TaskFilter::Done => snap
-            .records
-            .iter()
-            .filter(|r| r.status.is_terminal())
-            .cloned()
-            .map(BrowserEntry::Subagent)
-            .collect(),
-        TaskFilter::Peers => snap
-            .peers
-            .iter()
-            .filter(|p| p.address.trust_tier == TrustTier::WorkspacePeer)
-            .cloned()
-            .map(BrowserEntry::Peer)
-            .collect(),
+    let mut records: Vec<&SubagentRecord> = snap
+        .records
+        .iter()
+        .filter(|r| match filter {
+            TaskFilter::All => true,
+            TaskFilter::Running => is_working(r.status),
+            TaskFilter::Done => !is_working(r.status),
+            TaskFilter::Peers => false,
+        })
+        .collect();
+    records.sort_by_key(|r| start_order(&r.id));
+    let mut entries: Vec<BrowserEntry> = records.into_iter().cloned().map(BrowserEntry::Subagent).collect();
+    if matches!(filter, TaskFilter::All | TaskFilter::Peers) {
+        entries.extend(peers(snap));
     }
+    entries
 }
 
-/// Open the interactive Kimi-style 3-pane `TASK BROWSER` overlay.
+/// The filter tabs worth offering; empty when there is nothing to filter.
+fn tabs(snap: &SubagentSnapshot, current: TaskFilter) -> Vec<TaskFilter> {
+    let counts = Counts::of(&snap.records);
+    let split = counts.working > 0 && counts.working < snap.records.len();
+    let has_peers = snap.peer_bus_enabled || peers(snap).next().is_some();
+    let mut tabs = vec![TaskFilter::All];
+    if split || matches!(current, TaskFilter::Running | TaskFilter::Done) {
+        tabs.extend([TaskFilter::Running, TaskFilter::Done]);
+    }
+    if has_peers || current == TaskFilter::Peers {
+        tabs.push(TaskFilter::Peers);
+    }
+    if tabs.len() == 1 {
+        tabs.clear();
+    }
+    tabs
+}
+
+/// Open the agents view.
 pub(crate) fn run(agent: &Agent, initial_filter: TaskFilter) -> Result<(), Error> {
     run_with_manager(&agent.subagents, initial_filter)
 }
 
-/// Open the interactive Kimi-style 3-pane `TASK BROWSER` overlay directly from
-/// a shared [`SubagentManager`], allowing inspection both when idle and live
-/// while foreground subagents are running.
+/// Open the agents view from a shared [`SubagentManager`], so it works both when
+/// idle and while agents are working for the current turn.
 pub(crate) fn run_with_manager(
     subagents: &std::sync::Arc<crate::subagent::SubagentManager>,
     initial_filter: TaskFilter,
 ) -> Result<(), Error> {
     let mut term = Terminal::open(Mode::TreeSelector)?;
     let mut state = BrowserState::new(initial_filter);
-    // Default selection: first running task, or newest entry when none are running.
+    state.enabled = subagents.config().enabled;
+    // Start on the first working agent, else the newest one.
     {
-        let snap = subagents.snapshot();
-        let initial_entries = visible_entries(&snap, state.filter);
-        if let Some(pos) = initial_entries.iter().position(|e| {
-            matches!(
-                e,
-                BrowserEntry::Subagent(r)
-                    if matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued)
-            )
-        }) {
-            state.selected = pos;
-        } else if !initial_entries.is_empty() {
-            state.selected = initial_entries.len() - 1;
-        }
+        let entries = visible_entries(&subagents.snapshot(), state.filter);
+        let working = entries.iter().position(|e| matches!(e, BrowserEntry::Subagent(r) if is_working(r.status)));
+        state.select(&entries, working.unwrap_or(entries.len().saturating_sub(1)));
     }
-    #[derive(PartialEq, Eq)]
-    struct BrowserSig {
-        records: usize,
-        running: usize,
-        total_tokens: u64,
-        total_tools: usize,
-        total_chars: usize,
-        messages: usize,
-        peers: usize,
-        filter: TaskFilter,
-        selected: usize,
-        full_output: bool,
-        scroll: usize,
-        status_banner: Option<String>,
-        confirm_abort_id: Option<String>,
-        width: usize,
-        height: usize,
-    }
-    let mut tick = 0usize;
-    let mut last_tick = std::time::Instant::now();
-    let mut last_sig: Option<BrowserSig> = None;
-    let mut force_draw = true;
+    let started = std::time::Instant::now();
+    // What is on screen, so nothing is written while nothing changes.
+    let (mut screen_drawn, mut box_drawn) = (String::new(), Vec::new());
+    let mut size = (0, 0);
 
     loop {
         term.refresh_dimensions();
         let snap = subagents.snapshot();
         let entries = visible_entries(&snap, state.filter);
-        if entries.is_empty() {
-            state.selected = 0;
-        } else if state.selected >= entries.len() {
-            state.selected = entries.len() - 1;
-        }
-
-        let running = snap
-            .records
-            .iter()
-            .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
-            .count();
-        let total_tokens: u64 = snap.records.iter().map(|r| r.usage.total_tokens).sum();
-        let total_tools: usize = snap.records.iter().map(|r| r.tool_calls.len()).sum();
-        let total_chars: usize = snap
-            .records
-            .iter()
-            .map(|r| {
-                r.transcript.len()
-                    + r.final_output.as_ref().map_or(0, String::len)
-                    + r.active_tool.as_ref().map_or(0, String::len)
-            })
-            .sum();
-        let sig = BrowserSig {
-            records: snap.records.len(),
-            running,
-            total_tokens,
-            total_tools,
-            total_chars,
-            messages: snap.messages.len(),
-            peers: snap.peers.len(),
-            filter: state.filter,
-            selected: state.selected,
-            full_output: state.full_output,
-            scroll: state.scroll,
-            status_banner: state.status_banner.clone(),
-            confirm_abort_id: state.confirm_abort_id.clone(),
-            width: term.width,
-            height: term.height,
-        };
-
-        let mut full_max_scroll = 0usize;
-        let needs_full_clear = last_sig.as_ref().is_none_or(|prev| {
-            prev.full_output != sig.full_output
-                || prev.width != sig.width
-                || prev.height != sig.height
-        });
-        if force_draw
-            || last_sig.as_ref() != Some(&sig)
-            || (running > 0 && last_tick.elapsed() >= std::time::Duration::from_millis(200))
-        {
-            if running > 0 && last_tick.elapsed() >= std::time::Duration::from_millis(200) {
-                tick = tick.wrapping_add(1);
-                last_tick = std::time::Instant::now();
-            }
-            let screen = if state.full_output {
-                let (s, max_scroll) = render_full_output_screen_ex(
-                    &snap,
-                    &entries,
-                    &state,
-                    term.width,
-                    term.height,
-                    needs_full_clear,
-                );
-                full_max_scroll = max_scroll;
+        state.follow(&entries);
+        let tick = (started.elapsed().as_millis() / 120) as usize;
+        let resized = size != (term.width, term.height);
+        size = (term.width, term.height);
+        let subtitle = dialog_box(&state, &snap, crate::modal::Layout::of(&term).width);
+        // Behind a dialog the view holds still, so the box never flickers.
+        if subtitle.is_none() || resized {
+            let (screen, max_scroll) = render_screen(&snap, &state, term.width, term.height, tick);
+            if state.scroll != usize::MAX {
                 state.scroll = state.scroll.min(max_scroll);
-                s
-            } else {
-                render_browser_screen_ex(
-                    &snap,
-                    &state,
-                    term.width,
-                    term.height,
-                    tick,
-                    needs_full_clear,
-                )
-            };
-            term.output.write_all(screen.as_bytes())?;
-            term.output.flush()?;
-            last_sig = Some(sig);
-            force_draw = false;
-        } else if state.full_output {
-            let (_, max_scroll) =
-                render_full_output_screen(&snap, &entries, &state, term.width, term.height);
-            full_max_scroll = max_scroll;
-            state.scroll = state.scroll.min(max_scroll);
+            }
+            if screen != screen_drawn || resized {
+                term.output.write_all(screen.as_bytes())?;
+                term.output.flush()?;
+                screen_drawn = screen;
+                box_drawn.clear();
+                modal::forget();
+            }
+        }
+        if let Some(dialog) = &subtitle
+            && dialog.rows != box_drawn
+        {
+            dialog.draw(&mut term)?;
+            box_drawn.clone_from(&dialog.rows);
         }
 
         let Some(key) = term.poll_key()? else {
@@ -311,149 +485,222 @@ pub(crate) fn run_with_manager(
             continue;
         };
         if matches!(key, Key::Resize) {
-            force_draw = true;
-            continue;
-        }
-        tick = tick.wrapping_add(1);
-        force_draw = true;
-
-        if state.full_output {
-            state.status_banner = None;
-            state.confirm_abort_id = None;
-            match key {
-                Key::Cancel | Key::Interrupt | Key::Eof | Key::Text('q') | Key::Text('Q') => {
-                    state.full_output = false;
-                    state.scroll = 0;
-                }
-                Key::Up | Key::Text('k') => state.scroll = state.scroll.saturating_sub(1),
-                Key::Down | Key::Text('j') => {
-                    state.scroll = state.scroll.saturating_add(1).min(full_max_scroll);
-                }
-                Key::PageUp => state.scroll = state.scroll.saturating_sub(10),
-                Key::PageDown => {
-                    state.scroll = state.scroll.saturating_add(10).min(full_max_scroll);
-                }
-                Key::Home => state.scroll = 0,
-                Key::End => state.scroll = full_max_scroll,
-                _ => {}
-            }
+            size = (0, 0);
             continue;
         }
 
-        let is_abort_key = matches!(key, Key::Text('x') | Key::Text('X'));
-        if !is_abort_key {
-            state.confirm_abort_id = None;
-        }
-        state.status_banner = None;
-
-        match key {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Text('q') | Key::Text('Q') => {
-                return Ok(());
-            }
-            Key::Up | Key::Text('k') => {
-                if !entries.is_empty() {
-                    state.selected = if state.selected == 0 {
-                        entries.len() - 1
+        if let Some(dialog) = state.dialog.take() {
+            match dialog_key(&mut term, dialog, key)? {
+                Answer::Keep(dialog) => state.dialog = Some(dialog),
+                Answer::Close => {}
+                Answer::Stop(id) => {
+                    let title = snap.records.iter().find(|r| r.id == id).map(|r| format!("{} · {}", number(&r.id), name(r)));
+                    let title = title.unwrap_or(id.clone());
+                    state.notice = Some(if subagents.abort_one(&id) {
+                        format!("Stopped {title}.")
                     } else {
-                        state.selected - 1
+                        format!("{title} had already finished.")
+                    });
+                }
+                Answer::StopAll => {
+                    let working = Counts::of(&subagents.snapshot().records).working;
+                    subagents.abort_all();
+                    state.notice = Some(format!("Stopped {working} {}.", plural(working)));
+                }
+                Answer::Send(to, body) => {
+                    // An agent's message shows under Messages with its delivery state.
+                    let listed = matches!(to, Recipient::Agent(_));
+                    state.notice = match subagents.send_message_direct(to, MessageKind::Direct, Some("user".to_owned()), &body) {
+                        Ok(_) => (!listed).then(|| "Message sent.".to_owned()),
+                        Err(e) => Some(format!("Not sent: {e}")),
                     };
                 }
             }
-            Key::Down | Key::Text('j') => {
-                if !entries.is_empty() {
-                    state.selected = (state.selected + 1) % entries.len();
-                }
+            // Repaint over the box.
+            if state.dialog.is_none() {
+                size = (0, 0);
+                modal::forget();
             }
-            Key::Scope | Key::TreeCycle(_) | Key::Text('\t') | Key::Text('f') | Key::Text('F') => {
-                state.filter = state.filter.next();
-                state.selected = 0;
-            }
-            Key::Enter | Key::Text('o') | Key::Text('O') => {
-                if !entries.is_empty() {
-                    state.full_output = true;
-                    state.scroll = 0;
-                }
-            }
-            Key::Text('r') | Key::Text('R') => {}
-            Key::Text('x') | Key::Text('X') => {
-                match entries.get(state.selected) {
-                    Some(BrowserEntry::Subagent(rec)) => {
-                        if rec.status.is_terminal() {
-                            state.confirm_abort_id = None;
-                            state.status_banner = Some(format!(
-                                "Subagent {} is not running ({})",
-                                rec.handle,
-                                rec.status.as_str()
-                            ));
-                        } else if state.confirm_abort_id.as_deref() == Some(rec.id.as_str()) {
-                            state.confirm_abort_id = None;
-                            if subagents.abort_one(&rec.id) {
-                                state.status_banner =
-                                    Some(format!("Aborted subagent {}", rec.handle));
-                            } else {
-                                state.status_banner =
-                                    Some(format!("Subagent {} is not running", rec.handle));
-                            }
-                        } else {
-                            state.confirm_abort_id = Some(rec.id.clone());
-                            state.status_banner = Some(format!(
-                                "Press X again to abort {} (any other key cancels)",
-                                rec.handle
-                            ));
-                        }
-                    }
-                    Some(BrowserEntry::Peer(peer)) => {
-                        state.confirm_abort_id = None;
-                        state.status_banner = Some(format!(
-                            "Cannot abort external peer {} (only tree subagents)",
-                            peer.address.handle
-                        ));
-                    }
-                    None => {}
-                }
-            }
-            Key::Text('m') | Key::Text('M') => {
-                if let Some(entry) = entries.get(state.selected) {
-                    if let BrowserEntry::Subagent(rec) = entry
-                        && rec.status.is_terminal()
-                    {
-                        state.status_banner = Some(format!(
-                            "Cannot message finished subagent {} ({})",
-                            rec.handle,
-                            rec.status.as_str()
-                        ));
-                        continue;
-                    }
-                    let title = format!("Send authenticated message to {}:", entry.handle());
-                    if let Some(body) = crate::editor::Editor::read_dialog(
-                        &json::object! {method: "input", title: title.as_str(), prefill: ""},
-                        Terminal::key,
-                    )? {
-                        let body = body.trim();
-                        if !body.is_empty() {
-                            match subagents.send_message_direct(
-                                entry.recipient(),
-                                MessageKind::Direct,
-                                Some("user".to_owned()),
-                                body,
-                            ) {
-                                Ok(id) => {
-                                    state.status_banner = Some(format!(
-                                        "Sent message {id} to {}",
-                                        entry.handle()
-                                    ));
-                                }
-                                Err(e) => {
-                                    state.status_banner = Some(format!("Send failed: {e}"));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
+            continue;
+        }
+
+        if handle_key(&mut state, &snap, &entries, key, size) {
+            modal::forget();
+            return Ok(());
         }
     }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "agent" } else { "agents" }
+}
+
+/// A key on the list or the full view. True closes the view.
+fn handle_key(
+    state: &mut BrowserState,
+    snap: &SubagentSnapshot,
+    entries: &[BrowserEntry],
+    key: Key,
+    (width, height): (usize, usize),
+) -> bool {
+    let page = height.saturating_sub(4).max(1);
+    let max_scroll = if state.full_output { render_screen(snap, state, width, height, 0).1 } else { 0 };
+    let scroll_to = |state: &mut BrowserState, to: usize| {
+        state.scroll = if to >= max_scroll { usize::MAX } else { to };
+    };
+    let at = state.scroll.min(max_scroll);
+    let back = matches!(key, Key::Cancel | Key::Interrupt | Key::Eof | Key::Text('q' | 'Q'));
+    if back {
+        if state.full_output {
+            state.full_output = false;
+            state.notice = None;
+            return false;
+        }
+        return true;
+    }
+    let selected = entries.get(state.selected);
+    match key {
+        Key::Up | Key::Text('k') if state.full_output => scroll_to(state, at.saturating_sub(1)),
+        Key::Down | Key::Text('j') if state.full_output => scroll_to(state, at + 1),
+        Key::PageUp if state.full_output => scroll_to(state, at.saturating_sub(page)),
+        Key::PageDown if state.full_output => scroll_to(state, at + page),
+        Key::Home if state.full_output => state.scroll = 0,
+        Key::End if state.full_output => state.scroll = usize::MAX,
+        Key::Up | Key::Text('k') => {
+            let n = entries.len().max(1);
+            state.select(entries, (state.selected + n - 1) % n);
+        }
+        Key::Down | Key::Text('j') => state.select(entries, (state.selected + 1) % entries.len().max(1)),
+        Key::Scope | Key::TreeCycle(_) | Key::Text('\t' | 'f' | 'F') if !state.full_output => {
+            let tabs = tabs(snap, state.filter);
+            if let Some(i) = tabs.iter().position(|t| *t == state.filter) {
+                state.filter = tabs[(i + 1) % tabs.len()];
+                let next = visible_entries(snap, state.filter);
+                state.follow(&next);
+                state.notice = None;
+            }
+        }
+        Key::Enter | Key::Text('o' | 'O') if !state.full_output && selected.is_some() => {
+            state.full_output = true;
+            state.scroll = 0;
+        }
+        Key::Text('i' | 'I') => state.internals = !state.internals,
+        Key::Text('x') => match selected {
+            Some(BrowserEntry::Subagent(r)) if is_working(r.status) => {
+                state.notice = None;
+                state.dialog = Some(Dialog::Stop { id: r.id.clone(), title: selected.map(BrowserEntry::title).unwrap_or_default() });
+            }
+            Some(BrowserEntry::Subagent(r)) => {
+                state.notice = Some(format!("Nothing to stop: this agent is already {}.", state_word(r.status)));
+            }
+            Some(BrowserEntry::Peer(_)) => state.notice = Some("Another session can't be stopped from here.".to_owned()),
+            None => {}
+        },
+        Key::Text('X' | 's' | 'S') => {
+            let count = Counts::of(&snap.records).working;
+            if count > 0 {
+                state.notice = None;
+                state.dialog = Some(Dialog::StopAll { count });
+            } else {
+                state.notice = Some("Nothing to stop: no agent is working.".to_owned());
+            }
+        }
+        Key::Text('m' | 'M') => match selected {
+            Some(BrowserEntry::Subagent(r)) if !is_working(r.status) => {
+                state.notice = Some(format!("This agent is {}, so it can't receive messages.", state_word(r.status)));
+            }
+            Some(entry) => {
+                state.notice = None;
+                state.dialog = Some(Dialog::Message {
+                    to: entry.recipient(),
+                    key: entry.key().to_owned(),
+                    title: entry.title(),
+                    text: String::new(),
+                });
+            }
+            None => {}
+        },
+        _ => {}
+    }
+    false
+}
+
+enum Answer {
+    Keep(Dialog),
+    Close,
+    Stop(String),
+    StopAll,
+    Send(Recipient, String),
+}
+
+fn dialog_key(term: &mut Terminal, mut dialog: Dialog, key: Key) -> Result<Answer, Error> {
+    if matches!(key, Key::Cancel | Key::Interrupt | Key::Eof) {
+        return Ok(Answer::Close);
+    }
+    Ok(match &mut dialog {
+        Dialog::Stop { id, .. } => match key {
+            Key::Enter | Key::Text('y' | 'Y' | 'x') => Answer::Stop(id.clone()),
+            Key::Text('n' | 'N' | 'q') => Answer::Close,
+            _ => Answer::Keep(dialog),
+        },
+        Dialog::StopAll { .. } => match key {
+            Key::Enter | Key::Text('y' | 'Y' | 'X' | 's' | 'S') => Answer::StopAll,
+            Key::Text('n' | 'N' | 'q') => Answer::Close,
+            _ => Answer::Keep(dialog),
+        },
+        Dialog::Message { to, text, .. } => {
+            match key {
+                Key::Enter if !text.trim().is_empty() => return Ok(Answer::Send(to.clone(), text.trim().to_owned())),
+                Key::Text(c) if !c.is_control() => text.push(c),
+                Key::Paste => text.push_str(&clean(&term.paste()?.replace(['\r', '\n', '\t'], " "))),
+                Key::Erase | Key::Delete => {
+                    text.pop();
+                }
+                Key::WordErase => {
+                    let kept = text.trim_end().rfind(' ').map_or(0, |i| i + 1);
+                    text.truncate(kept);
+                }
+                Key::Clear => text.clear(),
+                _ => {}
+            }
+            Answer::Keep(dialog)
+        }
+    })
+}
+
+fn dialog_box(state: &BrowserState, snap: &SubagentSnapshot, width: usize) -> Option<Modal> {
+    let caution = |title: String, body: &str, confirm: &str| Modal {
+        rows: modal::text(body, width, str::to_owned),
+        hint: format!("Enter {confirm}   Esc keep working"),
+        tone: modal::Tone::Caution,
+        ..Modal::new(title)
+    };
+    Some(match state.dialog.as_ref()? {
+        Dialog::Stop { title, .. } => caution(
+            format!("Stop {title}?"),
+            "Its work so far stays here. It can't be restarted.",
+            "stop",
+        ),
+        Dialog::StopAll { count } => caution(
+            format!("Stop all {count} working {}?", plural(*count)),
+            "Their work so far stays here. They can't be restarted.",
+            "stop all",
+        ),
+        Dialog::Message { title, text, key, .. } => {
+            let typed = format!("> {text}\u{2588}");
+            let mut rows = modal::text(&typed, width, str::to_owned);
+            rows.drain(..rows.len().saturating_sub(4));
+            if let Some(r) = snap.records.iter().find(|r| &r.id == key && !is_working(r.status)) {
+                rows.push(crate::canvas::warning(&format!("It is now {}; a message can't reach it.", state_word(r.status))));
+            }
+            Modal {
+                rows,
+                min_rows: 2,
+                hint: "Enter send   Esc cancel".to_owned(),
+                ..Modal::new(format!("Message to {title}"))
+            }
+        }
+    })
 }
 
 /// Format `/peers` summary text or handle `/peers on` / `/peers off`.
@@ -538,602 +785,368 @@ pub(crate) fn peers_command(agent: &Agent, arg: &str, fullscreen: bool) -> Resul
         .filter(|r| !r.status.is_terminal())
         .count();
     lines.push(format!(
-        "  Subagents in tree: {} total ({} running) · {} bus messages — run `/tasks` to inspect",
+        "  Agents: {} total ({} working) · run /tasks to see them",
         snap.records.len(),
-        running,
-        snap.messages.len()
+        running
     ));
     super::emit_notice(fullscreen, lines.join("\n"));
     Ok(false)
 }
 
 // ---------------------------------------------------------------------------
-// Pure screen renderer (used both live and by layout geometry tests)
+// Pure screen renderer
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
-pub(crate) fn render_browser_screen(
-    snap: &SubagentSnapshot,
-    state: &BrowserState,
-    width: usize,
-    height: usize,
-    tick: usize,
-) -> String {
-    render_browser_screen_ex(snap, state, width, height, tick, true)
+/// Key hints that fit: whole entries are dropped, never shortened. `rank` 0 stays longest.
+fn hints(entries: &[(&str, u8)], width: usize) -> String {
+    let mut kept: Vec<(&str, u8)> = entries.to_vec();
+    loop {
+        let line = kept.iter().map(|(t, _)| *t).collect::<Vec<_>>().join("   ");
+        if UnicodeWidthStr::width(line.as_str()) <= width || kept.len() <= 1 {
+            return line;
+        }
+        let worst = (0..kept.len()).max_by_key(|&i| kept[i].1).unwrap_or(0);
+        kept.remove(worst);
+    }
 }
 
-fn render_browser_screen_ex(
-    snap: &SubagentSnapshot,
-    state: &BrowserState,
-    width: usize,
-    height: usize,
-    tick: usize,
-    full_clear: bool,
-) -> String {
-    let width = width.max(24);
-    let height = height.max(10);
-    let entries = visible_entries(snap, state.filter);
-    let running = snap
-        .records
-        .iter()
-        .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
-        .count();
+fn wrap(text: &str, indent: &str, width: usize) -> Vec<String> {
+    crate::interactive::strip_ansi_and_controls(text, true)
+        .lines()
+        .flat_map(|line| match line.trim() {
+            "" => vec![String::new()],
+            _ => crate::session_picker::wrap_with_hang(line, indent, indent, width.max(8)),
+        })
+        .collect()
+}
 
-    let msg_noun = if snap.messages.len() == 1 { "msg" } else { "msgs" };
-    let all_total = visible_entries(snap, TaskFilter::All).len();
-    let count_label = if state.filter == TaskFilter::All {
-        format!("{all_total} total")
+fn delivery(r: &SubagentRecord, m: &BusMessageRecord) -> &'static str {
+    // Only a direct typo child reports when it takes a message in.
+    if m.read {
+        "read"
+    } else if r.depth > 1 || r.harness != "typo" {
+        "sent"
+    } else if is_working(r.status) {
+        "waiting, read after this step"
     } else {
-        format!("{} shown ({all_total} total)", entries.len())
-    };
-    let header_plain = format!(
-        " TASK BROWSER  filter={}  {count_label} · {} running · {} {msg_noun}{}",
-        state.filter.header_label(),
-        running,
-        snap.messages.len(),
-        if snap.peer_bus_enabled {
-            " · peer-bus:ON"
-        } else {
-            ""
-        }
-    );
-    let header = crate::canvas::bold_accent(&pad_or_clip(&header_plain, width));
-
-    let footer_plain = if let Some(banner) = &state.status_banner {
-        format!(" {}", crate::interactive::strip_ansi_and_controls(banner, false))
-    } else if width >= 88 {
-        " ↑↓ select  Enter/O output  Tab filter  M message  X abort  R refresh  Q/Esc close"
-            .to_owned()
-    } else if width >= 54 {
-        " ↑↓ sel  O out  Tab flt  M msg  X abort  Esc close".to_owned()
-    } else {
-        " ↑↓ O Tab M X Esc close".to_owned()
-    };
-    let footer = crate::canvas::dim(&pad_or_clip(&footer_plain, width));
-
-    let body_h = height.saturating_sub(2);
-    let selected_entry = entries.get(state.selected);
-    let detail_lines = build_detail_lines(selected_entry, snap);
-    let preview_lines = build_preview_lines(selected_entry, &snap.messages);
-
-    let mut rows: Vec<String> = Vec::with_capacity(height);
-    rows.push(header);
-
-    if width >= 80 && body_h >= 8 {
-        // Kimi 3-pane split layout:
-        // Left: Tasks [filter] (full body_h)
-        // Right top: Detail (detail_h)
-        // Right bottom: Preview Output (preview_h)
-        let left_w = (width / 3).clamp(28, 38);
-        let right_w = width.saturating_sub(left_w);
-        let detail_h = (body_h / 3).clamp(6, 9);
-        let preview_h = body_h.saturating_sub(detail_h);
-
-        let left_box = render_tasks_box(
-            &entries,
-            all_total,
-            state.selected,
-            state.filter.pane_label(),
-            left_w,
-            body_h,
-            tick,
-        );
-        let (detail_box, _) = render_text_box("Detail", &detail_lines, right_w, detail_h, 0);
-        // Auto-tail-follow Preview Output so live streaming output & recent tool calls stay visible.
-        let (preview_box, _) =
-            render_text_box("Preview Output", &preview_lines, right_w, preview_h, usize::MAX);
-
-        let mut right_box = detail_box;
-        right_box.extend(preview_box);
-
-        for row_idx in 0..body_h {
-            let l = left_box.get(row_idx).map(String::as_str).unwrap_or("");
-            let r = right_box.get(row_idx).map(String::as_str).unwrap_or("");
-            rows.push(format!("{l}{r}"));
-        }
-    } else {
-        // Narrow stacked layout (< 80 cols): guarantee tasks_h + detail_h + preview_h <= body_h
-        // so Preview Output keeps its bottom border even at 40x12!
-        let min_box = if body_h >= 12 { 4 } else { 3 };
-        let tasks_h = (body_h / 3).max(min_box).min(body_h.saturating_sub(6).max(3));
-        let detail_h = (body_h / 3)
-            .max(min_box)
-            .min(body_h.saturating_sub(tasks_h + 3).max(3));
-        let preview_h = body_h.saturating_sub(tasks_h + detail_h).max(3);
-        rows.extend(render_tasks_box(
-            &entries,
-            all_total,
-            state.selected,
-            state.filter.pane_label(),
-            width,
-            tasks_h,
-            tick,
-        ));
-        let (detail_box, _) = render_text_box("Detail", &detail_lines, width, detail_h, 0);
-        rows.extend(detail_box);
-        let (preview_box, _) =
-            render_text_box("Preview Output", &preview_lines, width, preview_h, usize::MAX);
-        rows.extend(preview_box);
-    }
-
-    rows.truncate(height.saturating_sub(1));
-    while rows.len() < height.saturating_sub(1) {
-        rows.push(" ".repeat(width));
-    }
-    rows.push(footer);
-
-    // Wrap every frame in DEC Synchronized Output (?2026h/?2026l) and avoid full-screen
-    // ESC[2J clears on live ticks so updating spinners & previews never flicker.
-    let mut out = String::from("\x1b[?2026h\x1b[?25l");
-    if full_clear {
-        out.push_str(&crate::canvas::clear_screen_seq());
-    }
-    for (i, row) in rows.iter().enumerate() {
-        out.push_str(&format!("\x1b[{};1H", i + 1));
-        out.push_str(&crate::canvas::paint_line(row));
-    }
-    out.push_str("\x1b[?25l\x1b[?2026l");
-    out
-}
-
-fn render_full_output_screen(
-    snap: &SubagentSnapshot,
-    entries: &[BrowserEntry],
-    state: &BrowserState,
-    width: usize,
-    height: usize,
-) -> (String, usize) {
-    render_full_output_screen_ex(snap, entries, state, width, height, true)
-}
-
-fn render_full_output_screen_ex(
-    snap: &SubagentSnapshot,
-    entries: &[BrowserEntry],
-    state: &BrowserState,
-    width: usize,
-    height: usize,
-    full_clear: bool,
-) -> (String, usize) {
-    let width = width.max(24);
-    let height = height.max(8);
-    let entry = entries.get(state.selected);
-    let title = match entry {
-        Some(BrowserEntry::Subagent(r)) => format!(
-            " OUTPUT · {} ({}) · depth {}/{} · {}",
-            crate::interactive::strip_ansi_and_controls(&r.handle, false),
-            crate::interactive::strip_ansi_and_controls(&r.role, false),
-            r.depth,
-            r.max_depth,
-            r.status.as_str()
-        ),
-        Some(BrowserEntry::Peer(p)) => format!(
-            " PEER · session:{} ({})",
-            p.address.session_id,
-            crate::interactive::strip_ansi_and_controls(&p.address.handle, false)
-        ),
-        None => " OUTPUT · (none selected)".to_owned(),
-    };
-    let mut lines = build_detail_lines(entry, snap);
-    lines.push("─".repeat(width.saturating_sub(4).max(8)));
-    lines.extend(build_preview_lines(entry, &snap.messages));
-
-    let body_h = height.saturating_sub(2);
-    let (boxed, max_scroll) =
-        render_text_box("Full Transcript & Messages", &lines, width, body_h, state.scroll);
-    let clamped_scroll = state.scroll.min(max_scroll);
-    let header = crate::canvas::bold_accent(&pad_or_clip(&title, width));
-    let footer_text = if max_scroll > 0 {
-        format!(
-            " ↑↓/PgUp/PgDn/Home/End scroll ({}/{})  Q/Esc back",
-            clamped_scroll, max_scroll
-        )
-    } else {
-        " ↑↓/PgUp/PgDn scroll   Q/Esc back to Task Browser".to_owned()
-    };
-    let footer = crate::canvas::dim(&pad_or_clip(&footer_text, width));
-
-    let mut out = String::from("\x1b[?2026h\x1b[?25l");
-    if full_clear {
-        out.push_str(&crate::canvas::clear_screen_seq());
-    }
-    out.push_str("\x1b[1;1H");
-    out.push_str(&crate::canvas::paint_line(&header));
-    for (i, row) in boxed.iter().enumerate() {
-        out.push_str(&format!("\x1b[{};1H", i + 2));
-        out.push_str(&crate::canvas::paint_line(row));
-    }
-    out.push_str(&format!("\x1b[{height};1H"));
-    out.push_str(&crate::canvas::paint_line(&footer));
-    out.push_str("\x1b[?25l\x1b[?2026l");
-    (out, max_scroll)
-}
-
-fn render_tasks_box(
-    entries: &[BrowserEntry],
-    total_records: usize,
-    selected: usize,
-    filter_label: &str,
-    box_w: usize,
-    box_h: usize,
-    tick: usize,
-) -> Vec<String> {
-    let inner_w = box_w.saturating_sub(2);
-    let inner_h = box_h.saturating_sub(2);
-    let title = format!("Tasks [{filter_label}]");
-    let mut out = Vec::with_capacity(box_h);
-    out.push(box_top(&title, box_w));
-
-    if entries.is_empty() {
-        let empty_msg = match filter_label {
-            "peers" if total_records > 0 => {
-                format!("No peers (Tab · {total_records} total)")
-            }
-            "peers" => "No peer sessions in folder.".to_owned(),
-            "running" if total_records > 0 => {
-                format!("No running (Tab · {total_records} total)")
-            }
-            "done" if total_records > 0 => {
-                format!("No done (Tab · {total_records} total)")
-            }
-            _ => "No tasks in this session.".to_owned(),
-        };
-        for r in 0..inner_h {
-            let text = if r == 0 { empty_msg.as_str() } else { "" };
-            let padded = pad_or_clip(text, inner_w);
-            let styled = if r == 0 {
-                crate::canvas::muted(&padded)
-            } else {
-                padded
-            };
-            out.push(box_row(&styled));
-        }
-    } else {
-        let start = selected
-            .saturating_sub(inner_h / 2)
-            .min(entries.len().saturating_sub(inner_h));
-        for r in 0..inner_h {
-            if let Some(entry) = entries.get(start + r) {
-                let is_sel = start + r == selected;
-                let line = format_task_row(entry, is_sel, inner_w, tick);
-                let styled = if is_sel {
-                    crate::canvas::selected_row(&line)
-                } else {
-                    match entry {
-                        BrowserEntry::Subagent(rec) => match rec.status {
-                            SubagentStatus::Running | SubagentStatus::Queued => {
-                                crate::canvas::accent(&line)
-                            }
-                            SubagentStatus::Completed => crate::canvas::success(&line),
-                            SubagentStatus::Failed => crate::canvas::error(&line),
-                            SubagentStatus::Aborted => crate::canvas::warning(&line),
-                        },
-                        BrowserEntry::Peer(_) => crate::canvas::accent(&line),
-                    }
-                };
-                out.push(box_row(&styled));
-            } else {
-                out.push(box_row(&" ".repeat(inner_w)));
-            }
-        }
-    }
-    out.push(box_bottom(box_w));
-    out
-}
-
-fn format_task_row(entry: &BrowserEntry, is_sel: bool, inner_w: usize, tick: usize) -> String {
-    let cursor = if is_sel { "› " } else { "  " };
-    match entry {
-        BrowserEntry::Subagent(rec) => {
-            let indent = if rec.depth > 1 {
-                format!("{}├ ", "  ".repeat((rec.depth as usize).saturating_sub(2).min(4)))
-            } else {
-                String::new()
-            };
-            let glyph = match rec.status {
-                SubagentStatus::Running | SubagentStatus::Queued => SPINNER[tick % SPINNER.len()],
-                SubagentStatus::Completed => "✓",
-                SubagentStatus::Failed => "✗",
-                SubagentStatus::Aborted => "⊘",
-            };
-            let secs = rec.elapsed_ms() as f64 / 1000.0;
-            let h_tag = if rec.harness != "typo" && !rec.harness.is_empty() {
-                format!(" [{}]", rec.harness)
-            } else {
-                String::new()
-            };
-            let meta = if rec.usage.total_tokens > 0 {
-                format!("{h_tag} d{} {:.1}s {}t", rec.depth, secs, format_tokens(rec.usage.total_tokens))
-            } else {
-                format!("{h_tag} d{} {:.1}s", rec.depth, secs)
-            };
-            let left_prefix = format!("{cursor}{indent}{glyph} ");
-            let meta_w = UnicodeWidthStr::width(meta.as_str());
-            let prefix_w = UnicodeWidthStr::width(left_prefix.as_str());
-            let name_budget = inner_w.saturating_sub(prefix_w + meta_w);
-            let name = crate::session_picker::clipped(&rec.handle, name_budget);
-            let name_w = UnicodeWidthStr::width(name.as_str());
-            let gap = inner_w.saturating_sub(prefix_w + name_w + meta_w);
-            pad_or_clip(&format!("{left_prefix}{name}{}{meta}", " ".repeat(gap)), inner_w)
-        }
-        BrowserEntry::Peer(peer) => {
-            let meta = peer
-                .pid
-                .map_or_else(|| " peer".into(), |p| format!(" pid:{p}"));
-            let left_prefix = format!("{cursor}● ");
-            let meta_w = UnicodeWidthStr::width(meta.as_str());
-            let prefix_w = UnicodeWidthStr::width(left_prefix.as_str());
-            let name_budget = inner_w.saturating_sub(prefix_w + meta_w);
-            let name = crate::session_picker::clipped(&peer.address.handle, name_budget);
-            let name_w = UnicodeWidthStr::width(name.as_str());
-            let gap = inner_w.saturating_sub(prefix_w + name_w + meta_w);
-            pad_or_clip(&format!("{left_prefix}{name}{}{meta}", " ".repeat(gap)), inner_w)
-        }
+        "not read: it finished first"
     }
 }
 
-fn render_text_box(
-    title: &str,
-    lines: &[String],
-    box_w: usize,
-    box_h: usize,
-    scroll: usize,
-) -> (Vec<String>, usize) {
-    let inner_w = box_w.saturating_sub(2);
-    let inner_h = box_h.saturating_sub(2);
-    let mut wrapped: Vec<String> = Vec::new();
-    for line in lines {
-        if line.is_empty() {
-            wrapped.push(String::new());
-            continue;
-        }
-        let clean = crate::interactive::strip_ansi_and_controls(line, false);
-        let mut cur = String::new();
-        let mut cur_w = 0usize;
-        for ch in clean.chars() {
-            let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-            if cur_w + w > inner_w.max(1) && !cur.is_empty() {
-                wrapped.push(std::mem::take(&mut cur));
-                cur_w = 0;
-            }
-            cur.push(ch);
-            cur_w += w;
-        }
-        if !cur.is_empty() {
-            wrapped.push(cur);
-        }
-    }
-
-    let max_scroll = wrapped.len().saturating_sub(inner_h);
-    let offset = scroll.min(max_scroll);
-
-    let mut out = Vec::with_capacity(box_h);
-    out.push(box_top(title, box_w));
-    for r in 0..inner_h {
-        let content = wrapped
-            .get(offset + r)
-            .map(|s| pad_or_clip(s, inner_w))
-            .unwrap_or_else(|| " ".repeat(inner_w));
-        out.push(box_row(&content));
-    }
-    out.push(box_bottom(box_w));
-    (out, max_scroll)
-}
-
-fn build_detail_lines(entry: Option<&BrowserEntry>, snap: &SubagentSnapshot) -> Vec<String> {
-    match entry {
-        None => vec!["Select a task from the list.".to_owned()],
-        Some(BrowserEntry::Subagent(r)) => {
-            let tools = if r.allowed_tools.is_empty() {
-                "none".to_owned()
-            } else {
-                r.allowed_tools.join(",")
-            };
-            let tool_noun = if r.tool_calls.len() == 1 {
-                "tool"
-            } else {
-                "tools"
-            };
-            let msg_noun = if r.messages_count == 1 { "msg" } else { "msgs" };
-            let mut lines = vec![
-                format!(
-                    "Handle: {} ({})   Status: {}",
-                    crate::interactive::strip_ansi_and_controls(&r.handle, false),
-                    r.id,
-                    r.status.as_str()
-                ),
-                format!(
-                    "Parent: {}   Depth: {}/{}   Harness: {} ({})",
-                    r.parent_id, r.depth, r.max_depth, r.harness, r.transport
-                ),
-                format!("Model:  {}/{}", r.provider, r.model),
-                format!("Scope:  {} ({tools})", r.mode),
-                format!(
-                    "Usage:  {:.1}s · {} tokens · {} {tool_noun} · {} {msg_noun}",
-                    r.elapsed_ms() as f64 / 1000.0,
-                    r.usage.total_tokens,
-                    r.tool_calls.len(),
-                    r.messages_count
-                ),
-                format!(
-                    "Task:   {}",
-                    crate::interactive::strip_ansi_and_controls(&r.task, false)
-                ),
-            ];
-            if let Some(err) = &r.error {
-                lines.push(format!(
-                    "Error:  {}",
-                    crate::interactive::strip_ansi_and_controls(err, false)
-                ));
-            }
-            lines
-        }
-        Some(BrowserEntry::Peer(p)) => vec![
-            format!(
-                "Session: session:{} ({})   Status: {}",
-                p.address.session_id,
-                crate::interactive::strip_ansi_and_controls(&p.address.handle, false),
-                p.status
-            ),
-            format!(
-                "Trust:   {} (untrusted-peer prompt framing)",
-                p.address.trust_tier.as_str()
-            ),
-            format!(
-                "Model:   {}   PID: {}   Transport: {}",
-                p.model.as_deref().unwrap_or("unknown"),
-                p.pid.map_or_else(|| "?".into(), |n| n.to_string()),
-                p.transport
-            ),
-            format!(
-                "Bus:     ws-{} (0700 dir · 0600 socket · HMAC-SHA256)",
-                snap.workspace_hash.as_deref().unwrap_or("local")
-            ),
-        ],
-    }
-}
-
-fn build_preview_lines(
-    entry: Option<&BrowserEntry>,
-    all_messages: &[BusMessageRecord],
-) -> Vec<String> {
-    let Some(entry) = entry else {
-        return vec!["No task selected.".to_owned()];
-    };
+fn message_lines(r: &SubagentRecord, messages: &[BusMessageRecord], width: usize) -> Vec<String> {
+    let to_it = |m: &&BusMessageRecord| m.to_label == r.id || m.to_label.eq_ignore_ascii_case(&r.handle);
+    let from_it = |m: &&BusMessageRecord| m.from_id == r.id;
     let mut lines = Vec::new();
-    match entry {
-        BrowserEntry::Subagent(r) => {
-            if !r.tool_calls.is_empty() {
-                for tc in &r.tool_calls {
-                    let glyph = match tc.status.as_str() {
-                        "ok" => "✓",
-                        "error" => "✗",
-                        _ => "…",
-                    };
-                    let dur = tc
-                        .duration_ms
-                        .map(|ms| format!(" · {ms}ms"))
-                        .unwrap_or_default();
-                    let summary = crate::interactive::strip_ansi_and_controls(&tc.summary, false);
-                    let arg = if summary.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {summary}")
-                    };
-                    lines.push(format!("↳ {glyph} {}{arg}{dur}", tc.name));
-                }
-            }
-            let related_msgs: Vec<_> = all_messages
-                .iter()
-                .filter(|m| {
-                    m.from_id == r.id
-                        || m.from_handle.eq_ignore_ascii_case(&r.handle)
-                        || m.to_label == r.id
-                        || m.to_label.eq_ignore_ascii_case(&r.handle)
-                })
-                .collect();
-            for m in related_msgs {
-                let topic = m
-                    .topic
-                    .as_deref()
-                    .map(|t| format!(" [{}]", crate::interactive::strip_ansi_and_controls(t, false)))
-                    .unwrap_or_default();
-                lines.push(format!(
-                    "⇄ {} → {}{topic}: {}",
-                    crate::interactive::strip_ansi_and_controls(&m.from_handle, false),
-                    crate::interactive::strip_ansi_and_controls(&m.to_label, false),
-                    crate::interactive::strip_ansi_and_controls(&m.text, false)
-                ));
-            }
-            // Prefer the full multi-turn transcript so intermediate sentences emitted
-            // before tool calls are preserved after completion; append final_output if
-            // it adds anything beyond transcript (e.g. descendant summary records).
-            let transcript = crate::interactive::strip_ansi_and_controls(&r.transcript, true);
-            let final_out = r
-                .final_output
-                .as_deref()
-                .map(|s| crate::interactive::strip_ansi_and_controls(s, true))
-                .unwrap_or_default();
-            let body = if !transcript.trim().is_empty() {
-                if !final_out.trim().is_empty() && !transcript.contains(final_out.trim()) {
-                    format!("{}\n{}", transcript.trim_end(), final_out.trim())
-                } else {
-                    transcript
-                }
+    for m in messages.iter().filter(|m| m.topic.as_deref() != Some("abort")) {
+        if to_it(&m) {
+            let line = if m.topic.as_deref() == Some("user") {
+                format!("You: {} ({})", m.text, delivery(r, m))
             } else {
-                final_out
+                format!("Main agent: {}", m.text)
             };
-            if !body.trim().is_empty() {
-                if !lines.is_empty() {
-                    lines.push(String::new());
-                }
-                for l in body.lines() {
-                    lines.push(l.to_owned());
-                }
-            }
-            if lines.is_empty() {
-                lines.push("Waiting for output...".to_owned());
-            }
-        }
-        BrowserEntry::Peer(p) => {
-            let related: Vec<_> = all_messages
-                .iter()
-                .filter(|m| {
-                    m.from_id == p.address.agent_id
-                        || m.to_label == p.address.agent_id
-                        || m.to_label == "workspace"
-                })
-                .collect();
-            if related.is_empty() {
-                lines.push("No messages exchanged with this peer yet. Press M to send one.".into());
-            } else {
-                for m in related {
-                    lines.push(format!(
-                        "⇄ {} → {}: {}",
-                        crate::interactive::strip_ansi_and_controls(&m.from_handle, false),
-                        crate::interactive::strip_ansi_and_controls(&m.to_label, false),
-                        crate::interactive::strip_ansi_and_controls(&m.text, false)
-                    ));
-                }
-            }
+            lines.extend(wrap(&line, "  ", width));
+        } else if from_it(&m) {
+            lines.extend(wrap(&format!("It wrote: {}", m.text), "  ", width));
         }
     }
     lines
 }
 
-fn box_top(title: &str, box_w: usize) -> String {
-    let prefix = format!("╭─ {title} ");
-    let prefix_w = UnicodeWidthStr::width(prefix.as_str());
-    let fill = box_w.saturating_sub(prefix_w + 1);
-    crate::canvas::border_accent(&format!("{prefix}{}╮", "─".repeat(fill)))
+/// Everything about one entry. `full` shows every step and all output.
+fn detail_lines(
+    entry: &BrowserEntry,
+    snap: &SubagentSnapshot,
+    internals: bool,
+    full: bool,
+    width: usize,
+) -> Vec<String> {
+    let label = crate::canvas::bold_accent;
+    let mut out = Vec::new();
+    let r = match entry {
+        BrowserEntry::Subagent(r) => r,
+        BrowserEntry::Peer(p) => {
+            out.push(label("Another typo session in this folder"));
+            out.extend(wrap(
+                &format!(
+                    "Status {} · model {} · pid {}",
+                    p.status,
+                    p.model.as_deref().unwrap_or("unknown"),
+                    p.pid.map_or_else(|| "?".into(), |n| n.to_string()),
+                ),
+                "  ",
+                width,
+            ));
+            for m in snap.messages.iter().filter(|m| m.from_id == p.address.agent_id || m.to_label == p.address.session_id) {
+                out.extend(wrap(&format!("{}: {}", m.from_handle, m.text), "  ", width));
+            }
+            return out;
+        }
+    };
+    if internals {
+        let tools = if r.allowed_tools.is_empty() { "none".to_owned() } else { r.allowed_tools.join(", ") };
+        for line in [
+            format!("Id {} · handle {}", r.id, r.handle),
+            format!("Depth {}/{} · parent {}", r.depth, r.max_depth, if r.parent_id == "coordinator" { "main agent" } else { &r.parent_id }),
+            format!("Harness {} ({}) · model {}/{}", r.harness, r.transport, r.provider, r.model),
+            format!("Mode {} · tools {tools}", r.mode),
+            format!("{} tokens · {} tool call{}", format_tokens(r.usage.total_tokens), r.tool_calls.len(), if r.tool_calls.len() == 1 { "" } else { "s" }),
+        ] {
+            out.extend(wrap(&line, "", width).iter().map(|l| crate::canvas::muted(l)));
+        }
+    }
+    let mut section = |title: &str, body: Vec<String>| {
+        if !body.is_empty() {
+            if !out.is_empty() {
+                out.push(String::new());
+            }
+            out.push(label(title));
+            out.extend(body);
+        }
+    };
+    section("Task", wrap(&r.task, "  ", width));
+    section("Messages", message_lines(r, &snap.messages, width));
+
+    let skip = if full { 0 } else { r.tool_calls.len().saturating_sub(3) };
+    let steps = r.tool_calls[skip..]
+        .iter()
+        .map(|t| {
+            let mark = match t.status.as_str() {
+                "ok" => "✓",
+                "error" => "✗",
+                _ => "…",
+            };
+            let line = format!("  {mark} {} {}", t.name, first_line(&t.summary));
+            crate::footer::truncate(line.trim_end(), width, "…")
+        })
+        .collect();
+    section(if full { "Steps" } else { "Recent steps" }, steps);
+
+    if r.status == SubagentStatus::Failed {
+        section("Error", wrap(r.error.as_deref().unwrap_or("No reason given."), "  ", width));
+    }
+    // The transcript keeps what was said between tool calls; the final output may add to it.
+    let transcript = r.transcript.trim_end();
+    let last = r.final_output.as_deref().unwrap_or("").trim();
+    let body = if transcript.trim().is_empty() {
+        last.to_owned()
+    } else if !full && r.status == SubagentStatus::Completed && !last.is_empty() {
+        last.to_owned()
+    } else if !last.is_empty() && !transcript.contains(last) {
+        format!("{transcript}\n{last}")
+    } else {
+        transcript.to_owned()
+    };
+    let mut body = wrap(&body, "  ", width);
+    let title = match r.status {
+        SubagentStatus::Completed => "Answer",
+        SubagentStatus::Running | SubagentStatus::Queued => {
+            if !full {
+                body.drain(..body.len().saturating_sub(5));
+            }
+            "Output so far"
+        }
+        _ => "Output before it ended",
+    };
+    section(title, body);
+    out
 }
 
-fn box_bottom(box_w: usize) -> String {
-    crate::canvas::border_accent(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2))))
+fn entry_line(entry: &BrowserEntry, is_sel: bool, name_w: usize, width: usize, tick: usize) -> String {
+    let marker = if is_sel { "› " } else { "  " };
+    let line = match entry {
+        BrowserEntry::Subagent(r) => agent_row(r, marker, name_w, width, tick, is_sel),
+        BrowserEntry::Peer(p) => pad_or_clip(
+            &format!("{marker}● {}  {}", entry.title(), p.model.as_deref().unwrap_or("")),
+            width,
+        ),
+    };
+    if is_sel { crate::canvas::selected_row(&line) } else { line }
 }
 
-fn box_row(inner: &str) -> String {
-    let bar = crate::canvas::border_accent("│");
-    format!("{bar}{inner}{bar}")
+fn list_lines(
+    snap: &SubagentSnapshot,
+    entries: &[BrowserEntry],
+    state: &BrowserState,
+    width: usize,
+    rows: usize,
+    tick: usize,
+) -> Vec<String> {
+    if entries.is_empty() {
+        let none = match state.filter {
+            TaskFilter::Running => "No agent is working.",
+            TaskFilter::Done => "No agent has finished yet.",
+            TaskFilter::Peers => "No other typo session in this folder. /peers on finds them.",
+            TaskFilter::All => "No agents yet.",
+        };
+        return wrap(none, "  ", width);
+    }
+    let name_w = name_column(&snap.records, width);
+    let mut start = state.selected.saturating_sub(rows / 2).min(entries.len().saturating_sub(rows));
+    let mut shown = rows.min(entries.len() - start);
+    // Say what is off screen rather than letting the list look complete.
+    let overflow = entries.len() > rows && rows > 1;
+    if overflow {
+        shown = rows - 1;
+        start = state.selected.saturating_sub(shown / 2).min(entries.len() - shown);
+    }
+    let mut lines: Vec<String> = (start..start + shown)
+        .map(|i| entry_line(&entries[i], i == state.selected, name_w, width, tick))
+        .collect();
+    if overflow {
+        lines.push(crate::canvas::muted(&format!("    {} more (↑↓)", entries.len() - shown)));
+    }
+    lines
+}
+
+fn empty_lines(enabled: bool, width: usize) -> Vec<String> {
+    let text = if enabled {
+        "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different colour.\n\nThey appear here while they work, so you can watch, message or stop them."
+    } else {
+        "Agents are turned off. Restart typo without --no-subagents to use them."
+    };
+    wrap(text, "", width)
+}
+
+/// Draw the whole view as one synchronized frame, without clearing the screen.
+/// Also returns how far the full view can scroll.
+fn render_screen(
+    snap: &SubagentSnapshot,
+    state: &BrowserState,
+    width: usize,
+    height: usize,
+    tick: usize,
+) -> (String, usize) {
+    let width = width.max(24);
+    let height = height.max(8);
+    let inner = width - 2;
+    let entries = visible_entries(snap, state.filter);
+    let selected = entries.get(state.selected);
+    let working = matches!(selected, Some(BrowserEntry::Subagent(r)) if is_working(r.status));
+    let many = Counts::of(&snap.records).working > 1;
+    let notice = state.notice.as_deref().map(|n| crate::canvas::warning(&clean(n)));
+    let rule = |w: usize| crate::canvas::muted(&"─".repeat(w));
+    let detail_title = |w: usize| match selected {
+        Some(entry @ BrowserEntry::Subagent(r)) => format!(
+            "{}   {} {}",
+            crate::canvas::bold_accent(&crate::footer::truncate(&entry.title(), w.saturating_sub(18), "…")),
+            paint(r.status)(state_word(r.status)),
+            crate::canvas::muted(&clock(r.elapsed_ms())),
+        ),
+        Some(entry) => crate::canvas::bold_accent(&entry.title()),
+        None => String::new(),
+    };
+
+    let mut rows: Vec<String> = Vec::with_capacity(height);
+    let mut max_scroll = 0;
+    let mut keys: Vec<(&str, u8)> = Vec::new();
+    let body_h = height - 1; // the hint row
+
+    if state.full_output && selected.is_some() {
+        let entry = selected.expect("checked");
+        rows.push(detail_title(inner));
+        rows.push(notice.unwrap_or_default());
+        let lines = detail_lines(entry, snap, state.internals, true, inner);
+        let room = body_h.saturating_sub(rows.len());
+        max_scroll = lines.len().saturating_sub(room);
+        rows.extend(lines.into_iter().skip(state.scroll.min(max_scroll)).take(room));
+        if max_scroll > 0 {
+            keys.push(("↑↓ scroll", 2));
+        }
+    } else {
+        rows.push(heading(&snap.records).1);
+        let tabs = tabs(snap, state.filter);
+        if !tabs.is_empty() {
+            let line: Vec<String> = tabs
+                .iter()
+                .map(|t| {
+                    let text = format!("{} {}", t.label(), visible_entries(snap, *t).len());
+                    if *t == state.filter {
+                        crate::canvas::selected_row(&format!("[{text}]"))
+                    } else {
+                        crate::canvas::muted(&format!(" {text} "))
+                    }
+                })
+                .collect();
+            rows.push(line.join(" "));
+        }
+        rows.push(String::new());
+        let room = body_h.saturating_sub(rows.len());
+        let detail = |w: usize| {
+            selected.map_or_else(Vec::new, |e| detail_lines(e, snap, state.internals, false, w))
+        };
+        // Cut the detail to its box, and say where the rest is.
+        let boxed = |mut lines: Vec<String>, h: usize| {
+            if lines.len() > h && h > 0 {
+                lines.truncate(h - 1);
+                lines.push(crate::canvas::muted("… Enter shows the rest"));
+            }
+            lines
+        };
+        if snap.records.is_empty() && entries.is_empty() && state.filter == TaskFilter::All {
+            rows.extend(empty_lines(state.enabled, inner).into_iter().take(room));
+        } else if selected.is_none() {
+            rows.extend(list_lines(snap, &entries, state, inner, room, tick));
+        } else if width >= 100 {
+            let left = (width * 45 / 100).min(70);
+            let right = inner - left - 3;
+            let list = list_lines(snap, &entries, state, left, room, tick);
+            let mut side = vec![detail_title(right)];
+            side.extend(notice.clone());
+            side.extend(detail(right));
+            let side = boxed(side, room);
+            let bar = crate::canvas::muted("│");
+            for i in 0..room {
+                let l = pad_or_clip_styled(list.get(i).cloned().unwrap_or_default(), left);
+                rows.push(format!("{l} {bar} {}", side.get(i).map_or("", String::as_str)));
+            }
+        } else {
+            let list_h = entries.len().min((room * 2 / 5).max(3));
+            rows.extend(list_lines(snap, &entries, state, inner, list_h, tick));
+            rows.push(rule(inner));
+            rows.push(detail_title(inner));
+            rows.extend(notice.clone());
+            let lines = detail(inner);
+            rows.extend(boxed(lines, body_h.saturating_sub(rows.len())));
+        }
+        if selected.is_some() {
+            keys.push(("↑↓ move", 3));
+            keys.push(("Enter output", 1));
+        }
+        if !tabs.is_empty() {
+            keys.push(("Tab filter", 5));
+        }
+    }
+    if working || matches!(selected, Some(BrowserEntry::Peer(_))) {
+        keys.push(("M message", 2));
+    }
+    if working {
+        keys.push(("X stop", 2));
+    }
+    if many {
+        keys.push(("Shift+X stop all", 4));
+    }
+    if matches!(selected, Some(BrowserEntry::Subagent(_))) {
+        keys.push(("i details", 6));
+    }
+    keys.push(("Esc back", 0));
+
+    rows.truncate(body_h);
+    rows.resize(body_h, String::new());
+    rows.push(crate::canvas::muted(&hints(&keys, inner)));
+
+    let mut out = String::from("\x1b[?2026h\x1b[?25l");
+    let blank = format!("{}\x1b[2K", crate::canvas::reset_seq());
+    for (i, row) in rows.iter().enumerate() {
+        let row = if crate::width::visible_width(row) > inner {
+            crate::footer::truncate(row, inner, "…")
+        } else {
+            row.clone()
+        };
+        out.push_str(&format!("\x1b[{};1H{blank}", i + 1));
+        out.push_str(&crate::canvas::paint_line(&format!(" {row}")));
+    }
+    out.push_str("\x1b[?2026l");
+    (out, max_scroll)
 }
 
 fn pad_or_clip(text: &str, width: usize) -> String {
@@ -1150,246 +1163,58 @@ pub(crate) fn format_tokens(n: u64) -> String {
     crate::usage::format_tokens(n)
 }
 
-/// Kimi-style graphical rounded Subagent Updates Panel Box drawn above the prompt
-/// during active turns AND while idle at the prompt when background subagents are running
-/// or have just finished.
-pub(crate) fn render_live_panel(
-    records: &[SubagentRecord],
-    messages: &[BusMessageRecord],
-    width: usize,
-    idle_background: bool,
-) -> Vec<String> {
-    if records.is_empty() || width < 28 {
+/// Rows the live panel shows before `+N more`.
+const PANEL_ROWS: usize = 5;
+
+/// The live agent panel above the prompt: one row per agent of the current batch,
+/// so its height only changes when another agent starts.
+pub(crate) fn render_live_panel(batch: &[SubagentRecord], width: usize, idle: bool) -> Vec<String> {
+    if batch.is_empty() || width < 28 {
         return Vec::new();
     }
-    let box_w = width.saturating_sub(2);
-    let inner_w = box_w.saturating_sub(2);
-    let tick = (crate::bus::now_ms() / 100) as usize;
-    let running_count = records
-        .iter()
-        .filter(|r| matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued))
-        .count();
-    let done_count = records.len().saturating_sub(running_count);
-
-    // Top rounded border with Kimi-style tabbed pills:
-    // ╭─ Subagents (1 running) ─ [⠋ todo-builder d1 · 8.2s] ─╮
-    let mut header_tabs = String::new();
-    let base_title = if running_count > 0 && done_count > 0 {
-        format!("Subagents ({running_count} running · {done_count} done)")
-    } else if running_count > 0 {
-        format!("Subagents ({running_count} running)")
-    } else {
-        format!("Subagents ({done_count} finished)")
+    let box_w = width - 2;
+    let inner_w = box_w - 2;
+    let tick = (crate::bus::now_ms() / 120) as usize;
+    let border = crate::canvas::border_accent;
+    let edge = |left: &str, plain: &str, styled: &str, right: &str| {
+        let text_w = UnicodeWidthStr::width(plain);
+        let room = box_w.saturating_sub(5);
+        let (text, used) = if text_w > room {
+            (pad_or_clip(plain, room), room)
+        } else {
+            (styled.to_owned(), text_w)
+        };
+        format!(
+            " {} {text} {} ",
+            border(&format!("{left}─")),
+            border(&format!("{}{right}", "─".repeat(box_w.saturating_sub(used + 5)))),
+        )
     };
-    let mut prefix = format!("╭─ {base_title} ");
-    let prefix_base_w = UnicodeWidthStr::width(prefix.as_str());
-    let mut tab_budget = box_w.saturating_sub(prefix_base_w + 3);
-    for (idx, rec) in records.iter().take(4).enumerate() {
-        let glyph = match rec.status {
-            SubagentStatus::Running | SubagentStatus::Queued => SPINNER[tick % SPINNER.len()],
-            SubagentStatus::Completed => "✓",
-            SubagentStatus::Failed => "✗",
-            SubagentStatus::Aborted => "⊘",
-        };
-        let tab = format!(
-            "{}[{glyph} {} d{}]",
-            if idx == 0 { "─ " } else { " " },
-            rec.handle,
-            rec.depth
-        );
-        let tw = UnicodeWidthStr::width(tab.as_str());
-        if tw + 1 <= tab_budget {
-            header_tabs.push_str(&tab);
-            tab_budget = tab_budget.saturating_sub(tw);
-        } else {
-            break;
-        }
+    let (plain, styled) = heading(batch);
+    let mut rows = vec![edge("╭", &plain, &styled, "╮")];
+    let bar = border("│");
+    let name_w = name_column(batch, inner_w);
+    // Too many for the panel: the working ones matter most. Order stays start order.
+    let mut shown: Vec<usize> = (0..batch.len()).collect();
+    shown.sort_by_key(|&i| !is_working(batch[i].status));
+    shown.truncate(PANEL_ROWS);
+    shown.sort_unstable();
+    for r in shown.iter().map(|&i| &batch[i]) {
+        rows.push(format!(" {bar}{}{bar} ", agent_row(r, " ", name_w, inner_w, tick, false)));
     }
-    if !header_tabs.is_empty() {
-        prefix.push_str(&header_tabs);
-        prefix.push(' ');
+    if batch.len() > PANEL_ROWS {
+        let more = format!(" +{} more · /tasks", batch.len() - PANEL_ROWS);
+        rows.push(format!(" {bar}{}{bar} ", crate::canvas::muted(&pad_or_clip(&more, inner_w))));
     }
-    let clipped_prefix = crate::session_picker::clipped(&prefix, box_w.saturating_sub(2));
-    let used_w = UnicodeWidthStr::width(clipped_prefix.as_str());
-    let fill = box_w.saturating_sub(used_w + 1);
-    let top = format!(
-        " {} ",
-        crate::canvas::border_accent(&format!("{clipped_prefix}{}╮", "─".repeat(fill)))
-    );
-
-    let bar = crate::canvas::border_accent("│");
-    let wrap_row = |styled_inner: String| format!(" {bar}{styled_inner}{bar} ");
-
-    let mut rows = Vec::new();
-    rows.push(top);
-
-    let max_agents = if box_w >= 64 { 4 } else { 3 };
-    for rec in records.iter().take(max_agents) {
-        let is_running = matches!(rec.status, SubagentStatus::Running | SubagentStatus::Queued);
-        let glyph = match rec.status {
-            SubagentStatus::Running | SubagentStatus::Queued => SPINNER[tick % SPINNER.len()],
-            SubagentStatus::Completed => "✓",
-            SubagentStatus::Failed => "✗",
-            SubagentStatus::Aborted => "⊘",
-        };
-        let secs = rec.elapsed_ms() as f64 / 1000.0;
-        let mut right_meta = format!("{secs:.1}s");
-        if rec.usage.total_tokens > 0 {
-            right_meta.push_str(&format!(" · {}t", format_tokens(rec.usage.total_tokens)));
-        }
-        if rec.messages_count > 0 {
-            let noun = if rec.messages_count == 1 { "msg" } else { "msgs" };
-            right_meta.push_str(&format!(" · {} {noun}", rec.messages_count));
-        }
-        let right_padded = format!(" {right_meta} ");
-        let right_w = UnicodeWidthStr::width(right_padded.as_str());
-
-        let activity = if is_running {
-            rec.active_tool
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    let snip = rec.latest_snippet();
-                    if snip.is_empty() {
-                        "working".to_owned()
-                    } else {
-                        snip
-                    }
-                })
-        } else {
-            match rec.status {
-                SubagentStatus::Completed => rec
-                    .final_output
-                    .as_deref()
-                    .and_then(|s| s.lines().find(|l| !l.trim().is_empty()))
-                    .map(|l| l.trim().to_owned())
-                    .unwrap_or_else(|| "completed".to_owned()),
-                SubagentStatus::Failed => rec
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "failed".to_owned()),
-                SubagentStatus::Aborted => "aborted".to_owned(),
-                _ => "done".to_owned(),
-            }
-        };
-        let role_tag = if !rec.role.is_empty()
-            && !rec.role.eq_ignore_ascii_case(&rec.handle)
-            && inner_w >= 66
-        {
-            format!(" ({})", rec.role)
-        } else {
-            String::new()
-        };
-        let left_plain = format!(
-            " {glyph} {}{} · d{} · {}",
-            crate::interactive::strip_ansi_and_controls(&rec.handle, false),
-            crate::interactive::strip_ansi_and_controls(&role_tag, false),
-            rec.depth,
-            crate::interactive::strip_ansi_and_controls(&activity, false)
-        );
-        let left_budget = inner_w.saturating_sub(right_w);
-        let left_clipped = pad_or_clip(&left_plain, left_budget);
-        let styled_left = if is_running {
-            crate::canvas::accent(&left_clipped)
-        } else {
-            match rec.status {
-                SubagentStatus::Completed => crate::canvas::success(&left_clipped),
-                SubagentStatus::Failed => crate::canvas::error(&left_clipped),
-                SubagentStatus::Aborted => crate::canvas::warning(&left_clipped),
-                _ => crate::canvas::muted(&left_clipped),
-            }
-        };
-        let styled_right = crate::canvas::dim(&right_padded);
-        rows.push(wrap_row(format!("{styled_left}{styled_right}")));
-
-        // Nested Kimi tool-call breadcrumb trail for running agents (when room permits)
-        if is_running && !rec.tool_calls.is_empty() && inner_w >= 54 {
-            let trail: Vec<String> = rec
-                .tool_calls
-                .iter()
-                .rev()
-                .take(3)
-                .rev()
-                .map(|tc| {
-                    let tg = match tc.status.as_str() {
-                        "ok" => "✓",
-                        "error" => "✗",
-                        _ => "…",
-                    };
-                    if tc.summary.is_empty() {
-                        format!("↳ {tg} {}", tc.name)
-                    } else {
-                        format!(
-                            "↳ {tg} {} {}",
-                            tc.name,
-                            crate::session_picker::clipped(&tc.summary, 22)
-                        )
-                    }
-                })
-                .collect();
-            let trail_line = format!("   {}", trail.join("  "));
-            rows.push(wrap_row(crate::canvas::muted(&pad_or_clip(
-                &trail_line,
-                inner_w,
-            ))));
-        }
-    }
-    if records.len() > max_agents {
-        let more = format!("   … +{} more subagent(s)", records.len() - max_agents);
-        rows.push(wrap_row(crate::canvas::dim(&pad_or_clip(&more, inner_w))));
-    }
-    // Latest bus message preview inside the panel if present
-    if let Some(m) = messages.last()
-        && inner_w >= 50
-    {
-        let topic = m
-            .topic
-            .as_deref()
-            .map(|t| format!(" [{t}]"))
-            .unwrap_or_default();
-        let msg_line = format!(
-            "   ⇄ {} → {}{topic}: {}",
-            crate::interactive::strip_ansi_and_controls(&m.from_handle, false),
-            crate::interactive::strip_ansi_and_controls(&m.to_label, false),
-            crate::interactive::strip_ansi_and_controls(&m.text, false)
-        );
-        rows.push(wrap_row(crate::canvas::warning(&pad_or_clip(
-            &msg_line, inner_w,
-        ))));
-    }
-
-    // Bottom rounded border with contextual keyboard hints
-    let any_background = records.iter().any(|r| r.background);
-    let footer_hint = if idle_background {
-        if running_count > 0 {
-            if box_w >= 72 {
-                "╰─ /tasks inspect · running in background · send message or wait_subagent "
-            } else {
-                "╰─ /tasks inspect · bg running "
-            }
-        } else if box_w >= 64 {
-            match (any_background, done_count == 1) {
-                (true, true) => "╰─ Background subagent finished · /tasks inspect ",
-                (true, false) => "╰─ Background subagents finished · /tasks inspect ",
-                (false, true) => "╰─ Subagent finished · /tasks inspect ",
-                (false, false) => "╰─ Subagents finished · /tasks inspect ",
-            }
-        } else {
-            "╰─ /tasks inspect "
-        }
-    } else if box_w >= 60 {
-        "╰─ /tasks browser · Ctrl+O expand · Esc abort "
+    let hint = if Counts::of(batch).working == 0 {
+        "/tasks for details"
+    } else if idle {
+        "/tasks to watch or stop"
     } else {
-        "╰─ /tasks · Esc abort "
+        "/tasks to watch or stop · Esc stops"
     };
-    let clipped_footer = crate::session_picker::clipped(footer_hint, box_w.saturating_sub(2));
-    let f_w = UnicodeWidthStr::width(clipped_footer.as_str());
-    let f_fill = box_w.saturating_sub(f_w + 1);
-    rows.push(format!(
-        " {} ",
-        crate::canvas::border_accent(&format!("{clipped_footer}{}╯", "─".repeat(f_fill)))
-    ));
+    let hint = if UnicodeWidthStr::width(hint) > box_w.saturating_sub(5) { "/tasks" } else { hint };
+    rows.push(edge("╰", hint, &crate::canvas::muted(hint), "╯"));
     rows
 }
 
@@ -1479,6 +1304,7 @@ mod tests {
                 to_label: "coordinator".into(),
                 topic: Some("findings".into()),
                 text: "Found parallel_tool_batch at line 3130".into(),
+                read: false,
             }],
             peers: vec![],
             peer_bus_enabled: true,
@@ -1488,78 +1314,188 @@ mod tests {
         }
     }
 
-    #[test]
-    fn kimi_task_browser_renders_exact_geometry_wide_and_narrow() {
-        let snap = sample_snapshot();
-        let state = BrowserState::new(TaskFilter::All);
-        for (w, h) in [(120, 40), (120, 36), (80, 24), (72, 24), (50, 22)] {
-            let screen = render_browser_screen(&snap, &state, w, h, 0);
-            assert!(screen.contains("TASK BROWSER"), "missing header at {w}x{h}");
-            assert!(screen.contains("Tasks [all]"), "missing tasks pane at {w}x{h}");
-            assert!(screen.contains("Detail"), "missing detail pane at {w}x{h}");
-            assert!(screen.contains("Preview Output"), "missing preview pane at {w}x{h}");
-            assert!(screen.contains("researcher-1"), "missing subagent at {w}x{h}");
-            assert!(screen.contains("leaf-grep"), "missing depth-2 child at {w}x{h}");
-        }
+    fn plain(screen: &str) -> String {
+        // Cursor moves mark the rows; everything else is styling.
+        let rows = screen.replace("\x1b[2K", "\n");
+        crate::interactive::strip_ansi_and_controls(&rows, true)
+    }
+
+    fn screen(snap: &SubagentSnapshot, state: &BrowserState, w: usize, h: usize) -> String {
+        plain(&render_screen(snap, state, w, h, 0).0)
     }
 
     #[test]
-    fn kimi_live_subagent_panel_fits_wide_and_narrow_widths() {
+    fn counts_and_wording_have_one_source() {
         let snap = sample_snapshot();
-        for idle in [false, true] {
-            for w in [120usize, 80, 72, 50] {
-                let rows = render_live_panel(&snap.records, &snap.messages, w, idle);
-                assert!(rows.len() >= 3, "expected bordered panel at w={w}");
-                assert!(rows[0].contains("Subagents"), "missing title at w={w}");
-                assert!(rows[0].contains('╭') && rows[0].contains('╮'), "missing top border at w={w}");
-                let last = rows.last().unwrap();
-                assert!(last.contains('╰') && last.contains('╯'), "missing bottom border at w={w}");
-                for (i, row) in rows.iter().enumerate() {
-                    let vis = crate::width::visible_width(row);
-                    assert_eq!(vis, w, "row {i} width mismatch at w={w}: got {vis}");
-                }
+        assert_eq!(Counts::of(&snap.records), Counts { working: 1, done: 1, stopped: 0, failed: 0 });
+        assert_eq!(Counts::of(&snap.records).summary().0, "1 working · 1 done");
+        let all = Counts { working: 0, done: 3, stopped: 1, failed: 0 };
+        assert_eq!(all.summary().0, "All done · 3 done · 1 stopped");
+        assert_eq!(Counts { failed: 1, ..all }.summary().0, "Finished · 3 done · 1 stopped · 1 failed");
+        assert_eq!(Counts { done: 0, ..all }.summary().0, "All stopped · 1 stopped");
+    }
+
+    #[test]
+    fn agents_keep_start_order_and_are_named_by_their_task() {
+        let mut snap = sample_snapshot();
+        let mut tenth = snap.records[0].clone();
+        tenth.id = "sa-10".into();
+        tenth.handle = "sa-10".into();
+        tenth.role = "sa-10".into();
+        tenth.task = "Write a haiku about red\nand return it".into();
+        let mut second = snap.records[0].clone();
+        second.id = "sa-2".into();
+        second.handle = "blue-haiku".into();
+        snap.records.insert(0, tenth);
+        snap.records.push(second);
+        let entries = visible_entries(&snap, TaskFilter::All);
+        let titles: Vec<String> = entries.iter().map(BrowserEntry::title).collect();
+        assert_eq!(titles, ["1 · researcher 1", "1.1 · leaf grep", "2 · blue haiku", "10 · Write a haiku about red"]);
+    }
+
+    #[test]
+    fn batches_split_only_after_a_quiet_gap() {
+        let mut snap = sample_snapshot();
+        let now = Instant::now();
+        let ago = |s| now.checked_sub(std::time::Duration::from_secs(s)).unwrap_or(now);
+        snap.records[0].started_at = ago(100);
+        snap.records[0].finished_at = Some(ago(90));
+        snap.records[0].status = SubagentStatus::Completed;
+        snap.records[1].started_at = ago(50);
+        snap.records[1].finished_at = Some(ago(40));
+        assert_eq!(latest_batch(&snap.records).len(), 1, "a quiet gap starts a new batch");
+        assert!(!batch_is_current(&latest_batch(&snap.records)));
+        snap.records[1].started_at = ago(95);
+        assert_eq!(latest_batch(&snap.records).len(), 2, "overlapping agents count together");
+    }
+
+    #[test]
+    fn view_shows_task_and_hides_internals_at_every_size() {
+        let snap = sample_snapshot();
+        let mut state = BrowserState::new(TaskFilter::All);
+        for (w, h) in [(120, 36), (80, 24), (60, 18)] {
+            let text = screen(&snap, &state, w, h);
+            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc back", "X stop"] {
+                assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
+            }
+            assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
+            for row in text.lines() {
+                assert!(crate::width::visible_width(row) <= w, "{w}x{h}: {row:?}");
             }
         }
+        let mut long = sample_snapshot();
+        long.records[0].task = format!("{}lastword", "word ".repeat(30));
+        for w in [100, 101, 120] {
+            assert!(screen(&long, &state, w, 36).contains("lastword"), "task must wrap, not be cut, at {w}");
+        }
+        state.internals = true;
+        assert!(screen(&snap, &state, 120, 36).contains("Depth 1/3"));
+        let frame = render_screen(&snap, &state, 80, 24, 1).0;
+        assert!(frame.starts_with("\x1b[?2026h") && frame.ends_with("\x1b[?2026l"));
+        assert!(!frame.contains("\x1b[2J"), "no full clear per frame");
     }
 
     #[test]
-    fn tasks_browser_strips_ansi_preserves_transcript_and_fits_40_cols() {
+    fn hints_drop_whole_keys_and_keep_escape() {
+        let keys = [("↑↓ move", 3), ("Enter output", 1), ("M message", 2), ("Esc back", 0)];
+        assert_eq!(hints(&keys, 80), "↑↓ move   Enter output   M message   Esc back");
+        assert_eq!(hints(&keys, 36), "Enter output   M message   Esc back");
+        assert_eq!(hints(&keys, 10), "Esc back");
+    }
+
+    #[test]
+    fn empty_view_suggests_a_prompt() {
+        let mut snap = sample_snapshot();
+        snap.records.clear();
+        snap.messages.clear();
+        snap.peer_bus_enabled = false;
+        let text = screen(&snap, &BrowserState::new(TaskFilter::All), 80, 24);
+        assert!(text.contains("No agents yet.") && text.contains("Use 3 agents in parallel"), "{text}");
+    }
+
+    #[test]
+    fn stopping_and_messaging_ask_first_and_escape_backs_out() {
+        let snap = sample_snapshot();
+        let entries = visible_entries(&snap, TaskFilter::All);
+        let mut state = BrowserState::new(TaskFilter::All);
+        state.select(&entries, 0);
+        for (key, title) in [
+            (Key::Text('x'), "Stop 1 · researcher 1?"),
+            (Key::Text('X'), "Stop all 1 working agent?"),
+            (Key::Text('m'), "Message to 1 · researcher 1"),
+        ] {
+            assert!(!handle_key(&mut state, &snap, &entries, key, (80, 24)));
+            assert_eq!(dialog_box(&state, &snap, 60).expect("dialog").title, title);
+            state.dialog = None;
+        }
+        state.select(&entries, 1);
+        handle_key(&mut state, &snap, &entries, Key::Text('x'), (80, 24));
+        assert!(state.dialog.is_none(), "a finished agent has nothing to stop");
+        handle_key(&mut state, &snap, &entries, Key::Enter, (80, 24));
+        assert!(state.full_output);
+        assert!(!handle_key(&mut state, &snap, &entries, Key::Cancel, (80, 24)) && !state.full_output);
+        assert!(handle_key(&mut state, &snap, &entries, Key::Cancel, (80, 24)));
+    }
+
+    #[test]
+    fn messages_say_whether_they_were_read() {
+        let mut snap = sample_snapshot();
+        snap.messages = vec![BusMessageRecord {
+            id: "m1".into(),
+            timestamp_ms: 0,
+            from_id: "coordinator".into(),
+            from_handle: "coordinator".into(),
+            from_depth: 0,
+            trust_tier: "coordinator".into(),
+            to_label: "sa-1".into(),
+            topic: Some("user".into()),
+            text: "hurry".into(),
+            read: false,
+        }];
+        let shown = |snap: &SubagentSnapshot| screen(snap, &BrowserState::new(TaskFilter::All), 120, 36);
+        assert!(shown(&snap).contains("You: hurry (waiting, read after this step)"));
+        snap.messages[0].read = true;
+        assert!(shown(&snap).contains("You: hurry (read)"));
+        assert!(!shown(&snap).contains("coordinator"));
+    }
+
+    #[test]
+    fn live_panel_has_one_row_per_agent_and_fits() {
+        let mut snap = sample_snapshot();
+        for w in [120usize, 80, 60, 40, 28] {
+            let rows = render_live_panel(&snap.records, w, false);
+            assert_eq!(rows.len(), 4, "w={w}");
+            assert!(rows.iter().all(|r| crate::width::visible_width(r) == w), "w={w}: {rows:?}");
+        }
+        let many: Vec<SubagentRecord> = (1..=8)
+            .map(|i| SubagentRecord { id: format!("sa-{i}"), ..snap.records[0].clone() })
+            .collect();
+        let rows = render_live_panel(&many, 80, true);
+        assert_eq!(rows.len(), 8);
+        assert!(rows[6].contains("+3 more · /tasks"));
+        let mut late = many.clone();
+        for r in &mut late[..7] {
+            r.status = SubagentStatus::Completed;
+        }
+        assert!(render_live_panel(&late, 80, true)[5].contains(" 8 "), "a working agent is never hidden behind finished ones");
+        snap.records[0].status = SubagentStatus::Completed;
+        assert!(render_live_panel(&snap.records, 80, true)[0].contains("All done · 2 done"));
+    }
+
+    #[test]
+    fn hostile_output_is_stripped_and_earlier_turns_kept() {
         let mut snap = sample_snapshot();
         snap.records[0].status = SubagentStatus::Completed;
         snap.records[0].transcript =
             "Earlier turn sentence.\n\x1b[31mRED_ALERT\x1b[0m\n\u{009B}31mC1_RED\u{009B}0m\u{202E}\n\x1b]0;日本語🚀\u{009C}OSC_UNI_OK\n\u{009D}タイトル🎉\u{009C}C1_OSC_OK\n\x1bP漢字\x1b\\DCS_OK\nFinal answer.".into();
         snap.records[0].final_output = Some("Final answer.".into());
         snap.records[0].task = "\x1b[32mGreen\x1b[0m task \x1b]0;日本語\x07".into();
-
-        // Empty Running filter shows helpful Tab hint when done tasks exist.
-        let running_state = BrowserState::new(TaskFilter::Running);
-        let screen_40 = render_browser_screen(&snap, &running_state, 40, 12, 0);
-        assert!(screen_40.contains("No running (Tab · 2 total)"), "missing empty-filter hint");
-        assert!(screen_40.contains("Esc close"), "40-col footer must keep Esc close");
-        assert!(screen_40.matches('╰').count() >= 3, "40x12 must keep bottom borders on all 3 stacked boxes");
-
-        // Tick frame wraps in synchronized output without full-screen ESC[2J clear.
-        let tick_frame = render_browser_screen_ex(&snap, &running_state, 80, 24, 1, false);
-        assert!(tick_frame.starts_with("\x1b[?2026h"));
-        assert!(tick_frame.ends_with("\x1b[?2026l"));
-        assert!(!tick_frame.contains("\x1b[2J"), "live tick must not emit ESC[2J flicker");
-
-        // Preview preserves earlier transcript AND strips 7-bit CSI, 8-bit C1 CSI, OSC, and BiDi RLO.
-        let all_state = BrowserState::new(TaskFilter::All);
         let entries = visible_entries(&snap, TaskFilter::All);
-        let (full_screen, max_scroll) =
-            render_full_output_screen(&snap, &entries, &all_state, 80, 24);
-        assert!(full_screen.contains("Earlier turn sentence."), "dropped earlier turn");
-        assert!(full_screen.contains("RED_ALERT"), "dropped text inside CSI");
-        assert!(full_screen.contains("C1_RED"), "dropped text inside C1 CSI");
-        assert!(full_screen.contains("OSC_UNI_OK"), "dropped text after OSC");
-        assert!(full_screen.contains("C1_OSC_OK"), "dropped text after C1 OSC");
-        assert!(full_screen.contains("DCS_OK"), "dropped text after DCS");
-        assert!(!full_screen.contains("[31m"), "left CSI debris");
-        assert!(!full_screen.contains("31m"), "left C1 CSI debris");
-        assert!(!full_screen.contains('\u{202E}'), "left BiDi RLO");
-        assert!(!full_screen.contains("[32m"), "left task CSI debris");
-        assert!(max_scroll <= 30);
+        let text = detail_lines(&entries[0], &snap, false, true, 76).join("\n");
+        for wanted in ["Green task", "Earlier turn sentence.", "RED_ALERT", "C1_RED", "OSC_UNI_OK", "C1_OSC_OK", "DCS_OK"] {
+            assert!(text.contains(wanted), "dropped {wanted}");
+        }
+        assert!(!text.contains("31m") && !text.contains("[32m") && !text.contains('\u{202E}'));
 
         // BEL-terminated 7-bit and 8-bit DCS/APC must not swallow trailing visible text.
         assert_eq!(
@@ -1570,13 +1506,5 @@ mod tests {
             crate::interactive::strip_ansi_and_controls("QALEFT\u{0090}junk\x07QARIGHT", false),
             "QALEFTQARIGHT"
         );
-
-        // Foreground finished panel says "Subagents finished" (plural for 2), background says "Background subagents finished".
-        let fg_rows = render_live_panel(&snap.records, &snap.messages, 80, true);
-        assert!(fg_rows.last().unwrap().contains("Subagents finished"));
-        assert!(!fg_rows.last().unwrap().contains("Background subagents finished"));
-        snap.records[0].background = true;
-        let bg_rows = render_live_panel(&snap.records, &snap.messages, 80, true);
-        assert!(bg_rows.last().unwrap().contains("Background subagents finished"));
     }
 }

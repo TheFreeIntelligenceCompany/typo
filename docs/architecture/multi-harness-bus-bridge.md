@@ -15,7 +15,7 @@ Typo can orchestrate official first-party coding-agent CLIs—**Claude Code (`cl
 ## Why Official Harnesses + Tree Bus Bridge?
 
 - **Cross-harness collaboration**: Different official CLIs normally live in isolated silos. By injecting **`typo mcp bus-bridge`** (a lightweight, pure-Rust stdio MCP server backed by `crate::bus::LocalUdsTransport`), a Claude Code subagent, an OpenAI Codex subagent, an OpenCode/ACP subagent, and a native Typo subagent can discover each other (`list_peers`) and exchange authenticated critiques (`send_message`, `poll_messages`, `wait_for_message`) mid-run.
-- **Unified UX & safety**: Live text deltas, thinking indicators, tool traces, token/cost usage, Kimi cards, `/tasks` 3-pane inspection, monotonic `read_only` sandboxing, and process-group abort (`Esc` / `/tasks` `X`) all work uniformly across native and external harnesses with zero `unsafe` Rust.
+- **Unified UX & safety**: Live text deltas, thinking indicators, tool traces, token/cost usage, transcript cards, `/tasks` inspection, monotonic `read_only` sandboxing, and process-group abort (`Esc` / `/tasks` `X`) all work uniformly across native and external harnesses with zero `unsafe` Rust.
 
 ---
 

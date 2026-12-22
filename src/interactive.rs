@@ -1409,7 +1409,10 @@ fn command(
             let registry = crate::harness::HarnessRegistry::load(
                 &agent.settings.shell.cwd, &crate::resources::agent_dir()?, agent.prompt_resources.trusted,
             );
-            emit_notice(fullscreen, strip_ansi_and_controls(&crate::freepi::external::list(&registry), true));
+            emit_notice(fullscreen, format!(
+                "{}\nLooking for agents working now? Run /tasks.",
+                strip_ansi_and_controls(&crate::freepi::external::list(&registry), true),
+            ));
         }
         #[cfg(any(unix, windows))]
         "/undo" | "/secret-shield" | "/spend-bonus-credits" => {
@@ -1601,17 +1604,7 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tasks" | "/subagents" => {
             if let Some(filter) = tasks::TaskFilter::from_arg(arg) {
-                let snap = agent.subagents.snapshot();
-                // With the peer bus on, the browser shows peers live, so open it even when empty.
-                if snap.records.is_empty() && snap.peers.is_empty() && !agent.subagents.peer_bus_enabled() {
-                    // Three empty framed panes said less than one line.
-                    emit_notice(
-                        fullscreen,
-                        "No subagent tasks yet. They appear here when the agent starts subagents.",
-                    );
-                } else {
-                    tasks::run(agent, filter)?;
-                }
+                tasks::run(agent, filter)?;
             } else {
                 emit_notice(
                     fullscreen,
@@ -3380,7 +3373,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
     row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
-    section(&mut out, "Sessions, Subagents & Peers");
+    section(&mut out, "Sessions, Agents & Peers");
     row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
     row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
     row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
@@ -3396,7 +3389,7 @@ fn slash_help_text() -> String {
     if freepi::byo_enabled() {
         row(&mut out, "/connect, /disconnect", "Add or remove a personal provider key");
     }
-    row(&mut out, "/tasks, /workflow", "3-pane subagent browser (/subagents) or savable workflows (/wf)");
+    row(&mut out, "/tasks, /workflow", "Watch and control agents (/subagents) or savable workflows (/wf)");
     row(&mut out, "/shells, /jobs", "Inspect, tail or stop background shell tasks");
     row(&mut out, "/drive", "Set up Agent Drive or list files and manage recovery");
     row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");

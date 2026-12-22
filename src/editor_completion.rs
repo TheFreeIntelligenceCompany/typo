@@ -62,8 +62,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
-    ("tasks", "Open 3-pane subagent & peer task browser"),
-    ("subagents", "Alias for /tasks (inspect live/completed subagents)"),
+    ("tasks", "Watch, message and stop agents"),
+    ("subagents", "Alias for /tasks"),
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
     ("wf", "Alias for /workflow"),
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
@@ -371,7 +371,7 @@ impl Catalog {
                 ),
                 "tasks" | "subagents" if !prefix.is_empty() => ranked(
                     [
-                        ("all", "Show all subagents and peers"),
+                        ("all", "Show all agents and peers"),
                         ("running", "Show only active/running subagents"),
                         ("done", "Show completed/failed/aborted subagents"),
                         ("peers", "Show workspace peers"),

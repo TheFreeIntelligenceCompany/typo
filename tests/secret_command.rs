@@ -15,7 +15,10 @@ fn typo(folder: &std::path::Path, args: &[&str], input: Option<&str>) -> Output 
         .spawn()
         .unwrap();
     if let Some(input) = input {
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        // A command that rejects its arguments can exit before reading; callers check its output.
+        if let Err(error) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        }
     } else {
         drop(child.stdin.take());
     }

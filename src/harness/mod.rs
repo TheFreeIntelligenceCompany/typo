@@ -197,18 +197,19 @@ pub(crate) struct HarnessLaunchContext<'a> {
     pub asking: Arc<AtomicBool>,
 }
 
-/// OpenCode runs everything without asking unless told otherwise. Laid over the user's own
-/// settings when the session is not unrestricted.
+/// OpenCode runs commands without asking unless told otherwise. Laid over the user's own
+/// settings when the session is not unrestricted, so it only ever adds questions: an
+/// "allow" here would undo a limit they set.
 pub(crate) fn limit_opencode(cmd: &mut std::process::Command, spec: &HarnessSpec, ctx: &HarnessLaunchContext) {
     if ctx.unrestricted(spec) {
         return;
     }
-    let edit = if ctx.spec.read_only || only_reads(&spec.permission_mode) { "deny" } else { "allow" };
-    cmd.env("OPENCODE_PERMISSION", object! {
-        "*": "ask", read: "allow", glob: "allow", grep: "allow", list: "allow", edit: edit,
-        bash: "ask", task: "ask", webfetch: "ask", websearch: "ask", external_directory: "ask",
-        "typo_bus_*": "allow",
-    }.dump());
+    let ask = || object! { "*": "ask" };
+    let mut rules = object! { bash: ask(), task: ask(), webfetch: "ask", websearch: "ask", external_directory: ask() };
+    if ctx.spec.read_only || only_reads(&spec.permission_mode) {
+        rules["edit"] = "deny".into();
+    }
+    cmd.env("OPENCODE_PERMISSION", rules.dump());
 }
 
 impl HarnessLaunchContext<'_> {

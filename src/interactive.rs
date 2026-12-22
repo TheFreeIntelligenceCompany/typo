@@ -2281,6 +2281,8 @@ fn command(
             emit_notice(fullscreen, format!("Session name set: {}", printable(&name)));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
+            // Save what a background agent spent since the last turn, so it is counted here.
+            agent.drain_cache_warms();
             if name == "/usage"
                 && agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider))
             {

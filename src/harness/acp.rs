@@ -471,8 +471,8 @@ pub(crate) fn decide_acp_permission(
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    // A command can carry any title, so its kind decides first.
-    let is_typo_bus = !matches!(kind.as_str(), "execute" | "delete" | "edit" | "move") && (title.contains("typo_bus")
+    // A command or a web address can contain any text, so the kind decides first.
+    let is_typo_bus = matches!(kind.as_str(), "" | "other" | "think") && (title.contains("typo_bus")
         || matches!(
             title.as_str(),
             "send_message" | "list_peers" | "poll_messages" | "wait_for_message"

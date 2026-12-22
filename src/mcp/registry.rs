@@ -1018,9 +1018,12 @@ impl Registry {
             && (selected_names.iter().any(|x| x == "codemode")
                 || defaults
                     && auto.unwrap_or(true)
-                    && servers
+                    && (servers
                         .iter()
-                        .any(|s| s.config["enabled"] != false && needs_script(&s.config)));
+                        .any(|s| s.config["enabled"] != false && needs_script(&s.config))
+                        // Saved tools are only reachable from a script.
+                        || !crate::codemode::library::list(&resources.agent, &resources.cwd, resources.trusted)
+                            .is_empty()));
         registry.scripts_only =
             registry.codemode && resources.setting("codemode")["mode"] == "only";
         if registry.scripts_only {

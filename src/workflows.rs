@@ -718,7 +718,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn reject_symlink(path: &Path) -> Result<(), Error> {
+pub(crate) fn reject_symlink(path: &Path) -> Result<(), Error> {
     if let Ok(meta) = fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
@@ -727,7 +727,7 @@ fn reject_symlink(path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         if private {
             create_private_dir(parent)?;

@@ -64,6 +64,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("subagents", "Alias for /tasks"),
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
     ("wf", "Alias for /workflow"),
+    ("codemode", "[list|show|global|delete] — Tools saved by Code Mode scripts"),
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),

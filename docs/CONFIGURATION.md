@@ -219,6 +219,27 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+### Saved Code Mode tools
+
+A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other.
+
+| Scope | Folder | When it is saved |
+|---|---|---|
+| `project` (default) | `<project>/.pi/codemode/` | Without asking. Saving and loading need a trusted project |
+| `global` | `~/.typo/agent/codemode/` | After you approve it. If you decline, or no one can answer, it is saved in the project |
+
+Each tool is one `.js` file: a `// @tool` line with the description and input schema, then the function. Commit the project folder to share its tools. A project tool hides a global one with the same name, and built-in, MCP and extension tools always keep their names. Replacing a tool keeps the version before it as `<name>.previous`.
+
+A saved tool runs inside the calling script, so every tool it uses follows your permissions as usual. Sessions without the `write` tool and shared sessions cannot save.
+
+`/codemode` lists saved tools. `/codemode show <name>` prints one, `/codemode global <name>` moves a project tool to every project, and `/codemode delete <name>` removes it.
+
+Code Mode turns on by itself when an MCP server uses it or a saved tool exists. To have it always on, add it to your settings:
+
+```json
+{ "defaultTools": ["+codemode"] }
+```
+
 ## Color-blind friendly colors (`colorBlindFriendly`)
 
 `"colorBlindFriendly": true` (or press `c` in the first-run color picker, or use the toggle in `/settings`) shows success, added lines, code and numbers in the palette's blue instead of green, and the panel behind a successful tool in the neutral color. Red still means errors and amber warnings, so no meaning rests on telling red from green.

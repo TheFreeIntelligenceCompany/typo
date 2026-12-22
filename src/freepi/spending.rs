@@ -222,7 +222,10 @@ fn fallback_candidate<'a>(
     if candidates.iter().any(|model| model.id == current_id) {
         return None;
     }
-    candidates.iter().copied().find(|model| !model.unavailable)
+    candidates
+        .iter()
+        .copied()
+        .find(|model| !model.unavailable && model.healthy != Some(false))
 }
 
 fn model_target(model: &CatalogModel) -> (String, String) {
@@ -348,6 +351,15 @@ fn fallback_from(
     error: &freepi::errors::ParsedFreePiError,
     current_id: &str,
 ) -> Option<(String, String)> {
+    // No route for this model: take the server's suggestion when it is a free one.
+    if error.reason.as_deref() == Some("route_unavailable") {
+        let id = error.suggested_model.as_deref().filter(|id| *id != current_id)?;
+        return unlimited_candidates(models)
+            .into_iter()
+            .chain(allowance_candidates(models))
+            .find(|model| model.id == id && !model.unavailable && model.healthy != Some(false))
+            .map(model_target);
+    }
     if !free_offer_eligible(error) {
         return None;
     }
@@ -1177,6 +1189,25 @@ mod tests {
     }
 
     #[test]
+    fn a_model_without_a_route_offers_only_a_listed_free_suggestion() {
+        let models = vec![
+            model("spare", "free_unlimited", "main", false),
+            model("paid", "premium_only", "main", false),
+        ];
+        let refusal = |suggested: &str| {
+            freepi::errors::parse_provider_error(&format!(
+                r#"503: {{"code":"no_serving_step","message":"no route","reason":"route_unavailable","suggested_model":"{suggested}"}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            fallback_from(&models, &refusal("spare"), "daily"),
+            Some((freepi::PROVIDER_ID.into(), "spare".into()))
+        );
+        assert_eq!(fallback_from(&models, &refusal("paid"), "daily"), None);
+    }
+
+    #[test]
     fn fallback_skips_unavailable_private_and_current_groups_and_keeps_provider() {
         let models = vec![
             model("main-unlimited", "free_unlimited", "main", true),
@@ -1220,6 +1251,7 @@ mod tests {
             unavailable,
             vision: false,
             usage_x: None,
+            healthy: None,
         }
     }
 
@@ -1239,6 +1271,9 @@ mod tests {
             remaining_credits_today: remaining,
             lane: None,
             hourly_ceiling: None,
+            server_wording: false,
+            reason: None,
+            suggested_model: None,
         }
     }
 }

@@ -1209,6 +1209,15 @@ impl Agent {
             let provider = cli.as_ref().map(|model| model.provider.as_str())
                 .or_else(|| initial?.model["provider"].as_str())
                 .ok_or("--api-key requires a model to be specified via --model, --provider/--model, or --models")?;
+            if crate::freepi::is_freepi_provider(provider)
+                && !crate::freepi::accepts_runtime_key(
+                    args.provider.as_deref(), args.model.as_deref(), &args.models, key,
+                )
+            {
+                return Err(format!(
+                    "--api-key was not sent to FreePi: it is not a FreePi token. Name the model it belongs to with --model provider/id (for FreePi, --model {provider}/<id>)."
+                ).into());
+            }
             resources.runtime_key =
                 Some(std::sync::Arc::new((provider.to_owned(), key.to_owned())));
         }
@@ -1659,6 +1668,7 @@ impl Agent {
     }
 
     pub fn set_interactive_prompt_available(&mut self, available: bool) {
+        crate::freepi::set_interactive(available);
         self.interactive_prompt_available = available;
     }
 
@@ -2272,6 +2282,10 @@ impl Agent {
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
             crate::freepi::set_session_id(id);
         }
+        crate::freepi::set_active(
+            self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+        );
+        self.publish_freepi_history();
         self.permissions.mode = mode;
         self.interactive_prompt_available = interactive;
         self.permission_prompter = prompter;
@@ -3004,6 +3018,10 @@ impl Agent {
 
     pub(crate) fn sync_provider_tools(&mut self) -> Result<(), Error> {
         let active = self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        if !self.subagents.config().is_child() {
+            crate::freepi::set_active(active);
+            self.publish_freepi_history();
+        }
         let mode = if active && crate::freepi::tools::hosted_skills_enabled(&self.args) {
             crate::resources::agent_dir().ok().map(|dir| hosted_skills::mode(&dir, true, false))
         } else {
@@ -3933,6 +3951,19 @@ impl Agent {
             .into();
         Ok(context)
     }
+    /// Tell the FreePi headers what the conversation's latest pair may be used for.
+    pub(crate) fn publish_freepi_history(&self) {
+        if self.subagents.config().is_child() {
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        let (private, reply) = crate::freepi::ads::branch_pair(session.branch_entries());
+        if let Ok(mut state) = crate::freepi::state().lock() {
+            state.latest_pair_private = private;
+        }
+        crate::freepi::record_assistant_text(reply.as_deref());
+    }
+
     fn cache_session_id(&self) -> Option<&str> {
         self.session.as_ref().and_then(|s| s.header["id"].as_str())
     }
@@ -8777,13 +8808,18 @@ impl Agent {
             append_prompt.push_str(crate::freepi::choice::CHOICE_RULES);
         }
         let private = self.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
-        crate::freepi::begin_turn((!private).then_some(prompt));
-        if !private && !crate::resources::offline(self.args.offline)
-            && let Ok(dir) = crate::resources::agent_dir()
-            && let Some(cred) =
-                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-        {
-            crate::freepi::ads::refresh_banner_background(cred.token);
+        // A subagent's task is not the user's prompt and draws no ad.
+        if !self.subagents.config().is_child() {
+            crate::freepi::begin_turn((!private).then_some(prompt));
+            self.publish_freepi_history();
+            if !private && !crate::resources::offline(self.args.offline)
+                && let Ok(dir) = crate::resources::agent_dir()
+                && let Some(cred) =
+                    crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+                && !crate::freepi::take_launch_ad(&cred.token)
+            {
+                crate::freepi::ads::refresh_banner_background(cred.token, "user_message");
+            }
         }
         Ok(Some(append_prompt))
     }
@@ -10199,6 +10235,7 @@ impl Agent {
                     &initial,
                 );
                 let response_started = std::time::Instant::now();
+                self.publish_freepi_history();
                 let res = sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,
@@ -10224,6 +10261,7 @@ impl Agent {
                     response.as_ref().map_or(&Value::Null, |(reply, _)| &reply["tool_calls"]),
                 );
             }
+            let mut raw_error = None;
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;
             let transport_failed = response.is_err();
@@ -10253,7 +10291,18 @@ impl Agent {
                             "error"
                         }
                         .into();
-                    assistant["errorMessage"] = error.to_string().into();
+                    let error = error.to_string();
+                    // Show prose; retry and fallback decisions keep reading the envelope.
+                    let friendly = crate::freepi::is_freepi_provider(&conn.provider)
+                        .then(|| crate::freepi::errors::rewrite_provider_error(&error))
+                        .flatten();
+                    assistant["errorMessage"] = match friendly {
+                        Some(friendly) => {
+                            raw_error = Some(error);
+                            friendly.into()
+                        }
+                        None => error.into(),
+                    };
                     Value::Null
                 }
             };
@@ -10315,10 +10364,11 @@ impl Agent {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
                 self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
-                let error = assistant["errorMessage"]
+                let shown = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
+                let error = raw_error.take().unwrap_or_else(|| shown.clone());
                 if !offered_free_model && !sink.cancel.aborted()
                     && crate::freepi::is_freepi_provider(&conn.provider)
                     && conn.provider != crate::freepi::PRIVATE_PROVIDER_ID
@@ -10332,7 +10382,15 @@ impl Agent {
                         if let Some(target) = crate::catalog::available(&self.prompt_resources.providers)?.into_iter()
                             .find(|m| m["provider"] == provider && m["id"] == model)
                             && crate::session_picker::select_dialog(
-                                &format!("Switch to {} and resend this prompt?", crate::interactive::strip_ansi_and_controls(&model, false)),
+                                &format!(
+                                    "{}Switch to {} and resend this prompt?",
+                                    if refusal.reason.as_deref() == Some("route_unavailable") {
+                                        "This model has no healthy route right now. "
+                                    } else {
+                                        ""
+                                    },
+                                    crate::interactive::strip_ansi_and_controls(&model, false)
+                                ),
                                 &["Stay on this model", "Switch and resend"]
                             )?.as_deref() == Some("Switch and resend")
                         {
@@ -10361,7 +10419,7 @@ impl Agent {
                     )? {
                         continue;
                     }
-                    return Err(AssistantFailure(error).into());
+                    return Err(AssistantFailure(shown).into());
                 }
                 if self.freehand.enabled
                     && self.freehand.edited_pending
@@ -10390,12 +10448,12 @@ impl Agent {
                     if rpc {
                         let messages = std::mem::replace(&mut new_messages, Value::new_array());
                         if !self.end_agent_run(messages, true, sink)? {
-                            return Err(AssistantFailure(error).into());
+                            return Err(AssistantFailure(shown).into());
                         }
                     }
                     attempts += 1;
                     sink.cancel.begin_retry();
-                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.max,delayMs:delay,errorMessage:error.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.max,delayMs:delay,errorMessage:shown.as_str()})?;
                     self.omit_last_attempt(sink)?;
                     if sink.cancel.wait_for_retry(delay) {
                         if rpc {
@@ -10407,21 +10465,21 @@ impl Agent {
                     }
                     sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:"Retry cancelled"})?;
                     if rpc {
-                        return Err(AssistantFailure(error).into());
+                        return Err(AssistantFailure(shown).into());
                     }
                 } else if attempts > 0 {
                     self.end_agent_run(new_messages, false, sink)?;
-                    sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:error.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_end",success:false,attempt:attempts,finalError:shown.as_str()})?;
                     if stop == "error" {
                         self.check_threshold(sink, true)?;
                     }
-                    return Err(AssistantFailure(error).into());
+                    return Err(AssistantFailure(shown).into());
                 }
                 self.end_agent_run(new_messages, false, sink)?;
                 if stop == "error" {
                     self.check_threshold(sink, true)?;
                 }
-                return Err(AssistantFailure(error).into());
+                return Err(AssistantFailure(shown).into());
             }
             let mut results = json::JsonValue::new_array();
             if attempts > 0 {

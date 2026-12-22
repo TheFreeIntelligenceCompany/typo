@@ -23,6 +23,19 @@ fn parse_gift_credits(raw: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// `/bug` in FreePi mode: the text goes to FreePi's `/bug-reports`.
+pub(crate) fn bug_report(text: &str, model: Option<&str>) -> Result<String, Error> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Usage: /bug <what happened>".into());
+    }
+    let jwt = active_jwt()?;
+    let session = freepi::state().lock().ok().map(|s| s.session_id.clone());
+    let reply = api::send_bug_report(&freepi::base_url(), &jwt, text, session.as_deref(), model)?;
+    let id = reply["id"].as_str().unwrap_or("recorded");
+    Ok(format!("Thanks. Bug report received (#{id})."))
+}
+
 /// Dispatch a FreePi slash command. Returns `Ok(Some(output))` if handled,
 /// or `Ok(None)` if `name` is not a FreePi command.
 pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
@@ -116,7 +129,7 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
             let jwt = active_jwt()?;
             let sid = freepi::state().lock().ok().map(|s| s.session_id.clone());
             let val =
-                api::send_bug_report(&base, &jwt, &format!("[feedback] {text}"), sid.as_deref())?;
+                api::send_bug_report(&base, &jwt, &format!("[feedback] {text}"), sid.as_deref(), None)?;
             let id = val["id"].as_str().unwrap_or("recorded");
             Ok(Some(format!("Feedback submitted (id: {id}). Thank you!")))
         }

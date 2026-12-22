@@ -28,6 +28,8 @@ pub struct CatalogModel {
     /// `vision: true` in `/client-version`: the server marks this model as
     /// accepting direct image inputs (`supportsDirectVision`); absent otherwise.
     pub vision: bool,
+    /// `healthy: false` means no route can serve the model right now.
+    pub healthy: Option<bool>,
 }
 
 /// Response from `GET /client-version`.
@@ -246,6 +248,7 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
             note: m["note"].as_str().map(str::to_owned),
             unavailable: m["unavailable"].as_bool().unwrap_or(false),
             vision: m["vision"].as_bool().unwrap_or(false),
+            healthy: m["healthy"].as_bool(),
         });
     }
     ClientVersionResponse {
@@ -704,17 +707,31 @@ pub fn send_bug_report(
     jwt: &str,
     description: &str,
     session_id: Option<&str>,
+    model: Option<&str>,
 ) -> Result<Value, Error> {
+    let body = bug_report_body(description, session_id, model).dump();
+    authed_json(base_url, "POST", "/bug-reports", jwt, Some(&body), 15)
+}
+
+/// `BugReportRequestSchema`: text only, at most 4000 characters.
+pub(crate) fn bug_report_body(
+    description: &str,
+    session_id: Option<&str>,
+    model: Option<&str>,
+) -> Value {
+    let description: String = description.chars().take(4000).collect();
     let mut body = object! {
         description: description,
         cli_version: freepi::client_version(),
-        os: std::env::consts::OS,
+        client: "cli",
     };
+    if let Some(model) = model {
+        body["model"] = model.into();
+    }
     if let Some(sid) = session_id {
         body["session_id"] = sid.into();
     }
-    let body_str = body.dump();
-    authed_json(base_url, "POST", "/bug-reports", jwt, Some(&body_str), 15)
+    body
 }
 
 /// `POST /tools/web-search`
@@ -869,6 +886,15 @@ fn authed_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bug_report_is_text_within_the_server_schema() {
+        let body = bug_report_body(&"a".repeat(5000), Some("s1"), Some("m"));
+        assert_eq!(body["description"].as_str().unwrap().len(), 4000);
+        assert_eq!(body["client"], "cli");
+        assert_eq!(body["session_id"], "s1");
+        assert_eq!(body["model"], "m");
+    }
 
     #[test]
     fn parse_client_version_extracts_models_and_fusion() {

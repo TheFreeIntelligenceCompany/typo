@@ -103,6 +103,11 @@ pub struct ParsedFreePiError {
     pub remaining_credits_today: Option<i64>,
     pub lane: Option<String>,
     pub hourly_ceiling: Option<u64>,
+    /// The server asked for its own message to be shown.
+    pub server_wording: bool,
+    /// `route_unavailable` when no route can serve the model.
+    pub reason: Option<String>,
+    pub suggested_model: Option<String>,
 }
 
 /// Extract a FreePi JSON error object from a raw provider error message
@@ -137,6 +142,12 @@ pub fn parse_provider_error(raw: &str) -> Option<ParsedFreePiError> {
         remaining_credits_today: val["remaining_credits_today"].as_i64(),
         lane: val["lane"].as_str().map(str::to_owned),
         hourly_ceiling: val["hourly_ceiling"].as_u64(),
+        server_wording: val["prompt"] == "github_signin" || val["copy_variant"] == "treatment",
+        reason: val["reason"].as_str().or_else(|| val["error"]["reason"].as_str()).map(str::to_owned),
+        suggested_model: val["suggested_model"]
+            .as_str()
+            .or_else(|| val["error"]["suggested_model"].as_str())
+            .map(str::to_owned),
     })
 }
 
@@ -153,67 +164,81 @@ pub fn is_free_offer_code(code: &str) -> bool {
     FREE_OFFER_CODES.contains(&code)
 }
 
-/// Rewrite a raw FreePi HTTP error into a concise, actionable user-facing message.
+const PROVIDER_FAILING: &str =
+    "This model's provider is failing right now. Try again in a moment, or switch models with /model.";
+const SIGNIN_EXPIRED: &str = "Your FreePi sign-in has expired. Run /login, or restart typo.";
+const PREMIUM_MODEL: &str = "This model needs premium credits. Get some with /buy-credits, or switch to another model with /model. Check your balance at freepi.ai/dashboard.";
+
+/// Codes whose wording the server owns (`SERVER_MESSAGE_CODES` upstream).
+const SERVER_MESSAGE_CODES: &[&str] = &[
+    "concurrent", "reward_required", "premium_allowance", "model_at_capacity",
+    "context_too_long_for_fallback", "context_too_long", "insufficient_credits",
+    "credits_required", "premium_only", "premium_required", "insufficient_premium_credits",
+];
+
+/// Turn a raw FreePi error envelope into the line the user sees: free-pi-cli's
+/// `friendlyText` (error-notice.ts) plus a next step when the text has none.
 pub fn rewrite_provider_error(raw: &str) -> Option<String> {
     let parsed = parse_provider_error(raw)?;
-    let msg = match parsed.code.as_str() {
-        "unauthorized" => {
-            "Your FreePi session expired. Run /login, or restart typo to sign in again.".to_owned()
+    let code = parsed.code.as_str();
+    let message = parsed.message.trim();
+    let server = |fallback: &str, step: &str, has_step: &str| {
+        let text = if message.is_empty() { fallback } else { message };
+        if text.contains(has_step) { text.to_owned() } else { format!("{text} {step}") }
+    };
+    Some(match code {
+        "upstream_error" if message.to_ascii_lowercase().contains("overloaded") => message.to_owned(),
+        "upstream_error" => PROVIDER_FAILING.to_owned(),
+        "unauthorized" => SIGNIN_EXPIRED.to_owned(),
+        "model_requires_credits" if !message.to_ascii_lowercase().contains("premium credit") => {
+            PREMIUM_MODEL.to_owned()
         }
-        "concurrent_session" => {
-            "Another FreePi session is active on this account. Run /close-other-session to take over here.".to_owned()
-        }
-        "upgrade_required" => {
-            "This CLI version is below the FreePi minimum version. Please update typo and restart.".to_owned()
-        }
-        "consent_required" => {
-            "FreePi terms have been updated. Run /login or restart typo to review and accept.".to_owned()
-        }
-        "insufficient_credits" => {
-            "This model or tool requires purchased credits. Run /buy-credits to add credits, or switch to a free model with /model.".to_owned()
-        }
-        "model_requires_credits" | "premium_allowance" | "model_at_capacity" => {
-            let base = if parsed.message.is_empty() {
-                "This model isn't available on your current plan right now."
-            } else {
-                &parsed.message
-            };
-            format!("{base} Switch to a free model with /model, or run /buy-credits.")
-        }
+        "concurrent_session" => server(
+            "Another FreePi session is active on this account.",
+            "Run /close-other-session to take over here.",
+            "/close-other-session",
+        ),
+        "upgrade_required" => server(
+            "This version is below the FreePi minimum.",
+            "Run typo update, then restart.",
+            "typo update",
+        ),
+        "consent_required" => server("FreePi terms have changed.", "Run /login to accept them.", "/login"),
         "guest_allowance" | "guest_unavailable" | "guest_login_required" => {
-            let base = if parsed.message.is_empty() {
-                "Guest access is limited."
-            } else {
-                &parsed.message
-            };
-            format!("{base} Run /login free-pi to sign in for a daily free allowance.")
+            server("Guest access is limited.", "Run /login free-pi to sign in.", "/login")
         }
+        // Worded so Typo's overflow recovery recognises it.
         "context_ceiling" | "context_too_long" | "context_too_long_for_fallback" => {
-            "This conversation exceeds the context limit. Run /compact or /new to continue.".to_owned()
+            "This conversation exceeds the context window. Run /compact or /new to continue.".to_owned()
         }
         "first_prompt_too_long" => {
-            "Your first prompt is too long for this account tier. Try shortening it.".to_owned()
+            "That first message is larger than this account allows. Shorten it and send again.".to_owned()
         }
+        "insufficient_credits" => server(
+            "This needs purchased credits.",
+            "Run /buy-credits, or switch models with /model.",
+            "/buy-credits",
+        ),
         "daily_cap" | "queue_wait" | "rolling_cap" | "global_cap" | "hourly_ceiling"
-        | "concurrent" => {
-            let fields = LimitNoticeFields {
-                limit: parsed.limit.unwrap_or_else(|| parsed.code.clone()),
+            if !parsed.server_wording && parsed.remaining_credits_today.is_some() =>
+        {
+            format_limit_notice(&LimitNoticeFields {
+                limit: parsed.limit.clone().unwrap_or_else(|| code.to_owned()),
                 retry_after_seconds: parsed.retry_after_seconds,
                 remaining_credits_today: parsed.remaining_credits_today.unwrap_or(0),
-                lane: parsed.lane,
+                lane: parsed.lane.clone(),
                 hourly_ceiling: parsed.hourly_ceiling,
-            };
-            format_limit_notice(&fields)
+            })
         }
         _ => {
-            if !parsed.message.is_empty() {
-                parsed.message
+            let text = if message.is_empty() { format!("FreePi refused the request ({code}).") } else { message.to_owned() };
+            if SERVER_MESSAGE_CODES.contains(&code) && message.contains('/') || text.contains(" /") {
+                text
             } else {
-                format!("FreePi error: {}", parsed.code)
+                format!("{text} Try again later, or switch models with /model.")
             }
         }
-    };
-    Some(msg)
+    })
 }
 
 #[cfg(test)]
@@ -234,6 +259,22 @@ mod tests {
         assert!(is_non_retryable_freepi_error(raw));
         let friendly = rewrite_provider_error(raw).unwrap();
         assert!(friendly.contains("spare capacity"));
+    }
+
+    #[test]
+    fn every_rewrite_is_prose_with_a_next_step() {
+        for code in ERROR_CODES {
+            let raw = format!(r#"403: {{"code":"{code}","message":"Refused."}}"#);
+            let text = rewrite_provider_error(&raw).unwrap();
+            assert!(!text.contains('{') && text.len() > "Refused.".len(), "{code}: {text}");
+            assert_eq!(
+                crate::compaction::overflow_error(&text, "free-pi"),
+                matches!(*code, "context_ceiling" | "context_too_long" | "context_too_long_for_fallback"),
+                "{code}: {text}"
+            );
+        }
+        let upstream = rewrite_provider_error(r#"502: {"code":"upstream_error","message":"502"}"#);
+        assert_eq!(upstream.as_deref(), Some(PROVIDER_FAILING));
     }
 
     #[test]

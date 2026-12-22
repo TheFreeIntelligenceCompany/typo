@@ -2693,6 +2693,20 @@ impl SubagentManager {
                 inherited_provider.model.clone(),
             ),
         };
+        if crate::freepi::subagent_would_leak(
+            &inherited_provider.provider,
+            &child_provider,
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        ) {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return Err(format!(
+                "Refusing to start this subagent on FreePi: this session uses {}, and FreePi would receive the task. Omit `provider` and `model`, or switch the session to FreePi with /model first.",
+                inherited_provider.provider
+            )
+            .into());
+        }
         let child_thinking = args["thinking"]
             .as_str()
             .map(str::to_owned)
@@ -3534,6 +3548,11 @@ impl SubagentManager {
                 spec.remaining_tree_budget.to_string(),
             );
 
+        cmd.env(
+            crate::freepi::ENV_SUBAGENT_SESSION,
+            crate::freepi::subagent_session_id(&spec.id),
+        );
+
         // Explicitly scrub inherited provider credential & custom-endpoint env vars
         // BEFORE conditionally setting them for same-provider delegation so a nested
         // provider switch can NEVER inherit an ancestor's key or base URL.
@@ -3953,9 +3972,12 @@ impl SubagentManager {
             .working_dir(&spec.cwd)
             .append_system_prompt(Self::build_child_system_prompt(spec))
             .max_subagent_depth(spec.max_depth);
-        if let Some(sid) = &spec.persistent_session_id {
-            builder = builder.session_id(sid);
-        }
+        let session_id = match &spec.persistent_session_id {
+            Some(sid) => sid.clone(),
+            None => crate::session::uuid_v4()?,
+        };
+        crate::freepi::register_subagent(&session_id, &spec.id);
+        builder = builder.session_id(&session_id);
 
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {

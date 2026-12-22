@@ -16,9 +16,9 @@ use json::{JsonValue as Value, object};
 
 const POPULAR_PROVIDERS: &[&str] = &[
     "free-pi",
+    "openrouter",
     "anthropic",
     "openai",
-    "openrouter",
     "google",
     "xai",
     "mistral",

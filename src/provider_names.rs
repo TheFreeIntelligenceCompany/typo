@@ -91,6 +91,97 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
     ("zai-coding-cn", "Z.AI Coding CN", "Z.AI Coding CN API key"),
 ];
 
+/// More providers Typo knows the address of: id, name, address, API format. Their models
+/// are read from the provider when it is connected, so none are bundled.
+#[rustfmt::skip]
+pub(crate) const STOCK: &[(&str, &str, &str, &str)] = &[
+    ("302ai", "302.AI", "https://api.302.ai/v1", "openai-completions"),
+    ("abacus", "Abacus RouteLLM", "https://routellm.abacus.ai/v1", "openai-completions"),
+    ("ai21", "AI21", "https://api.ai21.com/studio/v1", "openai-completions"),
+    ("aihubmix", "AIHubMix", "https://aihubmix.com/v1", "openai-completions"),
+    ("aimlapi", "AI/ML API", "https://api.aimlapi.com/v1", "openai-completions"),
+    ("alibaba", "Alibaba Cloud (Qwen)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "openai-completions"),
+    ("alibaba-cn", "Alibaba Cloud CN (Qwen)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "openai-completions"),
+    ("alibaba-coding-plan", "Alibaba Coding Plan", "https://coding-intl.dashscope.aliyuncs.com/v1", "openai-completions"),
+    ("amazon-nova", "Amazon Nova", "https://api.nova.amazon.com/v1", "openai-completions"),
+    ("arcee", "Arcee AI", "https://api.arcee.ai/api/v1", "openai-completions"),
+    ("berget", "Berget AI", "https://api.berget.ai/v1", "openai-completions"),
+    ("byteplus", "BytePlus ModelArk", "https://ark.ap-southeast.bytepluses.com/api/v3", "openai-completions"),
+    ("chutes", "Chutes", "https://llm.chutes.ai/v1", "openai-completions"),
+    ("cohere", "Cohere", "https://api.cohere.ai/compatibility/v1", "openai-completions"),
+    ("cortecs", "Cortecs", "https://api.cortecs.ai/v1", "openai-completions"),
+    ("crusoe", "Crusoe Cloud", "https://api.inference.crusoecloud.com/v1", "openai-completions"),
+    ("deepinfra", "DeepInfra", "https://api.deepinfra.com/v1/openai", "openai-completions"),
+    ("digitalocean", "DigitalOcean", "https://inference.do-ai.run/v1", "openai-completions"),
+    ("edenai", "Eden AI", "https://api.edenai.run/v3", "openai-completions"),
+    ("evroc", "evroc", "https://models.think.evroc.com/v1", "openai-completions"),
+    ("featherless", "Featherless", "https://api.featherless.ai/v1", "openai-completions"),
+    ("friendli", "FriendliAI", "https://api.friendli.ai/serverless/v1", "openai-completions"),
+    ("gmicloud", "GMI Cloud", "https://api.gmi-serving.com/v1", "openai-completions"),
+    ("greenpt", "GreenPT", "https://api.greenpt.ai/v1", "openai-completions"),
+    ("helicone", "Helicone", "https://ai-gateway.helicone.ai/v1", "openai-completions"),
+    ("hetzner", "Hetzner", "https://inference.hetzner.com/v1", "openai-completions"),
+    ("hpc-ai", "HPC-AI", "https://api.hpc-ai.com/inference/v1", "openai-completions"),
+    ("hyperbolic", "Hyperbolic", "https://api.hyperbolic.xyz/v1", "openai-completions"),
+    ("inception", "Inception", "https://api.inceptionlabs.ai/v1", "openai-completions"),
+    ("inference-net", "Inference.net", "https://api.inference.net/v1", "openai-completions"),
+    ("io-net", "io.net", "https://api.intelligence.io.solutions/api/v1", "openai-completions"),
+    ("jan", "Jan", "http://127.0.0.1:1337/v1", "openai-completions"),
+    ("kilo", "Kilo Gateway", "https://api.kilo.ai/api/gateway", "openai-completions"),
+    ("llama-cpp", "llama.cpp server", "http://127.0.0.1:8080/v1", "openai-completions"),
+    ("llmgateway", "LLM Gateway", "https://api.llmgateway.io/v1", "openai-completions"),
+    ("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1", "openai-completions"),
+    ("longcat", "LongCat", "https://api.longcat.chat/openai", "openai-completions"),
+    ("modelscope", "ModelScope", "https://api-inference.modelscope.cn/v1", "openai-completions"),
+    ("morph", "Morph", "https://api.morphllm.com/v1", "openai-completions"),
+    ("nano-gpt", "NanoGPT", "https://nano-gpt.com/api/v1", "openai-completions"),
+    ("nearai", "NEAR AI", "https://cloud-api.near.ai/v1", "openai-completions"),
+    ("nebius", "Nebius Token Factory", "https://api.tokenfactory.nebius.com/v1", "openai-completions"),
+    ("novita", "Novita AI", "https://api.novita.ai/openai/v1", "openai-completions"),
+    ("nscale", "Nscale", "https://inference.api.nscale.com/v1", "openai-completions"),
+    ("ollama", "Ollama", "http://127.0.0.1:11434/v1", "openai-completions"),
+    ("ollama-cloud", "Ollama Cloud", "https://ollama.com/v1", "openai-completions"),
+    ("opper", "Opper", "https://api.opper.ai/v3/compat", "openai-completions"),
+    ("ovhcloud", "OVHcloud", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "openai-completions"),
+    ("parasail", "Parasail", "https://api.parasail.io/v1", "openai-completions"),
+    ("perplexity", "Perplexity", "https://api.perplexity.ai/v1", "openai-responses"),
+    ("phala", "Phala", "https://inference.phala.com/v1", "openai-completions"),
+    ("poe", "Poe", "https://api.poe.com/v1", "openai-completions"),
+    ("poolside", "Poolside", "https://inference.poolside.ai/v1", "openai-completions"),
+    ("prime-intellect", "Prime Intellect", "https://api.pinference.ai/api/v1", "openai-completions"),
+    ("qiniu", "Qiniu", "https://api.qnaigc.com/v1", "openai-completions"),
+    ("regolo", "Regolo AI", "https://api.regolo.ai/v1", "openai-completions"),
+    ("reka", "Reka", "https://api.reka.ai/v1", "openai-completions"),
+    ("requesty", "Requesty", "https://router.requesty.ai/v1", "openai-completions"),
+    ("sakana", "Sakana AI", "https://api.sakana.ai/v1", "openai-completions"),
+    ("sambanova", "SambaNova", "https://api.sambanova.ai/v1", "openai-completions"),
+    ("sarvam", "Sarvam AI", "https://api.sarvam.ai/v2", "openai-completions"),
+    ("scaleway", "Scaleway", "https://api.scaleway.ai/v1", "openai-completions"),
+    ("siliconflow", "SiliconFlow", "https://api.siliconflow.com/v1", "openai-completions"),
+    ("siliconflow-cn", "SiliconFlow CN", "https://api.siliconflow.cn/v1", "openai-completions"),
+    ("stackit", "STACKIT", "https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1", "openai-completions"),
+    ("stepfun", "StepFun", "https://api.stepfun.ai/v1", "openai-completions"),
+    ("stepfun-cn", "StepFun CN", "https://api.stepfun.com/v1", "openai-completions"),
+    ("synthetic", "Synthetic", "https://api.synthetic.new/openai/v1", "openai-completions"),
+    ("tencent", "Tencent TokenHub", "https://tokenhub.tencentmaas.com/v1", "openai-completions"),
+    ("tinfoil", "Tinfoil", "https://inference.tinfoil.sh/v1", "openai-completions"),
+    ("upstage", "Upstage", "https://api.upstage.ai/v1", "openai-completions"),
+    ("venice", "Venice AI", "https://api.venice.ai/api/v1", "openai-completions"),
+    ("vllm", "vLLM", "http://127.0.0.1:8000/v1", "openai-completions"),
+    ("volcengine", "Volcengine Ark", "https://ark.cn-beijing.volces.com/api/v3", "openai-completions"),
+    ("vultr", "Vultr", "https://api.vultrinference.com/v1", "openai-completions"),
+    ("wandb", "Weights & Biases", "https://api.inference.wandb.ai/v1", "openai-completions"),
+    ("writer", "Writer", "https://api.writer.com/v1", "openai-completions"),
+    ("zenmux", "ZenMux", "https://zenmux.ai/api/v1", "openai-completions"),
+    ("zhipuai", "Zhipu AI (GLM)", "https://open.bigmodel.cn/api/paas/v4", "openai-completions"),
+];
+
+/// A stock provider by its ID or name.
+pub(crate) fn stock(text: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    let text = text.trim();
+    STOCK.iter().find(|(id, name, ..)| id.eq_ignore_ascii_case(text) || name.eq_ignore_ascii_case(text))
+}
+
 pub(crate) fn display_name(id: &str) -> &str {
     if id == "openai-codex" {
         return "OpenAI Codex";
@@ -98,9 +189,24 @@ pub(crate) fn display_name(id: &str) -> &str {
     PROVIDERS
         .iter()
         .find_map(|&(key, name, _)| (key == id).then_some(name))
-        .unwrap_or(match id {
-            "ollama" => "Ollama",
-            "lmstudio" => "LM Studio",
-            _ => id,
-        })
+        .unwrap_or_else(|| STOCK.iter().find(|(key, ..)| *key == id).map_or(id, |(_, name, ..)| name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stock_providers_are_unique_and_do_not_shadow_built_in_ones() {
+        let mut seen = std::collections::HashSet::new();
+        for (id, name, base, _) in STOCK {
+            assert!(seen.insert(id.to_lowercase()), "{id}");
+            assert!(!PROVIDERS.iter().any(|(known, known_name, _)| known == id || known_name == name), "{id}");
+            let url = url::Url::parse(base).unwrap();
+            assert!(url.scheme() == "https" || url.host_str() == Some("127.0.0.1"), "{base}");
+            assert!(!base.ends_with('/'), "{base}");
+        }
+        assert_eq!(stock("DeepInfra").unwrap().0, "deepinfra");
+        assert_eq!(display_name("wandb"), "Weights & Biases");
+    }
 }

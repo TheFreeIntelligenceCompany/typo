@@ -31,7 +31,7 @@ fn providers(registry: &catalog::ProviderRegistrations) -> Result<Vec<Provider>,
     methods.insert("openai-codex", ("OpenAI Codex", "API key"));
     let (config, registrations) = registry.config(&resources::agent_dir()?)?;
     for (id, provider) in config["providers"].entries() {
-        let entry = methods.entry(id).or_insert((id, "API key"));
+        let entry = methods.entry(id).or_insert((crate::provider_names::display_name(id), "API key"));
         if let Some(name) = provider["name"]
             .as_str()
             .or_else(|| registrations[id]["oauth"]["name"].as_str())
@@ -89,6 +89,9 @@ pub(crate) fn completion_rows(
             );
             (search, provider.id, description)
         })
+        .chain(crate::provider_names::STOCK.iter().map(|&(id, name, base, _)| {
+            (format!("{id} {name} {base}"), id.to_owned(), format!("{name} · {}", if base.starts_with("http://") { "this computer" } else { "API key" }))
+        }))
         .collect()
 }
 fn field(title: &str, secret: bool) -> Result<Option<String>, Error> {
@@ -774,6 +777,13 @@ fn login_with_method(
     if guest_requested && exact.is_none() {
         return Err("FreePi is not available as a provider in this configuration.".into());
     }
+    if exact.is_none()
+        && !account_only
+        && let Some((id, ..)) = crate::provider_names::stock(reference)
+    {
+        super::provider_setup::add_custom_provider(agent, args, sink, Some(id), "")?;
+        return Ok(());
+    }
     let direct = exact.is_some();
     if let Some(index) = exact {
         choices = vec![choices.remove(index)];
@@ -795,10 +805,22 @@ fn login_with_method(
         "free-pi" => "FreePi, free models".to_owned(),
         _ => p.name.clone(),
     };
-    let name_width = choices.iter().map(|p| crate::width::visible_width(&name_of(p))).max().unwrap_or(0).min(28);
-    let mut labels: Vec<_> = choices
+    let allow_custom = !direct && !account_only;
+    const LOCAL: [&str; 2] = ["ollama", "lmstudio"];
+    // Stock providers not connected yet. A connected one is among the choices already.
+    let stock: Vec<_> = crate::provider_names::STOCK
         .iter()
-        .map(|p| {
+        .filter(|(id, ..)| allow_custom && !LOCAL.contains(id) && !choices.iter().any(|p| p.id == *id))
+        .collect();
+    let name_width = choices.iter().map(|p| crate::width::visible_width(&name_of(p))).max().unwrap_or(0).min(28);
+    enum Row {
+        Known(usize),
+        Stock(&'static str),
+    }
+    let mut rows: Vec<(Row, String)> = choices
+        .iter()
+        .enumerate()
+        .map(|(index, p)| {
             let name = crate::session_picker::clipped_ellipsis(&name_of(p), name_width);
             let pad = " ".repeat(name_width - crate::width::visible_width(&name));
             let method = match (p.oauth, p.api && !account_only) {
@@ -808,21 +830,36 @@ fn login_with_method(
             };
             let status = if auth[&p.id].is_object() { "✓ connected" } else { "" };
             // After the tab: words the search also finds.
-            format!("{name}{pad}  {method:<14}  {status}\t{} {}", p.id, p.name)
+            (Row::Known(index), format!("{name}{pad}  {method:<14}  {status}\t{} {}", p.id, p.name))
         })
         .collect();
-    let allow_custom = !direct && !account_only;
-    // Local servers run on this computer and need no account.
-    const LOCAL: [(&str, &str); 2] = [("ollama", "Ollama"), ("lmstudio", "LM Studio")];
-    // They follow the popular providers, where they are seen without scrolling.
+    // The best-known local servers follow the popular providers, where they are seen without scrolling.
     let local_at = choices
         .iter()
         .take_while(|p| super::provider_setup::is_popular(&p.id))
         .count();
+    // The rest is alphabetical, whichever list a provider comes from.
+    for &&(id, name, base, _) in &stock {
+        let on_this_computer = base.starts_with("http://");
+        let (method, words) = if on_this_computer { ("this computer", "local server free offline") } else { ("API key", "") };
+        let label = format!("{name:<name_width$}  {method:<14}  \t{id} {base} {words}");
+        let at = rows[local_at..]
+            .iter()
+            .position(|(row, _)| match row {
+                Row::Known(index) => choices[*index].name.to_lowercase() > name.to_lowercase(),
+                Row::Stock(other) => crate::provider_names::display_name(other).to_lowercase() > name.to_lowercase(),
+            })
+            .map_or(rows.len(), |at| at + local_at);
+        rows.insert(at, (Row::Stock(id), label));
+    }
     if allow_custom {
-        labels.splice(local_at..local_at, LOCAL.iter().map(|(_, name)| {
-            format!("{name:<name_width$}  {:<14}  \tlocal server free offline", "this computer")
+        rows.splice(local_at..local_at, LOCAL.iter().map(|id| {
+            let name = crate::provider_names::display_name(id);
+            (Row::Stock(id), format!("{name:<name_width$}  {:<14}  \tlocal server free offline", "this computer"))
         }));
+    }
+    let (rows, mut labels): (Vec<Row>, Vec<String>) = rows.into_iter().unzip();
+    if allow_custom {
         labels.push("+ Another provider, by URL or name\tcustom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
     }
     let mut picked = None;
@@ -845,19 +882,21 @@ fn login_with_method(
                 return Ok(());
             };
             picked = Some(index);
-            let local = index.checked_sub(local_at).and_then(|i| LOCAL.get(i)).filter(|_| allow_custom);
-            let index = if allow_custom && index >= local_at + LOCAL.len() { index - LOCAL.len() } else { index };
-            if local.is_some() || index >= choices.len() {
-                let local = local.map(|(id, _)| *id);
+            let (known, stock) = match rows.get(index) {
+                Some(Row::Known(index)) => (Some(*index), None),
+                Some(Row::Stock(id)) => (None, Some(*id)),
+                None => (None, None),
+            };
+            let Some(known) = known else {
                 // Only an address is worth carrying over; "local" or "custom" was a search.
-                let address = local.is_none() && typed.contains(['.', ':', '/']);
+                let address = stock.is_none() && typed.contains(['.', ':', '/']);
                 let typed = if address { typed.as_str() } else { "" };
-                if super::provider_setup::add_custom_provider(agent, args, sink, local, typed)? {
+                if super::provider_setup::add_custom_provider(agent, args, sink, stock, typed)? {
                     return Ok(());
                 }
                 continue;
-            }
-            &choices[index]
+            };
+            &choices[known]
         };
         // How to connect, asked only when there is a choice. Esc goes back to the list.
         let mut guest_requested = guest_requested;

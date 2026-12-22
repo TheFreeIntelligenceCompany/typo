@@ -60,7 +60,7 @@ Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `
 
 ### Adding or repairing a provider
 
-Open `/login` and pick a provider. FreePi and popular providers come first, and typing searches the list by name (`claude` and `chatgpt` work too). Connected providers are marked `✓ connected`. **Ollama** and **LM Studio** are in the list too, marked `this computer`. Choose **Another provider, by URL or name** for anything else. **Esc** always goes back one step.
+Open `/login` and pick a provider. FreePi and OpenRouter come first, then other popular providers, then more than 100 others in alphabetical order. Typing searches by name or address (`claude` and `chatgpt` work too). Connected providers are marked `✓ connected`. **Ollama**, **LM Studio**, **vLLM**, **llama.cpp server** and **Jan** are in the list too, marked `this computer`. Choose **Another provider, by URL or name** for anything else. **Esc** always goes back one step.
 
 1. Paste the address as the provider's documentation gives it, or type a name such as Groq or Ollama. Typo finds the `/v1` model list by itself and uses the Anthropic format for addresses such as `https://api.example.com/anthropic` or `…/v1/messages`. The address of a provider Typo already supports opens that provider's own sign-in.
 2. Paste your API key. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Servers on your computer or network are asked for a key only if they require one. **Tab** opens the address, name and API format options.

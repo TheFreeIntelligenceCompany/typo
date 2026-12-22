@@ -35,7 +35,10 @@ const BUILTINS: &[(&str, &str, &str)] = &[
 
 /// Return the canonical endpoint for a recognized hosted or local provider.
 pub(super) fn builtin(id: &str) -> Option<Endpoint> {
-    let id = normalize_name(id)?;
+    let Some(id) = normalize_name(id) else {
+        let &(id, _, base, api) = crate::provider_names::stock(id)?;
+        return Some(Endpoint { id: id.to_owned(), base: base.to_owned(), api });
+    };
     let (id, base, api) = BUILTINS
         .iter()
         .copied()

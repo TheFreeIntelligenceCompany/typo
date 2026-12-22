@@ -284,8 +284,11 @@ fn key_prompt(
 ) -> Result<Answer, Error> {
     let can_reuse = saved.key(ep).is_some();
     let replacing = saved.auth["key"].is_string() || can_reuse;
-    let allow_blank =
-        issue.is_empty() && action != Action::Key && (can_reuse || saved.auth.is_null());
+    // Every hosted provider Typo knows needs a key.
+    let needs_key = !endpoint::is_local(ep) && endpoint::builtin(&ep.id).is_some_and(|known| known == *ep);
+    let allow_blank = issue.is_empty()
+        && action != Action::Key
+        && (can_reuse || saved.auth.is_null() && !needs_key);
     let instruction = if allow_blank && can_reuse {
         "Leave blank to use the configured key."
     } else if allow_blank {

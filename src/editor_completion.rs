@@ -11,7 +11,6 @@ use unicode_width::UnicodeWidthStr;
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
-    ("setup", "Your providers: models, keys, add or remove"),
     ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
@@ -1128,14 +1127,11 @@ impl Menu {
                 } else {
                     format!("{pointer}{label:<16}  {description}")
                 };
-                let mut cells = 0;
-                let clipped: String = raw
-                    .graphemes(true)
-                    .take_while(|g| {
-                        cells += UnicodeWidthStr::width(*g);
-                        cells < width
-                    })
-                    .collect();
+                let mut clipped = crate::session_picker::clipped_ellipsis(&raw, width.saturating_sub(1));
+                if selected {
+                    let used = UnicodeWidthStr::width(clipped.as_str());
+                    clipped.push_str(&" ".repeat(width.saturating_sub(1 + used)));
+                }
                 if selected {
                     crate::canvas::selected_row(&clipped)
                 } else if !description.is_empty() {

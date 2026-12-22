@@ -3527,10 +3527,8 @@ fn builtin_header(agent: &Agent) -> String {
         });
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
-    } else if agent.settings.free_mode_at_startup {
-        "Type /login to connect FreePi or any provider."
     } else {
-        "Start with /login to connect a provider."
+        "Type /login to connect a provider."
     };
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
@@ -4100,7 +4098,7 @@ pub fn run(
                     "{} {}",
                     crate::canvas::accent("First time in Typo?"),
                     crate::canvas::muted(
-                        "Type /tutorial for a quick 4-track hands-on tour (or just start typing)."
+                        "Type /tutorial for a hands-on tour."
                     )
                 );
                 #[cfg(any(unix, windows))]

@@ -2658,7 +2658,7 @@ impl Editor {
         }
         let mut frame = crate::editor_layout::Frame::default();
         let mut synced_editor_text: Option<String> = None;
-        self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+        self.widgets.suggestions = menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
         if changes
             .iter()
             .any(|change| matches!(change, EditorChange::Set(_)))
@@ -2762,7 +2762,7 @@ impl Editor {
                             menu.dismiss();
                         }
                         self.widgets.suggestions =
-                            menu.rows(&self.commands, self.term.width, self.term.height);
+                            menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
                         Key::Ignore
                     }
                     SuiteCommand::History(text) => {
@@ -3627,7 +3627,7 @@ impl Editor {
                 }
             }
             let layout = crate::editor_layout::Layout::new(&text, before.len(), width, &pastes);
-            self.widgets.suggestions = menu.rows(&self.commands, self.term.width, self.term.height);
+            self.widgets.suggestions = menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
             // Turn output and the transcript join the prompt's frame below:
             // `draw_draft` presents them in one synchronized write.
             self.absorb_turn_output(&mut frame)?;

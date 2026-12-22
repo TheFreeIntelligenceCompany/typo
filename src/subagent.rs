@@ -3769,11 +3769,12 @@ impl SubagentManager {
                 }
                 Some("permission_request") => {
                     let tool = event["toolName"].as_str().unwrap_or("tool");
+                    // Named as its row is: the given name, else the role.
                     let mut who = format!("Agent {}", spec.id.strip_prefix("sa-").unwrap_or(&spec.id));
-                    if !spec.role.is_empty() && spec.role != spec.handle {
+                    if !spec.handle.starts_with("sa-") && spec.handle.replace('-', " ") != who.to_lowercase() {
+                        who = format!("{who} · {}", spec.handle.replace('-', " "));
+                    } else if !spec.role.starts_with("sa-") && !spec.role.starts_with("agent") {
                         who = format!("{who} · {}", spec.role);
-                    } else if spec.handle != spec.id {
-                        who = format!("{who} · {}", spec.handle);
                     }
                     self.update_record_and_emit(
                         &spec.id,
@@ -3787,11 +3788,18 @@ impl SubagentManager {
                             tool,
                             &event["args"],
                             event["reason"].as_str().unwrap_or(""),
+                            &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
                         )
                         .unwrap_or(crate::permissions::PromptChoice::Deny)
                     } else {
                         crate::permissions::PromptChoice::Deny
                     };
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.active_tool = Some(tool.to_owned()),
+                        on_update,
+                    );
                     let reply = object! {
                         "type": "permission_response",
                         id: event["id"].clone(),

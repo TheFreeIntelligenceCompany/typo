@@ -318,6 +318,14 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
     result
 }
 
+/// A key already on its way when an approval appeared is not an answer to it: an
+/// Enter meant for the message being typed must not allow a command. Keys that only
+/// deny or repaint still count.
+fn typed_ahead(since_opened: std::time::Duration, key: Key) -> bool {
+    since_opened < std::time::Duration::from_millis(500)
+        && !matches!(key, Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize)
+}
+
 pub struct ExtensionSelector {
     term: Terminal,
     request: json::JsonValue,
@@ -495,6 +503,9 @@ impl ExtensionSelector {
         Ok(self.term.key()?)
     }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
+        if self.approval && typed_ahead(self.opened.elapsed(), key) {
+            return Ok(None);
+        }
         let id = self.id().clone();
         match key {
             Key::Up | Key::Text('k') => self.index = self.index.saturating_sub(1),
@@ -2584,5 +2595,20 @@ mod trust_tests {
         assert_eq!(lines.last().map(String::as_str), Some("· settings (a, b, c, d)"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(trust_summary_lines(&dir), ["Nothing in it that Typo would load or run."]);
+    }
+}
+
+#[cfg(test)]
+mod typed_ahead_tests {
+    use super::{Key, typed_ahead};
+    use std::time::Duration;
+
+    #[test]
+    fn a_key_in_flight_cannot_approve() {
+        let soon = Duration::from_millis(40);
+        assert!(typed_ahead(soon, Key::Enter));
+        assert!(typed_ahead(soon, Key::Text('j')));
+        assert!(!typed_ahead(soon, Key::Cancel));
+        assert!(!typed_ahead(Duration::from_millis(600), Key::Enter));
     }
 }

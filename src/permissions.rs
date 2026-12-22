@@ -1874,7 +1874,7 @@ pub(crate) fn prompt_user_approval(
     arguments: &Value,
     reason: &str,
 ) -> Result<PromptChoice, Error> {
-    approval(None, tool_name, arguments, reason)
+    approval(None, tool_name, arguments, reason, &|| false)
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"
@@ -1884,8 +1884,9 @@ pub(crate) fn prompt_child_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
-    approval(Some(agent), tool_name, arguments, reason)
+    approval(Some(agent), tool_name, arguments, reason, stopped)
 }
 
 #[cfg(any(unix, windows))]
@@ -1894,10 +1895,22 @@ fn approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
     // Agents run side by side; their questions are asked one at a time.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if agent.is_some() {
+        // Another dialog or menu has the keyboard: wait for it to close.
+        while crate::working_indicator::open_dialogs() > 0 && !stopped() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        crate::terminal::ParentTerminal::adopt_editor();
+    }
+    // An agent stopped while its question waited in line is not asked about.
+    if stopped() {
+        return Ok(PromptChoice::Deny);
+    }
     let question = approval_question(tool_name, arguments);
     let title = match agent {
         Some(agent) => format!("{agent} asks. {question}"),
@@ -1939,6 +1952,7 @@ fn approval(
     _tool_name: &str,
     _arguments: &Value,
     _reason: &str,
+    _stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
     Ok(PromptChoice::Deny)
 }

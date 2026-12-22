@@ -2452,6 +2452,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     let warning_at = agent.anthropic_warning_at.unwrap_or(entry_count).min(entry_count);
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
+    let mut last_block = None;
     for (index, entry) in entries.into_iter().enumerate() {
         if index == warning_at
             && let Some(warning) = &warning
@@ -2483,7 +2484,8 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }
-        if let Some(item) = transcript::saved(
+        let blocks = transcript::saved_blocks(message);
+        if let Some(mut item) = transcript::saved(
             message,
             agent.settings.hide_thinking,
             &display,
@@ -2493,6 +2495,13 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             fullscreen,
             Some(&subagent_snap.records),
         ) {
+            if let Some((first, after)) = blocks {
+                // A user prompt brings its own leading row.
+                if last_block.is_some_and(|last| last != first) && first != transcript::Block::Prompt {
+                    item.1.insert(0, '\n');
+                }
+                last_block = Some(after);
+            }
             output.push(item);
             if agent.settings.show_response_stats
                 && let Some(stats) = transcript::response_stats_line(message, &markdown)

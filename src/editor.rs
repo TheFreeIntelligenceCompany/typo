@@ -1262,7 +1262,8 @@ impl Editor {
     /// Attach (or detach) the live-turn hooks that let a running model turn
     /// keep the prompt interactive.
     pub(crate) fn set_turn(&mut self, turn: Option<crate::turn_input::Hooks>) {
-        self.term.live_reader = turn.is_some();
+        // Also at the idle prompt: a background agent's approval takes the keys there.
+        self.term.live_reader = true;
         self.turn = turn;
         self.submitted_follow_up = false;
     }
@@ -2296,6 +2297,14 @@ impl Editor {
             |editor| loop {
                 if shutdown_requested() {
                     return Ok(Key::Eof);
+                }
+                // A background agent's approval owns the screen: draw nothing over it,
+                // then repaint once.
+                if editor.turn.is_none() && crate::working_indicator::open_dialogs() > 0 {
+                    while crate::working_indicator::open_dialogs() > 0 && !shutdown_requested() {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if let Some(turn) = editor.turn.clone() {
                     if turn.finished() {

@@ -126,12 +126,32 @@ fn dialog_focus(open: bool) -> io::Result<()> {
     crate::working_indicator::dialog(open)
 }
 
+/// The console the prompt editor owns, for dialogs opened by threads that did not
+/// start as a turn (a subagent's approval).
+static EDITOR_CONSOLE: Mutex<Option<ParentTerminal>> = Mutex::new(None);
+
+#[derive(Clone)]
 pub(crate) struct ParentTerminal {
     mode: Option<Mode>,
     original: Option<InputMode>,
 }
 
 impl ParentTerminal {
+    /// Nest this thread's dialogs under the editor, so closing one leaves the
+    /// editor's screen and input modes as they were.
+    pub(crate) fn adopt_editor() {
+        if MODES.with_borrow(Vec::is_empty)
+            && let Some(editor) = EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        {
+            editor.enter_turn_thread();
+        }
+    }
+
+    /// Remember the calling thread's console as the editor's.
+    pub(crate) fn publish(&self) {
+        *EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.clone());
+    }
+
     pub(crate) fn capture() -> Self {
         Self {
             mode: MODES.with_borrow(|modes| modes.last().copied()),

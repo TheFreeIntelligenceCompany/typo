@@ -467,7 +467,10 @@ pub(crate) fn render_subagent_card(
     // live progress animates in the docked Kimi panel and completion renders
     // full Kimi rounded cards via `wait_subagent` or session replay).
     if !expanded && matches!(status, "running" | "queued") {
-        let line = format!("   ↳ {handle} is running in the background · /tasks");
+        let who = handle
+            .strip_prefix("sa-")
+            .map_or_else(|| handle.clone(), |number| format!("Agent {number}"));
+        let line = format!("   ↳ {who} is running in the background · /tasks");
         return crate::canvas::muted(&crate::session_picker::clipped(
             &line,
             width.saturating_sub(1).max(36),
@@ -1958,6 +1961,7 @@ fn saved_with_tool_mode(
                 lines.push(markdown.render(text, super::terminal_width(), "assistant", false));
             }
             let mut in_thinking_run = false;
+            let mut after_call = false;
             for block in message["content"].members() {
                 if block["type"] == "toolCall" {
                     in_thinking_run = false;
@@ -1985,6 +1989,11 @@ fn saved_with_tool_mode(
                                 .unwrap_or_else(|| generic_header(&block["name"], &block["arguments"]))
                         });
                     if !header.is_empty() {
+                        // A blank row before the first of a run of calls.
+                        if !after_call && !lines.is_empty() {
+                            lines.push(String::new());
+                        }
+                        after_call = true;
                         lines.push(header);
                     }
                 } else if let Some(text) = block_text(
@@ -2239,6 +2248,38 @@ impl StreamText {
     }
 }
 
+/// What a stretch of the transcript is. One blank row goes where it changes, so
+/// consecutive tool calls stay together and everything else stands apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Block {
+    Prompt,
+    Thinking,
+    Text,
+    Tool,
+}
+
+/// The first and last block of a saved message, for the spacing around it.
+pub(crate) fn saved_blocks(message: &Value) -> Option<(Block, Block)> {
+    match message["role"].as_str()? {
+        "user" => Some((Block::Prompt, Block::Prompt)),
+        "toolResult" | "bashExecution" => Some((Block::Tool, Block::Tool)),
+        "assistant" => {
+            if message["content"].is_string() {
+                return Some((Block::Text, Block::Text));
+            }
+            let mut blocks = message["content"].members().filter_map(|b| match b["type"].as_str() {
+                Some("toolCall") => Some(Block::Tool),
+                Some("thinking") => (!b["thinking"].as_str()?.trim().is_empty()).then_some(Block::Thinking),
+                Some("text") => (!b["text"].as_str()?.trim().is_empty()).then_some(Block::Text),
+                _ => None,
+            });
+            let first = blocks.next()?;
+            Some((first, blocks.last().unwrap_or(first)))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Live {
     pub(crate) commands: crate::extensions::Commands,
@@ -2256,10 +2297,20 @@ pub(crate) struct Live {
     in_flight_tools: HashSet<String>,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
+    /// The last block printed in this run.
+    block: Option<Block>,
     pub(crate) shown_error: Option<String>,
 }
 
 impl Live {
+    fn gap(&mut self, next: Block, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        if self.block.is_some_and(|last| last != next) {
+            writeln!(out)?;
+        }
+        self.block = Some(next);
+        Ok(())
+    }
+
     pub(crate) fn render(
         &mut self,
         event: &Value,
@@ -2326,6 +2377,9 @@ impl Live {
             }
             return out.flush();
         }
+        if kind == "tool_execution_start" && !compact_freepi {
+            self.gap(Block::Tool, &mut out)?;
+        }
         if !fullscreen
             && !matches!(kind, "message_start" | "message_update" | "message_end")
             && !(compact_freepi
@@ -2361,6 +2415,7 @@ impl Live {
         }
         match kind {
             "agent_start" => {
+                self.block = None;
                 self.shown_error = None;
                 self.seen_user_prompt = false;
                 self.tool_labels.clear();
@@ -2369,6 +2424,7 @@ impl Live {
                 self.hidden_tool_count = 0;
             }
             "message_start" if event["message"]["role"] == "user" => {
+                self.block = Some(Block::Prompt);
                 if !self.seen_user_prompt {
                     self.seen_user_prompt = true;
                 } else {
@@ -2400,6 +2456,7 @@ impl Live {
                     let index = update["contentIndex"].as_usize().unwrap_or(0);
                     let first = self.seen.insert(index);
                     let previous = self.last.replace((index, thinking));
+                    let block = if thinking { Block::Thinking } else { Block::Text };
                     if previous.is_some_and(|(i, _)| i != index) {
                         self.stream.paint(&self.markdown, &mut out, false)?;
                         self.stream = StreamText::default();
@@ -2417,6 +2474,12 @@ impl Live {
                             writeln!(out)?;
                         }
                     }
+                    // Within a message the lines above separate its blocks; across
+                    // messages and tool cards this does.
+                    if previous.is_none() {
+                        self.gap(block, &mut out)?;
+                    }
+                    self.block = Some(block);
                     if !thinking || !hide_thinking {
                         self.stream.thinking = thinking;
                         self.stream.source.push_str(delta);
@@ -3460,5 +3523,25 @@ mod renderer_text_tests {
 
         let plain = "Connection timed out";
         assert_eq!(super::humanize_error_detail(plain), "Connection timed out");
+    }
+}
+
+#[cfg(test)]
+mod saved_blocks_tests {
+    use super::{Block, saved_blocks};
+
+    #[test]
+    fn a_saved_message_reports_the_blocks_that_border_its_neighbours() {
+        let message = json::object! {role:"assistant",content:[
+            {"type":"thinking",thinking:"hm"},
+            {"type":"text",text:"  "},
+            {"type":"toolCall",id:"1",name:"bash"},
+        ]};
+        assert_eq!(saved_blocks(&message), Some((Block::Thinking, Block::Tool)));
+        assert_eq!(saved_blocks(&json::object! {role:"assistant",content:[]}), None);
+        assert_eq!(
+            saved_blocks(&json::object! {role:"toolResult"}),
+            Some((Block::Tool, Block::Tool))
+        );
     }
 }

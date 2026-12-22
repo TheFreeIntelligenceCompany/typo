@@ -773,6 +773,7 @@ pub(crate) fn run(
         let worker_sink = &mut *sink;
         let worker_agent = &mut *agent;
         let terminal = crate::terminal::ParentTerminal::capture();
+        terminal.publish();
         let worker = scope.spawn(move || {
             let _done = done;
             terminal.enter_turn_thread();

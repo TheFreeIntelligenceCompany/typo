@@ -92,7 +92,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     try:
                         buf.extend(os.read(m, 32768))
                     except OSError:
-                        break
+                        # Linux reports the closed terminal just before the process ends.
+                        process.wait(timeout=5)
             assert process.poll() is not None, (option, expected, personal, bytes(buf[-1500:]))
             assert process.returncode == 0
         finally:

@@ -48,8 +48,8 @@ else: sys.exit(1)
         (root / "offer").write_text("image/png")
         pty.send(b"\x15")
         pty.send(b"\x16")
-        wait_for("pi-clipboard-")
-        output, = root.glob("pi-clipboard-*.png")
+        wait_for("pasted-images/paste-")
+        output, = root.glob("pasted-images/paste-*.png")
         wait_for(output.name)
         assert output.read_bytes() == image
     finally:

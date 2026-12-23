@@ -122,6 +122,7 @@ impl Price {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,

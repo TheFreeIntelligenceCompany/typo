@@ -396,6 +396,36 @@ fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(
     out
 }
 
+/// The last messages of a transcript, kept for [`Recent::tail`].
+pub(crate) struct Recent {
+    messages: Vec<(bool, String)>,
+    scrollbar: Scrollbar,
+}
+
+impl Recent {
+    /// The newest `count` rows of the transcript wrapped at `width`, without touching
+    /// what is on screen.
+    pub(crate) fn tail(&self, width: usize, count: usize) -> Vec<String> {
+        let width = self.scrollbar.content_width(width.max(1));
+        let mut rows = Vec::new();
+        for (_, text) in self.messages.iter().rev() {
+            if rows.len() >= count {
+                break;
+            }
+            #[cfg(any(unix, windows))]
+            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
+            #[cfg(not(any(unix, windows)))]
+            let help: Option<String> = None;
+            let source = help.as_deref().unwrap_or(text);
+            let wrapped = display_rows(source, width);
+            rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
+        }
+        rows.truncate(count);
+        rows.reverse();
+        rows
+    }
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
     /// Command notices, which the session does not record, with the number of user
@@ -500,26 +530,12 @@ impl Viewport {
         }
     }
 
-    /// The newest `count` rows of the transcript wrapped at `width`, without touching
-    /// what is on screen.
-    pub(crate) fn tail(&self, width: usize, count: usize) -> Vec<String> {
-        let width = self.scrollbar.content_width(width.max(1));
-        let mut rows = Vec::new();
-        for (_, text) in self.messages.iter().rev() {
-            if rows.len() >= count {
-                break;
-            }
-            #[cfg(any(unix, windows))]
-            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
-            #[cfg(not(any(unix, windows)))]
-            let help: Option<String> = None;
-            let source = help.as_deref().unwrap_or(text);
-            let wrapped = display_rows(source, width);
-            rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
+    /// The end of the transcript, to wrap later for a size not known yet.
+    pub(crate) fn recent(&self) -> Recent {
+        Recent {
+            messages: self.messages[self.messages.len().saturating_sub(200)..].to_vec(),
+            scrollbar: self.scrollbar,
         }
-        rows.truncate(count);
-        rows.reverse();
-        rows
     }
 
     pub fn mark_dirty(&mut self) {

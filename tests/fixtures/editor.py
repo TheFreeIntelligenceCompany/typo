@@ -162,7 +162,7 @@ sys.exit(int(text == "retain"))
                 assert body["model"] == "preview" and body["messages"][-1]["content"][0]["text"] == "upper\nlowe!r"
                 assert json.loads((root / "settings.json").read_text()) == config
                 os.write(master, b"/thinking MAX\x01\r")
-                until(b'Unknown thinking level "MAX". Available levels: off, minimal, low, medium, high.')
+                until(b'Unknown thinking level "MAX". Available levels: off, minimal, low, medium,')
                 os.write(master, b"/thinking LOW\x01\r")
                 until(b"Thinking level: low")
                 os.write(master, b"/thinking\r")

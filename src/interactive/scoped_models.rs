@@ -202,6 +202,8 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         let esc = if dirty { "discard changes" } else { "close" };
         modal.hint = [
             format!("↑↓ move   Enter add/remove   {save} save   {cancel} {esc}"),
+            // Short words before the move keys go.
+            format!("↑↓ move   Enter toggle   {save} save   {cancel} {}", if dirty { "discard" } else { "close" }),
             format!("Enter add/remove   {save} save   {cancel} {esc}"),
             format!("Enter add/remove   {cancel} {esc}"),
         ]

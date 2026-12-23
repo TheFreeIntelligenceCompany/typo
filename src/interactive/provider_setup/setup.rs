@@ -345,17 +345,33 @@ pub(super) fn fetch(
     key: &str,
 ) -> Result<Option<Result<Vec<DiscoveredModel>, DiscoveryError>>, Error> {
     let mut term = Terminal::open(Mode::DialogInput)?;
-    crate::modal::Modal {
-        rows: vec![canvas::muted(&format!("Checking with {}…", ep.base))],
-        hint: "Esc cancel".into(),
-        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::shown_name(&ep.id)))
-    }
-    .draw(&mut term)?;
+    let title = format!("Connect {}", crate::provider_names::shown_name(&ep.id));
+    let started = std::time::Instant::now();
     let cancel = Cancellation::with_timeout(Duration::from_secs(10));
     std::thread::scope(|scope| {
         let job =
             scope.spawn(|| catalog::discover_endpoint(&ep.id, &ep.base, ep.api, key, &cancel));
+        let mut shown = None;
         while !job.is_finished() {
+            // It moves and counts, so a slow server does not look like a hang.
+            let elapsed = started.elapsed();
+            let frame = (elapsed.as_millis() / 100) as usize;
+            if shown != Some(frame) {
+                shown = Some(frame);
+                let frames = crate::working_indicator::FRAMES;
+                let line = format!(
+                    "{} Checking with {}… {}s",
+                    frames[frame % frames.len()],
+                    ep.base,
+                    elapsed.as_secs()
+                );
+                crate::modal::Modal {
+                    rows: crate::modal::text(&line, crate::modal::Layout::of(&term).width, canvas::muted),
+                    hint: "Esc stop".into(),
+                    ..crate::modal::Modal::new(title.as_str())
+                }
+                .draw(&mut term)?;
+            }
             match term.wait_key(Duration::from_millis(35))? {
                 Some(Key::Cancel | Key::Interrupt | Key::Eof) => {
                     cancel.abort();
@@ -834,6 +850,11 @@ fn attempt(
             Err(DiscoveryError::Unreachable)
         } else {
             let Some(mut result) = fetch(&ep, key)? else {
+                // Stopped: back one screen, to the key, with the key still in it.
+                if prompted {
+                    (ask, probing) = (true, false);
+                    continue;
+                }
                 return Ok(false);
             };
             if action == Action::Add && not_here(&result) {

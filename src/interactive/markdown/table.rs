@@ -49,7 +49,8 @@ impl Table {
         for row in &self.rows {
             for (i, cell) in row.iter().enumerate().take(columns) {
                 let text = display_controls().replace_all(cell, "");
-                natural[i] = natural[i].max(visible_width(&text));
+                // A cell holding a matrix spans several lines.
+                natural[i] = text.lines().map(visible_width).fold(natural[i], usize::max);
                 let longest = text
                     .split_whitespace()
                     .map(visible_width)

@@ -37,10 +37,7 @@ pub(super) enum Action {
 /// A hosted provider Typo already supports, by name or by its own address.
 fn known_provider(text: &str) -> Option<&'static str> {
     let text = text.trim();
-    let named = crate::provider_names::PROVIDERS
-        .iter()
-        .find(|(id, name, _)| id.eq_ignore_ascii_case(text) || name.eq_ignore_ascii_case(text));
-    if let Some((id, _, _)) = named {
+    if let Some(id) = crate::provider_names::named(text) {
         return Some(id);
     }
     let ep = endpoint::parse(text).ok()?;
@@ -83,6 +80,16 @@ pub(super) fn valid_key(text: &str) -> Result<(), String> {
     )
 }
 
+/// `valid_key`, also catching a key that belongs to another provider before it is sent.
+pub(super) fn valid_key_for(id: &str, text: &str) -> Result<(), String> {
+    valid_key(text)?;
+    let key = endpoint::api_key(text)?;
+    crate::provider_names::key_of_another(id, &key).map_or(Ok(()), |owner| {
+        let name = crate::provider_names::display_name(id);
+        Err(format!("This is a key for {owner}, not {name}. Paste your {name} key, or press Esc and connect {owner}."))
+    })
+}
+
 fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
     let field = Field {
         title: "Add a provider",
@@ -101,7 +108,13 @@ fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
             .map(|_| ())
             .map_err(|error| endpoint::address_problem(s).map_or(error, str::to_owned))
     };
-    if !matches!(field.read(value, valid)?, Answer::Submit) {
+    // A key pasted here must not stay readable on the screen.
+    let mut note = String::new();
+    if endpoint::looks_like_key(value) {
+        note = endpoint::address_problem(value).unwrap_or_default().to_owned();
+        value.clear();
+    }
+    if !matches!(field.read_with_note(value, valid, &note)?, Answer::Submit) {
         return Ok(None);
     }
     resolve(value).map(Some)
@@ -114,13 +127,14 @@ fn resolve(text: &str) -> Result<Endpoint, Error> {
     })
 }
 
-fn edit_id(ep: &mut Endpoint, reason: &str) -> Result<bool, Error> {
+/// The name people see. The ID made from it is what `--provider` takes.
+fn read_name(current: &str) -> Result<Option<String>, Error> {
     let mut value = String::new();
     let field = Field {
         title: "Provider name",
-        subtitle: reason,
-        placeholder: &ep.id,
-        action: "use name",
+        subtitle: "What to call it in Typo, such as Acme Server.",
+        placeholder: current,
+        action: "save",
         allow_blank: false,
         secret: false,
         options: false,
@@ -129,31 +143,45 @@ fn edit_id(ep: &mut Endpoint, reason: &str) -> Result<bool, Error> {
         field.read(&mut value, |s| endpoint::provider_id(s).map(|_| ()))?,
         Answer::Submit
     ) {
-        return Ok(false);
+        return Ok(None);
     }
-    ep.id = endpoint::provider_id(&value)?;
-    Ok(true)
+    Ok(Some(value))
 }
 
-fn options(ep: &mut Endpoint) -> Result<(), Error> {
+/// The detected format is nearly always right, so say when to touch it.
+fn read_format(current: &str) -> Result<Option<&'static str>, Error> {
+    let items: Vec<_> = FORMATS
+        .iter()
+        .map(|(api, name)| format!("{} {name}", if *api == current { "✓" } else { " " }))
+        .collect();
+    let title = "API format\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.";
+    Ok(select_provider(title, &items, "")?.map(|index| FORMATS[index].0))
+}
+
+fn options(ep: &mut Endpoint, name: &mut Option<String>) -> Result<(), Error> {
+    let shown = name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
     let choices = [
-        format!("API format · {}", format_name(ep.api)),
-        format!("Provider name · {}", ep.id),
+        format!("Name · {shown}"),
         format!("Address · {}", ep.base),
+        format!("API format · {}", format_name(ep.api)),
     ];
-    match select_provider("Options", &choices, "")? {
+    match select_provider(&format!("Options · {shown}"), &choices, "")? {
         Some(0) => {
-            let items: Vec<_> = FORMATS.iter().map(|(_, n)| n.to_string()).collect();
-            if let Some(index) = select_provider("API format", &items, "")? {
-                *ep = endpoint::with_api(ep, FORMATS[index].0);
+            if let Some(typed) = read_name(&shown)? {
+                ep.id = endpoint::provider_id(&typed)?;
+                *name = Some(typed);
             }
         }
         Some(1) => {
-            edit_id(ep, "Used by /model and --provider")?;
+            if let Some(next) = endpoint_field(&mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
+                // A name the user chose outlives a corrected address.
+                let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
+                *ep = Endpoint { id, ..next };
+            }
         }
         Some(2) => {
-            if let Some(next) = endpoint_field(&mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
-                *ep = next;
+            if let Some(api) = read_format(ep.api)? {
+                *ep = endpoint::with_api(ep, api);
             }
         }
         _ => {}
@@ -166,9 +194,10 @@ fn edit_options(
     ep: &mut Endpoint,
     saved: &mut Saved,
     raw: &mut String,
+    name: &mut Option<String>,
 ) -> Result<(), Error> {
     let previous = ep.clone();
-    options(ep)?;
+    options(ep, name)?;
     if ep.base != previous.base {
         raw.clear();
     }
@@ -176,6 +205,49 @@ fn edit_options(
         *saved = Saved::read(dir, &ep.id)?;
     }
     Ok(())
+}
+
+/// Rename a saved provider or point it somewhere else, keeping its key and models.
+pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> Result<bool, Error> {
+    let dir = resources::agent_dir()?;
+    let saved = Saved::read(&dir, id)?;
+    let Some(before) = configured(id, &saved)? else {
+        return Err("Change this provider in models.json: it uses a format Typo cannot edit here.".into());
+    };
+    let name = saved.provider["name"].as_str().unwrap_or_else(|| crate::provider_names::display_name(id)).to_owned();
+    let mut after = before.clone();
+    let mut renamed = Some(name.clone());
+    options(&mut after, &mut renamed)?;
+    let new_name = renamed.unwrap_or_else(|| name.clone());
+    if new_name == name && after.base == before.base && after.api == before.api {
+        return Ok(false);
+    }
+    let host = |base: &str| url::Url::parse(base).ok().map(|u| (u.host_str().map(str::to_owned), u.port_or_known_default()));
+    let has_key = saved.auth["key"].is_string() || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
+    if has_key && host(&after.base) != host(&before.base)
+        && !crate::session_picker::confirm(&format!("Send your {name} key to {}? Typo used it only with {} until now.", after.base, before.base))?
+    {
+        return Ok(false);
+    }
+    resources::update_json(&dir, "models.json", |doc| {
+        let provider = &mut doc["providers"][id];
+        if *provider != saved.provider {
+            return Err("Provider changed during setup. Reopen it to retry.".into());
+        }
+        // The ID stays, so sessions and settings that name it keep working.
+        provider["name"] = new_name.as_str().into();
+        provider["baseUrl"] = after.base.as_str().into();
+        provider["api"] = after.api.into();
+        Ok(())
+    })?;
+    super::refresh_current_provider(agent, id)?;
+    agent.update_footer_providers()?;
+    if after.base == before.base && after.api == before.api {
+        super::super::emit_notice(agent.settings.fullscreen, canvas::success(&format!("Renamed {name} to {new_name}.")));
+        return Ok(true);
+    }
+    // A new address is worth trying at once.
+    run(agent, args, sink, Some(id), Action::Models, "")
 }
 
 pub(super) fn fetch(
@@ -247,7 +319,7 @@ pub(super) fn rejects_key(ep: &Endpoint, result: &Result<Vec<DiscoveredModel>, D
 
 /// The server answered, but not with a model list.
 fn not_here(result: &Result<Vec<DiscoveredModel>, DiscoveryError>) -> bool {
-    matches!(result, Err(DiscoveryError::Http(300..=399 | 404 | 405) | DiscoveryError::Invalid))
+    matches!(result, Err(DiscoveryError::Http(300..=399 | 404 | 405) | DiscoveryError::Invalid | DiscoveryError::WebPage))
 }
 
 fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
@@ -284,6 +356,7 @@ fn key_prompt(
     action: Action,
     issue: &str,
     raw: &mut String,
+    name: &str,
 ) -> Result<Answer, Error> {
     let can_reuse = saved.key(ep).is_some();
     let replacing = saved.auth["key"].is_string() || can_reuse;
@@ -299,13 +372,13 @@ fn key_prompt(
     } else {
         "Paste your key. Typo checks it before saving."
     };
-    let name = crate::provider_names::display_name(&ep.id);
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
     } else {
         format!("API key · {name}")
     };
-    let subtitle = format!("{}\n{}\n{instruction}", ep.base, format_name(ep.api));
+    let page = crate::provider_names::key_page(&ep.id).map_or_else(String::new, |page| format!(" Make one at {page}."));
+    let subtitle = format!("{}\n{}\n{instruction}{page}", ep.base, format_name(ep.api));
     let field = Field {
         title: &title,
         subtitle: &subtitle,
@@ -323,7 +396,7 @@ fn key_prompt(
         secret: true,
         options: action == Action::Add,
     };
-    field.read_with_note(raw, valid_key, issue)
+    field.read_with_note(raw, |key| valid_key_for(&ep.id, key), issue)
 }
 
 enum Choice {
@@ -342,6 +415,8 @@ fn choose(
     action: Action,
     offline: bool,
     again: bool,
+    name: &str,
+    current: Option<&str>,
 ) -> Result<Choice, Error> {
     use Choice::*;
     let mut options = Vec::new();
@@ -359,7 +434,7 @@ fn choose(
                 options.push(title);
                 actions.push(Model(i));
             }
-            format!("Choose a model · {}", crate::provider_names::display_name(&ep.id))
+            format!("Choose a model · {name}")
         }
         Err(_) if offline => "You are offline\nTypo could not look up the models.".to_owned(),
         Err(DiscoveryError::Unreachable) => match ep.id.as_str() {
@@ -370,6 +445,7 @@ fn choose(
         Err(DiscoveryError::Empty) if ep.id == "ollama" => "Ollama has no models yet\nDownload one with `ollama pull qwen3`, then try again.".into(),
         Err(DiscoveryError::Empty) if ep.id == "lmstudio" => "LM Studio has no models yet\nDownload one in LM Studio, then try again.".into(),
         Err(DiscoveryError::Empty) => format!("No models there yet\n{} answered with an empty model list.", ep.base),
+        Err(DiscoveryError::WebPage) => format!("That is a web page\n{} answered with a page for people, not a list of models. Look for the API address in the provider's documentation; it often ends in /v1.", ep.base),
         Err(DiscoveryError::Http(404 | 405) | DiscoveryError::Invalid) => format!("This provider does not list its models\n{} answered. Type the model ID from its documentation.", ep.base),
         Err(DiscoveryError::Http(status)) => format!("The provider returned an error (HTTP {status})\n{} could not list its models.", ep.base),
     };
@@ -377,6 +453,10 @@ fn choose(
         options.push(name.to_owned());
         actions.push(value);
     };
+    let page = matches!(listing, Err(DiscoveryError::WebPage));
+    if page {
+        add("Change the address", Edit);
+    }
     let unlisted = not_here(listing);
     if unlisted {
         add("Type a model ID", Manual(String::new()));
@@ -385,16 +465,24 @@ fn choose(
         add("Try again", Retry);
         if !matches!(listing, Err(DiscoveryError::Unreachable)) {
             add("Change the key", Key);
+        } else if action == Action::Add && !endpoint::is_local(ep) {
+            add("Enter the key now", Key);
         }
-        if action == Action::Add {
-            add("Change the address or format", Edit);
+        if !page {
+            add("Change its name, address or format", Edit);
         }
     }
     if !unlisted {
         add("Type a model ID", Manual(String::new()));
     }
     if listing.is_ok() {
-        add("Save all, keep my current model", Save);
+        match current {
+            Some(model) => add(&format!("Add them all, keep using {model}"), Save),
+            None => add("Add them all, choose later", Save),
+        }
+        if action == Action::Add {
+            add("Change its name, address or format", Edit);
+        }
     } else if action != Action::Models {
         add("Save without a model", Save);
     }
@@ -406,7 +494,7 @@ fn choose(
             if let Some(id) = super::prompt_field_validated(
                 "Model ID",
                 "Use the ID the provider expects.",
-                "qwen3:32b",
+                "such as qwen3:32b",
                 false,
                 false,
                 |id| {
@@ -467,18 +555,28 @@ pub(super) fn run(
         };
         if ep.base.is_empty() {
             // Typo knows this one: use its own sign-in.
-            super::super::auth::login(agent, args, &ep.id, sink)?;
-            return Ok(true);
+            return super::super::auth::login(agent, args, &ep.id, sink);
         }
         let saved = Saved::read(&dir, &ep.id)?;
         (ep, saved)
     };
     let mut raw = String::new();
-    let mut issue = "";
+    let mut issue = String::new();
+    let mut chosen_name = saved.provider["name"].as_str().map(str::to_owned);
     let mut numbered: Option<(String, u32)> = None;
     let mut again = false;
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
+    // An address nobody vouched for is tried without a key first: a typing mistake shows
+    // at once, and a web page never gets the key.
+    let unknown = |ep: &Endpoint| {
+        action == Action::Add && !endpoint::is_local(ep) && !resources::offline(args.offline)
+            && endpoint::builtin(&ep.id).is_none_or(|known| known.base != ep.base)
+    };
+    let mut probing = unknown(&ep) && saved.key(&ep).is_none();
+    if probing {
+        ask = false;
+    }
     loop {
         if action == Action::Add {
             let expected = configured(&ep.id, &saved)?;
@@ -494,6 +592,14 @@ pub(super) fn run(
                     .providers
                     .custom_names()
                     .contains(&ep.id);
+            // `localhost` and `127.0.0.1` are one server, not two providers.
+            let plain = |base: &str| base.replacen("://localhost", "://127.0.0.1", 1);
+            if let Some(known) = &expected
+                && known.api == ep.api
+                && plain(&known.base) == plain(&ep.base)
+            {
+                ep.base = known.base.clone();
+            }
             let same_endpoint = expected.is_some_and(|known| {
                 known.base == ep.base
                     || (saved.auth.is_null()
@@ -526,12 +632,18 @@ pub(super) fn run(
             }
         }
         saved.can_edit()?;
+        let name = chosen_name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
         if ask {
-            match key_prompt(&ep, &saved, action, issue, &mut raw)? {
+            match key_prompt(&ep, &saved, action, &issue, &mut raw, &name)? {
                 Answer::Cancel => return Ok(false),
                 Answer::Options => {
-                    edit_options(&dir, &mut ep, &mut saved, &mut raw)?;
-                    issue = "";
+                    let base = ep.base.clone();
+                    edit_options(&dir, &mut ep, &mut saved, &mut raw, &mut chosen_name)?;
+                    issue.clear();
+                    if ep.base != base {
+                        probing = unknown(&ep);
+                        ask = !probing && !endpoint::is_local(&ep);
+                    }
                     continue;
                 }
                 Answer::Submit => {}
@@ -561,16 +673,25 @@ pub(super) fn run(
             }
             result
         };
+        if std::mem::take(&mut probing) {
+            if matches!(listing, Err(DiscoveryError::Unreachable | DiscoveryError::WebPage)) {
+                probing = true;
+            } else {
+                ask = true;
+                continue;
+            }
+        }
+        let checked = new_key.is_none() || !matches!(listing, Err(DiscoveryError::Unreachable));
         let rejected = rejects_key(&ep, &listing);
         if rejected || matches!(listing, Err(DiscoveryError::Http(403))) {
             issue = if rejected {
                 if key.is_empty() {
-                    "This provider needs a key. Paste it to continue."
+                    format!("{name} needs a key. Paste it to continue.")
                 } else {
-                    "The provider rejected this key. Paste another one, or press Esc."
+                    super::rejected(&name, &ep.id)
                 }
             } else {
-                "Access denied (403). Check the key and its model permissions."
+                format!("{name} denied access (403). Check the key and what it is allowed to use.")
             };
             raw.clear();
             ask = true;
@@ -581,9 +702,12 @@ pub(super) fn run(
         let choice = if repair && (listing.is_ok() || offline) {
             Choice::Save
         } else {
-            choose(&ep, &listing, action, offline, std::mem::take(&mut again))?
+            {
+            let current = agent.connection.as_ref().map(|c| c.model.as_str());
+            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current)?
+        }
         };
-        issue = "";
+        issue.clear();
         let models = listing.as_deref().unwrap_or_default();
         let mut manual = None;
         let selected = match choice {
@@ -597,6 +721,7 @@ pub(super) fn run(
             Choice::Key => {
                 raw.clear();
                 ask = true;
+                probing = false;
                 continue;
             }
             Choice::Retry => {
@@ -604,18 +729,31 @@ pub(super) fn run(
                 ask = false;
                 continue;
             }
+            Choice::Edit if action != Action::Add => return edit(agent, args, sink, &ep.id),
             Choice::Edit => {
-                edit_options(&dir, &mut ep, &mut saved, &mut raw)?;
-                ask = !endpoint::is_local(&ep);
+                let base = ep.base.clone();
+                edit_options(&dir, &mut ep, &mut saved, &mut raw, &mut chosen_name)?;
+                if ep.base != base {
+                    probing = unknown(&ep);
+                    ask = !probing && !endpoint::is_local(&ep);
+                } else {
+                    ask = false;
+                }
                 continue;
             }
         };
-        let entry = saved.entry(&ep, new_key, models, manual);
+        let mut entry = saved.entry(&ep, new_key, models, manual);
+        if let Some(name) = &chosen_name {
+            entry["name"] = name.as_str().into();
+        }
         saved.publish(&dir, &ep.id, new_key, Some(entry))?;
+        // Listing again with the saved key also checks it.
+        if new_key.is_some() || !matches!(listing, Err(DiscoveryError::Unreachable)) && !key.is_empty() {
+            super::mark_key(&ep.id, checked)?;
+        }
         super::refresh_current_provider(agent, &ep.id)?;
-        let name = crate::provider_names::display_name(&ep.id);
         let mut message = if new_key.is_some() {
-            format!("Saved API key for {name}.")
+            super::saved_key_note(&name, saved.auth["key"].is_string(), checked)
         } else {
             format!("Saved {name}.")
         };

@@ -80,8 +80,6 @@ pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>,
     .transpose()
 }
 
-/// `read_key`, asking again when the provider rejects the key. The key is only sent to
-/// the address it will be used with; being offline or an unknown address skips the check.
 pub(super) fn read_token(title: &str, issue: &str) -> Result<Option<String>, Error> {
     let mut raw = String::new();
     let field = Field {
@@ -97,44 +95,55 @@ pub(super) fn read_token(title: &str, issue: &str) -> Result<Option<String>, Err
     Ok(matches!(answer, Answer::Submit).then(|| endpoint::api_key(&raw)).transpose()?)
 }
 
+/// What to do about a key the provider turned away.
+pub(super) fn rejected(name: &str, id: &str) -> String {
+    match crate::provider_names::key_page(id) {
+        Some(page) => format!("{name} rejected this key. Paste another one, or make one at {page}."),
+        None => format!("{name} rejected this key. Paste another one, or make one on its website."),
+    }
+}
+
+/// `read_key`, asking again when the provider rejects the key. The key is only sent to
+/// the address it will be used with; being offline or an unknown address skips the check.
+/// Returns the key and whether the provider answered.
 pub(super) fn read_checked_key(
     providers: &catalog::ProviderRegistrations,
     title: &str,
     provider: &str,
     offline: bool,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<(String, bool)>, Error> {
     let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
+    let mut subtitle = if endpoint.is_some() { "Paste your key. Typo checks it before saving." } else { "Paste your key." }.to_owned();
+    if let Some(page) = crate::provider_names::key_page(provider) {
+        subtitle.push_str(&format!("\nNo key yet? Make one at {page}."));
+    }
     let mut raw = String::new();
-    let mut issue = "";
+    let mut issue = String::new();
     loop {
         let field = Field {
             title,
-            subtitle: if endpoint.is_some() {
-                "Paste your key. Typo checks it before saving."
-            } else {
-                "Paste your key."
-            },
+            subtitle: &subtitle,
             placeholder: "API key",
             secret: true,
             allow_blank: false,
             action: "save",
             options: false,
         };
-        let answer = field.read_with_note(&mut raw, setup::valid_key, issue)?;
+        let answer = field.read_with_note(&mut raw, |key| setup::valid_key_for(provider, key), &issue)?;
         if !matches!(answer, Answer::Submit) {
             return Ok(None);
         }
         let key = endpoint::api_key(&raw)?;
         let Some(endpoint) = &endpoint else {
-            return Ok(Some(key));
+            return Ok(Some((key, false)));
         };
         match setup::fetch(endpoint, &key)? {
             None => return Ok(None),
             Some(result) if setup::rejects_key(endpoint, &result) => {
                 raw.clear();
-                issue = "The provider rejected this key. Paste another one, or press Esc.";
+                issue = rejected(crate::provider_names::display_name(provider), provider);
             }
-            Some(_) => return Ok(Some(key)),
+            Some(result) => return Ok(Some((key, !matches!(result, Err(catalog::DiscoveryError::Unreachable))))),
         }
     }
 }
@@ -268,24 +277,29 @@ fn resolve_provider_reference(entries: &[(String, String)], reference: &str) -> 
     {
         return Some(index);
     }
-    let alias = if reference.eq_ignore_ascii_case("claude") {
-        Some("anthropic")
-    } else if reference.eq_ignore_ascii_case("chatgpt") {
-        Some("openai")
-    } else {
-        None
-    };
-    if let Some(alias) = alias {
-        return entries
-            .iter()
-            .position(|(id, _)| id.eq_ignore_ascii_case(alias));
-    }
     let mut matches = entries
         .iter()
         .enumerate()
         .filter(|(_, (_, name))| name.eq_ignore_ascii_case(reference));
     let first = matches.next().map(|(index, _)| index)?;
     matches.next().is_none().then_some(first)
+}
+
+/// Remember whether the provider has answered this key, so no screen calls it connected before that.
+pub(super) fn mark_key(id: &str, checked: bool) -> Result<(), Error> {
+    let dir = resources::agent_dir()?;
+    if resources::auth_config(&dir)?[id]["unchecked"] == !checked {
+        return Ok(());
+    }
+    resources::update_json_if(&dir, "auth.json", || resources::auth_config(&dir), |doc| {
+        let record = &mut doc[id];
+        if record["type"] != "api_key" || record["unchecked"] == !checked || checked && !record.has_key("unchecked") {
+            return Ok(false);
+        }
+        if checked { record.remove("unchecked"); } else { record["unchecked"] = true.into(); }
+        Ok(true)
+    })?;
+    Ok(())
 }
 
 fn activate_model(
@@ -488,6 +502,12 @@ fn manage(
     setup::run(agent, args, sink, Some(&entries[index].0), action, "")
 }
 
+pub(super) fn saved_key_note(name: &str, replaced: bool, checked: bool) -> String {
+    let did = if replaced { "Replaced the" } else { "Saved" };
+    let check = if checked { "" } else { " It is not checked yet: the first message will show whether it works." };
+    format!("{did} API key for {name}.{check}")
+}
+
 /// Providers with bespoke transports keep their setup and refresh paths.
 fn save_key(
     agent: &mut Agent,
@@ -503,17 +523,19 @@ fn save_key(
     } else {
         "API key"
     };
-    let Some(key) = read_checked_key(&agent.prompt_resources.providers, &format!("{verb} · {name}"), id, args.offline)? else {
+    let replacing = saved.auth["key"].is_string();
+    let Some((key, checked)) = read_checked_key(&agent.prompt_resources.providers, &format!("{verb} · {name}"), id, args.offline)? else {
         return Ok(false);
     };
     saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;
+    mark_key(id, checked)?;
     crate::radius_catalog::refresh_background(
         &agent.prompt_resources.providers,
         Some(id),
         args.offline,
     );
     refresh_current_provider(agent, id)?;
-    let mut note = format!("Saved API key for {name}.");
+    let mut note = saved_key_note(name, replacing, checked);
     if saved.auth.is_null()
         && activate_model(agent, id, "", sink)?
         && let Some(conn) = &agent.connection
@@ -563,15 +585,17 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
             ));
         }
     }
+    let connected: Vec<String> = saved_providers(agent)?.into_iter().map(|p| p.id).collect();
     entries.sort_by_key(|(id, name)| {
-        let active_rank = usize::from(active_provider != Some(id.as_str()));
-        (active_rank, provider_sort_key(id, name))
+        (active_provider != Some(id.as_str()), !connected.contains(id), provider_sort_key(id, name))
     });
     let labels: Vec<String> = entries
         .iter()
         .map(|(id, name)| {
             let tag = if active_provider == Some(id.as_str()) {
-                "  ✓ in use"
+                "  in use"
+            } else if connected.contains(id) {
+                "  connected"
             } else {
                 ""
             };
@@ -585,7 +609,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
     let Some(model_id) = prompt_field(
         &format!("Add a model · {provider_name}"),
         "Type the model ID from the provider's documentation.",
-        "qwen3:32b",
+        "such as qwen3:32b",
         false,
         false,
     )?
@@ -671,9 +695,11 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
     Ok(true)
 }
 
+const HARNESS_NOTE: &str = "Coding agents installed on this computer that Typo can hand work to.";
+
 /// Manage official external harnesses (Claude Code, OpenAI Codex, OpenCode,
 /// Gemini CLI via API key, and custom ACP/CLI harnesses).
-pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
+pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     loop {
         let registry = crate::harness::HarnessRegistry::load(
@@ -702,7 +728,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent) -> Result<bool, Error> {
             .collect();
         options.push("+ Add your own (ACP or command line)".to_owned());
 
-        let Some(choice) = select_provider("External coding agents", &options, "")? else {
+        let Some(choice) = select_provider(&format!("External coding agents\n{note}"), &options, "")? else {
             return Ok(true);
         };
         if choice == probes.len() {
@@ -918,9 +944,10 @@ pub(super) fn connect(agent: &mut Agent, args: &Args, sink: &Events) -> Result<b
         Ok((resources::auth_config(&dir)?, resources::config(&dir, "models.json")?))
     };
     let before = state()?;
-    super::auth::login(agent, args, "", sink)?;
+    // Reconnecting something already saved changes no file, and is still done.
+    let done = super::auth::login(agent, args, "", sink)?;
     agent.update_footer_providers()?;
-    Ok(before != state()?)
+    Ok(done || before != state()?)
 }
 
 pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> Result<bool, Error> {
@@ -952,7 +979,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         }
         "model" | "add-model" => return add_model(agent, args, sink),
         "harnesses" | "harness" | "subscriptions" | "subscription" => {
-            return manage_harnesses(agent);
+            return manage_harnesses(agent, HARNESS_NOTE);
         }
         "oauth" | "login" | "account" => {
             super::auth::login_account(agent, args, rest.trim(), sink)?;
@@ -962,8 +989,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         "" => {}
         _ => {
             // Allow `/provider anthropic` as a direct shortcut to `/login anthropic`.
-            let reference = if arg.trim().eq_ignore_ascii_case("claude") { "anthropic" } else { arg.trim() };
-            super::auth::login(agent, args, reference, sink)?;
+            super::auth::login(agent, args, arg.trim(), sink)?;
             agent.update_footer_providers()?;
             return Ok(true);
         }
@@ -976,7 +1002,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             .map(|p| {
                 let name = crate::session_picker::clipped_ellipsis(&p.name, width);
                 let pad = " ".repeat(width - crate::width::visible_width(&name));
-                format!("{name}{pad}  {}\t{}", p.status, p.id)
+                let mark = if p.active { "✓" } else { " " };
+                format!("{mark} {name}{pad}  {}\t{}", p.status, p.id)
             })
             .collect();
         options.push("+ Connect a provider\tadd new login sign in key url address local".into());
@@ -990,7 +1017,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
                 0 => connect(agent, args, sink)?,
                 1 => add_model(agent, args, sink)?,
                 _ => {
-                    manage_harnesses(agent)?;
+                    manage_harnesses(agent, HARNESS_NOTE)?;
                     false
                 }
             },
@@ -1004,7 +1031,10 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
 struct SavedProvider {
     id: String,
     name: String,
-    status: &'static str,
+    status: String,
+    active: bool,
+    /// The address is one the user gave, so it can be changed.
+    own_address: bool,
     has_key: bool,
     /// Typo saved something for it; otherwise an environment variable connects it.
     stored: bool,
@@ -1047,12 +1077,21 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     .as_str()
                     .unwrap_or_else(|| crate::provider_names::display_name(id)),
             ),
-            status: match (active == Some(id), auth[id].is_object()) {
-                (true, _) => "✓ in use",
-                _ if environment.contains(&id) => "✓ key from your environment",
-                (false, true) => "✓ connected",
-                (false, false) => "added, no key",
+            status: {
+                let unchecked = auth[id]["unchecked"] == true;
+                let keyless = disk["providers"][id]["apiKey"] == "local" && !auth[id].is_object();
+                match &agent.connection {
+                    Some(c) if c.provider == id && unchecked => format!("in use · {} · key not checked", c.model),
+                    Some(c) if c.provider == id => format!("in use · {}", c.model),
+                    _ if environment.contains(&id) => "key from your environment".into(),
+                    _ if unchecked => "key saved, not checked".into(),
+                    _ if auth[id].is_object() => "connected".into(),
+                    _ if keyless => "added, needs no key".into(),
+                    _ => "added, no key".into(),
+                }
             },
+            active: active == Some(id),
+            own_address: disk["providers"][id]["baseUrl"].is_string() && !crate::freepi::is_freepi_provider(id),
             has_key: auth[id].is_object() || environment.contains(&id) || disk["providers"][id]["apiKey"].as_str().is_some_and(|key| key != "local"),
             stored: !environment.contains(&id),
             account: auth[id]["type"] == "oauth" || crate::freepi::is_freepi_provider(id),
@@ -1077,6 +1116,7 @@ fn provider_menu(
         Models,
         Reload,
         Key,
+        Edit,
         Account,
         Remove,
     }
@@ -1096,6 +1136,9 @@ fn provider_menu(
         }
         choices.push((if !provider.stored || !provider.has_key { "Add a key" } else { "Replace the key" }, Do::Key));
     }
+    if provider.own_address {
+        choices.push(("Change its name, address or format", Do::Edit));
+    }
     if provider.stored {
         choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));
     }
@@ -1103,19 +1146,29 @@ fn provider_menu(
     let Some(index) = select_provider(&provider.name, &labels, "")? else {
         return Ok(false);
     };
-    match choices[index].1 {
+    let done = match choices[index].1 {
         Do::Models => {
+            let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
+            let before = model(agent);
             super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
-            Ok(true)
+            Ok(before != model(agent))
         }
         Do::Reload => setup::run(agent, args, sink, Some(id), setup::Action::Models, ""),
         Do::Key => setup::run(agent, args, sink, Some(id), setup::Action::Key, ""),
+        Do::Edit => setup::edit(agent, args, sink, id),
         Do::Account => {
-            super::auth::login_account(agent, args, id, sink)?;
-            Ok(true)
+            super::auth::login_account(agent, args, id, sink)
         }
         // Back to the list, which shows that it is gone.
-        Do::Remove => remove_provider(agent, provider).map(|_| false),
+        Do::Remove => return remove_provider(agent, provider).map(|_| false),
+    }?;
+    if done {
+        return Ok(true);
+    }
+    // Esc goes back one screen: to this provider, with what is now true of it.
+    match saved_providers(agent)?.iter().find(|p| p.id == provider.id) {
+        Some(provider) => provider_menu(agent, args, sink, provider),
+        None => Ok(false),
     }
 }
 
@@ -1134,14 +1187,16 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         return Ok(true);
     }
     let configured = resources::config(&dir, "models.json")?["providers"].has_key(id);
-    let forgets = match (provider.account, configured) {
-        (true, true) => "sign-in and its settings in models.json",
-        (true, false) => "sign-in",
-        (false, true) => "key, address and saved models",
-        (false, false) => "key",
+    let forgets = match (provider.account, configured, provider.has_key) {
+        (true, true, _) => "sign-in and its settings in models.json",
+        (true, false, _) => "sign-in",
+        (false, true, true) => "key, address and saved models",
+        (false, true, false) => "address and saved models",
+        (false, false, _) => "key",
     };
+    let in_use = if provider.active { " You are using it now, so you will need to choose another model." } else { "" };
     if !crate::session_picker::confirm(&format!(
-        "Remove {name}? Typo forgets its {forgets}. You can connect it again at any time."
+        "Remove {name}? Typo forgets its {forgets}.{in_use} You can connect it again at any time."
     ))? {
         return Ok(false);
     }

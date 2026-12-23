@@ -73,6 +73,9 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
         return Err("Choose a provider name that is not reserved.".into());
     }
 
+    if let Some(meant) = broken_scheme(text) {
+        return Err(format!("Did you mean {meant}?"));
+    }
     let has_scheme = text.contains("://");
     let address_like = has_scheme
         || text.contains('/')
@@ -234,6 +237,15 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
     })
 }
 
+/// `http//host`, `https:/host` or `http:host`, written out the way it was meant.
+fn broken_scheme(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let scheme = ["https", "http"].into_iter().find(|scheme| lower.starts_with(scheme))?;
+    let rest = &text[scheme.len()..];
+    let host = rest.trim_start_matches([':', '/', ';', '.']);
+    (host.len() < rest.len() && !host.is_empty() && !rest.starts_with("://")).then(|| format!("{scheme}://{host}"))
+}
+
 /// Normalize a provider name or infer a safe provider slug from an endpoint.
 pub(super) fn provider_id(raw: &str) -> Result<String, String> {
     if let Some(endpoint) = builtin(raw) {
@@ -250,6 +262,12 @@ pub(super) fn provider_id(raw: &str) -> Result<String, String> {
     Ok(id)
 }
 
+/// Whether text typed where an address belongs is a key, which must not be shown.
+pub(super) fn looks_like_key(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' '])
+}
+
 /// What went wrong with text typed where an address belongs, when that is recognizable.
 pub(super) fn address_problem(text: &str) -> Option<&'static str> {
     let text = text.trim();
@@ -260,7 +278,7 @@ pub(super) fn address_problem(text: &str) -> Option<&'static str> {
     if text.contains(['?', '#']) && text.contains(['.', '/']) {
         return Some("Leave out the ? or # and everything after it. The key is asked for next.");
     }
-    if text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' ']) {
+    if looks_like_key(text) {
         return Some("That looks like an API key. Paste the address first; the key is asked for next.");
     }
     None

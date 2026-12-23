@@ -179,6 +179,86 @@ pub(crate) const STOCK: &[(&str, &str, &str, &str)] = &[
     ("zhipuai", "Zhipu AI (GLM)", "https://open.bigmodel.cn/api/paas/v4", "openai-completions"),
 ];
 
+/// Other names people type for a provider. The search finds them, and an exact one opens it.
+#[rustfmt::skip]
+const ALSO: &[(&str, &[&str])] = &[
+    ("alibaba", &["qwen", "dashscope", "aliyun"]),
+    ("amazon-bedrock", &["aws", "bedrock"]),
+    ("anthropic", &["claude", "sonnet", "opus", "haiku"]),
+    ("azure-openai-responses", &["azure", "microsoft"]),
+    ("github-copilot", &["copilot"]),
+    ("google", &["gemini", "google gemini", "google ai studio"]),
+    ("google-vertex", &["vertex", "gcp"]),
+    ("huggingface", &["hf"]),
+    ("kimi-coding", &["kimi code"]),
+    ("lmstudio", &["lms"]),
+    ("moonshotai", &["kimi", "moonshot"]),
+    ("nvidia", &["nim"]),
+    ("openai", &["chatgpt", "gpt"]),
+    ("openai-codex", &["codex"]),
+    ("together", &["together ai"]),
+    ("vercel-ai-gateway", &["vercel"]),
+    ("wandb", &["wandb", "w&b"]),
+    ("xai", &["grok"]),
+    ("zai", &["glm", "zhipu"]),
+];
+
+/// The words the search also finds a provider by.
+pub(crate) fn also(id: &str) -> String {
+    ALSO.iter().find(|(key, _)| *key == id).map_or_else(String::new, |(_, words)| words.join(" "))
+}
+
+/// Letters and digits only, so `deep-seek` and `Deep Seek` are `deepseek`.
+fn squeeze(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The provider someone means by its ID, its name, or another name for it.
+pub(crate) fn named(text: &str) -> Option<&'static str> {
+    let text = squeeze(text);
+    if text.is_empty() {
+        return None;
+    }
+    let is = |name: &str| squeeze(name) == text;
+    let known = || PROVIDERS.iter().map(|(id, name, _)| (*id, *name)).chain(STOCK.iter().map(|(id, name, ..)| (*id, *name)));
+    known()
+        .find(|(id, _)| is(id))
+        .or_else(|| known().find(|(_, name)| is(name)))
+        .map(|(id, _)| id)
+        .or_else(|| ALSO.iter().find(|(_, words)| words.iter().any(|word| is(word))).map(|(id, _)| *id))
+}
+
+/// Where a provider hands out keys, and how its keys start when only its own do.
+#[rustfmt::skip]
+const KEYS: &[(&str, &str, &str)] = &[
+    ("anthropic", "sk-ant-", "console.anthropic.com/settings/keys"),
+    ("cerebras", "csk-", "cloud.cerebras.ai"),
+    ("deepseek", "", "platform.deepseek.com/api_keys"),
+    ("google", "AIza", "aistudio.google.com/apikey"),
+    ("groq", "gsk_", "console.groq.com/keys"),
+    ("huggingface", "hf_", "huggingface.co/settings/tokens"),
+    ("mistral", "", "console.mistral.ai/api-keys"),
+    ("nvidia", "nvapi-", "build.nvidia.com"),
+    ("openai", "sk-proj-", "platform.openai.com/api-keys"),
+    ("openrouter", "sk-or-", "openrouter.ai/keys"),
+    ("perplexity", "pplx-", "perplexity.ai/settings/api"),
+    ("xai", "xai-", "console.x.ai"),
+];
+
+pub(crate) fn key_page(id: &str) -> Option<&'static str> {
+    KEYS.iter().find(|(key, ..)| *key == id).map(|(.., page)| *page)
+}
+
+/// The provider a pasted key belongs to, when that is clearly not `id`. Gateways that
+/// accept other providers' keys are not in the table, so they are never second-guessed.
+pub(crate) fn key_of_another(id: &str, key: &str) -> Option<&'static str> {
+    KEYS.iter().find(|(known, ..)| *known == id)?;
+    KEYS.iter()
+        .find(|(_, prefix, _)| !prefix.is_empty() && key.starts_with(prefix))
+        .filter(|(owner, ..)| *owner != id)
+        .map(|(owner, ..)| display_name(owner))
+}
+
 /// A stock provider by its ID or name.
 pub(crate) fn stock(text: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
     let text = text.trim();
@@ -198,6 +278,28 @@ pub(crate) fn display_name(id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_names_and_spellings_find_the_provider() {
+        for (typed, id) in [
+            ("gemini", "google"), ("Grok", "xai"), ("groq", "groq"), ("deep-seek", "deepseek"), ("Deep Seek", "deepseek"),
+            ("claude", "anthropic"), ("ChatGPT", "openai"), ("kimi", "moonshotai"), ("lm studio", "lmstudio"), ("open router", "openrouter"),
+        ] {
+            assert_eq!(named(typed), Some(id), "{typed}");
+        }
+        assert_eq!(named("acme"), None);
+        assert_eq!(named(" - "), None);
+    }
+
+    #[test]
+    fn a_key_for_another_provider_is_recognized() {
+        assert_eq!(key_of_another("groq", "sk-or-v1-x"), Some("OpenRouter"));
+        assert_eq!(key_of_another("deepseek", "sk-ant-api03-x"), Some("Anthropic"));
+        assert_eq!(key_of_another("openai", "sk-legacy"), None);
+        assert_eq!(key_of_another("groq", "gsk_x"), None);
+        // A gateway may take anyone's key.
+        assert_eq!(key_of_another("helicone", "sk-or-v1-x"), None);
+    }
 
     #[test]
     fn stock_providers_are_unique_and_do_not_shadow_built_in_ones() {

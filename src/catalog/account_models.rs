@@ -487,6 +487,8 @@ pub(crate) enum DiscoveryError {
     Http(u16),
     Unreachable,
     Invalid,
+    /// A site answered with a page for people, so this is probably not an API address.
+    WebPage,
     Empty,
 }
 
@@ -583,6 +585,10 @@ fn list_endpoint(
     loop {
         let (status, body) =
             fetch_endpoint(url.as_str(), &headers, cancel).map_err(|_| Unreachable)?;
+        let start = body.trim_start().get(..14).unwrap_or_default().to_ascii_lowercase();
+        if matches!(status, 200..=399 | 404 | 405) && (start.starts_with("<!doctype html") || start.starts_with("<html")) {
+            return Err(WebPage);
+        }
         if !(200..300).contains(&status) {
             return Err(Http(status));
         }

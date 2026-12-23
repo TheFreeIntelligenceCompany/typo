@@ -8308,7 +8308,7 @@ impl Agent {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
             sink.notice(&crate::interactive::notice_text(
                 &markdown,
-                "Goal still active · /goal clear ends it",
+                "Goal still active · your next message continues it · /goal clear ends it",
             ))?;
         }
         Ok(())

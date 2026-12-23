@@ -827,7 +827,10 @@ fn attempt(
         } else {
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {
-                message.push_str(" Load its models from /provider when it is ready.");
+                message.push_str(&format!(" It has no models yet: load them from /provider > {name} when it is ready."));
+                if let Some(conn) = &agent.connection {
+                    message.push_str(&format!(" You are still on {}.", conn.model));
+                }
             } else if agent.connection.is_none() {
                 message.push_str(" Use /model to choose one.");
             } else {
@@ -835,7 +838,14 @@ fn attempt(
             }
         }
         if new_key.is_some() && !checked {
-            message.push_str(super::NOT_CHECKED);
+            // With no models there is nothing to send a first message to.
+            if models.is_empty() && selected.is_none() {
+                message.push_str(" The key is not checked yet.");
+            } else if offline {
+                message.push_str(&super::not_checked(super::Unchecked::Offline));
+            } else {
+                message.push_str(&super::not_checked(super::Unchecked::Unreachable(&ep.base)));
+            }
         }
         super::super::emit_notice(agent.settings.fullscreen, canvas::success(&message));
         return Ok(true);

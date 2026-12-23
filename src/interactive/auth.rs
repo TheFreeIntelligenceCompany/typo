@@ -1211,7 +1211,11 @@ fn login_with_method(
     } else {
         super::provider_setup::saved_key_note(&provider.name, auth[&provider.id]["key"].is_string())
     };
-    let check = if stored["unchecked"] == true { super::provider_setup::NOT_CHECKED } else { "" };
+    let check = if stored["unchecked"] == true {
+        super::provider_setup::not_checked_for(&agent.prompt_resources.providers, &provider.id, args.offline)?
+    } else {
+        String::new()
+    };
     let choose = if selected.is_none() && guidance.is_none() { " Use /model to choose a model." } else { "" };
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{check}")));
     if let Some(reason) = guidance {

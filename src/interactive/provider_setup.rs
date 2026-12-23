@@ -519,8 +519,44 @@ pub(super) fn saved_key_note(name: &str, replaced: bool) -> String {
     format!("{} API key for {name}.", if replaced { "Replaced the" } else { "Saved" })
 }
 
-/// Ends the message about a key the provider has not answered yet.
-pub(super) const NOT_CHECKED: &str = " The key is not checked yet: your first message will show whether it works.";
+/// Why a saved key is untested, ending the message that reports it.
+pub(super) fn not_checked(reason: Unchecked) -> String {
+    let why = match reason {
+        Unchecked::Offline => "You are offline, so the key is not checked yet".to_owned(),
+        Unchecked::Unreachable(address) => {
+            let host = url::Url::parse(address)
+                .ok()
+                .and_then(|url| Some(match url.port() {
+                    Some(port) => format!("{}:{port}", url.host_str()?),
+                    None => url.host_str()?.to_owned(),
+                }));
+            format!("Typo could not reach {}, so the key is not checked yet", host.as_deref().unwrap_or(address))
+        }
+        Unchecked::NoCheck => "The key is not checked yet".to_owned(),
+    };
+    format!(" {why}: your first message will show whether it works.")
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Unchecked<'a> {
+    Offline,
+    Unreachable(&'a str),
+    /// Typo has no way to try this provider's key.
+    NoCheck,
+}
+
+/// `not_checked` for a provider whose own screen did the asking.
+pub(super) fn not_checked_for(
+    providers: &catalog::ProviderRegistrations,
+    id: &str,
+    offline: bool,
+) -> Result<String, Error> {
+    Ok(match setup::known_endpoint(providers, id)? {
+        _ if resources::offline(offline) => not_checked(Unchecked::Offline),
+        Some(endpoint) => not_checked(Unchecked::Unreachable(&endpoint.base)),
+        None => not_checked(Unchecked::NoCheck),
+    })
+}
 
 /// Providers with bespoke transports keep their setup and refresh paths.
 fn save_key(
@@ -560,7 +596,7 @@ fn save_key(
         note.push_str(" Use /model to switch.");
     }
     if !checked {
-        note.push_str(NOT_CHECKED);
+        note.push_str(&not_checked_for(&agent.prompt_resources.providers, id, args.offline)?);
     }
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&note));
     Ok(true)

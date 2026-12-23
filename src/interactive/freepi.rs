@@ -595,7 +595,9 @@ fn sent_after(agent: &Agent, seconds: i64) -> Option<String> {
     let content = &sent.first()?["content"];
     let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()))?;
     let line = strip_ansi_and_controls(text.lines().find(|line| !line.trim().is_empty())?, false);
-    Some(crate::session_picker::clipped_ellipsis(line.trim(), 40))
+    // The row's marker, number, time and quotes take about 36 columns of the dialog.
+    let room = crate::modal::Layout::text_width(super::terminal_width()).saturating_sub(36).max(20);
+    Some(crate::session_picker::clipped_ellipsis(line.trim(), room))
 }
 
 /// Leave a declined prompt in the editor. Never send it after a failed

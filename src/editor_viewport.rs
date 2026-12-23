@@ -396,6 +396,49 @@ fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(
     out
 }
 
+fn laid_out(text: &str, width: usize) -> Option<String> {
+    #[cfg(any(unix, windows))]
+    return crate::interactive::laid_out(text, width);
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (text, width);
+        None
+    }
+}
+
+/// The rows of one transcript entry, laid out again if it is marked for that.
+fn rows_of(text: &str, width: usize) -> Vec<DisplayRow> {
+    let width = width.max(1);
+    display_rows(laid_out(text, width).as_deref().unwrap_or(text), width)
+}
+
+/// The last messages of a transcript, kept for [`Recent::tail`].
+pub(crate) struct Recent {
+    messages: Vec<(bool, String)>,
+    scrollbar: Scrollbar,
+}
+
+impl Recent {
+    /// The newest `count` rows of the transcript wrapped at `width`, without touching
+    /// what is on screen.
+    pub(crate) fn tail(&self, width: usize, count: usize) -> Vec<String> {
+        let width = self.scrollbar.content_width(width.max(1));
+        let mut rows = Vec::new();
+        for (_, text) in self.messages.iter().rev() {
+            if rows.len() >= count {
+                break;
+            }
+            let help = laid_out(text, width);
+            let source = help.as_deref().unwrap_or(text);
+            let wrapped = display_rows(source, width);
+            rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
+        }
+        rows.truncate(count);
+        rows.reverse();
+        rows
+    }
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
     /// Command notices, which the session does not record, with the number of user
@@ -488,42 +531,24 @@ impl Viewport {
             if *prompt {
                 self.prompts.push(self.rows.len());
             }
-            #[cfg(any(unix, windows))]
-            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
-            #[cfg(not(any(unix, windows)))]
-            let help: Option<String> = None;
-            let source = help.as_deref().unwrap_or(text);
-            self.rows.extend(display_rows(source, width).into_iter().map(|content| Row {
+            let own = laid_out(text, width);
+            self.rows.extend(display_rows(own.as_deref().unwrap_or(text), width).into_iter().map(|content| Row {
                 message: i,
                 // Rows are read from the stored message, so a new layout carries its own text.
-                content: match (&help, content) {
-                    (Some(_), DisplayRow::Plain(range)) => DisplayRow::Styled(source[range].to_owned()),
+                content: match (&own, content) {
+                    (Some(own), DisplayRow::Plain(range)) => DisplayRow::Styled(own[range].to_owned()),
                     (_, content) => content,
                 },
             }));
         }
     }
 
-    /// The newest `count` rows of the transcript wrapped at `width`, without touching
-    /// what is on screen.
-    pub(crate) fn tail(&self, width: usize, count: usize) -> Vec<String> {
-        let width = self.scrollbar.content_width(width.max(1));
-        let mut rows = Vec::new();
-        for (_, text) in self.messages.iter().rev() {
-            if rows.len() >= count {
-                break;
-            }
-            #[cfg(any(unix, windows))]
-            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
-            #[cfg(not(any(unix, windows)))]
-            let help: Option<String> = None;
-            let source = help.as_deref().unwrap_or(text);
-            let wrapped = display_rows(source, width);
-            rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
+    /// The end of the transcript, to wrap later for a size not known yet.
+    pub(crate) fn recent(&self) -> Recent {
+        Recent {
+            messages: self.messages[self.messages.len().saturating_sub(200)..].to_vec(),
+            scrollbar: self.scrollbar,
         }
-        rows.truncate(count);
-        rows.reverse();
-        rows
     }
 
     pub fn mark_dirty(&mut self) {
@@ -727,7 +752,7 @@ impl Viewport {
             .truncate(self.rows.partition_point(|row| row.message < changed));
         if let Some((_, text)) = self.messages.get(changed) {
             self.rows.extend(
-                display_rows(text, self.layout_width.max(1))
+                rows_of(text, self.layout_width.max(1))
                     .into_iter()
                     .map(|content| Row {
                         message: changed,
@@ -785,7 +810,7 @@ impl Viewport {
             self.rows
                 .truncate(self.rows.partition_point(|row| row.message < idx));
             if self.layout_width > 0 {
-                let rows = display_rows(&self.messages[idx].1, self.layout_width);
+                let rows = rows_of(&self.messages[idx].1, self.layout_width);
                 self.rows.extend(rows.into_iter().map(|content| Row {
                     message: idx,
                     content,
@@ -814,7 +839,7 @@ impl Viewport {
             if prompt {
                 self.prompts.push(self.rows.len());
             }
-            let rows = display_rows(&self.messages[index].1, self.layout_width);
+            let rows = rows_of(&self.messages[index].1, self.layout_width);
             self.rows.extend(rows.into_iter().map(|content| Row {
                 message: index,
                 content,

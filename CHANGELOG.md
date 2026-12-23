@@ -40,6 +40,18 @@
 - **`/undo` says how many files each checkpoint would change.**
 - **The thinking level you pick stays.** `off`, or any level chosen with `/thinking` or `Shift+Tab`, is remembered for that model instead of coming back as `medium` after a restart. `Ctrl+S` in `/thinking` still sets the default for other models.
 - **Fixed: a leftover `Enter` no longer answers a yes/no question** such as removing a key or leaving without saving. In its first half second the question says to press `Enter` again, as approvals do.
+- **The first theme screen says `c color-blind: on` or `off` at 60 columns too.**
+- **The provider list and other menus fill the same box as `/model` and `/settings`,** so the keys stay in one place.
+- **The footer shows the thinking level at 80 columns as at 60;** token counts make room for it.
+- **`/undo` shows as much of each message as the window has room for.**
+- **`/resume` shows the sort order at 60 columns,** and a second line of keys never holds just one.
+- **`/panel` at 60 columns names every tab,** and says `Nothing is running` once.
+- **`/model` marks the model in use with `✓`,** keeps a short price (`$0.05/$0.40`) and `←→ provider` at 60 and 70 columns, lists matches in the model ID before matches in the name, and says `no price` where none is known.
+- **Every search line starts with `›`,** like the other text fields.
+- **Menus and screens spell it `color` everywhere.**
+- **The slash menu starts descriptions next to the names shown** instead of far to the right.
+- **Notices and the `/resume` tip fit the window after a resize:** every wrapped row keeps the margin, and the tip is cut to one line.
+- **Resizing while a question is open keeps the conversation, the message box and the footer** below it.
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
 - **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.

@@ -1002,6 +1002,8 @@ pub struct Editor {
     /// First visible layout row. Pi keeps this offset while the cursor stays in
     /// view and only moves it when the cursor leaves the visible page.
     scroll: usize,
+    /// The message box's text as last drawn.
+    drawn_draft: String,
     border_color: Option<(String, String)>,
     autocomplete_provider:
         Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
@@ -1209,6 +1211,7 @@ impl Editor {
             last_empty_escape: None,
             stop_agents_offered: None,
             scroll: 0,
+            drawn_draft: String::new(),
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
@@ -1279,6 +1282,7 @@ impl Editor {
             last_empty_escape: None,
             stop_agents_offered: None,
             scroll: 0,
+            drawn_draft: String::new(),
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
@@ -1579,7 +1583,7 @@ impl Editor {
     pub(crate) fn show_status(&mut self, text: &str) {
         crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {
-            self.print_line(text);
+            self.print_line(&crate::interactive::notice_block(text));
             return;
         };
         let styled = if text.contains('\x1b') {
@@ -1589,23 +1593,12 @@ impl Editor {
                 .as_ref()
                 .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
         };
-        let indented = styled
-            .split('\n')
-            .map(|line| {
-                // `paint` wraps the whole text, so the first line may open with an escape.
-                let mut visible = line;
-                while let Some(rest) = visible.strip_prefix("\x1b[") {
-                    visible = rest.split_once('m').map_or("", |(_, after)| after);
-                }
-                if line.is_empty() || visible.starts_with(' ') {
-                    line.to_owned()
-                } else {
-                    format!(" {line}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        viewport.append_note(&format!("\n{indented}\n"));
+        let note = if styled.contains(crate::interactive::HELP_MARK) || styled.contains(crate::interactive::TIP_MARK) {
+            format!(" {styled}")
+        } else {
+            format!("{}{styled}", crate::interactive::NOTE_MARK)
+        };
+        viewport.append_note(&format!("\n{note}\n"));
         self.viewport_pending = true;
     }
 
@@ -1624,7 +1617,7 @@ impl Editor {
                 .as_ref()
                 .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
         };
-        viewport.replace_or_append_status(marker, &format!("\n {line}\n"));
+        viewport.replace_or_append_status(marker, &format!("\n{}{line}\n", crate::interactive::NOTE_MARK));
         self.viewport_pending = true;
     }
 
@@ -1755,6 +1748,7 @@ impl Editor {
             return drawn;
         }
         crate::session_picker::DRAFT_HELD.store(!text.is_empty(), std::sync::atomic::Ordering::SeqCst);
+        text.clone_into(&mut self.drawn_draft);
         let width = self.layout_width();
         if self.absorb_turn_output(frame)? {
             let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
@@ -2288,11 +2282,49 @@ impl Editor {
     /// wrapped for that size, to show below its box.
     fn rewrap_under_dialog(&self, painted_for: &mut (usize, usize)) {
         let size = self.term.size_now();
-        if size != *painted_for
-            && let Some(viewport) = &self.viewport
-        {
+        if size != *painted_for && self.viewport.is_some() {
             *painted_for = size;
-            crate::modal::set_backdrop(size, viewport.tail(size.0, size.1));
+            crate::modal::set_backdrop(size, self.under_dialog()(size));
+        }
+    }
+
+    /// Draws the latest messages, the message box and the footer for any terminal size,
+    /// to stay in view below a dialog.
+    fn under_dialog(&self) -> impl Fn((usize, usize)) -> crate::modal::Under + Send + use<> {
+        let viewport = self.viewport.as_ref().map(|v| v.recent());
+        let footer = self.footer.clone();
+        let theme = self.markdown.clone();
+        let data = self.widget_data.to_string();
+        let draft = self.drawn_draft.clone();
+        let border = self.frame_border(&draft);
+        let padding = self.padding_x;
+        move |(width, height)| {
+            let data = json::parse(&data).unwrap_or(json::JsonValue::Null);
+            let default = match (&footer, &theme) {
+                (Some(footer), Some(theme)) => footer.render_padded(width, padding, theme, data["status"].as_str()),
+                _ => Vec::new(),
+            };
+            let columns = crate::editor_layout::metrics(width, padding).2;
+            let mut drawn = Vec::new();
+            let none = crate::editor_layout::Widgets::new(&json::JsonValue::Null, width, &[]);
+            let pastes = Pastes::default();
+            // Writing to a `Vec` cannot fail.
+            let _ = crate::editor_layout::Layout::new(&draft, draft.len(), columns, &pastes).draw_contents(
+                &draft,
+                draft.len(),
+                width,
+                height,
+                &none,
+                padding,
+                &mut 0,
+                border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
+                &mut drawn,
+            );
+            crate::modal::Under {
+                chat: viewport.as_ref().map(|v| v.tail(width, height)).unwrap_or_default(),
+                message_box: String::from_utf8_lossy(&drawn).lines().map(str::to_owned).collect(),
+                footer: crate::editor_layout::Widgets::new(&data, width, &default).below().to_vec(),
+            }
         }
     }
 
@@ -2409,6 +2441,27 @@ impl Editor {
     }
 
     pub fn read(
+        &mut self,
+        changes: Vec<EditorChange>,
+        external_editor: &str,
+        shutdown_requested: impl Fn() -> bool,
+        warm_status: impl Fn() -> (bool, bool),
+        idle: Option<crate::idle_compaction::Window>,
+        on_event: impl FnMut(&mut Self, EditorEvent, String, String) -> Vec<EditorChange>,
+    ) -> Result<Option<String>, Error> {
+        crate::modal::set_backdrop_source(None);
+        crate::modal::drop_backdrop();
+        let line = self.read_prompt(changes, external_editor, shutdown_requested, warm_status, idle, on_event);
+        // A command may open a dialog before the editor reads keys again: a resize must
+        // still find the chat, the message box and the footer to draw under it.
+        self.drawn_draft.clear();
+        if self.viewport.is_some() {
+            crate::modal::set_backdrop_source(Some(Box::new(self.under_dialog())));
+        }
+        line
+    }
+
+    fn read_prompt(
         &mut self,
         changes: Vec<EditorChange>,
         external_editor: &str,

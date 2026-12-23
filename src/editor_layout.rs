@@ -72,6 +72,10 @@ impl Widgets {
             below,
         }
     }
+    /// The rows under the message box.
+    pub(crate) fn below(&self) -> &[String] {
+        &self.below
+    }
     pub fn append_below_margin(&mut self, rows: usize) {
         for _ in 0..rows {
             self.below.push(String::new());

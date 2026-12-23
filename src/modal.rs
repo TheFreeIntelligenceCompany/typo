@@ -72,14 +72,29 @@ static ON_SCREEN: Mutex<Option<(std::ops::Range<usize>, (usize, usize))>> = Mute
 static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
 static STALE: AtomicBool = AtomicBool::new(false);
-/// The latest messages wrapped for a new terminal size, painted below a box over the
-/// conversation: a resize moves the old rows about, so they are all blanked.
-static BACKDROP: Mutex<Option<((usize, usize), Vec<String>)>> = Mutex::new(None);
+/// What a box over the conversation keeps in view below itself, wrapped for one terminal
+/// size.
+#[derive(Default)]
+pub(crate) struct Under {
+    /// The latest messages, oldest first.
+    pub chat: Vec<String>,
+    /// The message box.
+    pub message_box: Vec<String>,
+    pub footer: Vec<String>,
+}
+
+/// Painted below a box over the conversation after a resize: the resize moves the old rows
+/// about, so they are all blanked.
+static BACKDROP: Mutex<Option<((usize, usize), Under)>> = Mutex::new(None);
+type Source = Box<dyn Fn((usize, usize)) -> Under + Send>;
+/// Draws the backdrop for any size while the editor is not reading keys (a command is
+/// running), so nothing else can give the open dialog one.
+static SOURCE: Mutex<Option<Source>> = Mutex::new(None);
 static BACKDROP_VERSION: AtomicUsize = AtomicUsize::new(0);
 
-/// `rows` are the latest messages, oldest first, wrapped for a terminal of `size`.
-pub(crate) fn set_backdrop(size: (usize, usize), rows: Vec<String>) {
-    *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = Some((size, rows));
+/// `under` is wrapped for a terminal of `size`.
+pub(crate) fn set_backdrop(size: (usize, usize), under: Under) {
+    *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = Some((size, under));
     BACKDROP_VERSION.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -88,17 +103,29 @@ pub(crate) fn drop_backdrop() {
     *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// How to draw the backdrop until the editor reads keys again (`None`).
+pub(crate) fn set_backdrop_source(source: Option<Source>) {
+    *SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = source;
+}
+
 /// Changes with every new backdrop, so an open dialog knows to draw again.
 pub(crate) fn backdrop_version() -> usize {
     BACKDROP_VERSION.load(Ordering::Acquire)
 }
 
-/// Screen row (1-based) and text of each backdrop line: the newest that fit between
-/// the box and the bottom of the screen, a blank row below the box.
-fn backdrop_rows<'a>(rows: &'a [String], area: &std::ops::Range<usize>, height: usize) -> impl Iterator<Item = (usize, &'a String)> {
-    let first = area.end + 1;
-    let room = (height + 1).saturating_sub(first);
-    (first..).zip(&rows[rows.len().saturating_sub(room)..])
+/// Screen row (1-based) and text of each backdrop line: the footer at the bottom, the
+/// message box above it when all of it fits, then the newest messages that still fit,
+/// with a blank row below the dialog.
+fn backdrop_rows<'a>(under: &'a Under, area: &std::ops::Range<usize>, height: usize) -> Vec<(usize, &'a String)> {
+    let mut room = (height + 1).saturating_sub(area.end + 1);
+    let footer = &under.footer[under.footer.len().saturating_sub(room)..];
+    room -= footer.len();
+    // Half a box reads as a broken screen.
+    let message_box: &[String] = if under.message_box.len() <= room { &under.message_box } else { &[] };
+    room -= message_box.len();
+    let chat = &under.chat[under.chat.len().saturating_sub(room)..];
+    let first = height + 1 - chat.len() - message_box.len() - footer.len();
+    (first..).zip(chat.iter().chain(message_box).chain(footer)).collect()
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -230,6 +257,8 @@ impl Modal {
         let mut frame = String::from("\x1b[?2026h\x1b[?25l");
         let size = (term.width, term.height);
         let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace((area.clone(), size));
+        let resized = old.as_ref().is_some_and(|(_, was)| *was != size)
+            || BACKDROP.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         // Cutting through what is underneath leaves half-boxes above and below this one.
         let old = rows_to_blank(old, CLEARED.load(Ordering::Acquire), self.over_chat, &area, size);
         CLEARED.store(!self.over_chat, Ordering::Release);
@@ -240,12 +269,21 @@ impl Modal {
             // The whole row is blanked, so nothing underneath shows beside the box.
             frame.push_str(&format!("\x1b[{y};1H{blank}\x1b[{y};{}H{line}", layout.left));
         }
-        if self.over_chat
-            && let Some((wrapped_for, rows)) = BACKDROP.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-            && *wrapped_for == size
-        {
-            for (y, line) in backdrop_rows(rows, &area, term.height) {
-                frame.push_str(&format!("\x1b[{y};1H{blank}{line}{}", canvas::reset_seq()));
+        if self.over_chat {
+            let mut backdrop = BACKDROP.lock().unwrap_or_else(|e| e.into_inner());
+            if backdrop.as_ref().is_none_or(|(wrapped_for, _)| *wrapped_for != size)
+                // Only after a resize: until then the screen itself is still below the box.
+                && resized
+                && let Some(source) = SOURCE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            {
+                *backdrop = Some((size, source(size)));
+            }
+            if let Some((wrapped_for, under)) = backdrop.as_ref()
+                && *wrapped_for == size
+            {
+                for (y, line) in backdrop_rows(under, &area, term.height) {
+                    frame.push_str(&format!("\x1b[{y};1H{blank}{line}{}", canvas::reset_seq()));
+                }
             }
         }
         frame.push_str(&canvas::reset_seq());
@@ -319,10 +357,11 @@ pub(crate) fn search(query: &str, width: usize) -> String {
 }
 
 pub(crate) fn search_with(query: &str, hint: &str, width: usize) -> String {
-    let room = width.saturating_sub("Search:  ".len()).max(1);
+    let room = width.saturating_sub("> Search:  ".len()).max(1);
     let shown = tail_ellipsis(&crate::session_list::clean(query), room);
     let ghost = if query.is_empty() { canvas::dim(hint) } else { String::new() };
-    format!("{}{shown}\x1b[7m \x1b[27m{ghost}", canvas::muted("Search: "))
+    // Every text field starts with `›` (rule 14).
+    format!("{} {}{shown}\x1b[7m \x1b[27m{ghost}", canvas::accent("›"), canvas::muted("Search: "))
 }
 
 /// Plain text wrapped to the box and styled row by row. Control characters in it
@@ -416,12 +455,23 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_messages_fill_the_space_below_the_box() {
-        let rows: Vec<String> = (1..=9).map(|n| n.to_string()).collect();
-        let shown: Vec<(usize, &String)> = backdrop_rows(&rows, &(2..7), 10).collect();
-        assert_eq!(shown, [(8, &rows[6]), (9, &rows[7]), (10, &rows[8])]);
-        assert_eq!(backdrop_rows(&rows, &(1..11), 10).count(), 0);
-        assert_eq!(backdrop_rows(&rows[..1], &(2..7), 24).collect::<Vec<_>>(), [(8, &rows[0])]);
+    fn the_footer_box_and_newest_messages_fill_the_space_below_the_dialog() {
+        let under = |chat: usize| Under {
+            chat: (1..=chat).map(|n| n.to_string()).collect(),
+            message_box: vec!["top".into(), "draft".into(), "bottom".into()],
+            footer: vec!["cwd".into(), "model".into()],
+        };
+        let shown = |under: &Under, area: std::ops::Range<usize>, height| {
+            backdrop_rows(under, &area, height).into_iter().map(|(y, line)| (y, line.clone())).collect::<Vec<_>>()
+        };
+        let row = |y: usize, text: &str| (y, text.to_owned());
+        assert_eq!(
+            shown(&under(9), 2..7, 14),
+            [row(8, "8"), row(9, "9"), row(10, "top"), row(11, "draft"), row(12, "bottom"), row(13, "cwd"), row(14, "model")]
+        );
+        // Too short for the whole box: no half of one.
+        assert_eq!(shown(&under(1), 2..7, 11), [row(9, "1"), row(10, "cwd"), row(11, "model")]);
+        assert_eq!(shown(&under(9), 1..11, 10), []);
     }
 
     #[test]

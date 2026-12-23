@@ -207,8 +207,9 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
         format!("{}   {}", Tone::Head.paint(&title), item.note.0.paint(&note))
     };
     let pane = |w: usize, h: usize| {
-        let (lines, max) = scrolled(wrap(list.detail, w), list.scroll, h.saturating_sub(2));
-        let mut rows = vec![title(w), String::new()];
+        // "Nothing is running" is already the list's row: once is enough.
+        let mut rows = if item.id == "idle" { Vec::new() } else { vec![title(w), String::new()] };
+        let (lines, max) = scrolled(wrap(list.detail, w), list.scroll, h.saturating_sub(rows.len()));
         rows.extend(lines);
         rows.truncate(h);
         (rows, max)
@@ -254,7 +255,8 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
     body
 }
 
-/// The section tabs. When they do not fit, only the open one keeps its name.
+/// The section tabs. A narrow screen gets short names, and only when those do not fit
+/// either does the open one alone keep its name.
 fn header(open: super::Section, waiting: usize, width: usize) -> (String, Vec<Hit>) {
     let alert = match waiting {
         0 => String::new(),
@@ -272,6 +274,9 @@ fn header(open: super::Section, waiting: usize, width: usize) -> (String, Vec<Hi
     let size = |l: &[String]| l.iter().map(|t| visible_width(t)).sum::<usize>();
     let room = width.saturating_sub(if alert.is_empty() { 0 } else { alert_w + 1 });
     let mut names = labels(true);
+    if size(&names) > room {
+        names = super::Section::ALL.iter().enumerate().map(|(i, s)| format!("{} {} ", i + 1, s.short_name())).collect();
+    }
     if size(&names) > room {
         names = labels(false);
     }

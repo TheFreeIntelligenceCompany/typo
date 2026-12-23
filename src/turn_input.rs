@@ -1062,6 +1062,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             continue;
                         }
+                        // Say so, or the command looks lost until the turn ends.
+                        live.write(&format!("Queued: {text}. It runs when this reply ends."));
                         commands.push(text.clone());
                         editor.add_history(&text);
                         hooks.clear_draft();

@@ -537,6 +537,12 @@ impl Terminal {
         #[cfg(windows)]
         return self.output.dimensions();
     }
+    /// The terminal's size now, without taking the resize away from the next read.
+    pub(crate) fn size_now(&self) -> (usize, usize) {
+        self.current_dimensions()
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .unwrap_or((self.width, self.height))
+    }
     pub(crate) fn refresh_dimensions(&mut self) {
         if let Some((w, h)) = self.current_dimensions() {
             if w > 0 && h > 0 {

@@ -358,6 +358,8 @@ pub struct ExtensionSelector {
     /// frame the editor was already drawing can land on top of the first paint.
     opened: std::time::Instant,
     settled: bool,
+    /// The conversation below this dialog, as last painted (`modal::backdrop_version`).
+    backdrop: usize,
     /// A tool approval: the hint says Esc denies (set by `approval_dialog` only, so
     /// extension dialogs keep Pi's hint).
     approval: bool,
@@ -406,6 +408,7 @@ impl ExtensionSelector {
             cut: false,
             opened: std::time::Instant::now(),
             settled: false,
+            backdrop: crate::modal::backdrop_version(),
         };
         selector.render()?;
         Ok(selector)
@@ -437,6 +440,7 @@ impl ExtensionSelector {
     }
     fn draw(&mut self) -> Result<(), Error> {
         self.displayed_seconds = self.seconds_left();
+        self.backdrop = crate::modal::backdrop_version();
         let layout = Layout::of(&self.term);
         let w = layout.width;
         let title = self.request["title"].as_str().map(clean_lines).unwrap_or_default();
@@ -525,7 +529,10 @@ impl ExtensionSelector {
     }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
         let Some(key) = self.term.poll_key()? else {
-            if self.displayed_seconds != self.seconds_left() || self.settle_due() {
+            if self.displayed_seconds != self.seconds_left()
+                || self.backdrop != crate::modal::backdrop_version()
+                || self.settle_due()
+            {
                 self.render()?;
             }
             return Ok(None);
@@ -2896,6 +2903,7 @@ mod approval_typing_tests {
             cut: false,
             opened: std::time::Instant::now() - std::time::Duration::from_secs(5),
             settled: true,
+            backdrop: 0,
             approval: true,
             typing,
             unpicked: typing,

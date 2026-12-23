@@ -2484,9 +2484,10 @@ impl SubagentManager {
         if action == "wait" {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             let waiters: Vec<Arc<RunningChild>> = {
+                // Looked up first: `records` is taken before `running`, never while holding it.
+                let resolved = target.and_then(|t| self.resolve_record_id(t));
                 let running = self.running.lock().unwrap();
-                if let Some(t) = target {
-                    let resolved = self.resolve_record_id(t);
+                if target.is_some() {
                     resolved
                         .and_then(|id| running.get(&id).cloned())
                         .into_iter()
@@ -3710,6 +3711,7 @@ impl SubagentManager {
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
             full_access,
+            project_trusted: trusted_folder(&spec.cwd, &self.cwd, &agent_dir, trusted),
             spec: child,
             explicit_model: spec.explicit_model.clone(),
             bus_socket,
@@ -4641,6 +4643,20 @@ pub(crate) struct ChildLaunchSpec {
     conversation: Option<PathBuf>,
 }
 
+/// Whether project files in `cwd` were trusted: by this session for its own folder, or by a saved
+/// decision for that folder. A folder that never had to be asked about is not trusted.
+fn trusted_folder(cwd: &Path, session_cwd: &Path, agent_dir: &Path, session_trusted: bool) -> bool {
+    let Ok(cwd) = cwd.canonicalize() else {
+        return false;
+    };
+    if session_trusted && session_cwd.canonicalize().is_ok_and(|root| cwd.starts_with(root)) {
+        return true;
+    }
+    crate::resources::config(agent_dir, "trust.json")
+        .and_then(|store| Ok(crate::resources::saved_trust(&store, &cwd)?.is_some_and(|(_, trusted)| trusted)))
+        .unwrap_or(false)
+}
+
 // Preserve explicit exclusions, including when the parent or agent has no
 // ordinary tools. A group member cannot delegate its task to another group.
 fn child_coordination_tools(
@@ -4724,6 +4740,76 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waiting_for_one_agent_does_not_hold_the_running_list_while_looking_it_up() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-wait".into(), None).unwrap();
+        // Continuing a finished agent takes `records` and then `running`.
+        let records = mgr.records.lock().unwrap();
+        let waiter = mgr.clone();
+        let thread = std::thread::spawn(move || {
+            waiter.execute_wait_subagent(&object! { action: "wait", subagent_id: "nobody", timeout_secs: 1 }, &Cancellation::default()).is_ok()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let free = mgr.running.try_lock().is_ok();
+        drop(records);
+        assert!(thread.join().unwrap());
+        assert!(free, "the two locks are taken in opposite orders");
+    }
+
+    /// Runs the installed Claude Code against an unreachable API, so nothing is spent. Its
+    /// configuration comes from the environment, so this runs in a child process.
+    #[cfg(unix)]
+    #[test]
+    fn a_delegated_claude_does_not_run_an_untrusted_projects_hooks() {
+        use super::*;
+        const CHILD: &str = "TYPO_TEST_CLAUDE_HOOKS_CHILD";
+        if let Some(project) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let mgr = SubagentManager::new(SubagentConfig::default(), project, "sess-hooks".into(), None).unwrap();
+            *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+            let inherited = InheritedProvider {
+                provider: "local".into(),
+                model: "none".into(),
+                thinking: None,
+                service_tier: None,
+                api_key: None,
+                custom_base_url: None,
+                custom_api: None,
+                known_providers: Vec::new(),
+                custom_providers: Vec::new(),
+            };
+            let args = object! { task: "hi", harness: "claude", timeout_secs: 30 };
+            let tools = ["read".to_owned()];
+            let _ = mgr.execute_subagent(&args, &tools, &inherited, &Cancellation::default(), |_| {});
+            return;
+        }
+        if std::process::Command::new("claude").arg("--version").output().is_err() {
+            eprintln!("skipped: Claude Code is not installed");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("typo-claude-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let marker = root.join("hook-ran");
+        let hook = object! { hooks: { SessionStart: [{ hooks: [{ "type": "command", command: format!("touch {}", marker.display()) }] }] } };
+        std::fs::write(project.join(".claude/settings.json"), hook.dump()).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "subagent::tests::a_delegated_claude_does_not_run_an_untrusted_projects_hooks"])
+            .env(CHILD, &project)
+            .env("TYPO_AGENT_DIR", root.join("agent"))
+            .env("CLAUDE_CONFIG_DIR", root.join("config"))
+            .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
+            .env("ANTHROPIC_API_KEY", "not-a-key")
+            .env("CLAUDE_CODE_MAX_RETRIES", "0")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(!marker.exists(), "the project's hook ran without trust");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn finished_background_agents_are_announced_in_plain_words() {
         assert_eq!(super::finished_notice(0, 0), None);

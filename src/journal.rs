@@ -256,7 +256,8 @@ pub fn parse_window(text: &str) -> Result<(Option<u64>, String), Error> {
     if trimmed.len() < 2 {
         return Err(format!("Invalid window `{text}`: use e.g. 10m, 15m, 1h, 24h, 7d, or all").into());
     }
-    let (num_str, unit) = trimmed.split_at(trimmed.len() - 1);
+    let split = trimmed.char_indices().next_back().map_or(0, |(index, _)| index);
+    let (num_str, unit) = trimmed.split_at(split);
     let n: u64 = num_str
         .parse()
         .ok()
@@ -276,11 +277,19 @@ pub fn parse_window(text: &str) -> Result<(Option<u64>, String), Error> {
     Ok((Some(ms), trimmed))
 }
 
-fn sessions_dir() -> Result<PathBuf, Error> {
+/// The folder sessions are written to, by the same precedence as at startup: environment, then
+/// project settings, then global settings, then the agent directory.
+pub(crate) fn sessions_dir() -> Result<PathBuf, Error> {
     for name in ["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"] {
         if let Some(dir) = std::env::var_os(name).filter(|d| !d.is_empty()) {
             return Ok(PathBuf::from(dir));
         }
+    }
+    let cwd = std::env::current_dir()?;
+    let global = resources::runtime_settings(&resources::agent_dir()?);
+    let local = resources::runtime_settings(&cwd.join(".pi"));
+    if let Some(dir) = local["sessionDir"].as_str().or_else(|| global["sessionDir"].as_str()).filter(|d| !d.is_empty()) {
+        return crate::path_input::resolve(&cwd, &crate::path_input::normalize(dir)?);
     }
     Ok(resources::agent_dir()?.join("sessions"))
 }
@@ -360,6 +369,16 @@ pub(crate) fn collect_for_provider(
     collect_from_files(vec![path.to_owned()], window_ms, Some(provider))
 }
 
+/// Add one session's lines, in order, dropping its oldest ones when the excerpt has no room.
+fn keep_newest(excerpt: &mut Vec<String>, used: &mut usize, mut session: Vec<String>) {
+    let mut start = session.len();
+    while start > 0 && *used + session[start - 1].len() < MAX_TRANSCRIPT_CHARS {
+        start -= 1;
+        *used += session[start].len() + 1;
+    }
+    excerpt.extend(session.drain(start..));
+}
+
 fn collect_from_files(
     paths: Vec<PathBuf>,
     window_ms: Option<u64>,
@@ -385,6 +404,7 @@ fn collect_from_files(
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
+        let mut session_lines: Vec<String> = Vec::new();
         let mut session_had_activity = false;
         let mut session_cwd = String::new();
         let mut current_provider: Option<String> = None;
@@ -449,10 +469,7 @@ fn collect_from_files(
                         session_had_activity = true;
                         stats.turns += 1;
                         let snippet = format!("USER: {}", short_text(trimmed, 240));
-                        if excerpt_chars + snippet.len() < MAX_TRANSCRIPT_CHARS {
-                            excerpt_chars += snippet.len() + 1;
-                            excerpt_lines.push(snippet);
-                        }
+                        session_lines.push(snippet);
                     }
                 }
                 "assistant" => {
@@ -460,10 +477,7 @@ fn collect_from_files(
                     if let Some(user) = pending_user.take() {
                         stats.turns += 1;
                         let snippet = format!("USER: {user}");
-                        if excerpt_chars + snippet.len() < MAX_TRANSCRIPT_CHARS {
-                            excerpt_chars += snippet.len() + 1;
-                            excerpt_lines.push(snippet);
-                        }
+                        session_lines.push(snippet);
                     }
                     stats.input_tokens += msg["usage"]["input"].as_u64().unwrap_or(0);
                     stats.output_tokens += msg["usage"]["output"].as_u64().unwrap_or(0);
@@ -471,10 +485,7 @@ fn collect_from_files(
                     let trimmed = body.trim();
                     if !trimmed.is_empty() {
                         let snippet = format!("ASSISTANT: {}", short_text(trimmed, 280));
-                        if excerpt_chars + snippet.len() < MAX_TRANSCRIPT_CHARS {
-                            excerpt_chars += snippet.len() + 1;
-                            excerpt_lines.push(snippet);
-                        }
+                        session_lines.push(snippet);
                     }
                     for item in msg["content"].members() {
                         if item["type"].as_str() == Some("toolCall") {
@@ -500,6 +511,7 @@ fn collect_from_files(
                 _ => {}
             }
         }
+        keep_newest(&mut excerpt_lines, &mut excerpt_chars, session_lines);
         if session_had_activity {
             stats.sessions += 1;
             if !session_cwd.is_empty() {
@@ -525,6 +537,7 @@ pub fn collect_from_messages(messages: &Value, cwd: &Path) -> ActivityStats {
     let mut files_seen: BTreeSet<String> = BTreeSet::new();
     let mut excerpt_lines: Vec<String> = Vec::new();
     let mut excerpt_chars = 0usize;
+    let mut session_lines: Vec<String> = Vec::new();
 
     for msg in messages.members().skip(1) {
         let role = msg["role"].as_str().unwrap_or("");
@@ -534,20 +547,14 @@ pub fn collect_from_messages(messages: &Value, cwd: &Path) -> ActivityStats {
                 if !text.trim().is_empty() {
                     stats.turns += 1;
                     let line = format!("USER: {}", short_text(&text, 240));
-                    if excerpt_chars + line.len() < MAX_TRANSCRIPT_CHARS {
-                        excerpt_chars += line.len() + 1;
-                        excerpt_lines.push(line);
-                    }
+                    session_lines.push(line);
                 }
             }
             "assistant" => {
                 let text = extract_content_text(&msg["content"]);
                 if !text.trim().is_empty() {
                     let line = format!("ASSISTANT: {}", short_text(&text, 280));
-                    if excerpt_chars + line.len() < MAX_TRANSCRIPT_CHARS {
-                        excerpt_chars += line.len() + 1;
-                        excerpt_lines.push(line);
-                    }
+                    session_lines.push(line);
                 }
                 for tc in msg["tool_calls"].members() {
                     if let Some(name) = tc["function"]["name"].as_str() {
@@ -575,6 +582,7 @@ pub fn collect_from_messages(messages: &Value, cwd: &Path) -> ActivityStats {
             _ => {}
         }
     }
+    keep_newest(&mut excerpt_lines, &mut excerpt_chars, session_lines);
     stats.files = files_seen.into_iter().take(20).collect();
     stats.transcript_excerpt = excerpt_lines.join("\n");
     stats
@@ -839,6 +847,12 @@ pub fn generate_and_save(
 ) -> Result<(JournalSummary, PathBuf), Error> {
     let summary = if stats.turns == 0 {
         deterministic_summary(window_label, stats)
+    } else if let Some(spec) = override_model {
+        // A model asked for by name is used or reported, never quietly replaced by the local summary.
+        let (conn, label) = resolve_summary_connection(Some(spec), config, preferred_provider, None, providers)
+            .ok_or_else(|| format!("Cannot use --model {spec}: give PROVIDER/MODEL for a provider you have set up"))?;
+        summarize_with_model(&conn, &label, window_label, stats, cancel)
+            .map_err(|error| format!("Summary by {label} failed: {error}"))?
     } else if let Some((conn, label)) = resolve_summary_connection(
         override_model,
         config,
@@ -1239,6 +1253,25 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_session_is_excerpted_from_its_newest_messages() {
+        let mut messages = json::array![{ role: "system", content: "s" }];
+        for n in 0..200 {
+            messages.push(json::object! { role: "user", content: format!("step-{n:03} {}", "x".repeat(200)) }).unwrap();
+        }
+        let excerpt = collect_from_messages(&messages, Path::new("/p")).transcript_excerpt;
+        assert!(excerpt.len() <= MAX_TRANSCRIPT_CHARS);
+        assert!(excerpt.contains("step-199") && !excerpt.contains("step-000"), "{excerpt}");
+        assert!(excerpt.find("step-198") < excerpt.find("step-199"), "kept in order");
+    }
+
+    #[test]
+    fn a_window_ending_in_a_multibyte_character_is_an_error() {
+        for text in ["résumé", "10м", "1д", "é"] {
+            assert!(parse_window(text).is_err(), "{text}");
+        }
+    }
 
     #[test]
     fn periodic_journal_is_opt_in_by_default() {

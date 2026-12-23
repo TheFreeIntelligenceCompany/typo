@@ -18,6 +18,8 @@ Claude Code, Codex and ACP agents cannot apply Typo's rules, tool list or hooks,
 - **The external agent's default limits.** Your session has all three tools, but asks for approval or has rules or hooks. Claude Code accepts edits and the shell commands it considers safe, and Codex stays in its workspace sandbox. Your rules and hooks are not checked inside it.
 - **Read-only.** You asked for it, or your session lacks one of the three tools.
 
+Claude Code run this way does not ask about workspace trust itself. In a folder whose files you have not trusted in Typo, one that has `.claude/settings.json` or `.claude/settings.local.json` is started with your user settings only (`--setting-sources user`), so the project's hooks and permission rules do not load. `/trust` saves that decision.
+
 `permissionMode` for a harness in `harnesses.json` replaces the default, `"inherit"`. For example, `"plan"` or `"read-only"` keeps it read-only and `"acceptEdits"` keeps it at the second level. If a group task names a role for which you have an agent file that cannot change files, that limit applies.
 
 `/panel agents` (or `/tasks`) shows running and finished subagents. Enter opens one at its newest output. What subagents spend is included in the cost in the footer and `/session`. An agent persona from `agents/*.md` can be chosen per subagent.
@@ -52,8 +54,8 @@ A group result shows up to 16 KiB of each report, and a small context window sho
 
 ## Savable, Reusable Workflows
 
-Multi-step parallel pipelines can be saved as JSON DAGs under `~/.typo/agent/workflows/<name>.json` (or `<project>/.pi/workflows/<name>.json` in trusted projects):
+Multi-step parallel pipelines can be saved as JSON DAGs under `~/.typo/agent/workflows/<name>.json` (or `<project>/.pi/workflows/<name>.json` in trusted projects). A project file that cannot be read or is not a valid workflow is reported when you run its name; the global workflow of that name is not run in its place. The listing omits it:
 - Load the deferred workflow tools via `load_tools("workflow")`: `workflow_save`, `workflow_list`, `workflow_run`, `workflow_status`.
 - Steps whose `dependsOn` are satisfied run concurrently via `SubagentManager`, with `{{inputs.<k>}}` and `{{steps.<id>}}` template interpolation and per-step `agent`, `model`, `tools`, `readOnly`, and `onError` (`fail` | `continue`).
-- Every run persists its state to `~/.typo/agent/workflow-runs/<run-id>.json` (`0600`) so failed runs can be resumed from the failing step without re-running completed stages.
+- Every run persists its state to `~/.typo/agent/workflow-runs/<run-id>.json` (`0600`) so failed runs can be resumed from the failing step without re-running completed stages. A step whose `{{…}}` placeholder has no value fails the run. A run left `running` by a process that quit or crashed can be resumed; one that is still executing cannot.
 - Interactive command: `/workflow [list|show|run|runs|status|resume|delete]` (alias `/wf`); CLI: `typo workflow list|show|runs|status|delete`.

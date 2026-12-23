@@ -6,8 +6,8 @@
 //! directly on Typo's authenticated Tree Bus.
 
 use super::process::{
-    PrivateTempFile, configure_isolated_process_group, reap_harness_child, run_bounded_probe,
-    scrub_typo_secrets, terminate_process_group,
+    PrivateTempFile, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
+    scrub_typo_secrets,
 };
 use super::{
     HarnessAuthState, HarnessEvent, HarnessLaunchContext, HarnessProbeResult, HarnessSpec,
@@ -16,11 +16,10 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
     let ver_args = if spec.version_args.is_empty() {
@@ -172,6 +171,10 @@ pub(crate) fn run(
     if spec.strict_mcp_config {
         cmd.arg("--strict-mcp-config");
     }
+    // `-p` skips Claude Code's own trust question, and project settings can run commands.
+    if !ctx.project_trusted && has_project_settings(&ctx.spec.cwd) {
+        cmd.arg("--setting-sources").arg("user");
+    }
 
     let model = ctx
         .explicit_model
@@ -220,9 +223,8 @@ pub(crate) fn run(
     on_pid(pid);
 
     // Deliver task prompt over stdin (never argv) and close stdin cleanly.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(ctx.spec.task.as_bytes());
-        let _ = stdin.flush();
+    if let Some(stdin) = child.stdin.take() {
+        feed_stdin(stdin, ctx.spec.task.clone());
     }
 
     let stdout = child.stdout.take().ok_or("missing claude stdout")?;
@@ -242,28 +244,7 @@ pub(crate) fn run(
         })
     });
 
-    let done_flag = Arc::new(AtomicBool::new(false));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let wd_done = done_flag.clone();
-    let wd_timed_out = timed_out.clone();
-    let wd_cancel = cancel.clone();
-    let deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
-    let watchdog = std::thread::Builder::new()
-        .name(format!("typo-claude-wd-{}", ctx.spec.id))
-        .spawn(move || {
-            while !wd_done.load(Ordering::Relaxed) {
-                let expired = Instant::now() >= deadline;
-                if wd_cancel.aborted() || expired {
-                    if expired {
-                        wd_timed_out.store(true, Ordering::Relaxed);
-                    }
-                    terminate_process_group(pid, Duration::from_millis(1200));
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-        .ok();
+    let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
@@ -293,20 +274,14 @@ pub(crate) fn run(
         );
     }
 
-    done_flag.store(true, Ordering::Relaxed);
-    reap_harness_child(&mut child, pid);
-    if let Some(w) = watchdog {
-        let _ = w.join();
-    }
-    if let Some(t) = stderr_thread {
-        let _ = t.join();
-    }
+    let timed_out = watchdog.finish();
+    finish_harness_child(&mut child, pid, stderr_thread);
     drop(mcp_file);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    if timed_out.load(Ordering::Relaxed) {
+    if timed_out {
         return Err(format!("Claude Code harness timed out after {}s", ctx.spec.timeout_secs).into());
     }
     if let Some(err) = turn_error {
@@ -325,6 +300,14 @@ pub(crate) fn run(
         }
     }
     Ok(output)
+}
+
+/// Claude settings files at or above `cwd`, other than the user's own in the home folder.
+fn has_project_settings(cwd: &std::path::Path) -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    cwd.ancestors()
+        .filter(|dir| home.as_deref() != Some(*dir))
+        .any(|dir| dir.join(".claude/settings.json").is_file() || dir.join(".claude/settings.local.json").is_file())
 }
 
 pub(crate) fn parse_claude_event(

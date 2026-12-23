@@ -171,20 +171,23 @@ pub fn parse_agent_markdown(
     scope: &str,
 ) -> Result<AgentMode, String> {
     let text = raw.replace("\r\n", "\n");
-    let (frontmatter, body) = if let Some(rest) = text.strip_prefix("---\n") {
-        let Some(end) = rest.find("\n---\n").or_else(|| {
-            rest.ends_with("\n---")
-                .then(|| rest.len().saturating_sub(4))
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let fence = |line: &str| line.trim_end() == "---";
+    let mut lines = text.split_inclusive('\n');
+    let opening = lines.next().filter(|line| fence(line));
+    let (frontmatter, body) = if let Some(opening) = opening {
+        let start = opening.len();
+        let mut end = start;
+        let Some(closing) = lines.find(|line| {
+            let found = fence(line);
+            if !found {
+                end += line.len();
+            }
+            found
         }) else {
             return Err("unclosed YAML frontmatter (`---` missing closing fence)".to_owned());
         };
-        let fm = &rest[..end];
-        let after = if end + 5 <= rest.len() {
-            &rest[end + 5..]
-        } else {
-            ""
-        };
-        (Some(fm), after.trim())
+        (Some(&text[start..end]), text[end + closing.len()..].trim())
     } else {
         (None, text.trim())
     };
@@ -202,25 +205,63 @@ pub fn parse_agent_markdown(
     let mut max_subagent_depth: Option<u32> = None;
 
     if let Some(fm) = frontmatter {
-        let mut active_list_key: Option<&str> = None;
-        for line in fm.lines() {
+        // A key with no value on its line owns the indented lines and list items below it, and a
+        // `|` or `>` owns the indented text. Only `tools` reads its list; the rest is skipped.
+        let mut open_key: Option<String> = None;
+        let mut block: Option<(String, bool, Vec<&str>)> = None;
+        let mut lines = fm.lines().peekable();
+        while let Some(line) = lines.next() {
             let trimmed = line.trim();
+            let indented = line.starts_with([' ', '\t']);
+            if let Some((key, folded, collected)) = &mut block {
+                if indented || trimmed.is_empty() {
+                    collected.push(trimmed);
+                }
+                if lines.peek().is_none_or(|next| !next.trim().is_empty() && !next.starts_with([' ', '\t'])) {
+                    if key == "description" {
+                        description = collected.join(if *folded { " " } else { "\n" }).trim().to_owned();
+                    }
+                    block = None;
+                }
+                if indented || trimmed.is_empty() {
+                    continue;
+                }
+            }
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            if let Some(item) = trimmed.strip_prefix("- ")
-                && active_list_key == Some("tools")
+            if let Some(key) = &open_key
+                && (indented || trimmed.starts_with("- "))
             {
-                let clean = unquote(item.trim());
-                if !clean.is_empty() {
-                    tools.get_or_insert_with(Vec::new).push(clean);
+                if key == "tools"
+                    && let Some(item) = trimmed.strip_prefix("- ")
+                {
+                    let clean = unquote(item.trim());
+                    if !clean.is_empty() {
+                        tools.get_or_insert_with(Vec::new).push(clean);
+                    }
                 }
                 continue;
             }
-            active_list_key = None;
+            open_key = None;
             let Some((k, v)) = trimmed.split_once(':') else {
+                // A plain value carried onto the next line.
+                if indented {
+                    continue;
+                }
                 return Err(format!("invalid frontmatter line (expected `key: value`): {trimmed}"));
             };
+            let header = v.trim();
+            if header.starts_with(['|', '>']) && header.len() <= 2 {
+                let key = k.trim().to_ascii_lowercase();
+                if lines.peek().is_some_and(|next| next.starts_with([' ', '\t']) || next.trim().is_empty()) {
+                    block = Some((key, header.starts_with('>'), Vec::new()));
+                }
+                continue;
+            }
+            if header.is_empty() {
+                open_key = Some(k.trim().to_ascii_lowercase());
+            }
             let key = k.trim().to_ascii_lowercase();
             let val = unquote(v.trim());
             match key.as_str() {
@@ -305,7 +346,6 @@ pub fn parse_agent_markdown(
                 }
                 "tools" => {
                     if val.is_empty() {
-                        active_list_key = Some("tools");
                         tools = Some(Vec::new());
                     } else {
                         let inner = val
@@ -369,6 +409,28 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_text_and_lists_under_other_keys_do_not_reject_the_file() {
+        let raw = "---\nname: r\ndescription: |\n  Reviews code.\n  mode: not a key\nskills:\n  - a\n  - b\nmetadata:\n  owner: me\nmode: read_only\ntools:\n  - read\n---\nReview.";
+        let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+        assert_eq!(mode.description, "Reviews code.\nmode: not a key");
+        assert_eq!(mode.read_only, Some(true));
+        assert_eq!(mode.tools.as_deref(), Some(&["read".to_owned()][..]));
+    }
+
+    #[test]
+    fn a_byte_order_mark_or_padded_fence_does_not_drop_the_limits() {
+        for raw in [
+            "\u{feff}---\nmode: read_only\ntools: [read]\n---\nReview.",
+            "--- \nmode: read_only\ntools: [read]\n---  \nReview.",
+        ] {
+            let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+            assert_eq!(mode.read_only, Some(true), "{raw:?}");
+            assert_eq!(mode.tools.as_deref(), Some(&["read".to_owned()][..]));
+            assert_eq!(mode.instructions, "Review.");
+        }
+    }
 
     #[test]
     fn a_group_item_keeps_the_limit_of_the_users_agent_file() {

@@ -600,7 +600,8 @@ impl GoalState {
             .iter()
             .filter(|i| i.status == TodoStatus::Done && !i.verified)
             .collect();
-        if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty()) {
+        // Unverified work is asked for again until the turn limit; an empty list is asked about once.
+        if !unverified.is_empty() || (todos.items.is_empty() && !self.verification_requested) {
             self.verification_requested = true;
             if todos.items.is_empty() {
                 return GoalDecision::Continue(format!(
@@ -640,7 +641,9 @@ pub struct CronExpr {
     hours: Vec<u8>,     // 0..=23
     doms: Vec<u8>,      // 1..=31
     months: Vec<u8>,    // 1..=12
-    dows: Vec<u8>,      // 0..=6 (0 = Sunday)
+    dows: Vec<u8>,
+    /// Neither day field starts with `*`, so a day matching either one fires (as cron does).
+    either_day: bool,      // 0..=6 (0 = Sunday)
 }
 
 impl ScheduleSpec {
@@ -816,7 +819,8 @@ impl CronExpr {
         let months = parse_cron_field(fields[3], 1, 12, false)?;
         let dows = parse_cron_field(fields[4], 0, 6, true)?;
         // Reject impossible calendar dates (e.g. Feb 30/31 or Apr 31) that can never occur.
-        let any_valid_date = months.iter().any(|&m| {
+        let either_day = !fields[2].starts_with('*') && !fields[4].starts_with('*');
+        let any_valid_date = either_day || months.iter().any(|&m| {
             let max_day = days_in_month(2024, m); // 2024 is a leap year (allows Feb 29)
             doms.iter().any(|&d| d <= max_day)
         });
@@ -833,6 +837,7 @@ impl CronExpr {
             doms,
             months,
             dows,
+            either_day,
         })
     }
 
@@ -840,9 +845,14 @@ impl CronExpr {
         let (_, month, day, hour, min, dow) = utc_components(secs);
         self.minutes.binary_search(&min).is_ok()
             && self.hours.binary_search(&hour).is_ok()
-            && self.doms.binary_search(&day).is_ok()
             && self.months.binary_search(&month).is_ok()
-            && self.dows.binary_search(&dow).is_ok()
+            && self.matches_day(day, dow)
+    }
+
+    fn matches_day(&self, day: u8, dow: u8) -> bool {
+        let date = self.doms.binary_search(&day).is_ok();
+        let weekday = self.dows.binary_search(&dow).is_ok();
+        if self.either_day { date || weekday } else { date && weekday }
     }
 
     /// Find the next matching minute strictly after `after_ms` using direct
@@ -874,8 +884,15 @@ impl CronExpr {
                 min = 0;
             }
             // Advance day within month
+            let Some(first_secs) = utc_to_secs(year, month, 1, 0, 0) else {
+                return after_ms.saturating_add(60_000);
+            };
+            let first_dow = first_secs / 86_400 + 4;
             let dim = days_in_month(year, month);
-            let Some(&next_d) = self.doms.iter().find(|&&d| d >= day && d <= dim) else {
+            let next_d = (day..=dim).find(|&d| {
+                self.matches_day(d, ((first_dow + u64::from(d) - 1) % 7) as u8)
+            });
+            let Some(next_d) = next_d else {
                 month += 1;
                 if month > 12 {
                     year = year.saturating_add(1);
@@ -890,25 +907,6 @@ impl CronExpr {
                 day = next_d;
                 hour = 0;
                 min = 0;
-            }
-            // Verify day-of-week matches
-            let Some(day_secs) = utc_to_secs(year, month, day, 0, 0) else {
-                return after_ms.saturating_add(60_000);
-            };
-            let dow = ((day_secs / 86_400 + 4) % 7) as u8;
-            if self.dows.binary_search(&dow).is_err() {
-                day += 1;
-                if day > dim {
-                    day = 1;
-                    month += 1;
-                    if month > 12 {
-                        year = year.saturating_add(1);
-                        month = 1;
-                    }
-                }
-                hour = 0;
-                min = 0;
-                continue;
             }
             // Advance hour
             let Some(&next_h) = self.hours.iter().find(|&&h| h >= hour) else {
@@ -1042,6 +1040,9 @@ impl CronScheduler {
         let Some(job) = self.jobs.get_mut(id) else {
             return Err(format!("Cron job `{id}` not found").into());
         };
+        if prompt.is_some_and(|p| p.trim().is_empty()) {
+            return Err("Scheduled prompt cannot be empty".into());
+        }
         if let Some(raw) = schedule_raw {
             let spec = ScheduleSpec::parse(raw)?;
             job.schedule_raw = raw.trim().to_owned();
@@ -1049,11 +1050,7 @@ impl CronScheduler {
             job.spec = spec;
         }
         if let Some(p) = prompt {
-            let p = p.trim();
-            if p.is_empty() {
-                return Err("Scheduled prompt cannot be empty".into());
-            }
-            job.prompt = p.to_owned();
+            job.prompt = p.trim().to_owned();
         }
         if let Some(en) = enabled {
             job.enabled = en;
@@ -1425,6 +1422,46 @@ mod tests {
         unverified.execute(&object! { action: "update", id: "t1", status: "done" }).unwrap();
         assert_eq!(late.evaluate_before_settle(&unverified), GoalDecision::Capped);
         assert!(is_goal_clear(" CLEAR ") && is_goal_clear("stop") && !is_goal_clear("clear the cache"));
+    }
+
+    #[test]
+    fn a_goal_is_not_complete_while_a_finished_task_is_still_unverified() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Ship", status: "done" }] }).unwrap();
+        let mut goal = GoalState::new("Ship".into(), 3);
+        for _ in 0..3 {
+            assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+        }
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Capped);
+    }
+
+    #[test]
+    fn a_refused_cron_update_changes_nothing() {
+        let mut sched = CronScheduler::default();
+        let job = sched.create("30s", "check", None, None, 1_000).unwrap();
+        assert!(sched.update(&job.id, Some("1h"), Some("  "), None, None, 2_000).is_err());
+        let after = sched.update(&job.id, None, None, None, None, 2_000).unwrap();
+        assert_eq!((after.schedule_raw.as_str(), after.next_fire_ms), ("30s", job.next_fire_ms));
+    }
+
+    #[test]
+    fn restricted_day_of_month_and_weekday_each_fire() {
+        // 2027-01-01T00:00Z is a Friday.
+        let expr = CronExpr::parse("0 9 13 * 1").unwrap();
+        let mut at = 1_798_761_600_000u64;
+        let mut fired = Vec::new();
+        for _ in 0..3 {
+            at = expr.next_fire_ms(at);
+            assert!(expr.matches_secs(at / 1_000));
+            fired.push(utc_components(at / 1_000).2);
+        }
+        assert_eq!(fired, [4, 11, 13], "Mondays the 4th and 11th, then Wednesday the 13th");
+        // A starred field still narrows the other, and a date that never occurs is fine when a
+        // weekday can fire instead.
+        let mondays = CronExpr::parse("0 9 * * 1").unwrap();
+        assert_eq!(utc_components(mondays.next_fire_ms(1_798_761_600_000) / 1_000).2, 4);
+        assert!(CronExpr::parse("0 9 30 2 1").is_ok());
+        assert!(CronExpr::parse("0 9 30 2 *").is_err());
     }
 
     #[test]

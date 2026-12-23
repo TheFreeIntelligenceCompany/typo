@@ -5050,6 +5050,16 @@ pub fn run(
                     flush_notices(&mut editor);
                     continue;
                 }
+                // A bare /plan has nothing to plan yet: ask here, not through the model.
+                if line.trim() == "/plan" {
+                    emit_notice(fullscreen, "What should Typo plan? Type /plan and then what to build.");
+                    flush_notices(&mut editor);
+                    continue;
+                }
+                if line.trim().starts_with("/plan ") {
+                    emit_notice(fullscreen, "Planning first: Typo is asked to change nothing until you agree. Then say \"build it\", or what to change.");
+                    flush_notices(&mut editor);
+                }
                 if exit_word(line) {
                     // Leaving stops background commands, and stopping asks first.
                     let shells = crate::background_shells::manager().running_count();

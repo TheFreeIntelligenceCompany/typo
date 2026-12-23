@@ -67,6 +67,11 @@ impl Layout {
         Self::new(term.width, term.height)
     }
 
+    /// Zero-based screen row of the first body row, to tell what was clicked.
+    pub(crate) fn body_top(&self) -> usize {
+        self.top
+    }
+
     /// Columns for text in a dialog on a terminal this wide.
     pub(crate) fn text_width(width: usize) -> usize {
         Self::new(width, 24).width

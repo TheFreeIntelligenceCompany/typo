@@ -318,6 +318,25 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
     result
 }
 
+/// The message box holds an unsent message (set by the editor when it draws).
+pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Keys typed while an approval was open. The editor takes them back before it reads more.
+static KEPT_KEYS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text is kept.";
+
+pub(crate) fn take_kept_keys() -> Vec<u8> {
+    std::mem::take(&mut *KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Whether a key belongs to the message box even while an approval is open. Arrows choose,
+/// Enter and Esc answer; everything else is something the user is writing.
+fn is_draft_key(key: Key) -> bool {
+    !matches!(
+        key,
+        Key::Up | Key::Down | Key::Enter | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize | Key::Release | Key::Mouse(_)
+    )
+}
+
 /// A key already on its way when an approval appeared is not an answer to it: an
 /// Enter meant for the message being typed must not allow a command. Keys that only
 /// deny or repaint still count.
@@ -342,6 +361,12 @@ pub struct ExtensionSelector {
     /// A tool approval: the hint says Esc denies (set by `approval_dialog` only, so
     /// extension dialogs keep Pi's hint).
     approval: bool,
+    /// The user was writing when this approval opened, or has typed since.
+    typing: bool,
+    /// Nothing is selected, so Enter answers nothing.
+    unpicked: bool,
+    /// Screen row (zero-based) and option index of each choice drawn, for clicks.
+    rows_at: Vec<(usize, usize)>,
 }
 impl ExtensionSelector {
     pub fn open(request: json::JsonValue) -> Result<Self, Error> {
@@ -357,7 +382,15 @@ impl ExtensionSelector {
             .as_usize()
             .filter(|&i| i < options.len())
             .unwrap_or(0);
+        let approval = request["approval"] == true;
+        let typing = approval
+            && (DRAFT_HELD.load(std::sync::atomic::Ordering::SeqCst)
+                || !KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+                || crate::terminal::typed_within(std::time::Duration::from_secs(1)));
         let mut selector = Self {
+            typing,
+            unpicked: typing,
+            rows_at: Vec::new(),
             deadline: request["timeout"]
                 .as_u64()
                 .filter(|&ms| ms > 0)
@@ -366,7 +399,7 @@ impl ExtensionSelector {
                 }),
             displayed_seconds: None,
             term: Terminal::open(crate::terminal::Mode::Selector)?,
-            approval: request["approval"] == true,
+            approval,
             request,
             options,
             index: initial,
@@ -422,7 +455,8 @@ impl ExtensionSelector {
         modal.title = title.lines().next().unwrap_or("Choose").to_owned();
         // Keep room for up to three options: on a short terminal the message (an
         // approval preview) is cut, not the choices.
-        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1).max(1);
+        let note = if self.typing { modal::text(TYPING_NOTE, w, crate::canvas::warning) } else { Vec::new() };
+        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len()).max(1);
         if !title_fits {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
@@ -449,14 +483,17 @@ impl ExtensionSelector {
         }
         self.cut = cut;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
-        modal.rows.truncate(layout.rows.saturating_sub(1));
+        modal.rows.truncate(layout.rows.saturating_sub(1 + note.len()));
+        modal.rows.extend(note);
         if !modal.rows.is_empty() && layout.rows > modal.rows.len() + self.options.len() {
             modal.rows.push(String::new());
         }
         let visible = layout.rows.saturating_sub(modal.rows.len()).max(1);
         let start = (self.index + 1).saturating_sub(visible);
+        self.rows_at.clear();
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
-            modal.rows.push(modal::choice(option, i == self.index, w));
+            self.rows_at.push((layout.body_top() + modal.rows.len(), i));
+            modal.rows.push(modal::choice(option, !self.unpicked && i == self.index, w));
         }
         modal.hint = if self.approval {
             approval_hint(
@@ -471,6 +508,20 @@ impl ExtensionSelector {
         };
         modal.draw(&mut self.term)?;
         Ok(())
+    }
+    /// The next key of an approval. What the user is writing never reaches the choices: it
+    /// is kept for the message box, and nothing stays selected.
+    fn approval_key(&mut self, timeout: std::time::Duration) -> Result<Option<Key>, Error> {
+        let Some((key, raw)) = self.term.recorded_key(timeout)? else { return Ok(None) };
+        if !is_draft_key(key) {
+            return Ok(Some(key));
+        }
+        if !raw.is_empty() {
+            KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).extend(raw);
+            (self.typing, self.unpicked) = (true, true);
+            self.render()?;
+        }
+        Ok(Some(Key::Ignore))
     }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
         let Some(key) = self.term.poll_key()? else {
@@ -503,7 +554,33 @@ impl ExtensionSelector {
         Ok(self.term.key()?)
     }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
-        if self.approval && typed_ahead(self.opened.elapsed(), key) {
+        // A click selects a choice; a second click on it takes it.
+        let key = match key {
+            Key::Mouse(mouse) if self.approval && mouse.left_press() => {
+                match self.rows_at.iter().find(|row| row.0 == mouse.y) {
+                    Some(&(_, i)) if self.unpicked || i != self.index => {
+                        (self.index, self.unpicked) = (i, false);
+                        self.render()?;
+                        return Ok(None);
+                    }
+                    Some(_) => Key::Enter,
+                    None => return Ok(None),
+                }
+            }
+            key => key,
+        };
+        if self.approval && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
+            return Ok(None);
+        }
+        // The first arrow picks a row. A cut preview picks the safe one.
+        if self.unpicked && matches!(key, Key::Up | Key::Down) {
+            self.unpicked = false;
+            self.index = match self.request["cutDefault"].as_usize() {
+                Some(safe) if self.cut => safe,
+                _ if key == Key::Up => self.options.len().saturating_sub(1),
+                _ => 0,
+            };
+            self.render()?;
             return Ok(None);
         }
         let id = self.id().clone();
@@ -617,7 +694,7 @@ fn select_dialog_inner(
                 if stopped() {
                     return Ok(None);
                 }
-                match selector.term.wait_key(std::time::Duration::from_millis(200))? {
+                match selector.approval_key(std::time::Duration::from_millis(200))? {
                     Some(key) => key,
                     // The prompt may have painted over it: never take an answer unseen.
                     None => {
@@ -719,6 +796,17 @@ pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
     items.into_iter().map(|(runs, text)| format!("{} {text}", if runs { "!" } else { "·" })).collect()
 }
 
+/// The summary under its headings. What sits above the folder is not "in" it.
+pub(crate) fn trust_sections(cwd: &Path, lines: Vec<String>) -> Vec<(&'static str, Vec<String>)> {
+    let (above, here): (Vec<String>, Vec<String>) = lines.into_iter().partition(|line| {
+        line.split_once(" from ").is_some_and(|(_, path)| !Path::new(path).starts_with(cwd))
+    });
+    [("This folder contains:", here), ("Trusting also loads these, from folders above this one:", above)]
+        .into_iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .collect()
+}
+
 /// Keeps `summary` within `budget` rows by dropping plain lines from the end. Lines marked `!` run
 /// code and are why the prompt exists, so they stay even when they do not fit.
 fn fit_summary(mut summary: Vec<String>, budget: usize) -> Vec<String> {
@@ -788,7 +876,10 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 spare -= if fits { rows } else { 0 };
                 fits
             };
-            let (heading, folder) = (take(1), take(1));
+            let sections = trust_sections(cwd, summary);
+            // A heading too long for the box wraps.
+            let headings: usize = sections.iter().map(|(title, _)| modal::text(title, w, crate::canvas::bold_accent).len()).sum();
+            let (heading, folder) = (take(headings), take(1));
             let explain = take(explanation.len());
             let roomy = take(3);
             if folder {
@@ -799,13 +890,15 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 modal.rows.extend(explanation);
             }
             modal.rows.extend(roomy.then(String::new));
-            if heading {
-                modal.rows.push(crate::canvas::bold_accent("This folder contains:"));
-            }
-            for line in summary {
-                let text = clipped_ellipsis(&line, w.saturating_sub(2));
-                let styled = if line.starts_with('!') { crate::canvas::warning(&text) } else { crate::canvas::muted(&text) };
-                modal.rows.push(format!("  {styled}"));
+            for (title, lines) in sections {
+                if heading {
+                    modal.rows.extend(modal::text(title, w, crate::canvas::bold_accent));
+                }
+                for line in lines {
+                    let text = clipped_ellipsis(&line, w.saturating_sub(2));
+                    let styled = if line.starts_with('!') { crate::canvas::warning(&text) } else { crate::canvas::muted(&text) };
+                    modal.rows.push(format!("  {styled}"));
+                }
             }
             modal.rows.extend(roomy.then(String::new));
         }
@@ -2632,8 +2725,71 @@ mod trust_tests {
         std::fs::create_dir_all(shared.join("deploy")).unwrap();
         std::fs::create_dir_all(dir.join("app")).unwrap();
         let lines = trust_summary_lines(&dir.join("app"));
+        std::fs::create_dir_all(dir.join("app/.git")).unwrap();
+        assert_eq!(trust_summary_lines(&dir.join("app")), ["Nothing in it that Typo would load or run."]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(lines, [format!("· 1 skill from {}", shared.display())]);
+        let sections = trust_sections(&dir.join("app"), lines);
+        assert_eq!(sections[0].0, "Trusting also loads these, from folders above this one:");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod approval_typing_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A real selector over a real pipe: the bytes are decoded as a terminal's are.
+    fn selector(typing: bool) -> (ExtensionSelector, std::io::PipeWriter) {
+        let (read, write) = std::io::pipe().unwrap();
+        let out = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
+        let term = Terminal::for_suite(std::fs::File::from(std::os::fd::OwnedFd::from(read)), out, 80, 24);
+        let selector = ExtensionSelector {
+            term,
+            request: json::object! {method:"select", cutDefault:2},
+            deadline: None,
+            displayed_seconds: None,
+            options: ["Allow once", "Allow for this session", "Deny"].map(str::to_owned).to_vec(),
+            index: 0,
+            cut: false,
+            opened: std::time::Instant::now() - std::time::Duration::from_secs(5),
+            settled: true,
+            approval: true,
+            typing,
+            unpicked: typing,
+            rows_at: Vec::new(),
+        };
+        (selector, write)
+    }
+
+    fn press(selector: &mut ExtensionSelector, write: &mut std::io::PipeWriter, bytes: &[u8]) -> Option<String> {
+        write.write_all(bytes).unwrap();
+        while let Some(key) = selector.approval_key(std::time::Duration::from_millis(100)).unwrap() {
+            if let Some(reply) = selector.handle_key(key).unwrap() {
+                return Some(reply["value"].as_str().unwrap_or("denied").to_owned());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn typing_is_never_an_answer_and_is_kept() {
+        take_kept_keys();
+        let (mut dialog, mut keys) = selector(true);
+        assert_eq!(press(&mut dialog, &mut keys, b" do that yet\r"), None);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r"), None);
+        assert_eq!(take_kept_keys(), b" do that yet");
+        // An arrow selects, then Enter chooses.
+        assert_eq!(press(&mut dialog, &mut keys, b"\x1b[B"), None);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Allow once"));
+
+        // With no draft it behaves as before, until the user starts to type.
+        let (mut dialog, mut keys) = selector(false);
+        assert_eq!(press(&mut dialog, &mut keys, b"jk\r"), None);
+        assert_eq!(take_kept_keys(), b"jk");
+        assert!(dialog.unpicked && dialog.typing);
+        let (mut dialog, mut keys) = selector(false);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Allow once"));
     }
 }
 

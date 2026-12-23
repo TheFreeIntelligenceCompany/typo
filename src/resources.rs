@@ -1054,7 +1054,10 @@ pub fn merge_settings(global: &Value, project: &Value) -> Value {
 fn shared_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
     let home = crate::path_input::home_dir().map(|h| h.join(".agents/skills"));
     let home_real = home.as_ref().and_then(|p| p.canonicalize().ok());
+    // As the loader does: nothing above the repository's root is read.
+    let root = cwd.ancestors().position(|a| a.join(".git").exists()).map_or(usize::MAX, |i| i + 1);
     cwd.ancestors()
+        .take(root)
         .map(|a| a.join(".agents/skills"))
         .filter(|p| {
             Some(p) != home.as_ref()

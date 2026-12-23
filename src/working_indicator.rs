@@ -158,6 +158,9 @@ fn turn_line(s: &State) -> Option<String> {
             _ => format!("{message_text} · {} · {}{stop}", duration(s.since.elapsed()), s.stop_key),
         };
     }
+    if ASKING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        message_text = "Waiting for your answer above".into();
+    }
     let text = if no_color {
         if frame.is_empty() {
             format!(" {message_text}")
@@ -463,6 +466,24 @@ pub(crate) fn take_output() -> Vec<u8> {
 pub(crate) fn pending_output() -> bool {
     let (lock, _) = &*INDICATOR;
     !lock.lock().unwrap().queued.is_empty()
+}
+static ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While one lives, the working line says the turn waits for the user.
+pub(crate) struct Asking;
+impl Asking {
+    /// Call before the question opens: the editor gets one frame to say so under it.
+    pub(crate) fn start() -> Self {
+        ASKING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let wait = turn_interval().min(Duration::from_millis(120));
+        std::thread::sleep(wait * 2);
+        Self
+    }
+}
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 pub(crate) fn open_dialogs() -> usize {
     let (lock, _) = &*INDICATOR;

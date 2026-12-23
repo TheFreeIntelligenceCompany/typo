@@ -47,7 +47,7 @@ pub enum PermissionMode {
 /// completions both read this table.
 pub(crate) const PERMISSION_ARGS: [(&str, &str); 8] = [
     ("status", "Show the mode and rules"),
-    ("reload", "Reread rules, return to the configured mode"),
+    ("reload", "Reread rules, keep the mode in use"),
     ("save", "Keep the current mode for future runs"),
     ("forget", "<tool> — Ask again for a tool you allowed for this session"),
     ("unrestricted", "run every tool unless a deny rule matches"),
@@ -65,7 +65,7 @@ pub(crate) fn mode_manual() -> String {
     }
     text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.");
     text.push_str("\n/permissions save keeps the current mode for future runs.");
-    text.push_str("\n/permissions reload rereads the rules and returns to the configured mode (--permission-mode, else settings).");
+    text.push_str("\n/permissions reload rereads the rules and keeps the mode in use.");
     text
 }
 
@@ -1546,9 +1546,34 @@ impl PermissionPolicy {
         }
     }
 
+    /// The session approvals by name, and how to take one back.
+    pub(crate) fn approvals_text(&self) -> String {
+        if self.session_allowed_tools.is_empty() {
+            return "Allowed until you exit: nothing.".to_owned();
+        }
+        let mut tools: Vec<&str> = self.session_allowed_tools.iter().map(String::as_str).collect();
+        tools.sort_unstable();
+        format!(
+            "Allowed until you exit: {}. Take one back with /permissions forget {}.",
+            tools.join(", "),
+            tools[0]
+        )
+    }
+
+    /// Read the rules again. The mode in use stays; only rules that are stricter change it.
+    pub(crate) fn reloaded(&mut self, mut loaded: Self) -> String {
+        let mode = self.mode;
+        loaded.mode = mode.stricter(loaded.mode);
+        loaded.session_allowed_tools = std::mem::take(&mut self.session_allowed_tools);
+        let still = if loaded.mode == mode { "still" } else { "now" };
+        *self = loaded;
+        let broken = self.broken.as_ref().map(|why| format!("\n{why}")).unwrap_or_default();
+        format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.as_str(), self.approvals_text())
+    }
+
     pub fn format_summary(&self) -> String {
         format!(
-            "Permissions mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask, {} session-approved",
+            "Permissions mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask\n{}",
             self.mode.as_str(),
             self.classifier_model
                 .as_deref()
@@ -1557,7 +1582,7 @@ impl PermissionPolicy {
             self.deny.len(),
             self.allow.len(),
             self.ask.len(),
-            self.session_allowed_tools.len()
+            self.approvals_text()
         )
     }
 }
@@ -1955,6 +1980,8 @@ pub(crate) fn hold_questions(hold: bool) {
 /// Ask the question that has waited longest now, on top of the panel.
 pub(crate) fn answer_next_question() {
     if !waiting_questions().is_empty() {
+        // The key that asked for the question is not a message being typed.
+        crate::terminal::forget_typed();
         ANSWER_NEXT.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -2009,18 +2036,32 @@ fn approval(
         None => reason,
     };
     let opt_once = "Allow once".to_owned();
-    let opt_session = match agent {
-        Some(_) => format!("Allow {tool_name} for this agent"),
-        None => format!("Allow {tool_name} for this session"),
+    let opt_session = session_choice(agent.is_some(), tool_name);
+    // The line that says how to take that back. An agent's grant ends with the agent.
+    let message = match agent {
+        Some(_) => message,
+        None => format!("{message}\nTake back \"Allow all\" in /panel > 7 Permissions."),
     };
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
     crate::sound::play_attention(crate::sound::Cue::Success);
+    let _asking = crate::working_indicator::Asking::start();
     match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command, stopped)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
     }
+}
+
+/// What the second choice really covers: every call of that tool, not this one file or command.
+fn session_choice(agent: bool, tool: &str) -> String {
+    let what = match tool {
+        "edit" => "all file edits".to_owned(),
+        "write" => "all file writes".to_owned(),
+        "bash" | "powershell" => format!("all {tool} commands"),
+        other => format!("all {other} calls"),
+    };
+    format!("Allow {what} {}", if agent { "by this agent" } else { "until you exit" })
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -2036,6 +2077,23 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reload_never_loosens_the_mode_and_names_the_approvals() {
+        use super::{PermissionMode, PermissionPolicy};
+        let mut policy = PermissionPolicy { mode: PermissionMode::Ask, ..Default::default() };
+        policy.session_allowed_tools.insert("edit".into());
+        let said = policy.reloaded(PermissionPolicy::default());
+        assert_eq!(
+            said,
+            "Rules reloaded. Mode is still ask.\nAllowed until you exit: edit. Take one back with /permissions forget edit."
+        );
+        assert_eq!(policy.mode, PermissionMode::Ask);
+        assert!(policy.format_summary().contains("Allowed until you exit: edit."));
+        let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
+        assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now read-only."));
+        assert_eq!(super::session_choice(false, "edit"), "Allow all file edits until you exit");
+    }
+
     #[test]
     fn a_fake_path_argument_does_not_allow_a_command() {
         let rule = super::PermissionRule::from_json(&json::object! {path:"src/**"}).unwrap();

@@ -889,6 +889,7 @@ pub struct Editor {
     dialog: Option<(String, String, bool)>,
     widget_host: Option<std::sync::Arc<crate::extensions::Host>>,
     widget_revision: u64,
+    shown_working: usize,
     completion_pending: bool,
     header_changed: bool,
     last_display: crate::interactive::transcript::Display,
@@ -1098,6 +1099,7 @@ impl Editor {
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
+            shown_working: 0,
             completion_pending: false,
             header_changed: false,
             last_display: Default::default(),
@@ -1167,6 +1169,7 @@ impl Editor {
             submitted_follow_up: false,
             widget_host: None,
             widget_revision: 0,
+            shown_working: 0,
             completion_pending: false,
             header_changed: false,
             last_display: Default::default(),
@@ -1233,7 +1236,12 @@ impl Editor {
 
     /// End the goal at once (`/goal clear` typed during a run). False if none was set.
     pub fn clear_goal(&self) -> bool {
-        self.goal.as_ref().is_some_and(|goal| goal.lock().unwrap().take().is_some())
+        let (Some(todos), Some(goal)) = (&self.todos, &self.goal) else { return false };
+        crate::tasks_loop::cancel_goal(todos, goal)
+    }
+
+    pub(crate) fn footer_cost(&self) -> Option<f64> {
+        self.footer.as_ref().map(crate::footer::Footer::cost)
     }
 
     pub fn set_tasks_and_crons(
@@ -1459,7 +1467,7 @@ impl Editor {
             AgentEsc::Stop => {
                 let _ = std::thread::Builder::new()
                     .name("typo-abort-subagents".into())
-                    .spawn(move || subagents.abort_all());
+                    .spawn(move || subagents.user_stop_all());
                 self.show_status_replacing(ESC_OFFER, &format!("Stopped {running} {agents}"));
             }
         }
@@ -1665,6 +1673,7 @@ impl Editor {
             self.dialog = Some(dialog);
             return drawn;
         }
+        crate::session_picker::DRAFT_HELD.store(!text.is_empty(), std::sync::atomic::Ordering::SeqCst);
         let width = self.layout_width();
         if self.absorb_turn_output(frame)? {
             let rows = crate::editor_layout::Layout::new(text, cursor, width, pastes).row_count();
@@ -2333,6 +2342,11 @@ impl Editor {
                     editor.mark_viewport_dirty();
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
+                // What was typed while an approval was open goes into the draft first.
+                if crate::working_indicator::open_dialogs() == 0 {
+                    let kept = crate::session_picker::take_kept_keys();
+                    editor.term.replay_component_input(kept);
+                }
                 if let Some(turn) = editor.turn.clone() {
                     if turn.finished() {
                         return Ok(Key::Eof);
@@ -2419,6 +2433,15 @@ impl Editor {
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
+                }
+                // The footer's rows are kept between frames: during a turn, rebuild them when
+                // an agent starts or stops, so its count matches the panel.
+                if editor.turn.is_some()
+                    && let Some(working) = editor.subagents.as_ref().map(|s| s.working_count())
+                    && std::mem::replace(&mut editor.shown_working, working) != working
+                {
+                    editor.rebuild_widgets();
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 let mut idle_subagent_active = false;
                 if editor.turn.is_none()

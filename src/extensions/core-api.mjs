@@ -1188,15 +1188,34 @@ function normalizeForFuzzyMatch(text) {
         .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
         .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ");
 }
+// Where `oldText` occurs in normalized `base`. Normalizing drops trailing whitespace,
+// so when `oldText` ends in some, only a match that ends its line counts: `foo ` must
+// not match inside `foobar`.
+function fuzzyMatches(base, oldText) {
+    const needle = normalizeForFuzzyMatch(oldText);
+    const lastLine = oldText.slice(oldText.lastIndexOf("\n") + 1).normalize("NFKC");
+    const wholeLine = needle !== "" && !needle.endsWith("\n") && /\s$/.test(lastLine);
+    const found = [];
+    for (let from = 0; needle !== "" && from <= base.length;) {
+        const at = base.indexOf(needle, from);
+        if (at === -1) break;
+        const end = at + needle.length;
+        if (!wholeLine || end === base.length || base[end] === "\n") {
+            found.push(at);
+            from = end;
+        } else from = at + 1;
+    }
+    return found;
+}
 function countOccurrences(content, search) {
-    return normalizeForFuzzyMatch(content).split(normalizeForFuzzyMatch(search)).length - 1;
+    return fuzzyMatches(normalizeForFuzzyMatch(content), search).length;
 }
 // Exact match first; otherwise both sides are matched in normalized space.
 function findEditText(content, oldText) {
     const index = content.indexOf(oldText);
     if (index !== -1) return {index, length: oldText.length, fuzzy: false};
     const needle = normalizeForFuzzyMatch(oldText);
-    return {index: normalizeForFuzzyMatch(content).indexOf(needle), length: needle.length, fuzzy: true};
+    return {index: fuzzyMatches(normalizeForFuzzyMatch(content), oldText)[0] ?? -1, length: needle.length, fuzzy: true};
 }
 function replaceSpans(content, replacements, offset = 0) {
     let result = content;
@@ -1213,6 +1232,8 @@ function replacePreservingLines(original, base, replacements) {
     const originalLines = lines(original);
     let offset = 0;
     const spans = lines(base).map((line) => ({start: offset, end: offset += line.length}));
+    // A last line of only whitespace with no newline normalizes to nothing.
+    if (originalLines.length === spans.length + 1) spans.push({start: offset, end: offset});
     if (originalLines.length !== spans.length) throw new Error("Cannot preserve unchanged lines because the base content has a different line count.");
     const groups = [];
     for (const replacement of replacements) {

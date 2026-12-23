@@ -103,6 +103,30 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn a_fuzzy_edit_keeps_a_last_line_of_only_whitespace() {
+    let f = Fixture::new("fuzzy-last-line");
+    let file = f.write("work/notes.md", "say \u{201c}x\u{201d}\n\t");
+    f.value(
+        r#"const edit = sdk.createEditTool(path.join(root, "work"));
+        await edit.execute("1", {path: "notes.md", edits: [{oldText: '"x"', newText: "y"}]}, undefined, undefined);"#,
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "say y\n\t");
+}
+
+#[test]
+fn trimmed_text_does_not_match_inside_a_longer_word() {
+    let f = Fixture::new("fuzzy-boundary");
+    let file = f.write("work/code.js", "function foobar() {}\n");
+    let result = f.probe(
+        "",
+        r#"const edit = sdk.createEditTool(path.join(root, "work"));
+        await edit.execute("1", {path: "code.js", edits: [{oldText: "foo ", newText: "replacement"}]}, undefined, undefined);"#,
+    );
+    assert!(result["error"].as_str().unwrap_or("").contains("Could not find"), "{}", result.dump());
+    assert_eq!(fs::read_to_string(file).unwrap(), "function foobar() {}\n");
+}
+
+#[test]
 fn a_fuzzy_edit_leaves_untouched_lines_alone() {
     let f = Fixture::new("fuzzy-edit");
     let file = f.write(

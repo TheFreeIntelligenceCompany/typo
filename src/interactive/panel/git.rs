@@ -415,13 +415,14 @@ mod tests {
         git(&["init", "-q", "-b", "main"]);
         git(&["config", "user.email", "a@example.com"]);
         git(&["config", "user.name", "A"]);
+        git(&["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("one.txt"), "one\n").unwrap();
-        std::fs::write(dir.join("-odd *.txt"), "odd\n").unwrap();
+        std::fs::write(dir.join("-odd [no].txt"), "odd\n").unwrap();
         // No commit yet: staging, unstaging and committing all work.
         let stage = |path: &str, on: bool| change(&dir, if on { &["add", "--"] } else { &["reset", "-q", "--"] }, Some(path), "", Duration::from_secs(30)).unwrap();
-        stage("-odd *.txt", true);
+        stage("-odd [no].txt", true);
         assert_eq!(read_status(&dir).unwrap().files.iter().filter(|f| f.staged()).count(), 1, "a pattern in a name matches only that file");
-        stage("-odd *.txt", false);
+        stage("-odd [no].txt", false);
         assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
         stage("one.txt", true);
         commit(&dir, "# first\n\nbody").unwrap();
@@ -432,7 +433,7 @@ mod tests {
         assert_eq!(s.files.iter().find(|f| f.path == "one.txt").unwrap().lines, Some((1, 1)));
         let text = |id: &str| read_detail(&dir, id).unwrap().into_iter().map(|l| l.1).collect::<Vec<_>>().join("\n");
         assert!(text("file:one.txt").contains("-one\n+two"));
-        assert!(text("file:-odd *.txt").contains("+odd"));
+        assert!(text("file:-odd [no].txt").contains("+odd"));
         assert!(text(&format!("commit:{}", s.commits[0].0)).contains("one.txt"));
         // A hook that refuses leaves nothing staged that was not staged before.
         #[cfg(unix)]

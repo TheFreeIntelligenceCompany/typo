@@ -818,3 +818,27 @@ fn escape_and_ctrl_c_cancel_a_running_compaction_and_keep_typed_keys() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn a_shell_command_runs_with_no_provider_connected() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/shell_without_provider.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn custom_headers_are_not_sent_to_a_new_address_without_asking() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_headers.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

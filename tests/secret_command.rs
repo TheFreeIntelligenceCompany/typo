@@ -351,9 +351,24 @@ fn a_shell_timeout_error_does_not_carry_a_vault_value() {
         json::object! {jsonrpc:"2.0", id:2, method:"tools/call", params:{name:"bash", arguments:{command:command, timeout:1}}},
     ];
     let input = requests.map(|r| r.dump()).join("\n");
-    child.stdin.take().unwrap().write_all(format!("{input}\n").as_bytes()).unwrap();
-    let replies = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned();
+    // Keep stdin open until the call is answered: after EOF the server cancels what is still
+    // running, and a cancelled call gets no reply.
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("{input}\n").as_bytes()).unwrap();
+    let mut replies = String::new();
+    for line in std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap())) {
+        let line = line.unwrap();
+        replies.push_str(&line);
+        replies.push('\n');
+        if json::parse(&line).is_ok_and(|reply| reply["id"] == 2) {
+            break;
+        }
+    }
+    drop(stdin);
+    child.wait().unwrap();
     std::fs::remove_dir_all(folder).unwrap();
     assert!(replies.contains("timed out"), "{replies}");
+    // The value was printed before the timeout, so the reply shows that it was replaced.
+    assert!(replies.contains("[secret TOK]"), "{replies}");
     assert!(!replies.contains("sk-timeout-VALUE-12345"), "{replies}");
 }

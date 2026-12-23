@@ -55,6 +55,7 @@ On your first interactive fullscreen launch, Typo displays a live-preview **Colo
 - **Nord** — Cool polar night slate with frost white text & glacier blue accents
 - **Paper** — Clean warm off-white daylight canvas with charcoal ink & cobalt accents
 - **System** — Inherit your terminal's native background and color palette
+- **Freepi** and **Freepi day** (`freepi`, `freepi-day`) — Night or white with blue accents, and a bot for each subagent
 
 Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme system`).
 
@@ -69,7 +70,7 @@ Open `/login` and pick a provider. FreePi and OpenRouter come first, then other 
 
 Typo checks every key with the provider before saving it, and a rejected key brings you back to the same field. You can also paste an address straight into the `/login` search.
 
-`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, change its name, address or format, or remove it. If the new address is another server, Typo asks before it sends your saved key there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
+`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, change its name, address or format, or remove it. A corrected address keeps the provider's API format unless the address names another one, such as `…/v1/messages`. If the new address is another server, or changes from `https` to `http`, Typo asks before it sends your saved key, or the custom `headers` set for it in `models.json`, there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
 For Claude, `/login claude` asks whether to use your Claude subscription through Claude Code or an Anthropic API key.
 
@@ -101,13 +102,13 @@ typo --list-models
 typo auth check --provider openai --json
 ```
 
-For interactive subscription/OAuth sign-in (OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`. Anthropic takes an API key (`/login anthropic`). Claude subscriptions work through [Claude Code](#6-use-external-official-harnesses--multi-model-reviews): run `claude auth login`, then ask Typo to spawn a claude subagent.
+For interactive subscription/OAuth sign-in (OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`. Anthropic takes an API key (`/login anthropic`). Claude subscriptions work through [Claude Code](#7-use-external-official-harnesses--multi-model-reviews): run `claude auth login`, then ask Typo to spawn a claude subagent.
 
 In Typo, `/login` → FreePi shows the sign-in link, the code to confirm and how long it has waited. **Tab** copies the link, which is also clickable, and you can select it with the mouse. Esc or Ctrl+C cancels the wait. After signing in, if the active model belongs to another provider and was picked automatically (a saved default or an env key such as a stale `ANTHROPIC_API_KEY`), Typo asks the same privacy question as `/model` (continue on FreePi, start fresh, or cancel) and then switches to FreePi's default model and saves it as `defaultProvider`/`defaultModel`. A model chosen with `--model`, `--provider` or `--models` is kept. Signing into a personal provider while FreePi is active selects its available default model unless the command line pinned a model.
 
 For custom OpenAI-compatible servers (vLLM, llama.cpp, Ollama, Morph, LiteLLM, etc.), see [Configuration Reference](CONFIGURATION.md#custom-providers-modelsjson).
 
-## 3. Running Typo
+## 4. Running Typo
 
 ### Interactive TUI (default)
 
@@ -179,7 +180,7 @@ Kitty and iTerm2 can display native images. Other truecolor terminals draw color
 
 In a FreePi chat, ask the agent to preview a file or create media. [FreePi in Typo](FREEPI.md#creating-and-inspecting-media) explains what gets saved, what uses an account and how to resume a video job.
 
-## 4. Sessions & Branching
+## 5. Sessions & Branching
 
 Sessions are saved as Pi v3-compatible JSONL trees under `~/.typo/agent/sessions/` (override with `--session-dir` or `TYPO_SESSION_DIR`).
 
@@ -200,7 +201,7 @@ typo --fork refactor-auth "Try an alternative design"
 typo --export path/to/session.jsonl report.html
 ```
 
-## 5. Selecting Built-In Tools
+## 6. Selecting Built-In Tools
 
 Default tools: `read,bash,edit,write` (`powershell` on Windows).
 
@@ -237,7 +238,7 @@ Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your un
 
 **1**–**7** or **←** **→** change the section, **↑** **↓** move, **Enter** opens, and **Esc** goes back to the chat. The keys that work on the selected row are at the bottom. The mouse works too: click a tab, a row or a key, and scroll with the wheel. When Typo or an agent asks for approval while the panel is open, the question waits and the top right says so; press **A** to answer it. Changes to MCP servers or permissions made during a turn apply when it ends. `/panel mcp` opens a section directly.
 
-## 6. Use External Official Harnesses & Multi-Model Reviews
+## 7. Use External Official Harnesses & Multi-Model Reviews
 
 Typo can orchestrate locally installed official CLIs—**Claude Code**, **OpenAI Codex**, **OpenCode**, **Gemini CLI** (recommended with `GEMINI_API_KEY` / Vertex AI), and custom ACP agents—directly as subagents, bridged over Typo's authenticated Tree Bus (`typo mcp bus-bridge`) so different models collaborate and critique each other's work:
 
@@ -261,7 +262,7 @@ Spawn claude and codex subagents in parallel to do an adversarial review of src/
 
 See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for full setup, examples, and Terms of Service compliance boundaries (including why Google Antigravity `agy acp` is intentionally omitted).
 
-## 7. Refresh Models, Track Goals/Loops, Classify Data & Set Permissions
+## 8. Refresh Models, Track Goals/Loops, Classify Data & Set Permissions
 
 - **Refresh entitled models live:** `/model refresh` (or `/model refresh chatgpt` / `typo update --models`) syncs your account's actual model list.
 - **Idle compaction** saves a Markdown work log and shortens large conversations near a known cache expiry. To disable it, open `/settings` and turn off **Idle compaction**. [See how timing and retention work](CONFIGURATION.md#idle-compaction).
@@ -270,7 +271,7 @@ See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-b
 - **Scripted System-1 decision models:** Pipe bulk lines or JSONL through `typo classify --questions '<json>'` or call the `classify` tool directly.
 - **Tool safety layers:** Run `/permissions` to choose a mode from a list, or name it: `/permissions auto` (rules + System-1 classifier auto-approve), `/permissions ask`, `/permissions read-only`, or `/permissions unrestricted`.
 
-## 8. Try the Offline Examples
+## 9. Try the Offline Examples
 
 You can test every major mode immediately without any API key using the bundled mock provider:
 
@@ -280,7 +281,7 @@ python3 examples/run_all.py
 
 See [examples/README.md](../examples/README.md) for details on each example.
 
-## 9. Try Typo on Game Boy Color
+## 10. Try Typo on Game Boy Color
 
 On an Apple silicon Mac, open the separately built [Typo Chromatic app](../examples/chromatic/README.md). Press **Start** to sign in with your phone. Press **A** to speak or **B** to type. Review the text and press **A** to read the credit notice. **Start** on **Send once** submits the prompt. Chat and dictation require the Mac app.
 

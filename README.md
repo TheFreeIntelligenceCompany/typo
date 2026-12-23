@@ -224,7 +224,7 @@ For ephemeral cloud sandboxes and high-density subagent swarms, **time-to-ready 
 ## Testing & Verification
 
 ```sh
-# Full offline Rust unit + integration suite (~1,390 tests; requires Python 3 for PTY fixtures)
+# Full offline Rust unit + integration suite (~2,500 tests; requires Python 3 for PTY fixtures)
 cargo test --locked --no-fail-fast
 
 # Run the offline in-process Rust SDK embedding example (native Rust tool, zero Node.js)

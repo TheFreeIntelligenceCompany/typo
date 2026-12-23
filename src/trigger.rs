@@ -120,14 +120,23 @@ fn path() -> Result<PathBuf, Error> {
     Ok(crate::resources::agent_dir()?.join("triggers.json"))
 }
 
+/// The stored triggers. Anything short of all of them is an error: the next save would erase the rest.
 fn load() -> Result<Vec<Trigger>, Error> {
     let file = path()?;
     let text = match fs::read_to_string(&file) {
-        Ok(text) if !text.trim().is_empty() => text,
-        _ => return Ok(Vec::new()),
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Cannot read {}: {error}", file.display()).into()),
     };
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
     let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
-    Ok(document["triggers"].entries().filter_map(|(name, v)| Trigger::from_json(name, v)).collect())
+    let triggers: Vec<Trigger> = document["triggers"].entries().filter_map(|(name, v)| Trigger::from_json(name, v)).collect();
+    if triggers.len() != document["triggers"].len() {
+        return Err(format!("{} holds entries this version of Typo cannot read, so it is left alone. Fix or remove them by hand.", file.display()).into());
+    }
+    Ok(triggers)
 }
 
 fn save(triggers: &[Trigger]) -> Result<(), Error> {

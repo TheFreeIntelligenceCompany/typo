@@ -257,3 +257,21 @@ fn a_secret_flag_naming_a_missing_secret_is_refused() {
     assert!(stderr.contains("NOPE") && stderr.contains("typo secret set NOPE"), "{stderr}");
     assert!(!String::from_utf8_lossy(&env.run(&["trigger", "list"]).stdout).contains("t2"), "nothing was saved");
 }
+
+#[test]
+fn a_trigger_list_that_cannot_be_read_whole_is_never_saved_over() {
+    let env = Env::new("damaged");
+    assert!(env.run(&["trigger", "add", "keep", "p"]).status.success());
+    let file = env.dir.join("agent/triggers.json");
+    let good = std::fs::read(&file).unwrap();
+    let mut not_utf8 = good.clone();
+    not_utf8.push(0xff);
+    let partial = br#"{"triggers":{"keep":{"prompt":"p"},"ok":{"prompt":"q","cwd":"/"}}}"#.to_vec();
+    for damaged in [not_utf8, partial] {
+        std::fs::write(&file, &damaged).unwrap();
+        for command in [&["trigger", "add", "new", "p"][..], &["trigger", "rm", "ok"], &["trigger", "list"]] {
+            assert!(!env.run(command).status.success(), "{command:?}");
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), damaged);
+    }
+}

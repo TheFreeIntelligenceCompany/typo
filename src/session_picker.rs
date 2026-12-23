@@ -668,18 +668,40 @@ pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> Stri
     }
 }
 
+/// The title, the text under it and the verb of a confirmation: the question is the title,
+/// what follows is the consequence, and its first word says what Enter does.
+fn confirm_parts(message: &str) -> (String, &str, String) {
+    let end = message.match_indices(['.', '?']).find(|(i, _)| message[i + 1..].chars().next().is_none_or(char::is_whitespace));
+    let Some((end, mark)) = end else {
+        return ("Continue?".into(), message.trim(), "continue".into());
+    };
+    let question = format!("{}?", &message[..end]);
+    let body = message[end + mark.len()..].trim();
+    let body = body.strip_suffix("Continue?").unwrap_or(body).trim_end();
+    let mut words = question.split([' ', '?']);
+    let mut verb = words.next().unwrap_or_default().to_lowercase();
+    if verb == "sign" {
+        verb = format!("sign {}", words.next().unwrap_or_default());
+    }
+    (question, body, verb)
+}
+
 /// A question answered with Enter or Esc.
 pub fn confirm(message: &str) -> Result<bool, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     // It discards, wherever it was opened from.
     let _esc = modal::esc_says("cancel");
+    let message = clean_lines(message);
+    let (title, body, verb) = confirm_parts(&message);
     loop {
         let layout = Layout::of(&term);
+        // A question too long for the border is repeated in the box, in full.
+        let body = if title.width() + 2 > layout.width { &message } else { body };
         Modal {
-            rows: modal::text(&clean_lines(message), layout.width, plain),
-            hint: term.selection_hint("confirm", false),
+            rows: modal::text(body, layout.width, plain),
+            hint: term.selection_hint(&verb, false),
             tone: Tone::Caution,
-            ..Modal::new("Are you sure?")
+            ..Modal::new(title.as_str())
         }
         .draw(&mut term)?;
         match term.key()? {
@@ -2506,6 +2528,19 @@ mod tests {
         let chip = active_provider_chip(&tabs[1].1, width);
         assert!(crate::width::visible_width(&chip) <= width);
         assert!(chip.contains('…'));
+    }
+
+    #[test]
+    fn a_confirmation_asks_its_question_in_the_title() {
+        let parts = |m| {
+            let (title, body, verb) = confirm_parts(m);
+            (title, body.to_owned(), verb)
+        };
+        let expect = |t: &str, b: &str, v: &str| (t.to_owned(), b.to_owned(), v.to_owned());
+        assert_eq!(parts("Remove Ollama? Typo forgets its key."), expect("Remove Ollama?", "Typo forgets its key.", "remove"));
+        assert_eq!(parts("Sign out of FreePi? You can sign in again."), expect("Sign out of FreePi?", "You can sign in again.", "sign out"));
+        assert_eq!(parts("Store a key in auth.json. No request is made. Continue?"), expect("Store a key in auth.json?", "No request is made.", "store"));
+        assert_eq!(parts("Press Enter when AWS is ready"), expect("Continue?", "Press Enter when AWS is ready", "continue"));
     }
 
     #[test]

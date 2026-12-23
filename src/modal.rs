@@ -42,6 +42,20 @@ fn footer(hint: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Interface rule 1: `↑↓ move   Enter <verb>   <other keys>   Esc <word>`.
+fn footer_follows_the_rule(hint: &str) -> bool {
+    let items: Vec<&str> = if hint.is_empty() { Vec::new() } else { hint.split("   ").collect() };
+    let plain = |item: &&str| {
+        !item.starts_with(' ') && !item.ends_with(' ') && !item.contains("  ") && !item.contains('·')
+            && !item.split(' ').any(|word| word == "to")
+    };
+    let esc_last = items.iter().enumerate().all(|(i, item)| match item.strip_prefix("Esc ") {
+        Some(word) => i + 1 == items.len() && !word.contains(' '),
+        None => true,
+    });
+    items.iter().all(plain) && esc_last
+}
+
 /// Screen rows (1-based) of the box on screen, so the next one can clear what it leaves uncovered.
 static ON_SCREEN: Mutex<Option<std::ops::Range<usize>>> = Mutex::new(None);
 /// The rows around the box on screen are already blank.
@@ -161,6 +175,8 @@ impl Modal {
     /// Draw the box in one synchronized frame.
     pub(crate) fn draw(&self, term: &mut Terminal) -> std::io::Result<()> {
         let layout = Layout::of(term);
+        // Very narrow boxes squeeze the gaps to keep both keys (`Terminal::selection_hint`).
+        debug_assert!(layout.width < 30 || footer_follows_the_rule(&self.hint), "footer breaks rule 1: {:?}", self.hint);
         let lines = self.lines(layout);
         let area = layout.top..layout.top + lines.len();
         let blank = format!("{}\x1b[2K", canvas::reset_seq());
@@ -288,6 +304,24 @@ mod tests {
             assert_eq!(footer("Enter choose   Esc deny"), "Enter choose   Esc deny");
         }
         assert_eq!(footer(hint), hint);
+    }
+
+    #[test]
+    fn footers_are_checked_against_the_rule() {
+        for ok in ["", "Esc cancel", "Enter choose   Esc deny", "↑↓ move   ←→ provider   Enter select   Ctrl+S set default   Esc close"] {
+            assert!(footer_follows_the_rule(ok), "{ok}");
+        }
+        for bad in [
+            "↑↓ select · Enter inspect · Esc close",
+            "Enter save  Esc cancel",
+            "Enter save    Esc cancel",
+            "← to go back   Esc close",
+            "Enter stop   Esc go back",
+            "Enter stop   Esc keep working",
+            "Esc cancel   Enter save",
+        ] {
+            assert!(!footer_follows_the_rule(bad), "{bad}");
+        }
     }
 
     #[test]

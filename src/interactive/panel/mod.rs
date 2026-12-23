@@ -689,7 +689,7 @@ impl Panel {
         Some(match self.dialog.as_ref()? {
             Dialog::Confirm { title, body, yes, .. } => Modal {
                 rows: modal::text(&crate::interactive::strip_ansi_and_controls(body, true), width, str::to_owned),
-                hint: format!("Enter {yes}   Esc go back"),
+                hint: format!("Enter {yes}   Esc cancel"),
                 tone: modal::Tone::Caution,
                 ..Modal::new(crate::interactive::strip_ansi_and_controls(title, false))
             },

@@ -755,7 +755,7 @@ fn dialog_key(term: &mut Terminal, mut dialog: Dialog, key: Key) -> Result<Answe
 fn dialog_box(state: &BrowserState, snap: &SubagentSnapshot, width: usize) -> Option<Modal> {
     let caution = |title: String, body: &str, confirm: &str| Modal {
         rows: modal::text(body, width, str::to_owned),
-        hint: format!("Enter {confirm}   Esc keep working"),
+        hint: format!("Enter {confirm}   Esc cancel"),
         tone: modal::Tone::Caution,
         ..Modal::new(title)
     };

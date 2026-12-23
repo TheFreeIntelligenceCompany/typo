@@ -28,6 +28,19 @@ fn git_command(cwd: &Path, args: &[&str]) -> Command {
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(args);
+    // A git hook or alias exports these, and they would point the command at the
+    // user's repository instead of the package checkout.
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+    ] {
+        command.env_remove(name);
+    }
     command
 }
 fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {

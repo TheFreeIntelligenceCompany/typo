@@ -1,0 +1,152 @@
+//! Regressions for package management and resource loading, through the real
+//! binary, git and npm.
+#![cfg(unix)]
+use std::{
+    fs,
+    io::Write,
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Fixture {
+    dir: PathBuf,
+}
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("typo-pkg-safety-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        fs::create_dir(dir.join("agent")).unwrap();
+        fs::create_dir(dir.join("work")).unwrap();
+        Self { dir }
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+    fn write(&self, name: &str, text: &str) {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fn isolate(&self, mut command: Command) -> Command {
+        command
+            .current_dir(self.path("work"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &self.dir)
+            .env("PI_CODING_AGENT_DIR", self.path("agent"))
+            .env("OPENROUTER_API_KEY", "dummy")
+            .env("npm_config_cache", self.path("npm-cache"))
+            .env("npm_config_offline", "true")
+            .env("npm_config_audit", "false")
+            .env("npm_config_fund", "false")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"));
+        command
+    }
+    fn typo(&self) -> Command {
+        self.isolate(Command::new(env!("CARGO_BIN_EXE_typo")))
+    }
+    fn git(&self, dir: &str, args: &[&str]) -> String {
+        let out = self
+            .isolate(Command::new("git"))
+            .current_dir(self.path(dir))
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+    /// A repository reached through `insteadOf` as `git:example.test/o/r`.
+    fn remote(&self, files: &[(&str, &str)]) {
+        for (name, text) in files {
+            self.write(&format!("source/{name}"), text);
+        }
+        self.git("source", &["init", "-q", "-b", "main"]);
+        self.git("source", &["add", "."]);
+        self.git("source", &["commit", "-qm", "base"]);
+        self.write(
+            "gitconfig",
+            &format!(
+                "[url \"file://{}\"]\n\tinsteadOf = https://example.test/o/r\n",
+                self.path("source").display()
+            ),
+        );
+    }
+    /// Starts RPC mode, asks for the command list and returns once it exits.
+    fn commands(&self, mut command: Command) -> Output {
+        let mut child = command
+            .args(["--mode", "rpc"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{{\"type\":\"get_commands\"}}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output
+    }
+    fn command_names(&self, command: Command) -> Vec<String> {
+        let output = self.commands(command);
+        let text = String::from_utf8(output.stdout).unwrap();
+        let response = text
+            .lines()
+            .filter_map(|line| json::parse(line).ok())
+            .find(|frame| frame["command"] == "get_commands")
+            .unwrap();
+        response["data"]["commands"]
+            .members()
+            .map(|command| command["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+    /// A `typo` started through the shell, for resource limits.
+    fn limited(&self, limit: &str) -> Command {
+        let mut command = self.isolate(Command::new("/bin/sh"));
+        command
+            .args(["-c", &format!("{limit}\nexec \"$@\""), "sh"])
+            .arg(env!("CARGO_BIN_EXE_typo"));
+        command
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn package_update_ignores_an_inherited_git_dir() {
+    let f = Fixture::new("git-dir");
+    f.remote(&[("prompts/a.md", "one\n")]);
+    let out = f.typo().args(["install", "git:example.test/o/r"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    f.git(".", &["clone", "-q", "source", "victim"]);
+    f.write("victim/mine.txt", "unpushed\n");
+    f.git("victim", &["add", "mine.txt"]);
+    f.git("victim", &["commit", "-qm", "unpushed"]);
+    let head = f.git("victim", &["rev-parse", "HEAD"]);
+    f.write("source/prompts/a.md", "two\n");
+    f.git("source", &["commit", "-qam", "newer"]);
+    let out = f
+        .typo()
+        .args(["update", "--extensions"])
+        .env("GIT_DIR", f.path("victim/.git"))
+        .env("GIT_WORK_TREE", f.path("victim"))
+        .output()
+        .unwrap();
+    assert_eq!(f.git("victim", &["rev-parse", "HEAD"]), head);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(f.path("agent/git/example.test/o/r/prompts/a.md")).unwrap(),
+        "two\n"
+    );
+}
+

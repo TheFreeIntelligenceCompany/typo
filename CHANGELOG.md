@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The first theme screen says `c color-blind: on` or `off` at 60 columns too.**
 - **The provider list and other menus fill the same box as `/model` and `/settings`,** so the keys stay in one place.
 - **The footer shows the thinking level at 80 columns as at 60;** token counts make room for it.
 - **`/undo` shows as much of each message as the window has room for.**

@@ -738,14 +738,14 @@ pub(super) fn onboarding_picker(
     }
 }
 
-/// The footer of the first-start theme screen. When narrow, the colour-blind key loses its
-/// state, then the move keys go; the key itself stays while it can. Esc is last.
+/// The footer of the first-start theme screen. When narrow, the move keys go first, so that
+/// pressing `c` still shows what it changed; then its state goes. Esc is last.
 fn first_run_hint(enter: &str, cancel: &str, color_blind: bool, width: usize) -> String {
     let save = format!("{enter} save");
     let skip = format!("{cancel} skip");
     let state = format!("c color-blind: {}", if color_blind { "on" } else { "off" });
     let all = ["↑↓ preview", save.as_str(), state.as_str(), skip.as_str(), "c color-blind"];
-    [&[0, 1, 2, 3][..], &[0, 1, 4, 3], &[1, 4, 3], &[1, 3]]
+    [&[0, 1, 2, 3][..], &[1, 2, 3], &[2, 3], &[1, 4, 3], &[1, 3]]
         .iter()
         .map(|keep| keep.iter().map(|&i| all[i]).collect::<Vec<_>>().join("   "))
         .find(|hint| unicode_width::UnicodeWidthStr::width(hint.as_str()) <= width)
@@ -757,7 +757,8 @@ mod first_run_hint_tests {
     #[test]
     fn the_color_blind_key_is_shown_at_sixty_columns() {
         let hint = super::first_run_hint("Enter", "Esc", false, 52);
-        assert_eq!(hint, "↑↓ preview   Enter save   c color-blind   Esc skip");
+        assert_eq!(hint, "Enter save   c color-blind: off   Esc skip");
+        assert!(super::first_run_hint("Enter", "Esc", true, 52).contains("c color-blind: on"));
         assert!(super::first_run_hint("Enter", "Esc", false, 92).contains("c color-blind: off"));
     }
 }

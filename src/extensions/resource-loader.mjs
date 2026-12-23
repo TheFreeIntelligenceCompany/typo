@@ -177,6 +177,20 @@ function parseYamlScalar(raw, lineNumber, source) {
     return (comment >= 0 ? value.slice(0, comment) : value).trim();
 }
 
+// Folded YAML lines join with a space; each blank line becomes a newline.
+function foldYamlLines(lines) {
+    let result = "";
+    let pending = "";
+    for (const line of lines) {
+        if (!line) pending += "\n";
+        else {
+            result += (result ? pending || " " : pending) + line;
+            pending = "";
+        }
+    }
+    return result;
+}
+
 function parseYamlMapping(text) {
     const normalized = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const result = {};
@@ -190,8 +204,32 @@ function parseYamlMapping(text) {
             throw yamlError("Implicit keys need to be on a single line", index + 1, 1, normalized);
         }
         const key = match[1].trim();
-        const raw = match[2] ?? "";
-        result[key] = parseYamlScalar(raw, index + 1, normalized);
+        const raw = (match[2] ?? "").trim();
+        const block = /^([|>])([+-])?[1-9]?(?:\s+#.*)?$/.exec(raw);
+        // Indented (and, inside a block, blank) lines belong to this key.
+        let end = index + 1;
+        while (end < lines.length && (/^\s/.test(lines[end]) || !lines[end].trim())) end += 1;
+        const continuation = lines.slice(index + 1, end);
+        if (block) {
+            const indent = continuation.find((entry) => entry.trim())?.match(/^\s*/)[0].length ?? 0;
+            const body = continuation.map((entry) => entry.slice(indent));
+            let trailing = 0;
+            while (body.length && !body[body.length - 1].trim()) {
+                body.pop();
+                trailing += 1;
+            }
+            const value = block[1] === "|" ? body.join("\n") : foldYamlLines(body);
+            result[key] = block[2] === "-" || !value ? value : value + "\n".repeat(block[2] === "+" ? trailing + 1 : 1);
+            index = end - 1;
+            continue;
+        }
+        const value = parseYamlScalar(raw, index + 1, normalized);
+        // A plain scalar may run on over indented lines.
+        if (typeof value === "string" && !/^["']/.test(raw)) {
+            const more = continuation.map((entry) => entry.trim()).filter((entry) => !entry.startsWith("#"));
+            while (more.length && !more[more.length - 1]) more.pop();
+            result[key] = more.length ? foldYamlLines([value, ...more]) : value;
+        } else result[key] = value;
     }
     return result;
 }

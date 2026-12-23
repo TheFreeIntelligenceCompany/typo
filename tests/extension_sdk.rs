@@ -321,6 +321,25 @@ fn pinned_git_packages_have_no_updates() {
 }
 
 #[test]
+fn skill_descriptions_may_use_block_scalars() {
+    let f = Fixture::new("block-scalar");
+    for (name, header) in [("folded", ">-"), ("literal", "|"), ("plain", "first")] {
+        f.write(
+            &format!("agent/skills/{name}/SKILL.md"),
+            &format!("---\nname: {name}\ndescription: {header}\n  second line\n  third line\n---\nbody\n"),
+        );
+    }
+    let value = f.value(
+        r#"const loader = new sdk.DefaultResourceLoader({cwd: process.cwd(), agentDir: path.join(root, "agent")});
+        await loader.reload();
+        return Object.fromEntries(loader.getSkills().skills.map((s) => [s.name, s.description]));"#,
+    );
+    assert_eq!(value["folded"], "second line third line", "{}", value.dump());
+    assert_eq!(value["literal"], "second line\nthird line\n", "{}", value.dump());
+    assert_eq!(value["plain"], "first second line third line", "{}", value.dump());
+}
+
+#[test]
 fn an_invalid_ignore_range_does_not_stop_resource_loading() {
     let f = Fixture::new("ignore-range");
     f.write("agent/skills/.gitignore", "[z-a]\n");

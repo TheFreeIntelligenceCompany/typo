@@ -2450,9 +2450,10 @@ impl SubagentManager {
         if action == "wait" {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             let waiters: Vec<Arc<RunningChild>> = {
+                // Looked up first: `records` is taken before `running`, never while holding it.
+                let resolved = target.and_then(|t| self.resolve_record_id(t));
                 let running = self.running.lock().unwrap();
-                if let Some(t) = target {
-                    let resolved = self.resolve_record_id(t);
+                if target.is_some() {
                     resolved
                         .and_then(|id| running.get(&id).cloned())
                         .into_iter()
@@ -4686,6 +4687,23 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waiting_for_one_agent_does_not_hold_the_running_list_while_looking_it_up() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-wait".into(), None).unwrap();
+        // Continuing a finished agent takes `records` and then `running`.
+        let records = mgr.records.lock().unwrap();
+        let waiter = mgr.clone();
+        let thread = std::thread::spawn(move || {
+            waiter.execute_wait_subagent(&object! { action: "wait", subagent_id: "nobody", timeout_secs: 1 }, &Cancellation::default()).is_ok()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let free = mgr.running.try_lock().is_ok();
+        drop(records);
+        assert!(thread.join().unwrap());
+        assert!(free, "the two locks are taken in opposite orders");
+    }
+
     #[test]
     fn finished_background_agents_are_announced_in_plain_words() {
         assert_eq!(super::finished_notice(0, 0), None);

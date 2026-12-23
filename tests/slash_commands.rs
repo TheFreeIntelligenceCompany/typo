@@ -428,3 +428,42 @@ with tempfile.TemporaryDirectory() as folder:
         .expect("run python3 PTY suite");
     assert!(status.success(), "a command-line prompt ran as a shell command");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_imported_conversation_keeps_its_stricter_permission_mode() {
+    let script = r#"
+import json, os, pty, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as folder:
+    # Loose .jsonl files in the agent directory are moved at startup.
+    os.mkdir(os.path.join(folder, "kept"))
+    with open(os.path.join(folder, "kept", "old.jsonl"), "w") as old:
+        stamp = "2026-01-01T00:00:00.000Z"
+        old.write(json.dumps({"type": "session", "version": 3, "id": "old", "timestamp": stamp, "cwd": os.path.realpath(folder)}) + "\n")
+        old.write(json.dumps({"type": "custom", "customType": "typo.permission-mode", "data": {"mode": "read-only"}, "id": "a", "parentId": None, "timestamp": stamp}) + "\n")
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1]], cwd=folder,
+        env={"PATH": os.environ["PATH"], "HOME": folder, "PI_CODING_AGENT_DIR": folder, "TYPO_OFFLINE": "1"},
+        stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    seen = bytearray()
+    def wait_for(needle):
+        end = time.monotonic() + 15
+        while needle not in seen:
+            assert select.select([m], [], [], max(0, end - time.monotonic()))[0], (needle, bytes(seen[-1500:]))
+            seen.extend(os.read(m, 16384))
+    wait_for(b"not connected")
+    os.write(m, b"/import kept/old.jsonl\r")
+    wait_for(b"Replace current session")
+    time.sleep(0.8)
+    os.write(m, b"\r")
+    wait_for(b"used read-only mode")
+    p.kill()
+    p.wait()
+"#;
+    let status = std::process::Command::new("python3")
+        .args(["-c", script, env!("CARGO_BIN_EXE_typo")])
+        .status()
+        .expect("run python3 PTY suite");
+    assert!(status.success(), "/import dropped the read-only mode");
+}

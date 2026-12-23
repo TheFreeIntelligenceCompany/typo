@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a message ending in `/model`, `/provider` or `/login` is no longer cut** while a provider is being connected.
+- **Fixed: `/import` keeps the imported conversation's stricter permission mode,** and a mode that cannot be saved no longer quits Typo.
 - **Fixed: the edit tool that extensions import refuses repeated text** that ends in a space, instead of changing the first copy.
 - **Fixed: a command-line prompt that starts with `!` is sent to the model, not run as a shell command,** and a reload's continuation text never runs as a `!` or `/` command.
 - **Fixed: a long reason can no longer push `Binary:` or *Deny* off a reload approval.** The reason is one clipped line, a title that does not fit is cut, and the question then starts on *Deny*.

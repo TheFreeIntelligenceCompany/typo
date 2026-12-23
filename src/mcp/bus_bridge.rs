@@ -492,6 +492,9 @@ impl BridgeState {
             MessageKind::Direct
         };
 
+        // Anything unread before the send cannot be a reply to it.
+        self.drain_transport_into_buffer();
+        let already_unread = self.buffered.len();
         let sent = match self.transport.send_signed(
             recipient,
             kind,
@@ -514,10 +517,11 @@ impl BridgeState {
                     return tool_err("Aborted by coordinator while waiting for reply");
                 }
                 self.drain_transport_into_buffer();
-                if let Some(pos) = self.buffered.iter().position(|m| {
+                if let Some(pos) = self.buffered.iter().enumerate().position(|(i, m)| {
                     m.reply_to.as_deref() == Some(sent.id.as_str())
-                        || m.from.handle.to_ascii_lowercase() == target_lower
-                        || m.from.agent_id.to_ascii_lowercase() == target_lower
+                        || i >= already_unread
+                            && (m.from.handle.to_ascii_lowercase() == target_lower
+                                || m.from.agent_id.to_ascii_lowercase() == target_lower)
                 }) {
                     matched = self.buffered.remove(pos);
                     break;
@@ -731,6 +735,66 @@ mod tests {
         let inbox = server.poll_coordinator_inbox();
         assert_eq!(inbox.len(), 2);
         transport2.shutdown();
+        server.shutdown();
+    }
+
+    #[test]
+    fn expect_reply_ignores_messages_that_were_already_unread() {
+        let coord = AgentAddress {
+            node_id: "local".into(),
+            session_id: "s2".into(),
+            agent_id: "coordinator".into(),
+            handle: "coordinator".into(),
+            depth: 0,
+            trust_tier: TrustTier::Coordinator,
+        };
+        let server = LocalUdsBusServer::start(coord, None).unwrap();
+        let peer = AgentAddress {
+            node_id: "local".into(),
+            session_id: "s2".into(),
+            agent_id: "sa-2".into(),
+            handle: "asker".into(),
+            depth: 1,
+            trust_tier: TrustTier::Subagent,
+        };
+        let transport = LocalUdsTransport::connect_with_transport(
+            server.socket_path(),
+            server.token_hex(),
+            peer,
+            "Reviewer",
+            None,
+            Some("harness:claude"),
+        )
+        .unwrap();
+        let mut bridge = BridgeState {
+            transport: transport.clone(),
+            aborted: Arc::new(AtomicBool::new(false)),
+            buffered: VecDeque::new(),
+        };
+        server
+            .send_from_coordinator(
+                Recipient::Agent("asker".into()),
+                MessageKind::Direct,
+                None,
+                None,
+                object! { "text": "status?" },
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while bridge.buffered.is_empty() {
+            assert!(Instant::now() < deadline, "message never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+            bridge.drain_transport_into_buffer();
+        }
+
+        let sent = bridge.call_tool(
+            "send_message",
+            &object! { to: "coordinator", message: "approve deploy?", expect_reply: true, timeout_secs: 1 },
+        );
+        let text = sent["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("No reply received"), "{text}");
+        assert!(text.contains("status?"), "still delivered as unread: {text}");
+        transport.shutdown();
         server.shutdown();
     }
 }

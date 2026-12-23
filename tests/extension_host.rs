@@ -145,6 +145,24 @@ fn a_message_from_a_timer_does_not_end_the_host() {
 }
 
 #[test]
+fn a_hook_registered_after_load_still_runs() {
+    let mut c = Client::new(
+        "late-hook",
+        r#"pi.registerCommand("watch", {handler: async () => {
+            pi.on("session_info_changed", (event) => fs.writeFileSync("named", event.name));
+        }});"#,
+    );
+    assert_eq!(c.command("watch")["success"], true);
+    let response = c.response(object! {type:"set_session_name",id:"name",name:"new name"});
+    assert_eq!(response["success"], true, "{}", response.dump());
+    c.ping();
+    assert_eq!(
+        fs::read_to_string(c.dir.join("named")).unwrap_or_default(),
+        "new name"
+    );
+}
+
+#[test]
 fn killing_typo_does_not_orphan_the_host() {
     let mut c = Client::new(
         "orphan",

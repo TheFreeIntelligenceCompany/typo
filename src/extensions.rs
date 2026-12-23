@@ -823,6 +823,8 @@ pub(crate) struct Host {
     hook_sequence: AtomicU64,
     hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>>,
     hook_streams: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
+    /// Events whose first handler was added after load.
+    late_events: Arc<Mutex<HashSet<String>>>,
 }
 impl Drop for Host {
     fn drop(&mut self) {
@@ -957,6 +959,8 @@ eval(source.toString('utf8'));"#,
         let server_updates = Arc::clone(&mcp_servers);
         let widget_layout = Arc::new(Mutex::new((0u64, Value::Null)));
         let widget_updates = Arc::clone(&widget_layout);
+        let late_events = Arc::new(Mutex::new(HashSet::new()));
+        let late_event_updates = Arc::clone(&late_events);
         let active_theme = Arc::new(Mutex::new(None));
         let theme_updates = Arc::clone(&active_theme);
         let transcript_display = crate::interactive::transcript::SharedDisplay::default();
@@ -975,6 +979,14 @@ eval(source.toString('utf8'));"#,
                 if frame["workingStatus"].is_object() {
                     #[cfg(any(unix, windows))]
                     let _ = crate::working_indicator::configure(&frame["workingStatus"]);
+                    continue;
+                }
+                if frame["subscribedEvents"].is_array() {
+                    let names = frame["subscribedEvents"].members().filter_map(Value::as_str);
+                    late_event_updates
+                        .lock()
+                        .unwrap()
+                        .extend(names.map(str::to_owned));
                     continue;
                 }
                 if let Some(n) = frame["terminalInputListeners"].as_u64() {
@@ -1200,6 +1212,7 @@ eval(source.toString('utf8'));"#,
             hook_sequence: AtomicU64::new(1),
             hook_replies,
             hook_streams,
+            late_events,
         })
     }
     /// Whether the host's event loop still handles requests.
@@ -2597,6 +2610,10 @@ impl<'a> ProviderObserver<'a> {
     }
     pub fn listens(&self, kind: &str) -> bool {
         self.events.contains(kind)
+            || self
+                .context
+                .as_ref()
+                .is_some_and(|context| context.host.late_events.lock().unwrap().contains(kind))
     }
     pub fn dispatch(&self, event: &Value, sink: &crate::events::Events) -> Result<Value, Error> {
         #[cfg(test)]
@@ -3198,6 +3215,10 @@ impl Extensions {
 
     pub fn listens(&self, event: &str) -> bool {
         self.events.contains(event)
+            || self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.late_events.lock().unwrap().contains(event))
     }
     pub fn emit(
         &self,

@@ -3157,6 +3157,8 @@ async function initialize(request) {
                     if (!loadingExtensions) {
                         if (!hooks.has(name)) hooks.set(name, []);
                         hooks.get(name).push({handler:registeredHandler, path});
+                        // The list returned by initialize does not include it.
+                        write(JSON.stringify({subscribedEvents:[name]}) + "\n");
                     }
                     return () => {
                         const index = listeners.indexOf(registration);

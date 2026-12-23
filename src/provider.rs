@@ -383,9 +383,11 @@ fn wire_messages(
                         };
                         let arguments =
                             json::parse(call["function"]["arguments"].as_str().unwrap_or(""))?;
-                        let input = arguments[property].as_str().ok_or_else(|| {
-                            format!("Grammar tool call \"{name}\" requires argument \"{property}\" to be a string.")
-                        })?;
+                        // A call made without the grammar (another model, or one
+                        // that failed validation) stays a function call.
+                        let Some(input) = arguments[property].as_str() else {
+                            continue;
+                        };
                         *call = object! {id:call["id"].clone(),"type":"custom",custom:{name:name.clone(),input:input}};
                     }
                 }
@@ -2124,5 +2126,17 @@ mod codex_retry_tests {
         assert!(!codex_transport_retry(false, true, 0, 1));
         assert!(!codex_transport_retry(true, false, 0, 1));
         assert!(!codex_transport_retry(false, false, 1, 1));
+    }
+}
+
+#[cfg(test)]
+mod grammar_replay_tests {
+    #[test]
+    fn a_call_without_the_grammar_argument_stays_a_function_call() {
+        let messages = json::array![json::object! {role:"assistant",tool_calls:[{id:"call_1",type:"function",function:{name:"codemode",arguments:"{}"}}]}];
+        let properties = [("codemode".to_owned(), "code".to_owned())].into();
+        let model = json::object! {api:"openai-completions",id:"fixture"};
+        let wire = super::wire_messages(&messages, &model, false, false, &properties).unwrap();
+        assert_eq!(wire[0]["tool_calls"][0]["type"], "function");
     }
 }

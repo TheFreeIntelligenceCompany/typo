@@ -219,6 +219,9 @@ fn replay_input(
     let compat = &model["compat"];
     let vision = model["input"].members().any(|v| v == "image");
     let mut input = Vec::new();
+    // Calls to a grammar tool replayed as plain function calls, so that their
+    // results are paired the same way.
+    let mut plain_calls = std::collections::HashSet::new();
     let leading_system = usize::from(messages[0]["role"] == "system");
     for (source_index, msg) in messages.members().enumerate() {
         let index = source_index.saturating_sub(leading_system);
@@ -288,7 +291,9 @@ fn replay_input(
                             Value::from(text)
                         }
                     };
-                    let kind = if grammars.property(&msg["name"]).is_some() {
+                    let kind = if grammars.property(&msg["name"]).is_some()
+                        && !plain_calls.contains(id)
+                    {
                         "custom_tool_call_output"
                     } else {
                         "function_call_output"
@@ -346,10 +351,17 @@ fn replay_input(
                             let id = block["id"].as_str().unwrap_or("");
                             let (call, item) = id.split_once('|').unwrap_or((id, ""));
                             let mut value = object! {"type":"function_call",call_id:call,name:block["name"].clone(),arguments:block["arguments"].dump()};
-                            let prefix = if let Some(prop) = grammars.property(&block["name"]) {
-                                let raw = block["arguments"][prop].as_str().ok_or_else(|| {
-                                    format!("Grammar tool call requires string argument {prop}")
-                                })?;
+                            // A call made without the grammar (another model, or one
+                            // that failed validation) has no raw input to replay.
+                            let raw = grammars
+                                .property(&block["name"])
+                                .and_then(|prop| block["arguments"][prop].as_str());
+                            if raw.is_none() && grammars.property(&block["name"]).is_some() {
+                                plain_calls.insert(call.to_owned());
+                            } else {
+                                plain_calls.remove(call);
+                            }
+                            let prefix = if let Some(raw) = raw {
                                 value.remove("arguments");
                                 value["type"] = "custom_tool_call".into();
                                 value["input"] = raw.into();
@@ -1129,6 +1141,22 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_without_the_grammar_argument_replays_as_a_function_call() {
+        let model = object! {api:"openai-responses",provider:"openai",id:"fixture",compat:{supportsOpenAIGrammarTools:true}};
+        let definitions = json::array![object! {type:"function",function:{name:"codemode",parameters:{type:"object",required:["code"],properties:{code:{type:"string"}}}},constrainedSampling:{type:"grammar",variants:{openai_lark:"start: /.+/"}}}];
+        let grammars = GrammarTools::resolve(&model, &definitions).unwrap();
+        assert!(grammars.property(&Value::from("codemode")).is_some());
+        let messages = json::array![
+            object! {role:"assistant",content:Value::Null,tool_calls:[{id:"call_1",type:"function",function:{name:"codemode",arguments:r#"{"script":"1"}"#}}]},
+            object! {role:"tool",name:"codemode",tool_call_id:"call_1",content:"Validation failed"}
+        ];
+        let input = replay_input(&model, &messages, false, &grammars).unwrap();
+        assert_eq!(input[0]["type"], "function_call");
+        assert_eq!(input[0]["arguments"], r#"{"script":"1"}"#);
+        assert_eq!(input[1]["type"], "function_call_output");
+    }
 
     #[test]
     fn empty_tool_results_keep_a_provider_compatible_placeholder() {

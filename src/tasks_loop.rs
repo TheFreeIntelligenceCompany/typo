@@ -1004,6 +1004,9 @@ impl CronScheduler {
         let Some(job) = self.jobs.get_mut(id) else {
             return Err(format!("Cron job `{id}` not found").into());
         };
+        if prompt.is_some_and(|p| p.trim().is_empty()) {
+            return Err("Scheduled prompt cannot be empty".into());
+        }
         if let Some(raw) = schedule_raw {
             let spec = ScheduleSpec::parse(raw)?;
             job.schedule_raw = raw.trim().to_owned();
@@ -1011,11 +1014,7 @@ impl CronScheduler {
             job.spec = spec;
         }
         if let Some(p) = prompt {
-            let p = p.trim();
-            if p.is_empty() {
-                return Err("Scheduled prompt cannot be empty".into());
-            }
-            job.prompt = p.to_owned();
+            job.prompt = p.trim().to_owned();
         }
         if let Some(en) = enabled {
             job.enabled = en;
@@ -1381,6 +1380,15 @@ mod tests {
             assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
         }
         assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Capped);
+    }
+
+    #[test]
+    fn a_refused_cron_update_changes_nothing() {
+        let mut sched = CronScheduler::default();
+        let job = sched.create("30s", "check", None, None, 1_000).unwrap();
+        assert!(sched.update(&job.id, Some("1h"), Some("  "), None, None, 2_000).is_err());
+        let after = sched.update(&job.id, None, None, None, None, 2_000).unwrap();
+        assert_eq!((after.schedule_raw.as_str(), after.next_fire_ms), ("30s", job.next_fire_ms));
     }
 
     #[test]

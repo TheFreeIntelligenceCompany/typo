@@ -481,7 +481,6 @@ fn ensure_freepi_consent(term: &mut Terminal, dir: &Path) -> Result<bool, Error>
     Ok(true)
 }
 
-/// Ask for a FreePi token and check it with FreePi before it is saved.
 /// A failure to reach FreePi in the words other failures use, not `curl`'s.
 fn freepi_words(error: Error, base: &str) -> Error {
     let endpoint = ("FreePi".to_owned(), base.to_owned());
@@ -491,6 +490,7 @@ fn freepi_words(error: Error, base: &str) -> Error {
     }
 }
 
+/// Ask for a FreePi token and check it with FreePi before it is saved.
 fn freepi_token(dir: &Path, offline: bool) -> Result<Option<Value>, Error> {
     {
         let mut term = Terminal::open(Mode::DialogInput)?;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A background command of several lines says how many more run** (`… +1 line`), and hidden direction marks are removed from it.
+- **Fixed: typing `auto` in `/theme` finds the automatic row.**
 - **Fixed: Enter no longer runs a look-alike command** because its row was picked with the arrows for something typed earlier.
 - **Fixed: a resize after `/help` in a terminal without styling no longer crashes** the fullscreen view.
 - **Fixed: a message ending in `/model`, `/provider` or `/login` is no longer cut** while a provider is being connected.

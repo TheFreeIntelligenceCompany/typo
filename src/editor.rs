@@ -233,10 +233,15 @@ impl Pastes {
         }
         IMAGE_MARKER
             .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
-                self.image_path(c).map_or_else(
-                    || c[0].to_owned(),
-                    |path| format!("{} ({})", &c[0], path.display()),
-                )
+                let Some(path) = self.image_path(c) else {
+                    return c[0].to_owned();
+                };
+                // A sent message recalled from history already names the file.
+                let path = format!(" ({})", path.display());
+                let named = c
+                    .get(0)
+                    .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
+                format!("{}{}", &c[0], if named { "" } else { &path })
             })
             .into_owned()
     }
@@ -3323,9 +3328,8 @@ impl Editor {
                     }
                     self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);
-                    if !pastes.0.is_empty() {
-                        before = pastes.expand(&before);
-                    }
+                    // Image chips expand without a registered paste.
+                    before = pastes.expand(&before);
                     let before = if single_line {
                         before
                     } else {
@@ -4029,6 +4033,38 @@ mod tests {
         assert_eq!(pastes.expand(&chip), format!("{chip} ({})", path.display()));
         crate::media_file::clear_paste_for_test(id);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn submitting_an_image_chip_sends_its_path_once() {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-chip-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        let (path, id) = crate::media_file::write_paste_for_test(&root, ICON).unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 10));
+        editor.freepi_mode = true;
+        let paste = format!("\x1b[200~{}\x1b[201~", path.display());
+        // Paste and send, then recall that message from history and send it again.
+        let mut submitted = Vec::new();
+        for keys in [[paste.as_str(), "\r"], ["\x1b[A", "\r"]] {
+            editor.suite.as_mut().unwrap().commands = keys
+                .iter()
+                .map(|key| SuiteCommand::ReadKey(key.as_bytes().to_vec()))
+                .collect();
+            let text = editor
+                .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                    editor.term.key()
+                })
+                .unwrap();
+            submitted.push(text.unwrap());
+        }
+        crate::media_file::clear_paste_for_test(id);
+        std::fs::remove_dir_all(root).unwrap();
+        let sent = format!("[Image #{id}] ({})", path.display());
+        assert_eq!(submitted, [sent.clone(), sent]);
     }
 
     #[test]

@@ -24,6 +24,9 @@ Other tools appear when their feature is on:
 - MCP tools from servers you add (see `typo guide mcp`)
 - `codemode` runs a JavaScript script that calls other tools. It is on when an MCP server uses it, when a saved tool exists, or with `"defaultTools": ["+codemode"]`. A script saves a reusable function with `saveTool({name, description, inputs, run, example, scope})`: `project` goes to `.pi/codemode/`, `global` to `~/.typo/agent/codemode/` after the user approves. Later scripts find it with `searchTools()` and call `tools.<name>(args)`. `/codemode [list|show|global|delete]` manages them.
 
+File tools:
+- `edit` works on UTF-8 text only; it refuses other files and leaves them untouched.
+
 Modes and background shells:
 - Freehand mode (`--freehand` or `/freehand [on|off|status]`): switches to a minimal ~160-word runtime prompt, exposes only the shell tool (`bash`/`powershell`), disables auto-compaction, and writes an editable `<session>.freehand.json` context file with automatic rollback on API rejection.
 - Background shell tasks: use the `background_shell` tool (`start`, `list`, `status`, `wait`, `stop`) to run long builds, tests, or servers without blocking; active background shells and subagents appear in a live status bar under the input prompt, and `/shells` opens the interactive inspector/tail drawer.

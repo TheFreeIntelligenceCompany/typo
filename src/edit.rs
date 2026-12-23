@@ -294,10 +294,13 @@ pub fn execute(
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    let text = String::from_utf8_lossy(&raw);
+    // Writing back a lossy decoding would replace every unrecognised byte in the file.
+    let text = std::str::from_utf8(&raw).map_err(|_| {
+        format!("Could not edit file: {path}. The file is not valid UTF-8 text.")
+    })?;
     let (bom, text) = text
         .strip_prefix('\u{feff}')
-        .map_or(("", text.as_ref()), |t| ("\u{feff}", t));
+        .map_or(("", text), |t| ("\u{feff}", t));
     let crlf = text
         .split_once('\n')
         .is_some_and(|(s, _)| s.ends_with('\r'));
@@ -503,5 +506,26 @@ mod tests {
         }
         assert_eq!(arguments(&prepared(object!{edits:json::array![object!{oldText:"a",newText:"b"}],oldText:"c",newText:"d"})).unwrap().len(),2);
         assert!(arguments(&object! {edits:Vec::<String>::new()}).is_err());
+    }
+
+    /// Runs the real `edit` tool on a temporary file and returns the result and the bytes left.
+    fn edit_file(before: &[u8], old: &str, new: &str) -> (Result<Value, Error>, Vec<u8>) {
+        let mut random = [0; 8];
+        getrandom::getrandom(&mut random).unwrap();
+        let path = std::env::temp_dir().join(format!("typo-edit-{:016x}", u64::from_be_bytes(random)));
+        std::fs::write(&path, before).unwrap();
+        let args = object! {path:path.to_string_lossy().as_ref(),edits:json::array![object!{oldText:old,newText:new}]};
+        let result = execute(&std::env::temp_dir(), &args, &Cancellation::default(), None);
+        let after = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        (result, after)
+    }
+
+    #[test]
+    fn edit_refuses_a_file_that_is_not_utf8_and_leaves_it_untouched() {
+        let before = b"caf\xe9\nfoo\n";
+        let (result, after) = edit_file(before, "foo", "bar");
+        assert_eq!(after, before);
+        assert!(result.unwrap_err().to_string().contains("not valid UTF-8"));
     }
 }

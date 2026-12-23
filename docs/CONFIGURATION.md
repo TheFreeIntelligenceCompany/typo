@@ -430,6 +430,10 @@ Known limits of the shell check:
 
 Use `read-only` or `ask` mode when these matter.
 
+## File tools (`read`, `edit`, `write`, `grep`)
+
+- `edit` refuses a file that is not valid UTF-8 and leaves it untouched. Pi decodes such a file with replacement characters and writes them back, which corrupts it.
+
 ## Todos, `/goal`, and `/loop` (`cron_*`)
 
 - **`todo` tool & `/todo`:** Session-persisted task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`) stored in Pi v3 custom entries (`typo.todos`), restored chronologically on `-c`/`/resume`/`/tree` branch navigation, and displayed above the editor while active. The tool accepts `text` as an alias for `title` and integer IDs. Toggling a completed task reopens it and clears its verification flag.

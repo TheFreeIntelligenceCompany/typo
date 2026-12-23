@@ -642,6 +642,16 @@ fn discovery_override(cfg: &Value, is_oauth: bool) -> Option<&str> {
         .map(|s| s.trim_end_matches('/'))
 }
 
+/// Where one credential's model list may be requested from.
+fn discovery_base<'a>(cfg: &'a Value, credential: &Value, is_oauth: bool) -> Option<&'a str> {
+    // A key saved by `/connect` is for the provider's own service, whatever
+    // `models.json` points at.
+    if credential["freepiByo"] == true {
+        return None;
+    }
+    discovery_override(cfg, is_oauth)
+}
+
 /// Query the provider's official authenticated models endpoint and persist the
 /// entitled model list into `models-store.json`.
 ///
@@ -665,7 +675,7 @@ pub(crate) fn refresh_if_supported(
     if !discovery_allowed(provider, extension_owned) {
         return Ok(None);
     }
-    let custom_base = discovery_override(provider_cfg, is_oauth);
+    let custom_base = discovery_base(provider_cfg, credential, is_oauth);
 
     let (url, headers): (String, Vec<String>) = match provider {
         "chatgpt" | "openai" | "openai-codex" => {
@@ -800,6 +810,15 @@ mod tests {
         assert!(discovery_allowed("openai", false));
         assert!(!discovery_allowed("openai", true));
         assert!(!discovery_allowed("not-a-native-provider", false));
+    }
+
+    #[test]
+    fn a_connected_key_is_only_sent_to_the_providers_own_origin() {
+        let cfg = object! {baseUrl:"http://127.0.0.1:40471/v1"};
+        let connected = object! {type:"api_key", key:"sk-test", freepiByo:true};
+        assert_eq!(discovery_base(&cfg, &connected, false), None);
+        let ordinary = object! {type:"api_key", key:"sk-test"};
+        assert!(discovery_base(&cfg, &ordinary, false).is_some());
     }
 
     #[test]

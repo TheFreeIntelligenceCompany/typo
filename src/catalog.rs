@@ -1447,6 +1447,11 @@ fn refresh_network_credential(
         )
         .map(Some);
     }
+    // A key saved by `/connect` is taken literally, and the mark travels with it
+    // so discovery sends it only to the provider.
+    if registry.api_key(provider).is_none() && raw["freepiByo"] == true {
+        return Ok(Some(raw.clone()));
+    }
     let Some(result) = provider_auth_result(provider, registry, cancel, &Value::Null)? else {
         return Ok(None);
     };
@@ -2081,5 +2086,23 @@ mod bundled_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod connected_refresh_tests {
+    #[test]
+    fn a_connected_key_is_never_expanded_and_stays_marked() {
+        let raw = json::object! {type:"api_key", key:"$HOME", freepiByo:true};
+        let credential = super::refresh_network_credential(
+            "openai",
+            std::path::Path::new("."),
+            &Default::default(),
+            &raw,
+            &Default::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(credential, raw);
     }
 }

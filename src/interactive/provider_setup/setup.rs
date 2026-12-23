@@ -583,8 +583,9 @@ fn choose(
             // No key was sent to a web page, so there is none to change.
         } else if !matches!(listing, Err(DiscoveryError::Unreachable)) {
             add("Change the key", Key);
-        } else if action == Action::Add && !endpoint::is_local(ep) {
-            add(if has_key { "Change the key" } else { "Enter the key now" }, Key);
+        } else if action == Action::Add {
+            // A server on this computer can want a key too.
+            add(if has_key { "Change the key" } else { "Add a key" }, Key);
         }
         if !page {
             add("Change its name, address or format", Edit);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A server you add by address that does not answer now offers `Add a key`,** also when it runs on this computer.
 - **`/model` reads the same at every width.** The footer says `Enter use   Ctrl+S default` (and `Enter connect` on the connect tab), the title says prices are per million tokens, and at 60 columns ids drop the `anthropic/` prefix so the price still shows.
 - **A failed request reads the same when you come back to it.** `/resume` and `/tree` say what happened in plain words instead of the raw `curl` text, and a request that was tried again shows its failure once.
 - **`!command` and `!!command` run before you connect a provider.** They used to open the provider list instead.

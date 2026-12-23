@@ -429,6 +429,20 @@ pub(crate) fn restore(
             "Files changed after the undo preview. Review the changes again before undoing.".into(),
         );
     }
+    let mut plan = plan(&root, &checkpoint, &current)?;
+    if let Some(only) = only {
+        plan.writes.retain(|path, _| path == only);
+        plan.removals.retain(|path| path == only);
+    }
+    // Check everything up front so an unsafe path stops the undo untouched.
+    for path in plan.removals.iter().chain(plan.writes.keys()) {
+        if let Some(expected) = plan.expected.get(path) {
+            verify_unchanged_since_preview(&root, path, Some(expected))
+                .map_err(|error| format!("Undo changed nothing. {error}"))?;
+        }
+    }
+    // Saved only once nothing stands in the way: the newest such ref is what
+    // `/undo back` restores, and a refused undo must not take that over.
     let pre_commit = make_commit(&root, &current, "Typo recovery checkpoint before undo")?;
     let pre_ref = format!(
         "{PREFIX}/{}/pre-undo-{}-{:08x}",
@@ -438,19 +452,6 @@ pub(crate) fn restore(
     );
     update_ref(&root, &pre_ref, &pre_commit)?;
     prune_recovery_refs(&root, &safe_session(session_id))?;
-    let mut plan = plan(&root, &checkpoint, &current)?;
-    if let Some(only) = only {
-        plan.writes.retain(|path, _| path == only);
-        plan.removals.retain(|path| path == only);
-    }
-    // Check everything up front so an unsafe path stops the undo untouched.
-    for path in plan.removals.iter().chain(plan.writes.keys()) {
-        if let Some(expected) = plan.expected.get(path) {
-            verify_unchanged_since_preview(&root, path, Some(expected)).map_err(|error| {
-                format!("Undo changed nothing. {error} Recovery ref {pre_ref}")
-            })?;
-        }
-    }
     let modes: BTreeMap<String, u32> = plan
         .expected
         .keys()
@@ -461,7 +462,10 @@ pub(crate) fn restore(
         Ok(removed) => removed,
         Err(error) => {
             return Err(match roll_back(&root, &plan.expected, &modes, &touched) {
-                Ok(()) => format!("Undo changed nothing. {error} Recovery ref {pre_ref}"),
+                Ok(()) => {
+                    delete_ref(&root, &pre_ref, &pre_commit);
+                    format!("Undo changed nothing. {error}")
+                }
                 Err(failed) => format!(
                     "Undo stopped part way: {error} Putting files back also failed: {failed} Every earlier file is in {pre_ref}"
                 ),
@@ -2025,6 +2029,8 @@ mod tests {
         fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o555)).unwrap();
         assert!(undo_to(&root, "s", 1).is_err());
         fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o755)).unwrap();
+        // Nothing was undone, so there is nothing for `/undo back` to bring back.
+        assert!(recovery(&root, "s").unwrap().is_none());
         assert_eq!(read(&root, "a.txt"), "after\n");
         assert_eq!(read(&root, "new.txt"), "turn\n");
         assert_eq!(read(&root, "z/locked.txt"), "after\n");

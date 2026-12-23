@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: an `/undo` that changes nothing keeps your previous `/undo back`.**
 - **`/mcp remove` asks first** also for a server of a project you have not trusted.
 - **`/quit` typed during a reply asks before it stops background commands.**
 - **Fixed: nothing is cut from an approval.** Long tool arguments and written lines wrap, and a long reason scrolls with `PgDn` and starts on *Deny*.

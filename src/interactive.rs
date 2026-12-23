@@ -326,6 +326,13 @@ pub(crate) fn notice_block(text: &str) -> String {
             let first = if lead.is_empty() { " " } else { lead };
             // Wrapping inside a URL would break copying it; the terminal's own wrap does not.
             let long_url = || line.split_whitespace().any(|word| word.contains("://") && crate::width::visible_width(word) + 4 > width);
+            // A coloured line wraps with its colour, inside the same margin.
+            if line.contains('\x1b') && crate::width::visible_width(line) + 1 > width && !long_url() {
+                return crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(1))
+                    .into_iter()
+                    .map(|row| format!(" {row}"))
+                    .collect();
+            }
             if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width || long_url() {
                 return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
             }
@@ -2813,6 +2820,21 @@ pub(crate) fn tool_display(agent: &Agent) -> Value {
     json::object! {session:agent.session.as_ref().map(|s|s.header["id"].clone()),width:terminal_width(),expanded:agent.settings.transcript_display.lock().unwrap().expanded,theme:agent.settings.theme.as_deref(),showImages:agent.settings.show_images,imageWidthCells:agent.settings.image_width_cells,cwd:agent.settings.shell.cwd.to_string_lossy().as_ref()}
 }
 
+/// Failed replies that a retry left out of the context.
+fn retried_attempts<'a>(entries: &[&'a Value]) -> std::collections::HashSet<&'a str> {
+    let failed: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|e| e["message"]["stopReason"] == "error")
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    entries
+        .iter()
+        .filter(|e| e["type"] == "context_edit" && e["replacement"].is_null())
+        .filter_map(|e| e["targetId"].as_str())
+        .filter(|id| failed.contains(id))
+        .collect()
+}
+
 fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, String)> {
     let mut entries: Vec<_> = agent
         .session
@@ -2878,6 +2900,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
         }
     }
+    // A failed attempt that was retried showed only as "trying again" while it
+    // happened; a redraw must not turn each one into another error.
+    let retried = retried_attempts(&entries);
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
     let mut last_block = None;
@@ -2921,7 +2946,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     // The rows that may still count up, and where they are in `output`.
     let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
     // Failed attempts that were tried again say nothing: only the last one is shown.
-    let retried: std::collections::HashSet<*const Value> = {
+    let superseded: std::collections::HashSet<*const Value> = {
         let messages: Vec<&Value> = entries.iter().map(|entry| &entry["message"]).filter(|m| m["role"].is_string()).collect();
         messages
             .windows(2)
@@ -2952,8 +2977,11 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             continue;
         }
         let mut message = &entry["message"];
+        if entry["id"].as_str().is_some_and(|id| retried.contains(id)) {
+            continue;
+        }
         let without_error;
-        if retried.contains(&std::ptr::from_ref(message)) {
+        if superseded.contains(&std::ptr::from_ref(message)) {
             let mut copy = message.clone();
             copy.remove("stopReason");
             without_error = copy;
@@ -6163,6 +6191,10 @@ mod help_layout_tests {
     /// instead of running past the terminal edge.
     #[test]
     fn notice_block_indents_and_wraps_long_paths() {
+        let long = format!("\x1b[32m{}\x1b[39m", "word ".repeat(terminal_width() / 2));
+        for row in notice_block(&long).lines() {
+            assert!(row.starts_with(' ') && crate::width::visible_width(row) < terminal_width(), "{row:?}");
+        }
         let width = terminal_width();
         let path = format!("/{}", "segment/".repeat(width / 4));
         let block = notice_block(&format!("Session Info\n\nFile: {path}\n  Cached: 1"));
@@ -6251,5 +6283,17 @@ mod command_words_tests {
             assert_eq!(missing_attachment(text, &dir), Some(dir.join(path).to_string_lossy().into_owned()));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod retried_attempts_tests {
+    #[test]
+    fn only_failures_that_were_retried_are_left_out() {
+        let entry = |id: &str, stop: &str| json::object! {type:"message",id:id,message:{role:"assistant",stopReason:stop}};
+        let omit = |target: &str| json::object! {type:"context_edit",targetId:target,replacement:super::Value::Null};
+        let entries = [entry("a", "error"), omit("a"), entry("b", "stop"), omit("b"), entry("c", "error")];
+        let found = super::retried_attempts(&entries.iter().collect::<Vec<_>>());
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a"]);
     }
 }

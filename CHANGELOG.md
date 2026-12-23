@@ -62,6 +62,7 @@
 - **The `Ctrl+C` hint says to press it twice quickly,** so the line stays true while it is on screen.
 - **After `Esc`, the goal notice says your next message continues it.**
 - **`/logout` asks before it removes a key or signs you out.**
+- **Screens line up and read in full.** At 60 columns the delete-session warning, the theme descriptions and the provider list are no longer cut. Long folder paths keep their end. Model prices line up in columns. The session tree shows a failed reply as a sentence instead of raw JSON. The first-run colour screen is now called Theme. The light theme's faint text and `!` commands are darker. Resizing no longer repeats a failed request's error, and long coloured messages wrap inside the margin.
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
 - **Fixed: on macOS, `typo secret set` no longer hangs after you press Enter.**

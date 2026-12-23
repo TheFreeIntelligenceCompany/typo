@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/resume` shows the sort order at 60 columns,** and a second line of keys never holds just one.
 - **`/panel` at 60 columns names every tab,** and says `Nothing is running` once.
 - **`/model` marks the model in use with `✓`,** keeps a short price (`$0.05/$0.40`) and `←→ provider` at 60 and 70 columns, lists matches in the model ID before matches in the name, and says `no price` where none is known.
 - **Every search line starts with `›`,** like the other text fields.

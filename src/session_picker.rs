@@ -893,7 +893,8 @@ fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
     let sort = format!("   {}{}", muted("Sort: "), accent(sort));
     [
         format!("{folder}{every}{name}{sort}"),
-        format!("{folder}{every}{name}"),
+        // `Ctrl+S sort` is offered below, so the order stays; all names is the usual state.
+        if named { format!("{folder}{every}{name}") } else { format!("{folder}{every}{sort}") },
         format!("{folder}{every}"),
     ]
     .into_iter()
@@ -2468,6 +2469,16 @@ pub(crate) fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Ve
             break;
         }
     }
+    // One key alone on the last line reads as a leftover: give it a neighbour.
+    if let [.., above, last] = &mut lines[..]
+        && !last.contains("   ")
+        && let Some((head, moved)) = above.rsplit_once("   ")
+        && head.contains("   ")
+        && moved.width() + 3 + last.width() <= width
+    {
+        *last = format!("{moved}   {last}");
+        *above = head.to_owned();
+    }
     lines
 }
 
@@ -3140,6 +3151,12 @@ mod trust_tests {
         assert_eq!(key_lines(&keys, 40, 1), ["Tab folders   Ctrl+S sort   Ctrl+P path"]);
         assert_eq!(key_lines(&keys, 30, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path"]);
         assert_eq!(key_lines(&keys, 30, 1), ["Tab folders   Ctrl+S sort"]);
+        let mut four = keys.to_vec();
+        four.push(("Ctrl+N".to_owned(), "named"));
+        assert_eq!(key_lines(&four, 45, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path   Ctrl+N named"]);
+        for width in [42, 92] {
+            assert!(resume_header(false, "Threaded", false, width.max(52)).contains("Threaded"));
+        }
     }
 
     #[test]

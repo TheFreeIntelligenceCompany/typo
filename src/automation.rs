@@ -550,9 +550,16 @@ fn work(key: &str) -> Result<ExitCode, Error> {
 // ---------------------------------------------------------------------------------------------
 
 /// Local wall-clock time to the minute (`2026-12-02 09:00`), UTC-marked if the offset is unknown.
+/// The offset is the one in force at that time, which for a later run may not be today's.
 fn local_short(ms: u64) -> String {
-    let text = crate::session::local_datetime(ms);
-    format!("{}{}", &text[..16.min(text.len())], text.get(19..).unwrap_or(""))
+    short_in(ms, None)
+}
+
+fn short_in(ms: u64, zone: Option<&str>) -> String {
+    let offset = utc_offset_at(ms, zone);
+    let (year, month, day, hour, minute, _) = crate::clock::civil(shift(ms, offset.unwrap_or(0)));
+    let suffix = if offset.is_some() { "" } else { " UTC" };
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}{suffix}")
 }
 
 pub(crate) fn relative(target_ms: u64, now_ms: u64) -> String {
@@ -1271,6 +1278,14 @@ mod tests {
         // 2027-03-14: 02:00-03:00 does not happen. A 2:30 job runs as the clocks go forward.
         assert_eq!(next("30 2 * * *", 1_805_000_400_000), 1_805_007_600_000);
         assert_eq!(next("30 2 * * *", 1_805_007_600_000), 1_805_092_200_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_later_run_is_printed_with_the_offset_in_force_then() {
+        // 9:00 in New York, once in winter and once in summer: whatever today's offset is.
+        assert_eq!(short_in(1_805_029_200_000, Some("America/New_York")), "2027-03-14 09:00");
+        assert_eq!(short_in(1_804_946_400_000, Some("America/New_York")), "2027-03-13 09:00");
     }
 
     /// The agent directory comes from the environment, so this runs in a child process that gets

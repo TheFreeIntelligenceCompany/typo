@@ -91,7 +91,7 @@ CASES = [
     ("Collapse changelog", "collapse changelog", "false", "true", ["collapseChangelog"], True, b"\r"),
     ("Quiet startup", "quiet startup", "true", "header", ["quietStartup"], "header", b"\r"),
     ("Install telemetry", "install telemetry", "true", "false", ["enableInstallTelemetry"], False, b"\r"),
-    ("Default project trust", "default project trust", "Ask", "Always trust", ["defaultProjectTrust"], "always", b"\r"),
+    ("Default project trust", "default project trust", "ask", "always trust", ["defaultProjectTrust"], "always", b"\r"),
     ("Double-escape action", "double-escape", "tree", "fork", ["doubleEscapeAction"], "fork", b"\r"),
     ("Tree filter mode", "tree filter", "default", "no-tools", ["treeFilterMode"], "no-tools", b"\r"),
     ("TUI mode", "tui mode", "fullscreen", "regular", ["tuiMode"], "regular", b"\r\x1b"),
@@ -254,7 +254,7 @@ def restart_checks(binary, exe, args):
             checks.append((f"tuiMode={mode} alternate screen", p.screen.alt == alternate, {"alt": p.screen.alt, "expected": alternate}))
         finally:
             p.close()
-    for project, expected in [(None, "Always trust"), ("never", "Always trust")]:
+    for project, expected in [(None, "always trust"), ("never", "always trust")]:
         root, env = seeded_root(defaultProjectTrust="always")
         if project is not None:
             project_dir = root / ".pi"

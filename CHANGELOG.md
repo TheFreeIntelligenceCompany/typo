@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The footer shows the thinking level at 80 columns as at 60;** token counts make room for it.
 - **`/undo` shows as much of each message as the window has room for.**
 - **`/resume` shows the sort order at 60 columns,** and a second line of keys never holds just one.
 - **`/panel` at 60 columns names every tab,** and says `Nothing is running` once.

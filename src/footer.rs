@@ -689,7 +689,15 @@ impl Footer {
             Some((_, name)) if left_width + 2 + crate::width::visible_width(id) > width => name,
             _ => id,
         });
-        let model_width = crate::width::visible_width(label);
+        // The thinking level goes where the model goes: token counts make room for both,
+        // at every width alike.
+        let thinking = self.model.as_ref().filter(|model| model.reasoning).map_or_else(String::new, |model| {
+            match clean(model.thinking.as_deref().unwrap_or("off")).as_str() {
+                "off" => " • thinking off".to_owned(),
+                level => format!(" • {level}"),
+            }
+        });
+        let model_width = crate::width::visible_width(label) + crate::width::visible_width(&thinking);
         // What Typo may do without asking is said at every width, before token counts.
         const UNPROMPTED: &str = "runs without asking";
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
@@ -724,17 +732,7 @@ impl Footer {
             left_width = crate::width::visible_width(&left);
         }
 
-        let mut right = label.to_owned();
-        if let Some(model) = &self.model
-            && model.reasoning
-        {
-            let level = clean(model.thinking.as_deref().unwrap_or("off"));
-            right = if level == "off" {
-                format!("{right} • thinking off")
-            } else {
-                format!("{right} • {level}")
-            };
-        }
+        let mut right = format!("{label}{thinking}");
         if let Some(routed) = &self.routed {
             right.push_str(&format!(" → {}", clean(&routed.id)));
             if routed.reasoning
@@ -784,7 +782,12 @@ impl Footer {
             let available = width.saturating_sub(left_width + 2);
             // Whole parts go first; a few letters of a model name say nothing.
             if available >= 8 {
-                let truncated = truncate(label, available, "…");
+                let thinking_w = crate::width::visible_width(&thinking);
+                let truncated = if available >= thinking_w + 8 {
+                    format!("{}{thinking}", truncate(label, available - thinking_w, "…"))
+                } else {
+                    truncate(label, available, "…")
+                };
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",
@@ -1479,6 +1482,28 @@ mod tests {
         let padded2 = footer.render_padded(80, 2, &theme, None);
         assert!(padded2[0].starts_with("  ") && padded2[0].ends_with("  "));
         assert_eq!(crate::width::visible_width(&padded2[1]), 80);
+    }
+
+    #[test]
+    fn the_thinking_level_shows_at_every_width_that_shows_it_narrower() {
+        let mut footer = sample();
+        (footer.cwd, footer.session_name, footer.totals) = (".".into(), None, Totals::default());
+        footer.context_window = 1_000_000;
+        footer.auto_compact = true;
+        footer.price = Price::Paid;
+        footer.unprompted = true;
+        (footer.context_percent, footer.latest_cache_hit) = (Some(0.), None);
+        footer.model = Some(Model {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            reasoning: true,
+            thinking: Some("medium".into()),
+        });
+        let theme = Markdown::default();
+        for width in 60..=120 {
+            let line = footer.render(width, &theme, None).join("\n");
+            assert!(line.contains("• medium"), "{width}: {line}");
+        }
     }
 
     #[test]

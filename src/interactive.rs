@@ -282,7 +282,9 @@ pub(crate) fn notice_block(text: &str) -> String {
             }
             let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
             let first = if lead.is_empty() { " " } else { lead };
-            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width {
+            // Wrapping inside a URL would break copying it; the terminal's own wrap does not.
+            let long_url = || line.split_whitespace().any(|word| word.contains("://") && crate::width::visible_width(word) + 4 > width);
+            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width || long_url() {
                 return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
             }
             let hang = format!("{first}  ");
@@ -1570,7 +1572,7 @@ fn command(
                 );
             }
         }
-        "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref())?,
+        "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref(), fullscreen)?,
         "/export" => {
             let path = path_argument(arg);
             let exported = if let Some(path) = path.filter(|p| p.ends_with(".jsonl")) {
@@ -5579,6 +5581,13 @@ mod help_layout_tests {
         assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
         assert_eq!(*lines.last().unwrap(), "  Cached: 1");
         assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
+    }
+
+    #[test]
+    fn notice_block_never_splits_a_url() {
+        let url = format!("https://example.invalid/{}", "a".repeat(terminal_width()));
+        let block = notice_block(&format!("Share URL: {url}"));
+        assert!(block.lines().any(|line| line.ends_with(&url)), "{block}");
     }
 
     /// Every `/help` row starts its description in the same column.

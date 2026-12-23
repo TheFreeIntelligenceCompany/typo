@@ -1144,6 +1144,7 @@ fn login_with_method(
         continue 'connect;
         }
     };
+    let keep = super::provider_setup::keep_default(agent, args)?;
     if guest_result.is_none() {
         save_login(
             &dir,
@@ -1191,7 +1192,7 @@ fn login_with_method(
                         }
                         true
                     };
-                if switched {
+                if switched && !keep {
                     let settings = resources::update_global_settings(|s| {
                         s["defaultProvider"] = provider.id.as_str().into();
                         s["defaultModel"] = id.as_str().into();
@@ -1200,6 +1201,8 @@ fn login_with_method(
                     agent
                         .extension_commands()
                         .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+                }
+                if switched {
                     selected = Some(id);
                 }
             }
@@ -1235,8 +1238,13 @@ fn login_with_method(
     } else {
         String::new()
     };
-    let choose = if selected.is_none() && guidance.is_none() { " Use /model to choose a model." } else { "" };
-    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{check}")));
+    let choose = match &agent.connection {
+        _ if selected.is_some() || guidance.is_some() => String::new(),
+        Some(conn) => format!(" You are still on {}. Use /model to switch.", conn.model),
+        None => " Use /model to choose a model.".to_owned(),
+    };
+    let next = super::provider_setup::default_note(agent)?;
+    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{next}{check}")));
     if let Some(reason) = guidance {
         super::emit_notice(
             agent.settings.fullscreen,

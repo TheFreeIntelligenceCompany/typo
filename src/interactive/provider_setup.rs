@@ -371,11 +371,60 @@ pub(super) fn mark_key(id: &str, checked: bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// The model the user's settings start Typo with.
+fn default_model() -> Result<Option<(String, String)>, Error> {
+    let settings = resources::config(&resources::agent_dir()?, "settings.json")?;
+    Ok(settings["defaultProvider"]
+        .as_str()
+        .zip(settings["defaultModel"].as_str())
+        .map(|(provider, model)| (provider.to_owned(), model.to_owned())))
+}
+
+/// Connecting a provider never changes what the next start uses. Call before anything is
+/// saved: a model that was only picked automatically is written down, or the new provider
+/// could outrank it. `false` for the first provider, whose model becomes the default.
+pub(super) fn keep_default(agent: &mut Agent, args: &Args) -> Result<bool, Error> {
+    if default_model()?.is_some() {
+        return Ok(true);
+    }
+    let Some(conn) = &agent.connection else {
+        return Ok(false);
+    };
+    // A model named on the command line is for this run only.
+    if args.model.is_none() && args.provider.is_none() && args.models.is_empty() {
+        let model = object! {provider: conn.provider.as_str(), id: conn.model.as_str()};
+        super::persist_model_default(agent, &model, false)?;
+    }
+    Ok(true)
+}
+
+/// What the next start uses, when that is not the model in use now.
+pub(super) fn default_note(agent: &Agent) -> Result<String, Error> {
+    let Some((provider, model)) = default_model()? else {
+        return Ok(String::new());
+    };
+    let current = agent.connection.as_ref();
+    if current.is_some_and(|c| c.provider == provider && c.model == model) {
+        return Ok(String::new());
+    }
+    let usable = catalog::available(&agent.prompt_resources.providers)?
+        .iter()
+        .any(|m| m["provider"] == provider.as_str() && m["id"] == model.as_str());
+    let start = format!(
+        "{} on {}",
+        super::printable(&model),
+        super::printable(&crate::provider_names::shown_name(&provider))
+    );
+    let lead = if usable { "Next start still uses" } else { "Your default is still" };
+    let change = if current.is_some() { "makes this one the default" } else { "changes it" };
+    Ok(format!(" {lead} {start}; Ctrl+S in /model {change}."))
+}
+
 fn activate_model(
     agent: &mut Agent,
     provider: &str,
     model_id: &str,
-    // Editing a provider is not choosing what Typo starts with.
+    // Connecting or editing a provider is not choosing what Typo starts with.
     keep_default: bool,
     sink: &Events,
 ) -> Result<bool, Error> {
@@ -635,6 +684,7 @@ fn save_key(
     let Some((key, checked)) = read_checked_key(&agent.prompt_resources.providers, &format!("{verb} · {name}"), id, args.offline)? else {
         return Ok(false);
     };
+    let keep = keep_default(agent, args)?;
     saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;
     mark_key(id, checked)?;
     crate::radius_catalog::refresh_background(
@@ -645,14 +695,18 @@ fn save_key(
     refresh_current_provider(agent, id)?;
     let mut note = saved_key_note(&name, replacing);
     if saved.auth.is_null()
-        && activate_model(agent, id, "", false, sink)?
+        && activate_model(agent, id, "", keep, sink)?
         && let Some(conn) = &agent.connection
     {
         note.push_str(&format!(" Selected {}.", conn.model));
     } else {
         agent.update_footer_providers()?;
+        if let Some(conn) = &agent.connection {
+            note.push_str(&format!(" You are still on {}.", conn.model));
+        }
         note.push_str(" Use /model to switch.");
     }
+    note.push_str(&default_note(agent)?);
     if !checked {
         note.push_str(&not_checked_for(&agent.prompt_resources.providers, id, args.offline)?);
     }
@@ -757,19 +811,21 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
             .unwrap_or(200_000)
     };
 
+    let keep = keep_default(agent, args)?;
     add_model_definition(&dir, &provider_id, &model_id, context_window)?;
     let _ = crate::model_config::load(&dir.join("models.json"))?;
-    let mut switched = activate_model(agent, provider_id, &model_id, false, sink)?;
+    let mut switched = activate_model(agent, provider_id, &model_id, keep, sink)?;
     if !switched {
         // The model needs a connection: ask for the key now rather than leave it hidden.
         super::auth::login(agent, args, provider_id, sink)?;
-        switched = activate_model(agent, provider_id, &model_id, false, sink)?;
+        switched = activate_model(agent, provider_id, &model_id, keep, sink)?;
     }
     if switched {
         super::emit_notice(
             agent.settings.fullscreen,
             crate::canvas::success(&format!(
-                "Added {model_id} to {provider_name} and selected it."
+                "Added {model_id} to {provider_name} and selected it.{}",
+                default_note(agent)?
             )),
         );
     } else {

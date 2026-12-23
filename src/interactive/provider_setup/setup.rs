@@ -932,6 +932,7 @@ fn attempt(
         if let Some(name) = &chosen_name {
             entry["name"] = name.as_str().into();
         }
+        let keep = super::keep_default(agent, args)?;
         saved.publish(&dir, &ep.id, new_key, Some(entry))?;
         // Listing again with the saved key also checks it.
         if new_key.is_some() || !matches!(listing, Err(DiscoveryError::Unreachable)) && !key.is_empty() {
@@ -950,9 +951,6 @@ fn attempt(
                 if models.len() == 1 { "" } else { "s" }
             ));
         }
-        let settings = resources::config(&dir, "settings.json")?;
-        let default = settings["defaultProvider"].as_str().zip(settings["defaultModel"].as_str());
-        let keep_default = action != Action::Add && default.is_some();
         let silent = matches!(listing, Err(DiscoveryError::Unreachable)) && !offline;
         if let (true, Some(_), Some(conn)) = (silent, selected, agent.connection.as_ref().filter(|c| c.provider != ep.id)) {
             // Never move a working chat to a server that does not answer.
@@ -962,12 +960,9 @@ fn attempt(
             ));
             agent.update_footer_providers()?;
         } else if let Some(model) = selected
-            && super::activate_model(agent, &ep.id, model, keep_default, sink)?
+            && super::activate_model(agent, &ep.id, model, keep, sink)?
         {
             message.push_str(&format!(" Selected {model}."));
-            if let Some((provider, start)) = default.filter(|&(provider, start)| keep_default && (provider != ep.id || start != model)) {
-                message.push_str(&format!(" Next start still uses {start} on {}.", crate::provider_names::shown_name(provider)));
-            }
             if silent {
                 message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }
@@ -984,6 +979,7 @@ fn attempt(
                 message.push_str(" Use /model to switch.");
             }
         }
+        message.push_str(&super::default_note(agent)?);
         if new_key.is_some() && !checked {
             // With no models there is nothing to send a first message to.
             if models.is_empty() && selected.is_none() {

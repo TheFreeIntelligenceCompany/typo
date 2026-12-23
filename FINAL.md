@@ -44,4 +44,19 @@ not be; lost messages, sessions or files; hangs, panics, slicing inside a charac
 other; code lost or doubled in merges; private data (this repository is public). Fix what you prove, with a failing test
 first. A project's `harnesses.<id>.permissionMode` was checked already and is fine.
 
+## pixels -> branch `claude/ux-final-pixels`
+Do items 12 to 19 of "From the last first-time users" in INTEGRATE.md, and these, measured on dark and light themes:
+1. **Resize while an approval is open:** the chat behind it is not redrawn, lines break into column 1, and the message box
+   and footer vanish. Repaint both on a size change while any dialog is open.
+2. The home hint `Type /resume to continue "..."` wraps into column 1 after a resize. Build it from the current width.
+3. Notices (`Can't undo: ...`) start in column 2 and wrap into column 1. Wrap every notice with one indent on all lines.
+4. Slash menu: descriptions start at column 34 although the names shown have at most 8 letters, and are cut at 60. Size
+   the name column to the rows shown.
+5. `/resume`: at 60 the sort order vanishes while `Ctrl+S sort` stays; at 80 one key stands alone on a second hint line.
+6. `/undo` rows cut the message at 40 letters even at 100 columns. Cut at the width there is.
+7. The thinking level shows in the footer at 60 columns but not at 80 in the same session. Same rule at every width.
+Repair the shared component, not each screen, and check every screen that uses it. Then measure all screens again at
+120x36, 100x30, 80x24 and 60x18, also resizing while each dialog is open. The control part owns `/resume` age and `/undo`
+file counts: keep your edits there small.
+
 Final message: branch, head commit, each item done or not and why, exact test results.

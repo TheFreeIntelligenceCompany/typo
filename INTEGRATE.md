@@ -24,6 +24,7 @@ open items yourself. Then do any findings listed under "From the last first-time
 Keep the decisions listed in the pull request. If nothing is new since the last run, change nothing and say so.
 
 ## From the last first-time users
+(Items 12 to 19 belong to the `claude/ux-final-pixels` run. Do them only if that branch did not.)
 1. After the user denies a call, the model refuses a later, new request ("I'm instructed not to retry denied tool calls").
    Reword what the model is told: "The user denied this call. Do not retry it or work around it on your own. If the user
    asks for it again, make the call; they will be asked again."

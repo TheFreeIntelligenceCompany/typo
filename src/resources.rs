@@ -1480,10 +1480,14 @@ impl Resources {
             resources.project_settings =
                 read_runtime_settings(&project, previous.map(|(_, project)| project));
             if resources.project_settings.entries().next().is_some() {
-                resources.merged_settings = Some(merge_settings(
+                let mut merged = merge_settings(&resources.user_settings, &resources.project_settings);
+                crate::permissions::restrict_project_settings(
+                    &resources.agent,
                     &resources.user_settings,
                     &resources.project_settings,
-                ));
+                    &mut merged,
+                );
+                resources.merged_settings = Some(merged);
             }
         }
         crate::terminal_image::configure_from_settings(resources.setting("terminal"));

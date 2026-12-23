@@ -265,6 +265,49 @@ pub(crate) fn shell_aliases(tool_name: &str, arguments: &Value) -> &'static [&'s
     if tool_name == "background_shell" && starts() { &["bash", "powershell"] } else { &[] }
 }
 
+/// Take out of `merged` every permission setting with which a project's `.pi/settings.json`
+/// would loosen the user's choice: the mode and threshold may only get stricter, and the
+/// classifier that approves calls is the user's to pick.
+pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project: &Value, merged: &mut Value) {
+    let global = crate::resources::config(agent_dir, "permissions.json").unwrap_or(Value::Null);
+    let restore = |merged: &mut Value, key: &str| {
+        if user.has_key(key) {
+            merged[key] = user[key].clone();
+        } else {
+            merged.remove(key);
+        }
+    };
+    if project.has_key("permissionMode") {
+        let chosen = user["permissionMode"]
+            .as_str()
+            .or_else(|| global["mode"].as_str())
+            .and_then(PermissionMode::parse)
+            .unwrap_or(PermissionMode::Unrestricted);
+        // A value that does not parse stays, and refuses every tool like any other typo.
+        let loosens = project["permissionMode"]
+            .as_str()
+            .and_then(PermissionMode::parse)
+            .is_some_and(|mode| mode.strictness() <= chosen.strictness());
+        if loosens {
+            restore(merged, "permissionMode");
+        }
+    }
+    if project.has_key("permissionClassifierThreshold") {
+        let chosen = user["permissionClassifierThreshold"]
+            .as_f64()
+            .or_else(|| global["classifierThreshold"].as_f64())
+            .unwrap_or(DEFAULT_CLASSIFIER_THRESHOLD);
+        if project["permissionClassifierThreshold"].as_f64().is_none_or(|t| t <= chosen) {
+            restore(merged, "permissionClassifierThreshold");
+        }
+    }
+    for key in ["permissionClassifierModel", "defaultClassifierModel"] {
+        if project.has_key(key) {
+            restore(merged, key);
+        }
+    }
+}
+
 /// Why a `deny` or `ask` entry could never apply. Ignoring it would leave open what the user
 /// meant to close.
 fn unusable_restriction(file: &Value) -> Option<String> {

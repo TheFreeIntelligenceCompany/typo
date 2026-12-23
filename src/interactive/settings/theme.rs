@@ -175,7 +175,7 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
                     "  "
                 }
             ),
-            description: Some("Theme created from your terminal's colors".into()),
+            description: builtin_description("system").map(str::to_owned),
             swatch: None,
         },
         ThemeItem {

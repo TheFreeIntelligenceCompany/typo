@@ -93,7 +93,9 @@ for mode in ("regular","fullscreen"):
             for text in ["literal user","Title","Smaller","Read bold, italic, and a*b.","9. item","  - [x] nested","10. final","│ quoted","┌──────┬───────┐","│ Name │ Count │","│ 界   │ 3     │",' '*pad+'let value = "**literal**";']:
                 assert text.encode() in plain,(text,plain)
             for line in ("width check","Title","Read bold, italic, and a*b."):
-                assert ("\n"+" "*pad+line+"\n").encode() in plain,(mode,line,plain)
+                # Reasoning carries a bar down its side.
+                start=" │" if line=="width check" else ""
+                assert ("\n"+start+" "*pad+line+"\n").encode() in plain,(mode,line,plain)
             wrapped_width=(" "+width_probe[:63]+"\n "+width_probe[63:]) if pad else width_probe
             assert ("\n"+wrapped_width+"\n").encode() in plain,(mode,plain)
             assert json.loads((root/"dimensions").read_text())==[65,40],mode

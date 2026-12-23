@@ -10,6 +10,11 @@ pub(crate) struct Display {
     pub expanded: bool,
     pub hidden_label: Option<std::sync::Arc<str>>,
     pub freepi: bool,
+    /// The provider's name and address, for errors in plain words. None on FreePi, whose
+    /// errors already say what to do.
+    pub endpoint: Option<(String, String)>,
+    /// How often a failed request is tried again, so only the last failure is shown.
+    pub attempts: u32,
 }
 
 impl Display {
@@ -126,7 +131,57 @@ fn humanize_error_detail(raw: &str) -> String {
     }
 }
 
-fn message_status(message: &Value) -> Option<String> {
+/// The HTTP status an error starts with.
+fn status_of(raw: &str) -> Option<u16> {
+    let digits = raw.get(..3)?;
+    raw[3..].starts_with([':', ' ']).then(|| digits.parse().ok()).flatten()
+}
+
+fn is_transport(lower: &str) -> bool {
+    ["curl: (", "could not resolve", "connection refused", "failed to connect", "couldn't connect", "timed out"]
+        .iter()
+        .any(|sign| lower.contains(sign))
+}
+
+/// Rule 8: a failed request as what happened and what to do, or None to show it as it came.
+pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Option<String> {
+    let (name, url) = endpoint?;
+    let lower = raw.to_ascii_lowercase();
+    let status = status_of(raw);
+    let no_model = || format!("This model is not available from {name}. Choose another with /model.");
+    let text = match status {
+        Some(401) => format!("{name} refused your key. Replace it in /provider."),
+        Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
+            format!("{name} refused your key. Replace it in /provider.")
+        }
+        Some(402) => format!("{name} needs credit on your account. Add some there, or choose another model with /model."),
+        Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
+        Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
+        None if is_transport(&lower) => {
+            let host = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+            let host = host.split(['/', '?', '#']).next().unwrap_or(host);
+            let host = host.rsplit('@').next().unwrap_or(host);
+            let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
+            let first = if local { "Start it" } else { "Check your connection" };
+            format!("Could not reach {name} ({host}). {first}, or change its address in /provider.")
+        }
+        _ => return None,
+    };
+    Some(text)
+}
+
+/// The same failure in a few words, for the line shown while trying again.
+pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> String {
+    let name = endpoint.map_or("the provider", |(name, _)| name.as_str());
+    match status_of(raw) {
+        Some(429) => format!("{name} is limiting your requests"),
+        None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
+        _ => format!("No answer from {name}"),
+    }
+}
+
+fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
         "length" => Some("Response was truncated before completion.".into()),
@@ -135,10 +190,13 @@ fn message_status(message: &Value) -> Option<String> {
                 .filter(|s| !matches!(*s, "Request was aborted" | "Request aborted"))
                 .unwrap_or("Operation aborted"),
         )),
-        "error" => Some(wrapped(&format!(
-            "Error: {}",
-            printable(&humanize_error_detail(detail.unwrap_or("Unknown error")))
-        ))),
+        "error" => {
+            let detail = detail.unwrap_or("Unknown error");
+            Some(wrapped(&plain_error(detail, endpoint).map_or_else(
+                || format!("Error: {}", printable(&humanize_error_detail(detail))),
+                |text| printable(&text),
+            )))
+        }
         _ => None,
     }
 }
@@ -1870,6 +1928,26 @@ fn tool_result(
     images.decorate(result, None, fullscreen, width, output)
 }
 
+/// Reasoning, set apart from the answer in every theme: a heading and a bar down its side.
+fn thinking_text(
+    markdown: &super::markdown::Markdown,
+    text: &str,
+    continuation: bool,
+    streaming: bool,
+) -> String {
+    let width = super::terminal_width().saturating_sub(2);
+    let body = markdown.render(text, width, "assistant-thinking", streaming);
+    if body.is_empty() {
+        return body;
+    }
+    let bar = markdown.paint("muted", "│");
+    let head = (!continuation).then(|| format!(" {bar} {}", markdown.paint("muted", "Thinking")));
+    head.into_iter()
+        .chain(body.split('\n').map(|line| format!(" {bar}{line}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Pi renders consecutive reasoning blocks as a single collapsible item.
 fn block_text(
     block: &Value,
@@ -1904,13 +1982,9 @@ fn block_text(
     let continuation = std::mem::replace(in_thinking_run, true);
     if hide_thinking {
         (!continuation).then(|| markdown.add_margin(display.hidden_label()))
-    } else if continuation {
-        Some(format!(
-            "\n{}",
-            markdown.render(text, super::terminal_width(), "assistant-thinking", false)
-        ))
     } else {
-        Some(markdown.render(text, super::terminal_width(), "assistant-thinking", false))
+        let block = thinking_text(markdown, text, continuation, false);
+        Some(if continuation { format!("\n{block}") } else { block })
     }
 }
 
@@ -2012,7 +2086,7 @@ fn saved_with_tool_mode(
                 }
             }
             // Pi paints the status in the error colour after a blank row.
-            lines.extend(message_status(message).map(|status| {
+            lines.extend(message_status(message, display.endpoint.as_ref()).map(|status| {
                 format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
             }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
@@ -2180,6 +2254,8 @@ struct StreamText {
     painted_len: usize,
     painted_at: Option<std::time::Instant>,
     thinking: bool,
+    /// A second block of the same run of reasoning: no new heading.
+    continuation: bool,
 }
 
 impl StreamText {
@@ -2192,17 +2268,13 @@ impl StreamText {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
         }
-        let next = crate::width::normalize_terminal_text(&markdown.render(
-            self.source.trim(),
-            super::terminal_width(),
-            if self.thinking {
-                "assistant-thinking"
-            } else {
-                "assistant"
-            },
-            streaming,
-        ))
-        .into_owned();
+        let text = self.source.trim();
+        let rendered = if self.thinking {
+            thinking_text(markdown, text, self.continuation, streaming)
+        } else {
+            markdown.render(text, super::terminal_width(), "assistant", streaming)
+        };
+        let next = crate::width::normalize_terminal_text(&rendered).into_owned();
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
         if let Some(added) = next.strip_prefix(&self.displayed) {
@@ -2329,6 +2401,8 @@ pub(crate) struct Live {
     /// The last block printed in this run.
     block: Option<Block>,
     pub(crate) shown_error: Option<String>,
+    /// Attempts already made at the current request.
+    retries: u32,
 }
 
 impl Live {
@@ -2502,19 +2576,33 @@ impl Live {
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
         }
+        match kind {
+            "auto_retry_start" => self.retries = event["attempt"].as_u64().unwrap_or(0) as u32,
+            "auto_retry_end" => self.retries = 0,
+            _ => {}
+        }
+        // Already said by the last attempt's own message.
+        if kind == "auto_retry_end"
+            && self.shown_error.is_some()
+            && self.shown_error.as_deref() == event["finalError"].as_str()
+        {
+            return Ok(());
+        }
         if kind == "auto_retry_end" && event["success"] != true {
             let attempt = event["attempt"].as_u64().unwrap_or(0);
             let detail = event["finalError"]
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
-            let clean = humanize_error_detail(detail);
+            let text = plain_error(detail, display.endpoint.as_ref()).unwrap_or_else(|| {
+                format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
+            });
             writeln!(
                 out,
                 "{}",
                 crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
                     "error",
-                    &wrapped(&format!("Error: Retry failed after {attempt} attempts: {clean}"))
+                    &wrapped(&text)
                 )))
             )?;
             if self.shown_error.is_none() {
@@ -2632,6 +2720,9 @@ impl Live {
                     self.block = Some(block);
                     if !thinking || !hide_thinking {
                         self.stream.thinking = thinking;
+                        if self.stream.source.is_empty() {
+                            self.stream.continuation = continuation;
+                        }
                         self.stream.source.push_str(delta);
                         self.flush_held(&mut out)?;
                     } else if first && !continuation {
@@ -2698,7 +2789,11 @@ impl Live {
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
                 }
-                if let Some(status) = message_status(message) {
+                // A failure about to be retried shows as the one "Trying again" line.
+                let retrying = message["stopReason"] == "error"
+                    && self.retries < display.attempts
+                    && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""));
+                if let Some(status) = message_status(message, display.endpoint.as_ref()).filter(|_| !retrying) {
                     writeln!(
                         out,
                         "\n{}",
@@ -3361,7 +3456,7 @@ mod tests {
                 (true, " Working notes\n\n answer\n Working notes"),
                 (
                     false,
-                    " first thought\n\n second thought\n\n answer\n third thought",
+                    " │ Thinking\n │ first thought\n\n │ second thought\n\n answer\n │ Thinking\n │ third thought",
                 ),
             ] {
                 let replay = saved(
@@ -3817,7 +3912,32 @@ mod renderer_text_tests {
 
 #[cfg(test)]
 mod saved_blocks_tests {
-    use super::{Block, saved_blocks};
+    use super::{Block, plain_error, retry_reason, saved_blocks};
+
+    #[test]
+    fn a_failed_request_says_what_happened_and_what_to_do() {
+        let local = ("Acme".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        let groq = ("Groq".to_owned(), "https://api.groq.com/openai/v1".to_owned());
+        assert_eq!(
+            plain_error("curl: (7) Failed to connect to 127.0.0.1 port 9999", Some(&local)).unwrap(),
+            "Could not reach Acme (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+        assert_eq!(
+            plain_error("curl: (6) Could not resolve host: api.groq.com", Some(&groq)).unwrap(),
+            "Could not reach Groq (api.groq.com). Check your connection, or change its address in /provider."
+        );
+        assert_eq!(
+            plain_error("401: {\"error\":\"bad key\"}", Some(&groq)).unwrap(),
+            "Groq refused your key. Replace it in /provider."
+        );
+        assert_eq!(
+            plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),
+            "This model is not available from Groq. Choose another with /model."
+        );
+        assert_eq!(plain_error("500: boom", Some(&groq)), None);
+        assert_eq!(plain_error("401: expired", None), None);
+        assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
+    }
 
     #[test]
     fn a_saved_message_reports_the_blocks_that_border_its_neighbours() {

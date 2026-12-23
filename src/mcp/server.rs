@@ -935,7 +935,8 @@ impl McpServerState {
         } else {
             return Err(format!("Session `{sid}` not found").into());
         };
-        let session = Session::load(path)?;
+        // Reading must not initialise, repair or migrate the file.
+        let session = Session::read_export(path)?;
         let msgs = session.projected_messages()?;
         Ok(object! {
             sessionId: session.header["id"].clone(),

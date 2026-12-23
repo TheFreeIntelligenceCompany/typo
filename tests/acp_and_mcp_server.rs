@@ -939,3 +939,51 @@ fn acp_server_keeps_reading_requests_while_a_turn_holds_the_agent() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+/// Run `typo mcp serve`, send every request, close stdin and collect the replies.
+fn mcp_exchange(env: &TempEnv, args: &[&str], requests: &[Value]) -> Vec<Value> {
+    let mut child = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for request in requests {
+        send_json(&mut stdin, request);
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).expect("valid jsonrpc line"))
+        .collect()
+}
+
+#[test]
+fn mcp_session_reads_never_write_to_the_named_file() {
+    let env = TempEnv::new("mcp-read-only-session");
+    let empty = env.work_dir.join("__init__.py");
+    fs::write(&empty, "").unwrap();
+    let path = empty.to_string_lossy().into_owned();
+    let replies = mcp_exchange(
+        &env,
+        &["--read-only"],
+        &[
+            object! { jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+                name: "typo_sessions", arguments: { action: "read", session_id: path.as_str() }
+            } },
+            object! { jsonrpc: "2.0", id: 2, method: "resources/read", params: {
+                uri: format!("typo://session/{path}")
+            } },
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(replies[1]["error"].is_object(), "{replies:?}");
+    assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
+}

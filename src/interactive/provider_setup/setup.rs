@@ -529,6 +529,28 @@ pub(super) fn run(
     action: Action,
     typed: &str,
 ) -> Result<bool, Error> {
+    let mut typed = typed.to_owned();
+    let mut from_field = false;
+    // Esc after the address step goes back to the address, still filled in.
+    loop {
+        if attempt(agent, args, sink, id, action, &mut typed, &mut from_field)? {
+            return Ok(true);
+        }
+        if !from_field {
+            return Ok(false);
+        }
+    }
+}
+
+fn attempt(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &Events,
+    id: Option<&str>,
+    action: Action,
+    typed: &mut String,
+    from_field: &mut bool,
+) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     let (mut ep, mut saved) = if let Some(id) = id {
         let saved = Saved::read(&dir, id)?;
@@ -554,8 +576,9 @@ pub(super) fn run(
         }
     } else {
         // An address already typed in the provider list is not asked for again.
-        let ready = known_provider(typed).is_some() || endpoint::parse(typed).is_ok();
-        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", &mut typed.to_owned())? };
+        let ready = !*from_field && (known_provider(typed).is_some() || endpoint::parse(typed).is_ok());
+        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", typed)? };
+        *from_field = !ready && entered.is_some();
         let Some(ep) = entered else {
             return Ok(false);
         };

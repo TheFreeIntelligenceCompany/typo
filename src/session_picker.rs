@@ -987,6 +987,12 @@ fn model_picker_rows(
 /// The first `/model` tab: every connected provider in one searchable list.
 const ALL_TAB_KEY: &str = "__all__";
 
+/// What was typed in `/model`, forgiving one slip when no model matches it.
+fn model_query(query: &str, items: &[ModelPickerItem]) -> Query {
+    let texts = items.iter().flat_map(|item| [item.model_id.as_str(), item.search_name.as_str()]);
+    parse_model_query(&crate::fuzzy::forgive(query, texts))
+}
+
 fn parse_model_query(query: &str) -> Query {
     if query.trim_start().starts_with("re:") || !query.contains('"') {
         return Query::parse_filter(query);
@@ -1134,7 +1140,7 @@ pub fn select_model(
         active_tab = best_tab;
         query = model_query;
     }
-    let mut filter = parse_model_query(&query);
+    let mut filter = model_query(&query, items);
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
@@ -1341,29 +1347,29 @@ pub fn select_model(
             Key::WordErase => {
                 if !query.is_empty() {
                     erase_word(&mut query);
-                    filter = parse_model_query(&query);
+                    filter = model_query(&query, items);
                     cursor = 0;
                 }
             }
             Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             Key::Erase => {
                 query.pop();
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             Key::Clear => {
                 query.clear();
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             Key::Paste => {
                 query.push_str(&clean(&term.paste()?));
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             _ => {}
@@ -1491,7 +1497,8 @@ pub fn settings_menu(
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let mut selected = 0usize;
     loop {
-        let filter = Query::parse(&query);
+        let labels: Vec<_> = rows.iter().map(|row| row.label.to_lowercase()).collect();
+        let filter = Query::parse(&crate::fuzzy::forgive(&query, labels.iter().map(String::as_str)));
         let mut visible: Vec<_> = rows
             .iter()
             .enumerate()
@@ -1682,7 +1689,9 @@ fn select_preference(
     let mut cursor = 0;
     let mut retain_selection = None;
     loop {
-        let filter = Query::parse_filter(query);
+        // Not for `new`: there a miss is an address to add, taken as typed.
+        let meant = if new { query.to_owned() } else { crate::fuzzy::forgive(query, search.iter().map(String::as_str)) };
+        let filter = Query::parse_filter(&meant);
         let typed = query.trim();
         let mut rows: Vec<_> = search
             .iter()

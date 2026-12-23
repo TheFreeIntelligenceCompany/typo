@@ -93,7 +93,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         let mut ordered = enabled.clone().unwrap_or_default();
         ordered.extend((0..available).filter(|i| !set.contains(i)));
         let lower = query.to_lowercase();
-        let words = crate::fuzzy::tokens(&lower);
+        let words = crate::fuzzy::tokens(&crate::fuzzy::forgive(&lower, search.iter().map(String::as_str)));
         let mut rows: Vec<_> = ordered
             .into_iter()
             .filter_map(|i| {

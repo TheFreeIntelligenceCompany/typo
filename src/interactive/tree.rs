@@ -446,11 +446,7 @@ fn select(
                 .saturating_sub(count / 2)
                 .min(visible.len().saturating_sub(count));
             let mut modal = crate::modal::Modal {
-                counter: if visible.is_empty() {
-                    String::new()
-                } else {
-                    format!("({}/{})", index + 1, visible.len())
-                },
+                counter: crate::session_picker::position(index, visible.len(), count),
                 rows: vec![crate::modal::search(&query, w)],
                 min_rows: layout.rows,
                 hint: hint.to_owned(),

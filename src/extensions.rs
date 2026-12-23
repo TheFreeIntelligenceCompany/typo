@@ -293,12 +293,15 @@ impl OrderedHookCompletion {
 
 #[derive(Clone)]
 struct RequestRoute {
-    replies: SyncSender<Value>,
+    // Unbounded: a request waiting on a nested host call must not block the one
+    // reader, which also delivers that call's answer.
+    replies: Sender<Value>,
     ordered_hook: Option<OrderedHookCompletion>,
     preflight: Option<PreflightWatch>,
 }
 
 type Routes = Arc<Mutex<Option<HashMap<u64, RequestRoute>>>>;
+
 
 #[derive(PartialEq)]
 struct RegistryVersion {
@@ -1731,7 +1734,7 @@ eval(source.toString('utf8'));"#,
             self.sync_registry_snapshot(false, None, None)?;
         }
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let (tx, output) = mpsc::sync_channel(16);
+        let (tx, output) = mpsc::channel();
         let (preflight_turns, watch) = match preflight {
             Some((turns, watch)) => (Some(turns), Some(watch)),
             None => (None, None),

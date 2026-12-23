@@ -577,6 +577,10 @@ pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
         .env_remove(crate::subagent::ask::ENV_SUBAGENT_ASK)
         .env_remove("TYPO_SUBAGENT_DETACHED")
         .env_remove("TYPO_SUBAGENT_RESULT_FILE");
+    // These spend the TIMP wallet or read its answers.
+    for key in ["TIMP_BUYER_PRIVATE_KEY", "TIMP_READER_PRIVATE_KEY", "TIMP_PROXY_TOKEN", "TIMP_API_KEY"] {
+        cmd.env_remove(key);
+    }
 }
 
 fn prepend_agent_bin(bin_dir: &Path, inherited: &OsStr) -> Option<OsString> {
@@ -1042,6 +1046,15 @@ pub(crate) fn tool_with_output_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_shells_do_not_inherit_the_timp_wallet_secrets() {
+        let mut cmd = Command::new("env");
+        super::scrub_internal_shell_env(&mut cmd);
+        for key in ["TIMP_BUYER_PRIVATE_KEY", "TIMP_READER_PRIVATE_KEY", "TIMP_PROXY_TOKEN", "TIMP_API_KEY"] {
+            assert!(cmd.get_envs().any(|(name, value)| name == key && value.is_none()), "{key}");
+        }
+    }
 
     #[test]
     fn shell_path_preserves_empty_entries_when_prepending_agent_bin() {

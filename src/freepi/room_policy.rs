@@ -467,9 +467,9 @@ fn is_sensitive_path(path: &Path) -> bool {
     let mut agent_parent = false;
     for component in path.components() {
         let segment = component.as_os_str().to_string_lossy().to_ascii_lowercase();
-        if matches!(segment.as_str(), ".ssh" | ".aws" | ".free-pi")
+        if matches!(segment.as_str(), ".ssh" | ".aws" | ".free-pi" | ".timp")
             || (config_dir && segment == "freepi")
-            || (agent_parent && segment == "agent")
+            || (agent_parent && matches!(segment.as_str(), "agent" | "timp"))
         {
             return true;
         }
@@ -692,6 +692,9 @@ mod tests {
             "read",
             &object! {"path":".env.local"}
         ));
+        for path in [".typo/timp/wallet.db", ".timp/wallet.db"] {
+            assert!(!inside_project(&project.0, "read", &object! {"path": path}), "{path}");
+        }
     }
 
     #[test]

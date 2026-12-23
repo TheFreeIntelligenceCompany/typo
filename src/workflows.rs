@@ -215,6 +215,9 @@ impl WorkflowSpec {
             } else {
                 &item["depends_on"]
             };
+            if !dep_val.is_null() && !dep_val.is_array() {
+                return Err(format!("Step \"{id}\" needs `dependsOn` to be a list of step ids").into());
+            }
             if dep_val.is_array() {
                 for dep in dep_val.members() {
                     let Some(d) = dep.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
@@ -1528,6 +1531,12 @@ mod tests {
         }
         let object_default = object! { name: "d", inputs: { n: { default: {} } }, steps: [{ id: "a", prompt: "x" }] };
         assert!(WorkflowSpec::from_json(&object_default).is_err());
+    }
+
+    #[test]
+    fn a_dependency_that_is_not_a_list_is_an_error() {
+        let spec = object! { name: "d", steps: [{ id: "a", prompt: "x" }, { id: "b", dependsOn: "a", prompt: "y" }] };
+        assert!(WorkflowSpec::from_json(&spec).is_err());
     }
 
     fn temp(name: &str) -> PathBuf {

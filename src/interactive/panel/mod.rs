@@ -61,6 +61,15 @@ impl Section {
         }
     }
 
+    /// The name on a tab when the full names do not fit.
+    pub(crate) fn short_name(self) -> &'static str {
+        match self {
+            Self::Schedule => "Sched",
+            Self::Permissions => "Perms",
+            other => other.name(),
+        }
+    }
+
     pub(crate) fn about(self) -> &'static str {
         match self {
             Self::Now => "What needs you and what is running",

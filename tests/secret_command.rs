@@ -304,3 +304,25 @@ fn overlapping_secrets_leave_no_part_of_either_behind() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_vault_stays_a_link_and_a_dangling_one_is_left_alone() {
+    let dir = scratch("linked");
+    let (vault, target) = (dir.join("agent/secrets.json"), dir.join("dotfiles/secrets.json"));
+    std::fs::create_dir_all(dir.join("agent")).unwrap();
+    std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+    std::fs::write(&target, "{}").unwrap();
+    std::os::unix::fs::symlink("../dotfiles/secrets.json", &vault).unwrap();
+    let stored = typo(&dir, &["secret", "set", "LINKED", "--stdin"], Some("linked-value"));
+    assert!(stored.status.success(), "{}", text(&stored.stderr));
+    assert!(vault.is_symlink(), "the link was replaced by a file");
+    assert!(std::fs::read_to_string(&target).unwrap().contains("linked-value"));
+
+    std::fs::remove_file(&target).unwrap();
+    let refused = typo(&dir, &["secret", "set", "LOST", "--stdin"], Some("lost-value"));
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("link to a missing file"), "{}", text(&refused.stderr));
+    assert!(vault.is_symlink() && !target.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

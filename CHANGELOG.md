@@ -12,6 +12,7 @@
 - **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts. A reply that stops half way now says so in plain words.
 - **Fixed: Esc after an address comes back to that address,** and a server gets the same name whether or not you type `http://`.
 - **Fixed: a failed message stays one line** when the screen is redrawn or a session is resumed, and still names the provider it was sent to.
+- **Fixed: signing in from a small window** keeps the instructions and the waiting line; a long link is shortened and `Tab` still copies all of it.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

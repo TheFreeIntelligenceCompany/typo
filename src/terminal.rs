@@ -1989,9 +1989,8 @@ impl Terminal {
             }
             if parent.is_none() {
                 let _ = write!(self.output, "\x1b[0m");
-            }
-            let _ = write!(self.output, "\x1b[?25h{end}");
-            if parent.is_none() {
+                // Kitty keeps a flag stack per screen: pop before leaving the
+                // alternate screen, where `enter` pushed.
                 let (writes, kitty_active) = {
                     let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
                     let writes = protocol.stop();
@@ -2001,6 +2000,9 @@ impl Terminal {
                 for write in writes {
                     let _ = self.output.write_all(write.as_bytes());
                 }
+            }
+            let _ = write!(self.output, "\x1b[?25h{end}");
+            if parent.is_none() {
                 let _ = self.output.flush();
             }
             #[cfg(windows)]
@@ -2505,26 +2507,43 @@ mod tests {
         assert_eq!(term.paste_bytes().expect("paste content"), b"hello");
     }
 
-    /// The negotiation state is process-wide, so this runs alone in a child.
+    /// The Kitty negotiation state is process-wide, so a test that depends on
+    /// it runs alone in a child. True in the parent, which has then finished.
+    fn ran_in_child(test: &str) -> bool {
+        const CHILD: &str = "PI_TEST_TERMINAL_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return false;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("terminal::tests::{test}"), "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success() && text.contains("1 passed"), "{text}");
+        true
+    }
+
+    #[test]
+    fn keyboard_modes_are_popped_on_the_screen_that_pushed_them() {
+        if ran_in_child("keyboard_modes_are_popped_on_the_screen_that_pushed_them") {
+            return;
+        }
+        let written = pty_output(Mode::FullscreenEditor);
+        let push = written.find("\x1b[>7u").expect("kitty flags pushed");
+        let pop = written.find("\x1b[<u").expect("kitty flags popped");
+        let enter = written.find("\x1b[?1049h").expect("alternate screen entered");
+        let leave = written.find("\x1b[?1049l").expect("alternate screen left");
+        assert!(enter < push && pop < leave, "{written:?}");
+    }
+
     #[test]
     fn a_late_negotiation_reply_already_waiting_is_not_typed() {
-        const CHILD: &str = "PI_TEST_NEGOTIATION_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "terminal::tests::a_late_negotiation_reply_already_waiting_is_not_typed",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if ran_in_child("a_late_negotiation_reply_already_waiting_is_not_typed") {
             return;
         }
         let (mut term, mut master) = pty_terminal();

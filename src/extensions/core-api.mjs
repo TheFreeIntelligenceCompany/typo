@@ -1207,8 +1207,13 @@ function fuzzyMatches(base, oldText) {
     }
     return found;
 }
+// Counted as the built-in tool counts: every exact copy makes the text ambiguous.
 function countOccurrences(content, search) {
-    return fuzzyMatches(normalizeForFuzzyMatch(content), search).length;
+    const base = normalizeForFuzzyMatch(content);
+    const needle = normalizeForFuzzyMatch(search);
+    if (needle === "") return Math.max(0, base.length - 1);
+    if (content.includes(search)) return base.split(needle).length - 1;
+    return fuzzyMatches(base, search).length;
 }
 // Exact match first; otherwise both sides are matched in normalized space.
 function findEditText(content, oldText) {

@@ -127,6 +127,21 @@ fn trimmed_text_does_not_match_inside_a_longer_word() {
 }
 
 #[test]
+fn repeated_text_ending_in_a_space_is_ambiguous() {
+    let f = Fixture::new("repeated-exact");
+    for (content, old) in [("return a\nreturn b\n", "return "), ("    a()\n    b()\n", "    ")] {
+        let file = f.write("work/code.js", content);
+        let result = f.probe(
+            "",
+            &format!(r#"const edit = sdk.createEditTool(path.join(root, "work"));
+            await edit.execute("1", {{path: "code.js", edits: [{{oldText: "{old}", newText: "x"}}]}}, undefined, undefined);"#),
+        );
+        assert!(result["error"].as_str().unwrap_or("").contains("occurrences"), "{}", result.dump());
+        assert_eq!(fs::read_to_string(file).unwrap(), content);
+    }
+}
+
+#[test]
 fn a_fuzzy_edit_leaves_untouched_lines_alone() {
     let f = Fixture::new("fuzzy-edit");
     let file = f.write(

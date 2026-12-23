@@ -2,7 +2,7 @@
 //!
 //! Mirrors `packages/cli/src/tool-guard.ts` and `packages/cli/src/tool-outcomes.ts`:
 //! - Blocks tool calls attempting to read or dump `credentials.json`, `auth.json`,
-//!   or `byo-credentials.json`
+//!   `byo-credentials.json`, or the files of the TIMP wallet
 //! - Redacts active FreePi JWTs from tool outputs
 //! - Builds FreePi-only completion request headers (`x-session-id`, `x-turn-id`,
 //!   `x-client-version`, `x-freepi-ad-token`, `x-ad-context`, `x-freepi-cost-exp`,
@@ -16,6 +16,11 @@ const PROTECTED_FILES: &[&str] = &[
     "credentials.json",
     "auth.json",
     "byo-credentials.json",
+    "wallet.key",
+    "wallet.db",
+    "reader.key",
+    "proxy.token",
+    "timp-proxy.json",
 ];
 
 /// Tool execution metadata entry for `x-freepi-tool-meta`.
@@ -38,6 +43,8 @@ pub fn check_tool_call(tool_name: &str, args: &Value) -> Option<String> {
                     || lower.contains(".free-pi")
                     || lower.contains(".pi/")
                     || lower.contains("agent/")
+                    || lower.contains(".timp")
+                    || lower.contains("timp/")
                     || lower.trim_end().ends_with(f))
         })
     };
@@ -62,7 +69,7 @@ pub fn check_tool_call(tool_name: &str, args: &Value) -> Option<String> {
                 );
             }
         }
-        "bash" | "powershell" => {
+        "bash" | "powershell" | "background_shell" => {
             if let Some(cmd) = args["command"].as_str() {
                 if check_str(cmd)
                     || (cmd.contains("security ") && cmd.contains("free-pi-cli-byo"))

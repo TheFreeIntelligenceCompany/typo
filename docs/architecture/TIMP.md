@@ -26,8 +26,10 @@ needs:
 
 If something is missing, the first answer says what, and so does `/timp`.
 
-Each start has a free port and a random token. They are in `~/.typo/timp/up.json` and `up.token` (mode 0600). A second
-Typo uses the running proxy if its process belongs to the same user, accepts the token and refuses a wrong one. The
+Each start has a free port and a random token. They are in `~/.typo/timp/timp-proxy.json` and
+`timp-proxy.token` (mode 0600). A second
+Typo uses the running proxy if both have the same wallet and `TIMP_*` settings, and if its process belongs to the same
+user, accepts the token and refuses a wrong one. Otherwise it starts its own. The
 wallet database stays where `timp` keeps it, so that Typo and your own `timp` commands know the same deposits.
 
 To run the proxy yourself, set `TIMP_PROXY_URL` and `TIMP_API_KEY`. With only `TIMP_API_KEY`, Typo uses the proxy on

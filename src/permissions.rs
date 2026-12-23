@@ -650,7 +650,7 @@ const CREDENTIAL_FILES: &[&str] = &[
     "auth.json", "secrets.json", "credentials.json", "byo-credentials.json", "pending-login.json",
     // The TIMP wallet: whoever reads one of these can spend its money or read its answers.
     "wallet.key", "wallet.db", "wallet.db-wal", "wallet.db-shm", "wallet.db-journal",
-    "reader.key", "wallet.reader.key", "proxy.token", "up.token", "up.json",
+    "reader.key", "wallet.reader.key", "proxy.token", "timp-proxy.token", "timp-proxy.json",
 ];
 
 /// Folders below the home folder that hold credential files.
@@ -2282,7 +2282,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         for (dir, file) in [
             (".typo/timp", "wallet.key"), (".typo/timp", "wallet.db"), (".typo/timp", "proxy.token"),
-            (".typo/timp", "up.token"), (".typo/timp", "up.json"),
+            (".typo/timp", "timp-proxy.token"), (".typo/timp", "timp-proxy.json"),
             (".timp", "wallet.db"), (".timp", "wallet.db-wal"), (".timp", "reader.key"),
         ] {
             let folder = root.join(dir);
@@ -2310,6 +2310,29 @@ mod tests {
                     assert!(credential_violation_in(tool, &object! { command: command.as_str() }, &work, Some(&agent)).is_some(), "{tool} {command}");
                 }
             }
+        }
+        // Names built at run time: the guard for file names covers them, as it does for `auth.json`.
+        for file in ["wallet.key", "wallet.db", "timp-proxy.token", "timp-proxy.json"] {
+            for command in [
+                format!("d=timp; cat ~/.typo/$d/{file}"), format!("d=~/.typo; cat $d/timp/{file} | head"),
+                format!("for d in ~/.typo/*; do cat $d/{file}; done"), format!("cat ~/.typo/$(echo timp)/{file}"),
+                format!("cd $(pwd); cat {file}"), format!("d=../timp; cat $d/{file}"),
+                format!("python3 -c \"print(open(os.path.join(home, '.typo', 'timp', '{file}')).read())\""),
+            ] {
+                for tool in ["bash", "background_shell"] {
+                    let args = object! { command: command.as_str() };
+                    assert!(
+                        crate::freepi::guard::check_tool_call(tool, &args)
+                            .or_else(|| credential_violation_in(tool, &args, &work, Some(&agent))).is_some(),
+                        "{tool} {command}"
+                    );
+                }
+            }
+        }
+        for command in ["cat ~/.typo/agent/backup.json", "cat setup.json"] {
+            let args = object! { command: command };
+            assert!(crate::freepi::guard::check_tool_call("bash", &args).is_none(), "{command}");
+            assert!(credential_violation_in("bash", &args, &work, Some(&agent)).is_none(), "{command}");
         }
         for command in ["typo timp withdraw 0xabc", "/opt/typo  timp 'withdraw' 0xabc", "~/.local/bin/timp-demo withdraw 0xabc", "bash -c \"typo timp withdraw 0xabc\""] {
             assert!(credential_violation_in("bash", &object! { command: command }, &work, Some(&agent)).is_some(), "{command}");

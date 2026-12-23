@@ -7,7 +7,7 @@ use crate::{
     Error,
     provider::Cancellation,
     timp::{self, FINAL},
-    timp_command::{http_get_json_auth, wallet_dir},
+    timp_command::{http_get_json_auth, sha256_hex, wallet_dir},
 };
 use json::{JsonValue as Value, object};
 use std::{
@@ -47,7 +47,7 @@ enum State {
     /// Started by this process.
     Own(Own),
     /// Started by another Typo.
-    Shared { pid: u32, endpoint: Endpoint },
+    Shared(Endpoint),
     /// Started by the user, on the default port and with the user's token.
     External,
 }
@@ -74,9 +74,14 @@ pub(crate) fn problem() -> Option<String> {
 
 /// The proxy to ask about status and proofs, without starting one.
 pub(crate) fn current() -> Endpoint {
+    if let Ok(state) = STATE.try_lock()
+        && let State::Own(Own { endpoint, .. }) | State::Shared(endpoint) = &*state
+    {
+        return endpoint.clone();
+    }
     if timp::manages(&timp::base_url())
         && let Ok(dir) = wallet_dir()
-        && let Some((_, endpoint)) = recorded(&dir)
+        && let Some(endpoint) = recorded(&dir, &settings(&dir))
     {
         return endpoint;
     }
@@ -118,7 +123,8 @@ fn ensure_locked(
                 return Ok(own.endpoint.clone());
             }
         }
-        State::Shared { pid, endpoint } if alive(*pid) => return Ok(endpoint.clone()),
+        // Its process number alone proves nothing: a crashed proxy keeps it until its Typo looks.
+        State::Shared(endpoint) if accepts(&endpoint.url, &endpoint.token) => return Ok(endpoint.clone()),
         _ => {}
     }
     if token != timp::DEFAULT_API_KEY {
@@ -143,18 +149,19 @@ fn ensure_locked(
     std::fs::create_dir_all(&dir)?;
     // Two Typos that start together share one proxy.
     let _lock = loop {
-        if let Some(lock) = crate::fsutil::lock(&dir.join("up.lock"), false)? {
+        if let Some(lock) = crate::fsutil::lock(&dir.join("timp-proxy.lock"), false)? {
             break lock;
         }
         pause(cancel)?;
     };
-    if let Some((pid, endpoint)) = recorded(&dir)
+    let settings = settings(&dir);
+    if let Some(endpoint) = recorded(&dir, &settings)
         && accepts(&endpoint.url, &endpoint.token)
     {
-        **state = State::Shared { pid, endpoint: endpoint.clone() };
+        **state = State::Shared(endpoint.clone());
         return Ok(endpoint);
     }
-    let own = start(&dir, has_key.then_some(key.as_path()), cancel)?;
+    let own = start(&dir, has_key.then_some(key.as_path()), &settings, cancel)?;
     let endpoint = own.endpoint.clone();
     **state = State::Own(own);
     Ok(endpoint)
@@ -202,13 +209,32 @@ fn alive(_pid: u32) -> bool {
     true
 }
 
-/// The proxy that a Typo on this computer started last, if its process still runs.
-fn recorded(dir: &Path) -> Option<(u32, Endpoint)> {
-    let record = json::parse(&std::fs::read_to_string(dir.join("up.json")).ok()?).ok()?;
-    let pid = record["pid"].as_u32().filter(|pid| alive(*pid))?;
+/// A fingerprint of the wallet and of every setting of `timp`. A proxy with another wallet, limit
+/// or provider must not get the requests of this Typo.
+fn settings(dir: &Path) -> String {
+    let mut all: Vec<_> = std::env::vars_os()
+        .map(|(name, value)| (name.to_string_lossy().into_owned(), value))
+        .filter(|(name, _)| name.starts_with("TIMP_"))
+        .filter(|(name, _)| !matches!(name.as_str(), "TIMP_API_KEY" | "TIMP_PROXY_TOKEN" | "TIMP_PROXY_ALLOW_ORIGIN" | "TIMP_PYTHON"))
+        .map(|(name, value)| {
+            // `policy.json` is another file in another folder.
+            let path = std::env::current_dir().unwrap_or_default().join(&value);
+            let value = if !value.is_empty() && path.exists() { path.into_os_string() } else { value };
+            (name, value)
+        })
+        .collect();
+    all.sort();
+    let key = std::fs::read(dir.join("wallet.key")).unwrap_or_default();
+    sha256_hex(format!("{all:?}{key:?}").as_bytes())
+}
+
+/// The proxy that a Typo on this computer started last, if it has these settings and still runs.
+fn recorded(dir: &Path, settings: &str) -> Option<Endpoint> {
+    let record = json::parse(&std::fs::read_to_string(dir.join("timp-proxy.json")).ok()?).ok()?;
+    record["pid"].as_u32().filter(|pid| alive(*pid) && record["settings"] == settings)?;
     let port = record["port"].as_u16()?;
     let token = record["token"].as_str()?.to_owned();
-    Some((pid, Endpoint { url: format!("http://127.0.0.1:{port}/v1"), token }))
+    Some(Endpoint { url: format!("http://127.0.0.1:{port}/v1"), token })
 }
 
 /// Is this a TIMP proxy that accepts `token`? It must also refuse a wrong token, so that a
@@ -239,7 +265,7 @@ fn find_timp() -> Option<PathBuf> {
         .find(|path| path.is_absolute() && path.is_file())
 }
 
-fn start(dir: &Path, key: Option<&Path>, cancel: &Cancellation) -> Result<Own, Error> {
+fn start(dir: &Path, key: Option<&Path>, settings: &str, cancel: &Cancellation) -> Result<Own, Error> {
     let program = find_timp().ok_or_else(|| format!(
         "{FINAL}the `timp` program is not installed. Install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol, or set TIMP_PYTHON to the Python that has it."
     ))?;
@@ -249,7 +275,7 @@ fn start(dir: &Path, key: Option<&Path>, cancel: &Cancellation) -> Result<Own, E
         ).into());
     }
     let token = random_token()?;
-    let token_file = dir.join("up.token");
+    let token_file = dir.join("timp-proxy.token");
     crate::fsutil::write_private(&token_file, token.as_bytes())?;
     let mut command = crate::process_env::command(&program);
     // Port 0 lets the system choose a free port.
@@ -331,8 +357,8 @@ fn start(dir: &Path, key: Option<&Path>, cancel: &Cancellation) -> Result<Own, E
         return Err(format!("{FINAL}{} did not name its port. Typo needs {NEEDS}.", program.display()).into());
     };
     own.endpoint.url = format!("http://127.0.0.1:{port}/v1");
-    let record = object! {pid: own.child.id(), port: port, token: own.endpoint.token.as_str()};
-    crate::fsutil::write_private(&dir.join("up.json"), record.dump().as_bytes())?;
+    let record = object! {pid: own.child.id(), port: port, token: own.endpoint.token.as_str(), settings: settings};
+    crate::fsutil::write_private(&dir.join("timp-proxy.json"), record.dump().as_bytes())?;
     Ok(own)
 }
 

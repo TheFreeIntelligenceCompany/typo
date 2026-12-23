@@ -3,7 +3,7 @@
 The fake `timp` has the command line, the ready message, the HTTP answers and the memory of paid
 requests of the real one, without a blockchain or money.
 """
-import json, os, pty, select, signal, socket, stat, subprocess, sys, tempfile, time
+import fcntl, json, os, pty, select, signal, socket, stat, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
 FAKE = r'''
@@ -62,8 +62,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.connection.close()
         if mode == "slow": time.sleep(4)
+        finish = "network_error" if mode == "failed" else "stop"
         meta = {"x-timp-charge": "412", "x-timp-job": "0x1", "x-timp-channel": "0x2"}
-        last = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        last = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}
         if mode == "released":
             meta, last["timp"] = {}, {"actual_charge": 412}
@@ -73,6 +74,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         for chunk in ({"choices": [{"index": 0, "delta": {"content": "forty-two"}}]}, last):
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        if mode == "cut" and not again:
+            self.wfile.write(b'data: {"error": {"message": "connection lost"}}\n\n')
+            self.close_connection = True
+            return
         self.wfile.write(b"data: [DONE]\n\n")
         self.close_connection = True
 class Server(ThreadingHTTPServer):
@@ -163,7 +168,7 @@ def normal_use():
         for secret in (KEY, start["token"]):
             assert secret not in " ".join(start["argv"]) and secret not in home.output
         assert start["origin"] is None and start["rpc"] == "https://sepolia.base.org"
-        for name in ("up.token", "up.json"):
+        for name in ("timp-proxy.token", "timp-proxy.json"):
             assert stat.S_IMODE((home.timp / name).stat().st_mode) == 0o600
         home.wait_stopped()
         # The next start has another token. An equal question in a new session is a new request.
@@ -213,6 +218,19 @@ def lost_answer_is_not_paid_twice():
             home.wait_stopped()
 
 
+def failed_answers_show_only_what_was_paid():
+    with Home(FAKE_TIMP="cut") as home:
+        home.ask()
+        assert "forty-two" in home.output and [entry["again"] for entry in home.posts()] == [False, True], home.output[-2000:]
+        totals = [json.loads(line)["message"]["usage"]["cost"]["total"] for line in home.output.splitlines()
+                  if line.startswith('{"type":"message_end"') and '"role":"assistant"' in line]
+        assert totals == [0, 0.000412], totals
+    # A complete answer that ends with an error is paid. A repetition would only bring it again.
+    with Home(FAKE_TIMP="failed") as home:
+        home.ask()
+        assert len(home.posts()) == 1 and '"timpCharge":412' in home.output and "is paid" in home.output, home.output[-2000:]
+
+
 def killed_typo_leaves_no_proxy():
     with Home(FAKE_TIMP="slow") as home:
         child = home.start()
@@ -235,6 +253,59 @@ def second_typo_uses_the_running_proxy():
         home.wait_stopped()
 
 
+def tui(home, **env):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 200, 0, 0))
+    child = subprocess.Popen([TYPO, "--provider", "timp", "--no-session", "--tui-mode", "regular"], cwd=home.path,
+                             env={**home.env, **env}, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    seen = b""
+    def expect(text):
+        nonlocal seen
+        end = time.monotonic() + 30
+        while text.encode() not in seen:
+            left = end - time.monotonic()
+            assert left > 0 and select.select([master], [], [], left)[0], (text, seen[-3000:])
+            seen += os.read(master, 32768)
+        seen = seen.split(text.encode(), 1)[1]
+    def close():
+        child.kill()
+        child.wait()
+        os.close(master)
+    return master, expect, close
+
+
+def crashed_proxy_is_replaced_while_its_typo_is_idle():
+    with Home() as home:
+        _, expect_first, close_first = tui(home)
+        try:
+            expect_first("Balance $4.98")
+            second, expect, close = tui(home)
+            try:
+                expect("Balance $4.98")
+                os.write(second, b"question\r")
+                expect("Answer $0.000412")
+                assert len(home.starts()) == 1
+                os.kill(home.starts()[0]["start"], signal.SIGKILL)
+                os.write(second, b"again\r")
+                eventually(lambda: len(home.posts()) == 2)
+                assert len(home.starts()) == 2
+            finally:
+                close()
+        finally:
+            close_first()
+        home.wait_stopped()
+
+
+def other_settings_get_their_own_proxy():
+    with Home(FAKE_TIMP="slow") as home:
+        first = home.start()
+        eventually(home.posts)
+        assert home.ask(TIMP_BUDGET_USD="0.01") == 0 and len(home.starts()) == 2
+        first.communicate(timeout=30)
+        home.wait_stopped()
+
+
 def program_that_accepts_every_token_gets_no_prompt():
     with Home() as home:
         impostor = home.path / "impostor.py"
@@ -248,7 +319,7 @@ s = HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.s
         child = subprocess.Popen([sys.executable, impostor], cwd=home.path, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
             port = int(child.stdout.readline())
-            (home.timp / "up.json").write_text(json.dumps({"pid": child.pid, "port": port, "token": "t"}))
+            (home.timp / "timp-proxy.json").write_text(json.dumps({"pid": child.pid, "port": port, "token": "t"}))
             assert home.ask() == 0 and "forty-two" in home.output, home.output[-2000:]
             assert not (home.path / "stolen").exists() and len(home.starts()) == 1
         finally:
@@ -282,34 +353,20 @@ def own_proxy_is_used_only_with_its_token():
 
 def footer_shows_cost_and_balance():
     with Home() as home:
-        master, slave = pty.openpty()
-        import fcntl, struct, termios
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 200, 0, 0))
-        child = subprocess.Popen([TYPO, "--provider", "timp", "--no-session", "--tui-mode", "regular"], cwd=home.path,
-                                 env=home.env, stdin=slave, stdout=slave, stderr=slave)
-        os.close(slave)
-        seen = b""
-        def expect(text):
-            nonlocal seen
-            end = time.monotonic() + 60
-            while text.encode() not in seen:
-                left = end - time.monotonic()
-                assert left > 0 and select.select([master], [], [], left)[0], (text, seen[-3000:])
-                seen += os.read(master, 32768)
+        master, expect, close = tui(home)
         try:
             # The proxy starts when TIMP is chosen, before the first question.
             expect("Balance $4.98 + $0.02 deposited USDC")
             os.write(master, b"question\r")
             expect("Answer $0.000412 \u00b7 Total $0.000412")
         finally:
-            child.kill()
-            child.wait()
-            os.close(master)
+            close()
         home.wait_stopped()
 
 
 for test in (normal_use, released_version_names_the_charge_in_the_stream, says_what_is_missing,
-             request_that_may_be_paid_is_not_repeated, lost_answer_is_not_paid_twice, killed_typo_leaves_no_proxy,
+             request_that_may_be_paid_is_not_repeated, lost_answer_is_not_paid_twice, failed_answers_show_only_what_was_paid,
+             crashed_proxy_is_replaced_while_its_typo_is_idle, other_settings_get_their_own_proxy, killed_typo_leaves_no_proxy,
              second_typo_uses_the_running_proxy, program_that_accepts_every_token_gets_no_prompt,
              own_proxy_is_used_only_with_its_token, footer_shows_cost_and_balance):
     if len(sys.argv) < 3 or test.__name__ in sys.argv[2:]:

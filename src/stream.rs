@@ -79,6 +79,8 @@ pub struct Stream {
     usage: Option<Value>,
     /// What TIMP charged for this answer, in micro-USDC.
     pub(crate) timp_charge: Option<u64>,
+    /// TIMP brought no complete answer. A repetition brings the charge, if there is one.
+    pub(crate) timp_failed: bool,
     raw_stop_reason: Option<String>,
     last_finish_error: Option<String>,
     secret_shield: Option<Arc<Mutex<crate::freepi::shield::SecretShield>>>,
@@ -388,6 +390,11 @@ impl Stream {
         );
     }
 
+    /// Did the answer end with a reason that is an error?
+    pub(crate) fn ended_with_error(&self) -> bool {
+        self.last_finish_error.is_some()
+    }
+
     fn delta(&mut self, chunk: &Value, model: &Value, events: &Events) -> Result<(), Error> {
         if self.response_id.is_none() {
             self.response_id = chunk["id"]
@@ -652,6 +659,8 @@ impl Stream {
             // The price list only allows an estimate. This is what the wallet paid.
             message["usage"]["cost"]["total"] = (charge as f64 / 1e6).into();
             message["usage"]["timpCharge"] = charge.into();
+        } else if self.timp_failed && message["usage"].is_object() {
+            message["usage"]["cost"]["total"] = 0.into();
         }
         restore_message(shield.as_ref(), message);
     }

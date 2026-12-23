@@ -1337,7 +1337,7 @@ fn complete_inner(
         let mut server_delay = None;
         let mut saw_http_error = false;
         let mut response_skill_profile = None;
-        let response;
+        let mut response;
         {
             let mut read_response = |reader: &mut dyn BufRead,
                                      head: Option<(u16, String, Value)>,
@@ -1524,11 +1524,17 @@ fn complete_inner(
         }
         if let (Some(endpoint), Some(paid)) = (&timp, &paid) {
             crate::timp_proxy::refresh_balance(endpoint);
-            match &response {
-                Ok((_, reason)) if matches!(reason.as_str(), "stop" | "end" | "length" | "function_call" | "tool_calls") => paid.answered(),
-                Ok(_) => {}
-                // The repetition brings the charge again.
-                Err(_) => stream.timp_charge = None,
+            if response.is_ok() {
+                paid.answered();
+            } else if stream.ended_with_error() && stream.timp_charge.is_some() {
+                // This is the whole answer. A repetition would bring it again, or cost again.
+                paid.answered();
+                response = response.map_err(|error| {
+                    format!("{}the answer ended with an error and is paid, so Typo did not repeat it. ({error})", crate::timp::FINAL).into()
+                });
+            } else {
+                stream.timp_charge = None;
+                stream.timp_failed = true;
             }
         }
         if response.is_ok() {

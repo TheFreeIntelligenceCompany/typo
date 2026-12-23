@@ -186,7 +186,7 @@ pub(crate) fn explain_error(status: u16, body: &str, may_be_paid: bool) -> Optio
         "insufficient_balance" => "the wallet is empty or holds too little. Add USDC and a little ETH: /timp fund",
         "insufficient_budget" => "the spending limit is reached. TIMP_BUDGET_USD limits deposits and TIMP_DAILY_USD limits a day",
         "model_not_found" => "no provider found for this model",
-        "idempotency_conflict" => "the provider or its rules changed after this request was sent. Send it again",
+        "idempotency_conflict" => "the provider or its rules changed after this request was sent. It may already be paid",
         _ if status == 401 => "the proxy does not accept the token. Check TIMP_API_KEY or /login",
         _ => return None,
     };

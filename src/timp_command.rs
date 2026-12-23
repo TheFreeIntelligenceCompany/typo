@@ -141,7 +141,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     encode_hex(&sha256(data))
 }
 

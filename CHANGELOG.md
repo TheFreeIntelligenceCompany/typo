@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A server that needs no key says so in the connect list, and one you signed out of while using it says `no key saved`.**
 - **A provider cannot be renamed to the name of another of your providers.**
 - **A default that cannot be used is named as such** instead of promising that the next start still uses it.
 

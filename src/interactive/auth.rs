@@ -852,6 +852,7 @@ fn login_with_method(
     choices.sort_by_cached_key(|p| super::provider_setup::provider_sort_key(&p.id, &p.name));
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
+    let disk = resources::config(&dir, "models.json")?;
     let name_of = |p: &Provider| match p.id.as_str() {
         "openai" => "OpenAI / ChatGPT".to_owned(),
         "anthropic" => "Anthropic / Claude".to_owned(),
@@ -879,7 +880,9 @@ fn login_with_method(
         .map(|(index, p)| {
             let name = crate::session_picker::clipped_ellipsis(&name_of(p), name_width);
             let pad = " ".repeat(name_width - crate::width::visible_width(&name));
+            let keyless = disk["providers"][&p.id]["apiKey"] == "local" && !auth[&p.id].is_object();
             let method = match (p.oauth, p.api && !account_only) {
+                _ if keyless => "needs no key",
                 (true, true) => "account or key",
                 (true, false) => "account",
                 _ if p.id == "anthropic" => "account or key",

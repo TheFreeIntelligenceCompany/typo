@@ -680,8 +680,8 @@ impl Footer {
         });
         let model_width = crate::width::visible_width(label);
         const UNPROMPTED: &str = "runs without asking";
-        // What Typo may do matters more than token counts.
-        let unprompted_width = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
+        // On a narrow terminal, what Typo may do matters more than token counts.
+        let unprompted_width = if self.unprompted && width < 72 { UNPROMPTED.len() + 1 } else { 0 };
         if unprompted_width + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
@@ -695,7 +695,7 @@ impl Footer {
                 }
             }
         }
-        if self.unprompted && unprompted_width + left_width + 2 + model_width <= width {
+        if self.unprompted && UNPROMPTED.len() + 1 + left_width + 2 + model_width <= width {
             left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
             left_width += UNPROMPTED.len() + 1;
         }

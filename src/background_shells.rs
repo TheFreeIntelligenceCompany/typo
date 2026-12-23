@@ -9,7 +9,7 @@ use std::{
     collections::VecDeque,
     io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -358,27 +358,22 @@ impl BackgroundShellManager {
                 return Err("Invalid timeout: must be a finite number of seconds".into());
             }
         };
+        // The same shell, environment and PATH as a foreground command.
         let script = shell.prefixed(command);
         let mut cmd = if powershell {
-            let mut c = Command::new("pwsh");
+            let mut c = crate::process_env::command("pwsh");
             c.args(["-NoLogo", "-NoProfile", "-Command", script.as_ref()]);
             c
         } else {
-            // A bare `bash` on Windows can start WSL's; use the one foreground commands use.
-            #[cfg(windows)]
-            let prog = shell.executable()?;
-            #[cfg(not(windows))]
-            let prog = shell
-                .shell_path()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("/bin/sh");
-            let mut c = Command::new(prog);
+            let mut c = crate::process_env::command(shell.executable()?);
             c.args(["-c", script.as_ref()]);
             c
         };
 
-        cmd.current_dir(&shell.cwd)
-            .stdin(Stdio::null())
+        if !shell.cwd.as_os_str().is_empty() {
+            cmd.current_dir(&shell.cwd);
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -393,6 +388,7 @@ impl BackgroundShellManager {
             }
         }
         crate::shell::scrub_internal_shell_env(&mut cmd);
+        cmd.env("PATH", crate::shell::tool_path()?);
 
         #[cfg(unix)]
         {
@@ -1045,6 +1041,23 @@ mod tests {
         let one = manager.spawn(false, &here(), "head -c 100000 /dev/zero | tr '\\0' x; echo END", None).unwrap();
         let line = finished(&manager, &one.id).output_lines.remove(0);
         assert!(line.starts_with("[… ") && line.contains(" bytes cut] x") && line.ends_with("xEND"), "{}", &line[..60]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_command_runs_in_the_same_shell_and_environment_as_a_foreground_one() {
+        let manager = private_manager();
+        let script = "printf '%s\\n' \"$0\" \"$AI_AGENT\" \"$PATH\"";
+        let settings = here();
+        let foreground = crate::shell::run(&settings, script, None, &Default::default(), |_| {}).unwrap();
+        let started = manager.spawn(false, &settings, script, None).unwrap();
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.output_lines, foreground["output"].as_str().unwrap().lines().collect::<Vec<_>>());
+
+        // A configured shell is used, and a missing one is named.
+        let custom = crate::shell::test_settings(std::env::current_dir().unwrap(), Some("/custom/bash".into()), None, Vec::new());
+        let error = manager.spawn(false, &custom, "true", None).unwrap_err();
+        assert_eq!(error.to_string(), "Custom shell path not found: /custom/bash");
     }
 
     #[test]

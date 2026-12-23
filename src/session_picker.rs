@@ -353,8 +353,6 @@ pub(crate) struct Preview {
     pub(crate) text: String,
     /// The call runs or writes this text, so a line out of sight starts the dialog on its safe choice.
     pub(crate) runs: bool,
-    /// Long lines wrap; otherwise each is clipped to one row.
-    pub(crate) wrap: bool,
     /// An edit: `- ` and `+ ` lines take the colours the chat's diff uses.
     pub(crate) diff: bool,
 }
@@ -372,7 +370,7 @@ fn change(line: &str, diff: bool) -> Option<bool> {
 ///
 /// `text` already shows control characters as text, so the only escapes in a row
 /// are the colours added here.
-fn preview_rows(text: &str, wrap: bool, diff: bool, width: usize) -> Vec<String> {
+fn preview_rows(text: &str, diff: bool, width: usize) -> Vec<String> {
     // Every draw wraps again, so the work has a bound.
     const MOST: usize = 5000;
     let max = width.saturating_sub(2).max(6);
@@ -385,8 +383,8 @@ fn preview_rows(text: &str, wrap: bool, diff: bool, width: usize) -> Vec<String>
                 Some(true) => crate::canvas::success,
                 None => str::to_owned,
             };
-            let rows = if wrap { crate::wrap::wrap_text_with_ansi(line, max) } else { vec![line.to_owned()] };
-            rows.into_iter().map(move |row| (paint, row))
+            // Wrapped, never clipped: a cut tail could hide anything.
+            crate::wrap::wrap_text_with_ansi(line, max).into_iter().map(move |row| (paint, row))
         })
         .take(MOST + 1)
         .map(|(paint, row)| format!("  {}", paint(&clipped_ellipsis(&row, max))))
@@ -580,14 +578,19 @@ impl ExtensionSelector {
         } else if self.approval {
             // What is being approved stands out; why it needs approval is secondary.
             let text = self.request["preview"].as_str().unwrap_or("");
-            let rows = preview_rows(text, self.request["previewWrap"] == true, self.request["previewDiff"] == true, w);
+            let mut rows = preview_rows(text, self.request["previewDiff"] == true, w);
             let mut reason = modal::text(&message, w, crate::canvas::muted);
             if !rows.is_empty() && !reason.is_empty() {
                 reason.insert(0, String::new());
             }
             let left = room.saturating_sub(modal.rows.len()).max(1);
-            // On a short terminal the reason goes before the preview does.
-            let room = if left >= reason.len() + rows.len().min(4) { left - reason.len() } else { reason.clear(); left };
+            // On a short terminal the reason scrolls after the preview: nothing is dropped.
+            let room = if left >= reason.len() + rows.len().min(4) {
+                left - reason.len()
+            } else {
+                rows.append(&mut reason);
+                left
+            };
             let (start, shown) = preview_window(rows.len(), room, self.scroll);
             (self.scroll, self.page) = (start, if shown < rows.len() { shown } else { 0 });
             let total = rows.len();
@@ -600,7 +603,8 @@ impl ExtensionSelector {
                     (_, 0) => "The end. PgUp goes back up.".to_owned(),
                     _ => format!("… {below} more lines, {start} above. PgUp, PgDn."),
                 };
-                cut = self.request["previewRuns"] == true || self.request["cutDefault"].is_null();
+                // With no preview, what is out of sight is what is being asked about.
+                cut = self.request["previewRuns"] == true || self.request["preview"].is_null() || self.request["cutDefault"].is_null();
                 // Why the safe choice is selected.
                 let why = format!("{more} Deny is selected until you choose.");
                 let safe = cut && below > 0 && !self.unpicked && self.request["cutDefault"].as_usize() == Some(self.index);
@@ -846,7 +850,6 @@ fn select_dialog_inner(
     if let Some(preview) = preview {
         request["preview"] = preview.text.into();
         request["previewRuns"] = preview.runs.into();
-        request["previewWrap"] = preview.wrap.into();
         request["previewDiff"] = preview.diff.into();
     }
     request["approval"] = approval.is_some().into();
@@ -3214,6 +3217,19 @@ mod approval_typing_tests {
         assert!(dialog.early);
         dialog.opened -= std::time::Duration::from_secs(5);
         assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Deny"));
+    }
+
+    #[test]
+    fn a_long_reason_without_a_preview_is_scrolled_not_dropped() {
+        let (mut dialog, mut keys) = selector(false);
+        dialog.request["title"] = "Hot-reload binary (exec)".into();
+        dialog.request["message"] = format!("Binary: /tmp/{}evil", "d/".repeat(900)).into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.index == 2 && dialog.page > 0, "a hidden part starts on Deny");
+        for _ in 0..40 {
+            assert_eq!(press(&mut dialog, &mut keys, b"\x1b[6~"), None);
+        }
+        assert!(dialog.scroll > 0);
     }
 
     #[test]

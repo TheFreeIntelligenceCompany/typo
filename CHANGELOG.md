@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: nothing is cut from an approval.** Long tool arguments and written lines wrap, and a long reason scrolls with `PgDn` and starts on *Deny*.
 - **An edit waiting for approval shows its `- ` and `+ ` rows in the diff colours.**
 
 - **`/panel` no longer cuts the permission mode at 100 columns:** it reads `Run without asking`.

@@ -2238,10 +2238,8 @@ fn approval(
     let preview = approval_preview(tool_name, arguments).map(|text| crate::session_picker::Preview {
         text,
         // A hidden line could change what runs, or hide the replacement text:
-        // while one is out of sight the dialog starts on Deny. What runs is
-        // wrapped, so none of it is clipped; other text is one row per line.
+        // while one is out of sight the dialog starts on Deny.
         runs: runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments),
-        wrap: runs_what_it_shows(tool_name) || tool_name == "subagent",
         // `approval_preview` marks each row of an edit `- ` or `+ `.
         diff: tool_name == "edit",
     });
